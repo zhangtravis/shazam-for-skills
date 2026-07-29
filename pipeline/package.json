@@ -1,0 +1,18 @@
+{
+  "name": "pipeline",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Platform-agnostic pose-analysis pipeline: joint-angle math, phase detection, camera-angle matching, DTW alignment, tolerance-band diffing, and a deterministic feedback fallback. Zero Node-only imports, zero filesystem access - safe to import from a laptop script or, once camera work starts, on-device.",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.5",
+    "vitest": "^3.2.0"
+  }
+}

@@ -1,0 +1,13 @@
+node_modules/
+.env
+.env*.local
+.DS_Store
+*.tsbuildinfo
+
+# scripts working data (large media, generated output - not source)
+/scripts/downloads/
+/scripts/models/
+/scripts/output/
+
+# editor local history
+.history/

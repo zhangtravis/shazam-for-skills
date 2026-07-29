@@ -1,0 +1,20 @@
+// Barrel export. Two entrypoints matter most - `analyzeReferenceClip` for
+// offline reference-clip processing and `analyzeAttempt` for a live user
+// attempt - each a short, stage-labeled orchestration over the util modules
+// below. Read those two first; drop into the specific util file only once
+// you need to change how a stage itself works.
+export * from './types';
+export * from './landmarks';
+export * from './angles';
+export * from './shootingSide';
+export * from './features';
+export * from './keyEvents';
+export * from './metrics';
+export * from './diff';
+export * from './cameraAngle';
+export * from './validity';
+export * from './renderable';
+export * from './dtw';
+export * from './coachOutput';
+export * from './analyzeReferenceClip';
+export * from './analyzeAttempt';

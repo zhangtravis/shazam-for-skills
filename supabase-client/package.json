@@ -1,0 +1,19 @@
+{
+  "name": "supabase-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Generalized Supabase data-access layer for shazam-for-skills - one class per concern (rows + storage), used by /scripts today and eventually the app. Callers pass specific arguments; this package owns no pipeline-specific logic.",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.5",
+    "@types/node": "^22.10.0"
+  }
+}

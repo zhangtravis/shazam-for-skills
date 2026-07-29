@@ -1,0 +1,218 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>pose extract</title></head>
+<body>
+<video id="v" muted playsinline style="display:none"></video>
+<script type="module">
+import { FilesetResolver, PoseLandmarker } from '/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs';
+
+// NOT cached across clips: PoseLandmarker in VIDEO mode requires strictly
+// monotonically increasing timestamps for its whole lifetime, not just
+// within one clip. Reusing one instance across multiple clips means the
+// second clip's timestamps restart at 0, which the graph rejects outright
+// ("Packet timestamp mismatch... Current minimum expected timestamp is
+// <end of previous clip> but received 0") - every frame in every clip
+// after the first then fails. A fresh instance per clip sidesteps this
+// entirely; the createFromOptions cost per clip is small next to the
+// per-frame seek+detect cost anyway.
+async function createLandmarker() {
+  const fileset = await FilesetResolver.forVisionTasks('/node_modules/@mediapipe/tasks-vision/wasm');
+  return PoseLandmarker.createFromOptions(fileset, {
+    // CPU delegate: avoids depending on WebGL for the ML inference itself.
+    // Doesn't remove all GPU/WebGL usage (the library's frame preprocessing
+    // still touches it), but headless-browser WebGL reliability is a
+    // known-weak area in general - CPU delegate is the more robust choice
+    // for this offline, non-latency-sensitive extraction path. See
+    // docs/PIPELINE.md.
+    baseOptions: { modelAssetPath: '/scripts/models/pose_landmarker_full.task', delegate: 'CPU' },
+    runningMode: 'VIDEO',
+    numPoses: 1,
+  });
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Seeking, not requestVideoFrameCallback: real-time playback + rVFC was
+// unreliable/hanging in this headless context. 'seeked' can also fire
+// before the frame is actually decoded/painted, so an explicit settle delay
+// is needed before sampling - not elegant, but doesn't depend on a callback
+// that may never fire.
+function seekTo(video, timeSeconds, settleMs = 60, timeoutMs = 1500) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error(`seek timeout at ${timeSeconds}s`)), timeoutMs);
+    function onSeeked() {
+      video.removeEventListener('seeked', onSeeked);
+      sleep(settleMs).then(() => {
+        clearTimeout(timeout);
+        resolve();
+      });
+    }
+    video.addEventListener('seeked', onSeeked);
+    video.currentTime = timeSeconds;
+  });
+}
+
+async function loadVideo(video, videoUrl) {
+  video.src = videoUrl;
+  await new Promise((resolve, reject) => {
+    video.onloadedmetadata = resolve;
+    video.onerror = () => reject(new Error('video load error'));
+  });
+}
+
+// fps/frameCount: Node callers pass both precisely (ffprobe already knows
+// them). Mobile (RN WebView) callers have no ffprobe - fps defaults to 30
+// (matches every real iPhone recording measured so far, see docs/PIPELINE.md
+// timing notes) and frameCount, if omitted, is computed from video.duration
+// once metadata loads. This is an approximation (assumes constant frame
+// rate) but is the same assumption the fixed-fps seek loop below already
+// makes either way.
+window.extractLandmarks = async function (videoUrl, fps, frameCount) {
+  const landmarker = await createLandmarker();
+  const video = document.getElementById('v');
+  await loadVideo(video, videoUrl);
+
+  const width = video.videoWidth;
+  const height = video.videoHeight;
+  const resolvedFps = fps || 30;
+  const resolvedFrameCount = frameCount || Math.round(video.duration * resolvedFps);
+  fps = resolvedFps;
+  frameCount = resolvedFrameCount;
+  const results = [];
+
+  // A fatal decode error (e.g. MEDIA_ERR_DECODE) poisons the video element
+  // for every subsequent seek - it's deterministic per-timestamp, so
+  // reloading and retrying just reproduces the same error. Fail fast: one
+  // short-timeout attempt per frame, no reload, and report the rest of the
+  // clip as missing rather than burning time on retries that can't succeed.
+  let poisoned = false;
+  for (let frameIdx = 0; frameIdx < frameCount; frameIdx++) {
+    const t = frameIdx / fps;
+    if (poisoned) {
+      results.push({ frameIdx, error: 'skipped: video element poisoned by earlier decode error' });
+      continue;
+    }
+    try {
+      await seekTo(video, t);
+      const timestampMs = Math.round(t * 1000);
+      const result = landmarker.detectForVideo(video, timestampMs);
+      if (result.landmarks && result.landmarks.length > 0) {
+        results.push({
+          frameIdx,
+          timestampMs,
+          detected: true,
+          image: result.landmarks[0].map((l) => [l.x, l.y, l.z, l.visibility]),
+          world: result.worldLandmarks[0].map((l) => [l.x, l.y, l.z]),
+        });
+      } else {
+        results.push({ frameIdx, timestampMs, detected: false });
+      }
+    } catch (e) {
+      const errCode = video.error ? video.error.code : null;
+      results.push({ frameIdx, error: String(e) });
+      if (errCode) poisoned = true;
+    }
+  }
+
+  landmarker.close();
+  return { width, height, fps, frameCount, results };
+};
+
+// Pose/skeleton-connections topology + colors mirror
+// scripts/render_annotated_frame.js exactly (Canvas 2D API is close enough
+// to node-canvas's that this is close to a direct port) - same telestrator
+// palette burned into the video server-side and here, per docs/PIPELINE.md
+// §11: rendering is pure coordinate math from already-known landmarks, not
+// a model task.
+const POSE_CONNECTIONS = [
+  [0, 1], [1, 2], [2, 3], [3, 7], [0, 4], [4, 5], [5, 6], [6, 8], [9, 10],
+  [11, 12], [11, 13], [13, 15], [15, 17], [15, 19], [15, 21], [17, 19],
+  [12, 14], [14, 16], [16, 18], [16, 20], [16, 22], [18, 20],
+  [11, 23], [12, 24], [23, 24],
+  [23, 25], [25, 27], [27, 29], [29, 31], [27, 31],
+  [24, 26], [26, 28], [28, 30], [30, 32], [28, 32],
+];
+const TELESTRATOR = '#FFD447';
+const CHALK = '#F2F4F6';
+const FLAG = '#FF6B4A';
+const JOINT_TO_LANDMARKS = {
+  elbow: [13, 14], knee: [25, 26], wrist: [15, 16], ankle: [27, 28],
+};
+
+// Reuses whichever video is CURRENTLY loaded in the shared <video> element
+// (i.e. must be called after extractLandmarks resolved for this attempt, on
+// the same page instance - no reload, no re-fetch). Renders `items` (one
+// per key-frame phase, using already-computed phase/priorityJoint/side from
+// the caller - nothing here re-detects or re-decides anything) to JPEG data
+// URLs via an offscreen canvas, downscaled + compressed. A full-resolution
+// still on a real phone clip (2160x3840) is a ~10MB PNG per frame - fine on
+// a laptop, but four of those serialized through the RN WebView bridge
+// (JSON-stringified over a JS-engine boundary) is a real risk of being slow
+// or memory-heavy on-device. 540px wide (matching the original mock
+// fixture's still dimensions) + JPEG quality 0.85 is plenty for a card
+// thumbnail and roughly two orders of magnitude smaller.
+const STILL_OUTPUT_WIDTH = 540;
+
+window.renderPhaseStills = async function (items) {
+  const video = document.getElementById('v');
+  const scale = STILL_OUTPUT_WIDTH / video.videoWidth;
+  const outWidth = STILL_OUTPUT_WIDTH;
+  const outHeight = Math.round(video.videoHeight * scale);
+  const canvas = document.createElement('canvas');
+  canvas.width = outWidth;
+  canvas.height = outHeight;
+  const ctx = canvas.getContext('2d');
+  const out = {};
+
+  for (const item of items) {
+    const { phase, timestampSeconds, imageLandmarks, side, priorityJoint } = item;
+    try {
+      await seekTo(video, timestampSeconds);
+      ctx.drawImage(video, 0, 0, outWidth, outHeight);
+
+      const points = imageLandmarks.map(([x, y]) => [x * outWidth, y * outHeight]);
+      const visible = imageLandmarks.map(([, , , v]) => v >= 0.5);
+
+      ctx.strokeStyle = TELESTRATOR;
+      ctx.lineWidth = 3;
+      for (const [a, b] of POSE_CONNECTIONS) {
+        if (visible[a] && visible[b]) {
+          ctx.beginPath();
+          ctx.moveTo(points[a][0], points[a][1]);
+          ctx.lineTo(points[b][0], points[b][1]);
+          ctx.stroke();
+        }
+      }
+      ctx.fillStyle = CHALK;
+      points.forEach(([x, y], i) => {
+        if (!visible[i]) return;
+        ctx.beginPath();
+        ctx.arc(x, y, 4, 0, 2 * Math.PI);
+        ctx.fill();
+      });
+
+      if (priorityJoint && JOINT_TO_LANDMARKS[priorityJoint]) {
+        const [leftIdx, rightIdx] = JOINT_TO_LANDMARKS[priorityJoint];
+        const idx = side === 'right' ? rightIdx : leftIdx;
+        const [x, y] = points[idx];
+        ctx.strokeStyle = FLAG;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(x, y, 14, 0, 2 * Math.PI);
+        ctx.stroke();
+      }
+
+      out[phase] = canvas.toDataURL('image/jpeg', 0.85);
+    } catch (e) {
+      out[phase] = null; // caller falls back to no still for this phase - KeyFrameCard already handles a failed/missing image
+    }
+  }
+  return out;
+};
+
+window.pageReady = true;
+</script>
+</body>
+</html>

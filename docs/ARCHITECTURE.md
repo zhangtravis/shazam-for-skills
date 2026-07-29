@@ -1,0 +1,215 @@
+# Architecture
+
+Record a video of someone attempting a physical skill (basketball free
+throw is the only skill implemented today); a pose model tracks their
+joints, and the pipeline compares the measured form against a
+gold-standard reference, frame by frame, producing a structured diff a
+coaching layer can turn into feedback.
+
+**Current scope: the CV/motion-capture pipeline and the Supabase data
+layer.** There is no `app/` (mobile/web client) workspace and no LLM
+integration in this repo yet - `pipeline/src/coachOutput.ts`'s
+`fallbackFeedback` is the only feedback-generation code here, a
+deterministic, non-LLM stand-in with the same output shape a real coaching
+call will eventually produce.
+
+## Repo layout
+
+```
+pipeline/          Platform-agnostic pose-analysis math and orchestration.
+                    Zero Node-only imports, zero filesystem access -
+                    importable from a laptop script today, on-device later.
+supabase-client/    Generalized Supabase data-access layer (SupabaseStore
+                    class + storage path builders). Knows the schema, knows
+                    nothing about pipeline math.
+scripts/            Node-only laptop tooling that wires the two together:
+                    headless-browser pose extraction, CLI entrypoints, the
+                    local dev static server.
+supabase/           SQL migrations - the Supabase CLI's own expected layout
+                    (migrations are applied by hand via the Supabase Studio
+                    SQL editor for this project, not the CLI).
+content/            skills.json - instructions + drill catalog, read by
+                    scripts/ and (later) any client.
+docs/               This file + PIPELINE.md (the pose-analysis
+                    implementation guide).
+```
+
+Each of `pipeline`, `supabase-client`, `scripts` is an npm workspace (see
+root `package.json`). `content/` and `supabase/` are plain directories, not
+workspaces.
+
+## Where to start reading
+
+1. `pipeline/src/index.ts` - its own comment names the two entrypoints to
+   read first.
+2. `pipeline/src/analyzeReferenceClip.ts` and `pipeline/src/analyzeAttempt.ts`
+   - short, stage-labeled orchestration functions. Each stage is a call
+   into one util module (`angles.ts`, `keyEvents.ts`, `diff.ts`, ...); drop
+   into that file only once you need to change how one stage works.
+3. `docs/PIPELINE.md` - the implementation guide for the pose-analysis math
+   itself (phase detection, tolerance bands, DTW, robustness gates). Read
+   this before touching any stage's logic - it documents failure modes
+   that look reasonable but are wrong, and why the current approach avoids
+   them.
+4. `supabase-client/src/SupabaseStore.ts` - every real database/storage
+   operation this repo performs, one method each.
+
+## Two pipeline entrypoints
+
+- **`analyzeReferenceClip(frames)`** (`pipeline/src/analyzeReferenceClip.ts`)
+  - offline, one curated reference clip at a time: derive shooting
+  side/fps/phases/features (`deriveRenderableClip`) → collapse to the six
+  contract metrics (`computePhaseMetrics`) → this clip's camera orientation
+  (`computeCameraOrientation`, `orientationToYawDegrees`). Every reference
+  clip for a skill is analyzed this way; there is no "representative clip"
+  concept - every clip gets its own extraction and contributes to the
+  skill's aggregate band (see "Data model" below).
+
+- **`analyzeAttempt(frames, referenceProfile)`** (`pipeline/src/analyzeAttempt.ts`)
+  - the live-attempt path: shooting side → validity gate
+  (`checkAttemptValidity`, rejects degenerate input BEFORE phase detection
+  runs) → features/phases → release-raise check (`checkReleaseIsRaise`) →
+  metrics → camera orientation (descriptive metadata only) → diff against
+  `referenceProfile` (`alignAndDiff`). Returns a discriminated union
+  (`{valid: false, validity}` vs. the full result) so an invalid attempt
+  can never be mistaken for a real diff.
+
+Both entrypoints are pure functions over already-extracted landmarks -
+neither touches Supabase, the filesystem, or a browser. `scripts/` is what
+drives extraction and persistence around them.
+
+**Camera angle does not gate which reference data an attempt is compared
+against.** Earlier iterations of this pipeline grouped reference clips by
+camera angle and matched an attempt to whichever group's orientation was
+closest. That grouping has been retired: there is exactly one tolerance
+profile per skill (see `reference_bands` below), built from every reference
+clip regardless of camera angle. `computeCameraOrientation` /
+`orientationToYawDegrees` are still computed and persisted per extraction,
+but purely as descriptive metadata (useful for QA - see "Known limitation"
+below), not as a routing decision.
+
+## Two extraction runtimes, one shared math layer
+
+| What | Where | Why |
+|---|---|---|
+| Reference clip pose extraction | `scripts/extractReferencePoses.ts` (Node, laptop, offline) | One-time, no latency pressure. Drives a headless browser running `scripts/extract.html`'s `@mediapipe/tasks-vision` harness over each reference `.mp4`. |
+| Live user pose extraction | on-device (not built yet) | Must be real-time. `scripts/extract.html` is deliberately framework-agnostic browser code (not Node, not any specific client framework) so the same harness can run under headless Playwright today and inside an on-device WebView later. |
+| Angle / key-event / DTW / diff math | `pipeline/` (shared, platform-agnostic) | Identical math regardless of which runtime produced the landmarks - see `docs/PIPELINE.md` for the full implementation guide, including the failure modes that shaped this design. |
+
+**Known-fragile path, revisit if unstable:** headless-Chromium MediaPipe
+extraction opens a WebGL context internally even with `delegate: 'CPU'` -
+watch for `WebGL: CONTEXT_LOST_WEBGL`. If this becomes unreliable, the
+fallback is a pure-Node ML runtime (`@tensorflow-models/pose-detection` on
+`tfjs-node`, CPU backend) or MediaPipe's Python binding, not further
+Chromium GPU-flag tuning.
+
+## Data model
+
+Four Supabase tables, each owning exactly one concept (full DDL in
+`supabase/migrations/0001_schema.sql`):
+
+```
+video_clips          - what the clip IS (metadata, storage location, role)
+pose_extractions      - what was EXTRACTED from it (same shape, reference or attempt)
+reference_bands        - the AGGREGATE derived from every reference extraction for a skill
+attempt_evaluations     - the COMPARISON result for one attempt against a band
+```
+
+- **`video_clips`** - `id, skill, role ('reference'|'attempt'), label, storage_path, user_id, session_id, created_at`. `label` is a human-readable identifier and is only ever set for `role='reference'` (enforced by a check constraint); `storage_path` is always the real file location and is never overloaded to double as a label. `user_id`/`session_id` are unused today (no auth/session system exists) - present so a future multi-user feature is a data backfill, not a schema migration.
+
+- **`pose_extractions`** - `id, clip_id, fps, canonical_yaw_degrees, shooting_side, side_corrected, key_frames, features, landmarks, dtw_confidence, created_at`. **One row per (clip, extraction run), not one row per clip.** Re-running extraction (e.g. after improving the pose model or feature logic) inserts a new row against the same `clip_id` rather than overwriting the old one - extraction history is preserved. Callers wanting "the current extraction" for a clip take the most recent row (`SupabaseStore.getLatestPoseExtraction` / `getLatestPoseExtractionsForSkill`). `features` (the six `ContractMetrics`) is the same shape whether the extraction came from a reference clip or a live attempt - this is what makes the two trivially diffable. `landmarks` is the raw per-frame `FrameLandmarks[]`, including undetected frames.
+
+- **`reference_bands`** - `id, skill (unique), metrics, source_extraction_ids, updated_at`. **One row per skill, not one per camera angle.** `metrics` is a `ToleranceProfile` (`pipeline/src/types.ts`) built by `buildToleranceProfile` (`pipeline/src/diff.ts`) over every reference clip's current `features`, regardless of which camera angle each clip was filmed from. `source_extraction_ids` records exactly which `pose_extractions` rows contributed, for traceability. Adding a 5th/6th/7th reference clip from any angle just means re-running `scripts/extractReferencePoses.ts`, which re-aggregates and upserts this same row.
+
+- **`attempt_evaluations`** - `id, pose_extraction_id, reference_band_id, previous_evaluation_id, diffs, coach_output, feedback_text, created_at`. `previous_evaluation_id` links to the same skill's prior evaluation (if any), an explicit queryable chain for progress-note memory recall rather than something reconstructed from context. `coach_output` holds the full structured feedback shape (`pipeline/src/coachOutput.ts`'s `CoachOutput`) even when it came from the deterministic fallback rather than a real LLM call.
+
+**Known limitation - camera-angle pooling and shooting-side detection:**
+`pickShootingSide` (`pipeline/src/shootingSide.ts`) determines the shooting
+arm from wrist visibility, which is reliable for side-view clips but
+documented as unreliable for back/front-view clips (see `docs/PIPELINE.md`
+§4 - back and front views can make both wrists appear similarly
+visible/occluded). Because `reference_bands` now pools every reference
+clip for a skill into one band regardless of camera angle, a back/front-view
+clip with an incorrectly detected shooting side could inject wrong-arm
+metrics into the shared band with no isolation from side-view clips, the
+way per-angle-group banding used to provide. `pose_extractions.side_corrected`
+exists as a placeholder for a future correction (algorithmic or manual) but
+is always `false` today - no such correction is implemented. Treat this as
+an open risk when adding new reference clips from back/front angles, not a
+solved problem.
+
+## Storage buckets
+
+Two buckets, both private (signed URL or the service-role key required to
+read; see `supabase/migrations/0002_storage_policies.sql`):
+
+| Bucket | Path convention |
+|---|---|
+| `video-clips` | `<skill>/<role>/<filename>` - e.g. `basketball-free-throw/reference/free-throw-back.mp4`. Only the `attempt/` prefix is anon-writable (uploads); reference clips are uploaded by server-side tooling with the service-role key. |
+| `rendered-frames` | `<skill>/<pose_extraction_id>/<phase>.png` - cached skeleton-overlay stills, regenerable from a `pose_extractions` row at any time via `scripts/renderExtractionStills.ts`. |
+
+All path construction goes through `supabase-client/src/paths.ts` - never
+an inline template string - so a writer and a reader can never drift apart
+on the convention.
+
+No numeric data (phases, metrics, tolerance bands) is cached in storage -
+it's natively queryable straight from `pose_extractions`/`reference_bands`
+in Postgres, so a JSON cache would just be a second copy that can drift
+from the source of truth.
+
+`SupabaseStore` (`supabase-client/src/SupabaseStore.ts`) is the only code
+that talks to Supabase directly - one method per real operation this repo
+performs, constructed with `role: 'service'` in `scripts/` today and
+(eventually) `role: 'anon'` from a client, against the same tables/buckets
+under RLS.
+
+## CLI tools (`scripts/`)
+
+Run from the `scripts/` directory; each needs `SUPABASE_URL` and
+`SUPABASE_SECRET_KEY` set (copy `.env.example` to `.env`).
+
+| Command | Does |
+|---|---|
+| `npm run server` | Local static file server for the extraction harness (`extract.html`) + video assets. Must be running before the two commands below. |
+| `npm run seed-references [skillId] [label ...]` | Uploads local files from `downloads/` to the `video-clips` bucket and creates their `video_clips` row (`role='reference'`) if one doesn't exist yet. With no labels, registers every `.mp4` in `downloads/`. |
+| `npm run download-references [skillId]` | Pulls every registered reference clip from `video-clips` into `downloads/`. |
+| `npm run extract-references [skillId]` | Full reference-clip pipeline run: extract landmarks → `analyzeReferenceClip` → insert a `pose_extractions` row per clip → aggregate every clip's current extraction into one `reference_bands` row. |
+| `npm run render-frames [skillId]` | Renders and uploads skeleton-overlay stills for each reference clip's current extraction into `rendered-frames`. |
+| `npm run analyze-attempt -- [label] [--dry-run]` | Runs the full live-attempt path (validity → phases → metrics → diff → fallback feedback) against a downloaded clip; persists `video_clips` + `pose_extractions` + `attempt_evaluations` rows unless `--dry-run`. |
+
+## Testing
+
+Every file in `pipeline/src/` has a corresponding test file in
+`pipeline/test/`. Run with `npm test --workspace pipeline`. Two kinds of
+test exist, both are expected:
+
+- **Synthetic unit tests** - isolate one function's logic with constructed
+  inputs (e.g. `shootingSide.test.ts`'s tie-break and NaN-degenerate cases).
+- **Real-clip regression anchors** - `pipeline/test/fixtures/real-clip-*.json`
+  are actual captured landmark series from real reference clips. Tests built
+  on them (e.g. `renderable.test.ts`, `analyzeReferenceClip.test.ts`,
+  `analyzeAttempt.test.ts`) assert exact, previously-verified values (phase
+  indices, detection rates, validity outcomes) - these catch a regression
+  in measurement *accuracy*, not just a crash. When changing any stage of
+  the pipeline (phase detection, feature extraction, validity thresholds,
+  etc.), add a new real-clip-backed assertion rather than relying solely on
+  synthetic cases - synthetic tests can't catch a change that's wrong only
+  on real, noisy data.
+
+This test suite is the primary correctness signal for this repo - there is
+no separate integration/QA environment. Keep it passing, and extend it
+whenever a change could plausibly shift a measured value, not just when a
+function's signature changes.
+
+## Out of scope
+
+- A real coaching/LLM call - `pipeline/src/coachOutput.ts`'s
+  `fallbackFeedback` (deterministic, threshold-based) is the only feedback
+  path today. Its input (`DiffResult`) is exactly what a real coaching call
+  would consume, unchanged.
+- A mobile/web client - on-device pose extraction will need its own
+  integration once that phase starts; `docs/PIPELINE.md` and
+  `scripts/extract.html` are the relevant prior art (the same browser-based
+  extraction harness is designed to also run inside a WebView).
+- Auth/multi-user support - `video_clips.user_id`/`session_id` exist in the
+  schema for this but nothing populates or reads them yet.

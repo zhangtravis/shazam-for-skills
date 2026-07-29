@@ -1,0 +1,102 @@
+import type { FrameFeatures, Phases } from './types';
+
+/** Light moving average - removes single-frame jitter without erasing the
+ * real multi-frame shape of the motion. */
+function smooth(values: Map<number, number>, idxs: number[], window = 5): Map<number, number> {
+  const out = new Map<number, number>();
+  const n = idxs.length;
+  const half = Math.floor(window / 2);
+  for (let pos = 0; pos < n; pos++) {
+    const lo = Math.max(0, pos - half);
+    const hi = Math.min(n, pos + half + 1);
+    let sum = 0;
+    for (let k = lo; k < hi; k++) sum += values.get(idxs[k])!;
+    out.set(idxs[pos], sum / (hi - lo));
+  }
+  return out;
+}
+
+/**
+ * Walk backward from startFrame; stop at the FIRST frame where the smoothed
+ * value stops increasing further back - i.e. the nearest local max. Never
+ * re-extends past a confirmed reversal, even if a more extreme value exists
+ * further back.
+ *
+ * This is the validated fix for two approaches that look reasonable and are
+ * both wrong (see docs/PIPELINE.md §6.1-6.2):
+ *   - "argmax over a fixed window before the next known event" latches onto
+ *     an unrelated dribble bounce if one falls inside the window.
+ *   - "walk backward tracking a running best, break once prominence exceeded"
+ *     can re-extend past a small dip onto an even more extreme, unrelated
+ *     peak further back, because the check only ever triggers a break, never
+ *     commits to a peak once descent has begun.
+ * Smoothing + strict first-reversal stop avoids both failure modes.
+ */
+function nearestLocalMaxBackward(values: Map<number, number>, idxs: number[], startFrame: number): number {
+  const smoothed = smooth(values, idxs);
+  const pos = idxs.indexOf(startFrame);
+  let bestIdx = startFrame;
+  for (let j = pos - 1; j >= 0; j--) {
+    const i = idxs[j];
+    const iNext = idxs[j + 1];
+    if (smoothed.get(i)! >= smoothed.get(iNext)!) {
+      bestIdx = i;
+    } else {
+      break;
+    }
+  }
+  return bestIdx;
+}
+
+/**
+ * Detects setup/dip/release/followThrough frame indices.
+ *
+ * `release` is the single GLOBAL extremum of wrist height across the entire
+ * clip (highest physical wrist point = smallest image-space y) - reliable
+ * even when the clip contains an earlier, lower-magnitude false peak (a
+ * pump-fake, an early partial raise, a dribble): the true release
+ * consistently reaches a higher point than any such false peak.
+ *
+ * `dip` and `setup` walk backward from a known point using
+ * nearestLocalMaxBackward - dip from release (on wrist height), setup from
+ * dip (on knee angle, i.e. straightest legs = the stable stance right
+ * before dipping).
+ *
+ * `followThrough` is NOT independently detected - it's release + a small
+ * fixed time offset (~0.3s), capped at the last available frame.
+ *
+ * Expect setup <= dip < release < followThrough always. setup and dip CAN
+ * coincide - some shooters have no distinct static dip, dribbling straight
+ * into the shot (see docs/PIPELINE.md §6.4). Do not tune
+ * this further to force a hip-height dip where the real motion has none;
+ * that's a product-level open question, not a detector bug.
+ */
+export function detectPhases(features: (FrameFeatures | null)[], fps: number): Phases {
+  const idxs: number[] = [];
+  features.forEach((f, i) => {
+    if (f) idxs.push(i);
+  });
+  if (idxs.length === 0) {
+    throw new Error('detectPhases: no detected frames in series');
+  }
+
+  const wristY = new Map<number, number>();
+  const knee = new Map<number, number>();
+  for (const i of idxs) {
+    wristY.set(i, features[i]!.wristYImage);
+    knee.set(i, features[i]!.kneeAngle);
+  }
+
+  let releaseFrame = idxs[0];
+  for (const i of idxs) {
+    if (wristY.get(i)! < wristY.get(releaseFrame)!) releaseFrame = i;
+  }
+
+  const dipFrame = nearestLocalMaxBackward(wristY, idxs, releaseFrame);
+  const setupFrame = nearestLocalMaxBackward(knee, idxs, dipFrame);
+
+  const lastIdx = idxs[idxs.length - 1];
+  const followThroughFrame = Math.min(releaseFrame + Math.round(0.3 * fps), lastIdx);
+
+  return { setup: setupFrame, dip: dipFrame, release: releaseFrame, followThrough: followThroughFrame };
+}

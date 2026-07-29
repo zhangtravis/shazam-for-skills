@@ -1,0 +1,271 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { FrameLandmarks, Phases, Side, ToleranceProfile, ContractMetrics, DiffResult, CoachOutput } from 'pipeline';
+import type { AttemptEvaluationRow, ClipRole, DtwConfidence, PoseExtractionRow, ReferenceBandRow, SkillId, VideoClipRow } from './types';
+
+export type SupabaseRole = 'anon' | 'service';
+
+export interface SupabaseStoreConfig {
+  /** Defaults to `process.env.SUPABASE_URL`. */
+  url?: string;
+  /** Defaults to `process.env.SUPABASE_ANON_KEY` - safe to ship client-side. */
+  anonKey?: string;
+  /** Defaults to `process.env.SUPABASE_SECRET_KEY` - service-role, NEVER
+   * ships client-side. Lives only in server-side tooling and Supabase's own
+   * edge-function environment. */
+  serviceKey?: string;
+}
+
+function resolveKey(role: SupabaseRole, config: SupabaseStoreConfig): string {
+  const key = role === 'anon' ? (config.anonKey ?? process.env.SUPABASE_ANON_KEY) : (config.serviceKey ?? process.env.SUPABASE_SECRET_KEY);
+  if (!key) {
+    const envVar = role === 'anon' ? 'SUPABASE_ANON_KEY' : 'SUPABASE_SECRET_KEY';
+    throw new Error(`SupabaseStore: no ${role} key supplied and ${envVar} is not set`);
+  }
+  return key;
+}
+
+/**
+ * Generalized Supabase data-access layer - one method per real operation
+ * this repo performs (see docs/ARCHITECTURE.md "Data model" for the schema
+ * these map onto), not a pipeline-specific wrapper. Server-side tooling
+ * constructs this with `role: 'service'`; a future on-device caller would
+ * use `role: 'anon'` - both talk to the same tables/buckets under RLS.
+ */
+export class SupabaseStore {
+  private readonly client: SupabaseClient;
+
+  constructor(role: SupabaseRole, config: SupabaseStoreConfig = {}) {
+    const url = config.url ?? process.env.SUPABASE_URL;
+    if (!url) throw new Error('SupabaseStore: no url supplied and SUPABASE_URL is not set');
+    this.client = createClient(url, resolveKey(role, config));
+  }
+
+  // ---------------------------------------------------------------- video_clips
+
+  async createVideoClip(input: {
+    skill: SkillId;
+    role: ClipRole;
+    label?: string | null;
+    storagePath: string;
+    userId?: string | null;
+    sessionId?: string | null;
+  }): Promise<VideoClipRow> {
+    const { data, error } = await this.client
+      .from('video_clips')
+      .insert({
+        skill: input.skill,
+        role: input.role,
+        label: input.label ?? null,
+        storage_path: input.storagePath,
+        user_id: input.userId ?? null,
+        session_id: input.sessionId ?? null,
+      })
+      .select()
+      .single();
+    if (error) throw new Error(`createVideoClip: ${error.message}`);
+    return data;
+  }
+
+  async getVideoClips(skill: SkillId, role?: ClipRole): Promise<VideoClipRow[]> {
+    let query = this.client.from('video_clips').select('*').eq('skill', skill);
+    if (role) query = query.eq('role', role);
+    const { data, error } = await query.order('created_at', { ascending: false });
+    if (error) throw new Error(`getVideoClips: ${error.message}`);
+    return data ?? [];
+  }
+
+  async getVideoClipByLabel(skill: SkillId, label: string): Promise<VideoClipRow | null> {
+    const { data, error } = await this.client.from('video_clips').select('*').eq('skill', skill).eq('label', label).maybeSingle();
+    if (error) throw new Error(`getVideoClipByLabel: ${error.message}`);
+    return data;
+  }
+
+  // ---------------------------------------------------------------- pose_extractions
+
+  async createPoseExtraction(input: {
+    clipId: string;
+    fps: number;
+    canonicalYawDegrees: number;
+    shootingSide: Side;
+    sideCorrected?: boolean;
+    keyFrames: Phases;
+    features: ContractMetrics;
+    landmarks: FrameLandmarks[];
+    dtwConfidence?: DtwConfidence;
+  }): Promise<PoseExtractionRow> {
+    const { data, error } = await this.client
+      .from('pose_extractions')
+      .insert({
+        clip_id: input.clipId,
+        fps: input.fps,
+        canonical_yaw_degrees: input.canonicalYawDegrees,
+        shooting_side: input.shootingSide,
+        side_corrected: input.sideCorrected ?? false,
+        key_frames: input.keyFrames,
+        features: input.features,
+        landmarks: input.landmarks,
+        dtw_confidence: input.dtwConfidence ?? null,
+      })
+      .select()
+      .single();
+    if (error) throw new Error(`createPoseExtraction: ${error.message}`);
+    return data;
+  }
+
+  /** Most recent extraction for one clip - "current" per the versioning
+   * design (see supabase/migrations/0001_schema.sql's own comment). */
+  async getLatestPoseExtraction(clipId: string): Promise<PoseExtractionRow | null> {
+    const { data, error } = await this.client
+      .from('pose_extractions')
+      .select('*')
+      .eq('clip_id', clipId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) throw new Error(`getLatestPoseExtraction: ${error.message}`);
+    return data;
+  }
+
+  /** The current (most recent) extraction for every clip of a skill/role -
+   * used to build a reference_bands row from every reference clip, or to
+   * list a skill's attempt history. Dedupes client-side since a "distinct
+   * on clip_id, newest first" query isn't expressible through the
+   * supabase-js query builder. */
+  async getLatestPoseExtractionsForSkill(skill: SkillId, role: ClipRole): Promise<Array<PoseExtractionRow & { clip: VideoClipRow }>> {
+    const clips = await this.getVideoClips(skill, role);
+    if (clips.length === 0) return [];
+    const { data, error } = await this.client
+      .from('pose_extractions')
+      .select('*')
+      .in('clip_id', clips.map((c) => c.id))
+      .order('created_at', { ascending: false });
+    if (error) throw new Error(`getLatestPoseExtractionsForSkill: ${error.message}`);
+
+    const clipById = new Map(clips.map((c) => [c.id, c]));
+    const latestByClipId = new Map<string, PoseExtractionRow>();
+    for (const row of data ?? []) {
+      if (!latestByClipId.has(row.clip_id)) latestByClipId.set(row.clip_id, row);
+    }
+    return [...latestByClipId.values()].map((row) => ({ ...row, clip: clipById.get(row.clip_id)! }));
+  }
+
+  // ---------------------------------------------------------------- reference_bands
+
+  /** One row per skill - upserts on the `skill` unique constraint, so
+   * re-aggregating after adding a reference clip updates the same row
+   * rather than creating a duplicate. */
+  async upsertReferenceBand(input: { skill: SkillId; metrics: ToleranceProfile; sourceExtractionIds: string[] }): Promise<ReferenceBandRow> {
+    const { data, error } = await this.client
+      .from('reference_bands')
+      .upsert(
+        { skill: input.skill, metrics: input.metrics, source_extraction_ids: input.sourceExtractionIds, updated_at: new Date().toISOString() },
+        { onConflict: 'skill' },
+      )
+      .select()
+      .single();
+    if (error) throw new Error(`upsertReferenceBand: ${error.message}`);
+    return data;
+  }
+
+  async getReferenceBand(skill: SkillId): Promise<ReferenceBandRow | null> {
+    const { data, error } = await this.client.from('reference_bands').select('*').eq('skill', skill).maybeSingle();
+    if (error) throw new Error(`getReferenceBand: ${error.message}`);
+    return data;
+  }
+
+  // ---------------------------------------------------------------- attempt_evaluations
+
+  async createAttemptEvaluation(input: {
+    poseExtractionId: string;
+    referenceBandId: string;
+    previousEvaluationId?: string | null;
+    diffs: DiffResult;
+    coachOutput: CoachOutput;
+    feedbackText: string;
+  }): Promise<AttemptEvaluationRow> {
+    const { data, error } = await this.client
+      .from('attempt_evaluations')
+      .insert({
+        pose_extraction_id: input.poseExtractionId,
+        reference_band_id: input.referenceBandId,
+        previous_evaluation_id: input.previousEvaluationId ?? null,
+        diffs: input.diffs,
+        coach_output: input.coachOutput,
+        feedback_text: input.feedbackText,
+      })
+      .select()
+      .single();
+    if (error) throw new Error(`createAttemptEvaluation: ${error.message}`);
+    return data;
+  }
+
+  /**
+   * Most recent attempt_evaluations row for a skill, joined through
+   * pose_extractions -> video_clips to filter by skill and
+   * role = 'attempt' - used both for the progress-note memory beat and to
+   * populate a new evaluation's `previous_evaluation_id`.
+   */
+  async getLatestAttemptEvaluationForSkill(skill: SkillId): Promise<AttemptEvaluationRow | null> {
+    const { data, error } = await this.client
+      .from('attempt_evaluations')
+      .select('*, pose_extractions!inner(clip_id, video_clips!inner(skill, role))')
+      .eq('pose_extractions.video_clips.skill', skill)
+      .eq('pose_extractions.video_clips.role', 'attempt')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) throw new Error(`getLatestAttemptEvaluationForSkill: ${error.message}`);
+    return data;
+  }
+
+  // ---------------------------------------------------------------- storage
+
+  async ensureBucket(bucket: string): Promise<void> {
+    const { data: buckets, error: listError } = await this.client.storage.listBuckets();
+    if (listError) throw new Error(`ensureBucket: ${listError.message}`);
+    if (buckets?.some((b) => b.name === bucket)) return;
+    const { error: createError } = await this.client.storage.createBucket(bucket, { public: false });
+    if (createError) throw new Error(`ensureBucket: ${createError.message}`);
+  }
+
+  async uploadObject(bucket: string, path: string, body: Blob | ArrayBuffer | Buffer, contentType: string): Promise<void> {
+    const { error } = await this.client.storage.from(bucket).upload(path, body, { contentType, upsert: true });
+    if (error) throw new Error(`uploadObject(${bucket}/${path}): ${error.message}`);
+  }
+
+  async downloadObject(bucket: string, path: string): Promise<ArrayBuffer> {
+    const { data, error } = await this.client.storage.from(bucket).download(path);
+    if (error) throw new Error(`downloadObject(${bucket}/${path}): ${error.message}`);
+    return data.arrayBuffer();
+  }
+
+  async createSignedUrl(bucket: string, path: string, ttlSeconds: number): Promise<string> {
+    const { data, error } = await this.client.storage.from(bucket).createSignedUrl(path, ttlSeconds);
+    if (error) throw new Error(`createSignedUrl(${bucket}/${path}): ${error.message}`);
+    return data.signedUrl;
+  }
+
+  /** Recursively empties and deletes a bucket - used for one-time cleanup
+   * of a retired bucket, not part of any regular application flow. Lists
+   * depth-first since `storage.list()` only returns one level at a time. */
+  async deleteBucketEntirely(bucket: string): Promise<void> {
+    const allPaths: string[] = [];
+    const walk = async (prefix: string) => {
+      const { data, error } = await this.client.storage.from(bucket).list(prefix, { limit: 1000 });
+      if (error) throw new Error(`deleteBucketEntirely(${bucket}): list ${prefix || '/'}: ${error.message}`);
+      for (const entry of data ?? []) {
+        const fullPath = prefix ? `${prefix}/${entry.name}` : entry.name;
+        // A folder placeholder has no `id`/`metadata`; a real object does.
+        if (entry.id === null) await walk(fullPath);
+        else allPaths.push(fullPath);
+      }
+    };
+    await walk('');
+    if (allPaths.length > 0) {
+      const { error } = await this.client.storage.from(bucket).remove(allPaths);
+      if (error) throw new Error(`deleteBucketEntirely(${bucket}): remove: ${error.message}`);
+    }
+    const { error: deleteError } = await this.client.storage.deleteBucket(bucket);
+    if (deleteError) throw new Error(`deleteBucketEntirely(${bucket}): deleteBucket: ${deleteError.message}`);
+  }
+}

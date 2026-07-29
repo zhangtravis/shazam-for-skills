@@ -1,0 +1,99 @@
+// Concretely validates that the pipeline's outputs are sufficient to
+// annotate a rendered frame: given a clip + a phase's frame landmarks +
+// the coach's `priorityJoint` pick, draw the skeleton and a flaw-callout
+// circle at that joint's own already-known coordinates - no re-detection,
+// no guessing, pure coordinate math (see docs/PIPELINE.md §11).
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs';
+import { createCanvas, loadImage } from 'canvas';
+import { LEFT_ELBOW, RIGHT_ELBOW, LEFT_KNEE, RIGHT_KNEE, LEFT_WRIST, RIGHT_WRIST, LEFT_ANKLE, RIGHT_ANKLE, type Side } from 'pipeline';
+
+const execFileAsync = promisify(execFile);
+
+const POSE_CONNECTIONS: Array<[number, number]> = [
+  [0, 1], [1, 2], [2, 3], [3, 7], [0, 4], [4, 5], [5, 6], [6, 8], [9, 10],
+  [11, 12], [11, 13], [13, 15], [15, 17], [15, 19], [15, 21], [17, 19],
+  [12, 14], [14, 16], [16, 18], [16, 20], [16, 22], [18, 20],
+  [11, 23], [12, 24], [23, 24],
+  [23, 25], [25, 27], [27, 29], [29, 31], [27, 31],
+  [24, 26], [26, 28], [28, 30], [30, 32], [28, 32],
+];
+
+const TELESTRATOR = '#FFD447';
+const CHALK = '#F2F4F6';
+const FLAG = '#FF6B4A';
+
+type Joint = 'elbow' | 'knee' | 'wrist' | 'ankle';
+const JOINT_TO_LANDMARKS: Record<Joint, [number, number]> = {
+  elbow: [LEFT_ELBOW, RIGHT_ELBOW],
+  knee: [LEFT_KNEE, RIGHT_KNEE],
+  wrist: [LEFT_WRIST, RIGHT_WRIST],
+  ankle: [LEFT_ANKLE, RIGHT_ANKLE],
+};
+
+async function extractStillFrame(videoPath: string, timestampSeconds: number, outPath: string): Promise<void> {
+  await execFileAsync('ffmpeg', ['-y', '-ss', String(timestampSeconds), '-i', videoPath, '-frames:v', '1', outPath]);
+}
+
+export interface RenderAnnotatedFrameInput {
+  videoPath: string;
+  timestampSeconds: number;
+  imageLandmarks: Array<[number, number, number, number]>;
+  side: Side;
+  priorityJoint: Joint | null;
+  outPath: string;
+}
+
+export async function renderAnnotatedFrame({
+  videoPath,
+  timestampSeconds,
+  imageLandmarks,
+  side,
+  priorityJoint,
+  outPath,
+}: RenderAnnotatedFrameInput): Promise<string> {
+  const stillPath = `${outPath}.still.png`;
+  await extractStillFrame(videoPath, timestampSeconds, stillPath);
+
+  const image = await loadImage(stillPath);
+  const canvas = createCanvas(image.width, image.height);
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(image, 0, 0);
+
+  const points = imageLandmarks.map(([x, y]) => [x * image.width, y * image.height]);
+  const visible = imageLandmarks.map(([, , , v]) => v >= 0.5);
+
+  ctx.strokeStyle = TELESTRATOR;
+  ctx.lineWidth = 3;
+  for (const [a, b] of POSE_CONNECTIONS) {
+    if (visible[a] && visible[b]) {
+      ctx.beginPath();
+      ctx.moveTo(points[a][0], points[a][1]);
+      ctx.lineTo(points[b][0], points[b][1]);
+      ctx.stroke();
+    }
+  }
+  ctx.fillStyle = CHALK;
+  points.forEach(([x, y], i) => {
+    if (!visible[i]) return;
+    ctx.beginPath();
+    ctx.arc(x, y, 4, 0, 2 * Math.PI);
+    ctx.fill();
+  });
+
+  if (priorityJoint) {
+    const [leftIdx, rightIdx] = JOINT_TO_LANDMARKS[priorityJoint];
+    const idx = side === 'right' ? rightIdx : leftIdx;
+    const [x, y] = points[idx];
+    ctx.strokeStyle = FLAG;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(x, y, 28, 0, 2 * Math.PI);
+    ctx.stroke();
+  }
+
+  fs.writeFileSync(outPath, canvas.toBuffer('image/png'));
+  fs.unlinkSync(stillPath);
+  return outPath;
+}

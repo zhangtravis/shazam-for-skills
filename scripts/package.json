@@ -1,0 +1,29 @@
+{
+  "name": "scripts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Node-only laptop tooling: pose extraction against reference clips, attempt analysis, Supabase upload/download. Never ships to the phone. File I/O, headless-browser pose extraction, and the Supabase service-role key live here - never in /pipeline or /supabase-client.",
+  "scripts": {
+    "server": "tsx staticServer.ts",
+    "seed-references": "tsx seedReferenceClips.ts",
+    "download-references": "tsx downloadReferenceClips.ts",
+    "extract-references": "tsx extractReferencePoses.ts",
+    "render-frames": "tsx renderExtractionStills.ts",
+    "analyze-attempt": "tsx analyzeAttempt.ts"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^0.10.35",
+    "@supabase/supabase-js": "^2.45.0",
+    "canvas": "^3.2.3",
+    "dotenv": "^16.4.5",
+    "pipeline": "0.1.0",
+    "supabase-client": "0.1.0",
+    "playwright": "^1.61.1"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.2",
+    "typescript": "^5.4.5",
+    "@types/node": "^22.10.0"
+  }
+}

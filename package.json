@@ -1,0 +1,9 @@
+{
+  "name": "shazam-for-skills",
+  "private": true,
+  "workspaces": [
+    "pipeline",
+    "supabase-client",
+    "scripts"
+  ]
+}

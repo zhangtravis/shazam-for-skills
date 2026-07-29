@@ -1,0 +1,123 @@
+import { describe, expect, it } from 'vitest';
+import { checkAttemptValidity, checkReleaseIsRaise } from '../src/validity';
+import { pickShootingSide } from '../src/shootingSide';
+import { extractFeatureSeries } from '../src/features';
+import { detectPhases } from '../src/keyEvents';
+import { makeImageLandmarks, makeWorldLandmarks } from './fixtures';
+import * as L from '../src/landmarks';
+import type { FrameLandmarks } from '../src/types';
+import realRight from './fixtures/real-clip-free-throw-right.json';
+
+const FPS = 24;
+
+/** A frame with the shooting wrist at a given image-y, plus a fixed
+ * shoulder/ankle so body-height scale is well-defined. */
+function shotFrame(wristY: number, frameIdx: number, detected = true): FrameLandmarks {
+  return {
+    frameIdx,
+    timestampMs: (frameIdx / FPS) * 1000,
+    detected,
+    image: makeImageLandmarks({
+      [L.RIGHT_WRIST]: [0.5, wristY, 0, 1],
+      [L.RIGHT_SHOULDER]: [0.5, 0.3, 0, 1],
+      [L.RIGHT_ANKLE]: [0.5, 0.9, 0, 1], // body height ~0.6 of frame
+    }),
+    world: makeWorldLandmarks(),
+  };
+}
+
+describe('checkAttemptValidity - degenerate input rejection', () => {
+  it('rejects an empty clip', () => {
+    const r = checkAttemptValidity([], 'right');
+    expect(r.valid).toBe(false);
+    expect(r.failure).toBe('no_frames');
+    expect(r.message).toBeTruthy();
+  });
+
+  it('rejects a clip with no person detected', () => {
+    const frames = Array.from({ length: 20 }, (_, i) => shotFrame(0.5, i, false));
+    const r = checkAttemptValidity(frames, 'right');
+    expect(r.valid).toBe(false);
+    expect(r.failure).toBe('no_person');
+  });
+
+  it('rejects a clip where the person is only intermittently visible', () => {
+    const frames = Array.from({ length: 20 }, (_, i) => shotFrame(0.5, i, i < 6)); // 30% detected
+    const r = checkAttemptValidity(frames, 'right');
+    expect(r.valid).toBe(false);
+    expect(r.failure).toBe('low_detection_rate');
+  });
+
+  it('rejects someone standing still (no meaningful wrist travel)', () => {
+    const frames = Array.from({ length: 30 }, (_, i) => shotFrame(0.55 + (i % 2) * 0.005, i)); // jitter only
+    const r = checkAttemptValidity(frames, 'right');
+    expect(r.valid).toBe(false);
+    expect(r.failure).toBe('insufficient_wrist_travel');
+  });
+
+  it('accepts a clip with a real shot-shaped wrist arc', () => {
+    // wrist travels from hip height (0.6) up past the head (0.15) - well
+    // over the body-fraction threshold
+    const wristYs = [0.6, 0.6, 0.58, 0.5, 0.4, 0.3, 0.2, 0.15, 0.2, 0.3, 0.5, 0.6];
+    const frames = wristYs.map((y, i) => shotFrame(y, i));
+    const r = checkAttemptValidity(frames, 'right');
+    expect(r.valid).toBe(true);
+    expect(r.failure).toBeNull();
+  });
+
+  it('reports scale-invariant travel: a shooter far from the camera still passes', () => {
+    // everything scaled to half size (person appears smaller/farther) but
+    // the same shot proportions - must still pass
+    const wristYs = [0.55, 0.5, 0.45, 0.4, 0.375, 0.4, 0.45, 0.5];
+    const frames = wristYs.map((y, i) => ({
+      frameIdx: i,
+      timestampMs: (i / FPS) * 1000,
+      detected: true,
+      image: makeImageLandmarks({
+        [L.RIGHT_WRIST]: [0.5, y, 0, 1],
+        [L.RIGHT_SHOULDER]: [0.5, 0.45, 0, 1],
+        [L.RIGHT_ANKLE]: [0.5, 0.75, 0, 1], // body height 0.3 (small/far)
+      }),
+      world: makeWorldLandmarks(),
+    }));
+    const r = checkAttemptValidity(frames, 'right');
+    // wrist travel 0.175 / body 0.3 = 0.58 > threshold
+    expect(r.valid).toBe(true);
+  });
+});
+
+describe('checkReleaseIsRaise', () => {
+  it('accepts when release wrist is higher (smaller image-y) than setup', () => {
+    const features = extractFeatureSeries(
+      [shotFrame(0.6, 0), shotFrame(0.2, 1)],
+      'right',
+    );
+    const r = checkReleaseIsRaise(features, 0, 1);
+    expect(r.valid).toBe(true);
+  });
+
+  it('rejects when the "release" is not actually higher than setup', () => {
+    const features = extractFeatureSeries(
+      [shotFrame(0.3, 0), shotFrame(0.6, 1)], // wrist went DOWN
+      'right',
+    );
+    const r = checkReleaseIsRaise(features, 0, 1);
+    expect(r.valid).toBe(false);
+    expect(r.failure).toBe('no_arm_raise');
+  });
+});
+
+describe('validity gate on real captured data (must not reject good clips)', () => {
+  it('passes a real, valid free-throw clip through both checks', () => {
+    const frames = realRight as unknown as FrameLandmarks[];
+    const { side } = pickShootingSide(frames);
+
+    const pre = checkAttemptValidity(frames, side);
+    expect(pre.valid).toBe(true);
+
+    const features = extractFeatureSeries(frames, side);
+    const phases = detectPhases(features, FPS);
+    const post = checkReleaseIsRaise(features, phases.setup, phases.release);
+    expect(post.valid).toBe(true);
+  });
+});

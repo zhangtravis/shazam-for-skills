@@ -1,0 +1,64 @@
+// Static file server for the browser-based pose-extraction harness
+// (extract.html) - serves the tasks-vision WASM bundle, the model file, and
+// reference video clips same-origin.
+//
+// Serves from the repo root (one level up), not /scripts itself: npm
+// workspaces hoist node_modules to the repo root, so /scripts has no local
+// node_modules of its own to serve @mediapipe/tasks-vision from (see
+// docs/DEPLOY.md).
+//
+// Must support HTTP Range requests (206 Partial Content): the extraction
+// harness seeks within the video via `video.currentTime`, and browsers rely
+// on range requests to do that - without 206 support, a seek can silently
+// no-op (the 'seeked' event still fires, but the decoded frame doesn't
+// change), which looks like every frame in a clip has identical landmarks.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// Keys are lowercase; lookup lowercases the extension first. Real user
+// attempt videos come off an iPhone as ".MOV" (uppercase), which a
+// case-sensitive lookup misses - it then falls through to
+// application/octet-stream, and iOS AVPlayer can refuse to play a video
+// served under that type.
+const MIME: Record<string, string> = {
+  '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript',
+  '.wasm': 'application/wasm', '.mp4': 'video/mp4', '.task': 'application/octet-stream',
+  '.json': 'application/json', '.mov': 'video/quicktime', '.png': 'image/png',
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+};
+
+const server = http.createServer((req, res) => {
+  const filePath = path.join(ROOT, decodeURIComponent((req.url ?? '/').split('?')[0]));
+  fs.stat(filePath, (statErr, stat) => {
+    if (statErr) {
+      res.writeHead(404);
+      res.end(`not found: ${filePath}`);
+      return;
+    }
+    const contentType = MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
+    const range = req.headers.range;
+
+    if (range) {
+      const match = /bytes=(\d*)-(\d*)/.exec(range);
+      const start = match?.[1] ? parseInt(match[1], 10) : 0;
+      const end = match?.[2] ? parseInt(match[2], 10) : stat.size - 1;
+      res.writeHead(206, {
+        'Content-Type': contentType,
+        'Content-Length': end - start + 1,
+        'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+        'Accept-Ranges': 'bytes',
+      });
+      fs.createReadStream(filePath, { start, end }).pipe(res);
+    } else {
+      res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': stat.size, 'Accept-Ranges': 'bytes' });
+      fs.createReadStream(filePath).pipe(res);
+    }
+  });
+});
+
+const PORT = Number(process.env.EXTRACT_SERVER_PORT) || 8934;
+server.listen(PORT, () => console.log(`serving ${ROOT} on http://localhost:${PORT}`));
