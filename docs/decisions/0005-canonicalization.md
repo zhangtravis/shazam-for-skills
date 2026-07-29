@@ -1,7 +1,7 @@
 # 0005. Canonicalize world landmarks instead of grouping by camera angle
 
 **Date:** 2026-07-29
-**Status:** Proposed — sequenced after [0003](0003-laterality-model.md)
+**Status:** Accepted — still sequenced after [0003](0003-laterality-model.md), which lands first
 **Deciders:** Travis, Richard
 
 ## Context

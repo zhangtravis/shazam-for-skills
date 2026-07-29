@@ -1,7 +1,7 @@
 # 0003. Laterality is a declared per-skill model, not a shooting-side function
 
 **Date:** 2026-07-29
-**Status:** Proposed — needs Richard's sign-off, it touches `pickShootingSide` and band pooling
+**Status:** Accepted — Richard signed off on the `pickShootingSide` and band-pooling change
 **Deciders:** Travis, Richard
 
 ## Context

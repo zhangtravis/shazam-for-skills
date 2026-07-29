@@ -13,7 +13,7 @@
 - `pipeline/` analysis math, reference + attempt entrypoints — `npm test --workspace pipeline` → 101 passing, 13 files
 - All three workspaces typecheck — `npx tsc --noEmit` clean in `pipeline`, `supabase-client`, `scripts`
 - Dependencies install clean from the repo root — `npm install` → 0 vulnerabilities
-- `supabase-client` data layer + `scripts/` CLI tooling exist and compile. **Not run against a live DB from this machine** (no `scripts/.env` here)
+- `supabase-client` data layer + `scripts/` CLI tooling exist and compile. **Still not run against a live DB from this machine** — `scripts/.env` now exists (copied from v1, whose project v2 reuses) but no command has been run against it, so the credentials are unverified
 
 ## Not built yet
 
@@ -24,6 +24,8 @@ the Python pose extractor · reference generation
 ## In flight
 
 - Nothing assigned. Phase 0a (this doc set) is the only completed work; no code written yet.
+- **All seven ADRs are Accepted** — 0003 (laterality) and 0005 (canonicalization) got Richard's
+  sign-off, so **#9 and #10 are unblocked**. 0003 still lands before 0005.
 - **32 open issues** cover the whole backlog: 25 in `v1`, 1 in `v1.5`, 6 in `v2`.
   Start with `gh issue list --label phase:0b-foundations` — #2 and #3 are the security ones.
 
@@ -36,7 +38,12 @@ the Python pose extractor · reference generation
   to `anon, authenticated` → cross-user video leak once accounts exist. Fix before Phase 3.
 - **Migrations are applied by hand in the Supabase Studio SQL editor.** No CLI or DB
   credentials configured. Needs a Supabase access token + DB password as CI secrets.
-- **No `scripts/.env` on Travis's machine** → cannot run anything that touches Supabase.
+- **The v1 Supabase project is repurposed for v2** (confirmed 2026-07-29), so `scripts/.env`
+  targets the right project. No command has been run against it yet, so whether those
+  credentials still authenticate is unverified.
+- **What is actually applied in that project is unknown.** v1 left 3 of 8 migrations pasted
+  but never applied. Since it is the same project, `supabase/migrations/` may not match the
+  live schema. Audit before trusting a query result. Blocks nothing until a live call runs.
 
 ## Where truth lives
 

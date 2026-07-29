@@ -2,7 +2,7 @@
 
 **Date:** 2026-07-29
 **Status:** Accepted
-**Deciders:** Travis (to confirm with Richard — this touches `scripts/`)
+**Deciders:** Travis, Richard (confirmed — it touches `scripts/`)
 
 ## Context
 
