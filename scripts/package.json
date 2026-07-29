@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Node-only laptop tooling: pose extraction against reference clips, attempt analysis, Supabase upload/download. Never ships to the phone. File I/O, headless-browser pose extraction, and the Supabase service-role key live here - never in /pipeline or /supabase-client.",
   "scripts": {
+    "check-state": "tsx checkState.ts",
     "server": "tsx staticServer.ts",
     "seed-references": "tsx seedReferenceClips.ts",
     "download-references": "tsx downloadReferenceClips.ts",

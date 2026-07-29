@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+
+      # npm workspaces hoist to the root; installing from a workspace directory
+      # silently produces a partial tree.
+      - name: Install
+        run: npm ci
+
+      # Runs first and fails fast: a conflict marker or a missing coordination
+      # doc makes everything downstream harder to trust. See
+      # docs/decisions/0007-coordination-via-issues-and-state-docs.md.
+      - name: Coordination protocol
+        run: npm run check-state --workspace scripts
+
+      - name: Typecheck
+        run: |
+          for w in pipeline supabase-client scripts; do
+            echo "--- $w ---"
+            (cd "$w" && npx tsc --noEmit)
+          done
+
+      - name: Tests
+        run: npm test --workspace pipeline
