@@ -16,7 +16,8 @@ has zero context outside this repo.
 
 ## Session end (before any push)
 
-1. `make verify` must pass. Unverified is not done.
+1. `npm test --workspace pipeline` must pass. Unverified is not done. CI is disabled (see
+   § CI/CD), so this is a manual step — nothing checks a push for you.
 2. Rewrite `STATE.md` to match reality.
 3. Prepend one `SESSION-NOTES.md` entry. Fill in "What this means for you" honestly,
    including when the answer is "nothing".
@@ -61,8 +62,19 @@ Never duplicate content between these. Link instead. The previous repo's handoff
 - **Adding a real-clip test assertion beats adding a synthetic one.** Synthetic tests cannot
   catch a change that is only wrong on real, noisy data. See `docs/ARCHITECTURE.md` § Testing.
 - **Do not edit an issue assigned to the other human**, or their in-flight `STATE.md` rows.
-- **Conflict markers are a CI failure.** If you see `<<<<<<<` in a tracked file, resolve it.
-  Never commit one. This happened four times in the previous repo.
+- **Never commit a conflict marker.** If you see `<<<<<<<` in a tracked file, resolve it. This
+  happened four times in the previous repo. `scripts/checkState.ts` catches them, but with CI
+  off nothing runs it for you: `npm run check-state --workspace scripts` before you push.
+
+## CI/CD
+
+**Future work, deliberately deferred while we build the MVP.**
+`.github/workflows/ci.yml` still exists and still describes the four verify steps, but the
+workflow is **disabled** (`gh workflow disable CI`). Re-enable with `gh workflow enable CI`.
+
+Two consequences: `make verify` does not exist yet (issue #6), and ADR 0007's mechanical
+guards are unenforced, so the checks above are manual until CI comes back. Issue #5
+(migrations in CI) is deferred with it. Do not invest in CI work unless Travis asks.
 
 ## Scope
 

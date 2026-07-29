@@ -25,6 +25,10 @@ cp scripts/.env.example scripts/.env   # fill in SUPABASE_URL / SUPABASE_SECRET_
 npm test --workspace pipeline          # pipeline unit tests, no network/Supabase needed
 ```
 
+There is no CI to catch a mistake for you: the GitHub Actions workflow is
+disabled while we build the MVP (see `CLAUDE.md` § CI/CD), so run the test
+command above yourself before pushing.
+
 Apply the SQL in `supabase/migrations/` (in numeric order) via the Supabase
 Studio SQL editor before running anything that touches the database - this
 project has no CLI/database-credential access configured, so migrations are
