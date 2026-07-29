@@ -20,7 +20,9 @@ has zero context outside this repo.
 2. Rewrite `STATE.md` to match reality.
 3. Prepend one `SESSION-NOTES.md` entry. Fill in "What this means for you" honestly,
    including when the answer is "nothing".
-4. Open a PR referencing the issue. The PR description is the handoff.
+4. Open a PR with **`Closes #N`** in the description. That line is what ties the PR to its
+   task and auto-closes the issue on merge — without it the board drifts from reality.
+   The PR description is the handoff.
 
 ## Where truth lives
 
@@ -33,7 +35,12 @@ has zero context outside this repo.
 | How does the pose math work? | `docs/PIPELINE.md` |
 | Why was X decided? | `docs/decisions/NNNN-*.md` |
 | What is the DB schema? | `supabase/migrations/` |
-| What is assigned and open? | GitHub Issues |
+| What is assigned and open? | GitHub Issues — `gh issue list` |
+
+Issues carry the work. Milestones are `v1` / `v1.5` / `v2`; labels are `phase:*` (sequence),
+`area:*` (which package), plus `needs-human` for anything blocked on an action only a person
+can take — an Apple account, a secret, a dashboard click. Start a session with
+`gh issue list --milestone v1 --label phase:0b-foundations`.
 
 Never duplicate content between these. Link instead. The previous repo's handoff doc grew to
 557 lines by becoming a second copy of the architecture, and then nobody read it.

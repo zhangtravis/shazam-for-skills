@@ -23,7 +23,9 @@ the Python pose extractor · reference generation
 
 ## In flight
 
-- Nothing. Phase 0a (this doc set) is the only completed work; no code has been written.
+- Nothing assigned. Phase 0a (this doc set) is the only completed work; no code written yet.
+- **32 open issues** cover the whole backlog: 25 in `v1`, 1 in `v1.5`, 6 in `v2`.
+  Start with `gh issue list --label phase:0b-foundations` — #2 and #3 are the security ones.
 
 ## Blocked / needs a human
 
@@ -46,5 +48,5 @@ the Python pose extractor · reference generation
 | Why was X decided? | `docs/decisions/NNNN-*.md` |
 | What is the DB schema? | `supabase/migrations/` |
 | What changed recently, and why? | `SESSION-NOTES.md` |
-| What is assigned and open? | GitHub Issues |
+| What is assigned and open? | GitHub Issues (`gh issue list --milestone v1`) |
 | How do I work in this repo? | `CLAUDE.md` |

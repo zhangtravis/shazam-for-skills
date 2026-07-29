@@ -105,9 +105,19 @@ need attention before the app can exist, one of them is in your area.
 
 **Still open**
 
-- Everything. No implementation has started. Next up is Phase 0b: RLS policies, auth,
-  migrations into CI, and dev builds on both our devices.
+- **The whole backlog is now GitHub Issues — 32 of them.** 25 in the `v1` milestone, 1 in
+  `v1.5`, 6 in `v2`. Every one has context, scope, and acceptance criteria, and links to the
+  ADR behind it where there is one. Filter with `gh issue list --milestone v1` or by
+  `phase:0b-foundations` … `phase:5-ship` to see the sequence.
+- **Start here:** #2 (RLS table policies) and #3 (unscoped `video-clips` read policy). Both are
+  security, both block the app.
+- Issues labeled `needs-human` are blocked on something only a person can do — Apple account,
+  CI secrets, a dashboard click. Right now: #5 (migrations into CI), #8 (dev builds), #26
+  (TestFlight).
+- **Put `Closes #N` in every PR description.** That is the whole link between a PR and its task;
+  without it the issue stays open after the work merges.
 - Open question for you: TypeScript API and the laterality change (items 2 and 5 above).
+  #9 is blocked on your sign-off on ADR 0003.
 - `docs/design/README.md` has all three v2 diagrams as Mermaid, which GitHub renders inline.
   **Decided: Mermaid is the source, no committed images.** A PNG is opaque to review and can
   drift from reality without any diff saying so. If you want to edit one visually, paste it
