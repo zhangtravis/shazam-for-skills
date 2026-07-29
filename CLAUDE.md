@@ -1,0 +1,73 @@
+# shazam-for-skills
+
+Record a video of someone attempting a physical skill; a pose model tracks their joints and
+the pipeline compares measured form against a reference, frame by frame, producing coaching.
+
+Two humans on two machines, each running their own Claude session. Assume the other session
+has zero context outside this repo.
+
+## Session start (do this before anything else)
+
+1. `git pull`
+2. Read `STATE.md` — what is true right now
+3. Read `SESSION-NOTES.md`'s newest entry — what the other person just changed
+4. Read the `CLAUDE.md` in the package you are working in
+5. `gh issue view <n>` for the task
+
+## Session end (before any push)
+
+1. `make verify` must pass. Unverified is not done.
+2. Rewrite `STATE.md` to match reality.
+3. Prepend one `SESSION-NOTES.md` entry. Fill in "What this means for you" honestly,
+   including when the answer is "nothing".
+4. Open a PR referencing the issue. The PR description is the handoff.
+
+## Where truth lives
+
+| Question | File |
+|---|---|
+| What is true right now? | `STATE.md` |
+| What changed, and does it affect me? | `SESSION-NOTES.md` |
+| What is the architecture? | `docs/ARCHITECTURE.md` |
+| How does the pose math work? | `docs/PIPELINE.md` |
+| Why was X decided? | `docs/decisions/NNNN-*.md` |
+| What is the DB schema? | `supabase/migrations/` |
+| What is assigned and open? | GitHub Issues |
+
+Never duplicate content between these. Link instead. The previous repo's handoff doc grew to
+557 lines by becoming a second copy of the architecture, and then nobody read it.
+
+## Rules
+
+- **Never claim something works without the command that proves it.** `STATE.md`'s
+  "Works today" requires the command and its observed output. "Code complete, not yet tested"
+  is not a status, it is two different statuses.
+- **`pipeline/` stays pure.** No filesystem, no network, no Node-only imports. It runs on a
+  laptop today and inside other runtimes later. `scripts/` is where I/O lives.
+- **All storage paths go through `supabase-client/src/paths.ts`.** Never an inline template
+  string. A reader and a writer drifting on a path convention cost the previous build weeks
+  of silent 404s.
+- **All Supabase access goes through `SupabaseStore`.** One method per real operation.
+- **Schema changes are migrations**, numbered, in `supabase/migrations/`. Never edit an
+  applied migration.
+- **Adding a real-clip test assertion beats adding a synthetic one.** Synthetic tests cannot
+  catch a change that is only wrong on real, noisy data. See `docs/ARCHITECTURE.md` § Testing.
+- **Do not edit an issue assigned to the other human**, or their in-flight `STATE.md` rows.
+- **Conflict markers are a CI failure.** If you see `<<<<<<<` in a tracked file, resolve it.
+  Never commit one. This happened four times in the previous repo.
+
+## Scope
+
+All new code and writing goes here. `../shazam` is the archived hackathon build: read it for
+prior art (`docs/PIPELINE.md` traps, real-clip fixtures, documented failure modes), never
+write to it. `../shazam-planning` holds pre-build design docs only.
+
+## Stack facts
+
+- Node workspaces: `pipeline`, `supabase-client`, `scripts`. `npm install` runs at the **root**.
+- Tests: `npm test --workspace pipeline` (101 tests, no network needed).
+- `claude-sonnet-5` **rejects a non-default `temperature` with a 400.** Grounding comes from
+  strict tool schemas and forced `tool_choice`, not sampling params. It also runs adaptive
+  thinking by default, and `max_tokens` caps thinking plus output together.
+- Python is used for exactly one service (the pose extractor). Everything else is TypeScript.
+- Expo Go is not usable for this project. Use EAS development builds.

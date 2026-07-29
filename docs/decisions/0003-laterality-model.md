@@ -1,0 +1,95 @@
+# 0003. Laterality is a declared per-skill model, not a shooting-side function
+
+**Date:** 2026-07-29
+**Status:** Proposed — needs Richard's sign-off, it touches `pickShootingSide` and band pooling
+**Deciders:** Travis, Richard
+
+## Context
+
+`pickShootingSide` selects the working arm by average wrist **visibility** across the clip:
+
+```ts
+side: rightVisibility >= leftVisibility ? 'right' : 'left'
+```
+
+`docs/PIPELINE.md` §4 is explicit that this is reliable for side-view clips and "essentially a
+coin flip" for back-view clips, where both wrists are similarly visible.
+
+Four of the six contract metrics are arm metrics (`elbowAngle`, `elbowFlare`,
+`releaseElbowExtension`, `followThroughHold`). A wrong pick measures the **guide arm**, which
+does not extend and does not follow through. That is not noisy data, it is a different motion.
+The previous build hit this on a real back-view clip: the wrong side moved the detected `setup`
+frame from 49 to 59, about a third of a second of mistimed coaching.
+
+Two things make this more urgent now than before:
+
+1. **Band pooling removed the containment.** The previous build grouped reference clips by
+   camera angle, so a mis-sided back-view clip only corrupted the `back` band. This repo pools
+   every clip for a skill into one band (`buildToleranceProfile`), so one mis-sided clip
+   corrupts the only band that exists. Pooling did not create the bug; it removed the blast
+   radius that was hiding it.
+2. **"Shooting side" does not generalize.** We intend to ship multiple sports. Soccer's working
+   limb is a **leg**. Golf is bilateral, and what matters is stance handedness. A squat has no
+   dominant limb at all, and there the left/right **asymmetry is itself the metric worth
+   coaching**. A function named `pickShootingSide` returning `'left' | 'right'` cannot express
+   any of that.
+
+## Decision
+
+Replace visibility-based side detection with a **kinematic** signal, and make laterality a
+declared property of each skill rather than a hardcoded function.
+
+```yaml
+# skills/basketball-free-throw.yaml
+laterality:
+  model: dominant_limb     # dominant_limb | bilateral_symmetric | stance_handedness
+  limb_set: arms           # arms | legs
+  signal: peak_height      # peak_height | excursion | angular_velocity
+  landmark: wrist
+```
+
+- **`dominant_limb`** — the limb with the greatest declared signal over the motion window.
+  Motion-based, not visibility-based, so it works from any camera angle. Basketball reads wrist
+  peak height. Soccer reads ankle excursion. Same code, different config.
+- **`bilateral_symmetric`** — do not pick a limb. Compute both sides and expose the delta as a
+  first-class metric.
+- **`stance_handedness`** — derive from body orientation relative to motion direction.
+
+`pose_extractions.side_corrected` (currently a boolean, always `false`) generalizes to a nullable
+`laterality_override`.
+
+## Consequences
+
+**Good**
+
+- Pooled bands become correct rather than merely convenient.
+- Works from any camera angle without needing to know the camera angle.
+- Generalizes to legs, to bilateral skills, and to asymmetry-as-a-metric.
+- Testable today against the existing `real-clip-free-throw-back` fixture, which is the exact
+  case the current heuristic gets wrong.
+
+**Bad**
+
+- Changes a function every downstream stage depends on. Needs real-clip regression coverage
+  before and after, not just synthetic tests.
+- `dominant_limb` has its own failure mode: a clip where the working limb is occluded for the
+  whole motion window. Fails differently from the visibility heuristic, not strictly less often.
+- Adds a config surface that has to be authored correctly per skill.
+
+## Alternatives considered
+
+**Fix `pickShootingSide` in place and keep it narrow.** Smaller change, no config surface, and
+it solves the immediate band-corruption risk. Rejected as the primary approach only because
+every additional sport would re-open it, and soccer would need a differently-named function
+doing the same thing on ankles. Still a reasonable fallback if the config surface proves to be
+overhead without payoff.
+
+**Restore per-camera-angle band grouping.** Would restore containment without touching side
+detection. Rejected: it reverts a deliberate simplification, and it treats the symptom while
+leaving reference clips silently mis-measured.
+
+## Sequencing
+
+Land this **before** canonicalization ([0005](0005-canonicalization.md)). It is smaller, it is
+independently testable, and it removes the band-corruption risk immediately rather than waiting
+on a larger pipeline stage.
