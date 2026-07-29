@@ -41,6 +41,7 @@ the Python pose extractor · reference generation
 | Question | File |
 |---|---|
 | What is the architecture? | `docs/ARCHITECTURE.md` |
+| What does the v2 system look like? | `docs/design/README.md` (diagrams) |
 | How does the pose math work? | `docs/PIPELINE.md` |
 | Why was X decided? | `docs/decisions/NNNN-*.md` |
 | What is the DB schema? | `supabase/migrations/` |

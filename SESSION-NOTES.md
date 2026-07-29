@@ -108,3 +108,6 @@ need attention before the app can exist, one of them is in your area.
 - Everything. No implementation has started. Next up is Phase 0b: RLS policies, auth,
   migrations into CI, and dev builds on both our devices.
 - Open question for you: TypeScript API and the laterality change (items 2 and 5 above).
+- `docs/design/README.md` has all three v2 diagrams as Mermaid, which GitHub renders inline.
+  The exported PNGs are **not** committed yet (I was working remotely and could not save the
+  files). Drop them into `docs/design/` when convenient. Nothing depends on them.
