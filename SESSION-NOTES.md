@@ -109,5 +109,6 @@ need attention before the app can exist, one of them is in your area.
   migrations into CI, and dev builds on both our devices.
 - Open question for you: TypeScript API and the laterality change (items 2 and 5 above).
 - `docs/design/README.md` has all three v2 diagrams as Mermaid, which GitHub renders inline.
-  The exported PNGs are **not** committed yet (I was working remotely and could not save the
-  files). Drop them into `docs/design/` when convenient. Nothing depends on them.
+  **Decided: Mermaid is the source, no committed images.** A PNG is opaque to review and can
+  drift from reality without any diff saying so. If you want to edit one visually, paste it
+  into draw.io (`Arrange → Insert → Advanced → Mermaid`) and bring the change back as Mermaid.

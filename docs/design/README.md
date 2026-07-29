@@ -6,13 +6,13 @@ Three panels describing the v2 architecture, plus the original whiteboard they c
 `docs/ARCHITECTURE.md` or `docs/decisions/` disagree, the docs win — a picture can go stale
 silently and nobody notices, which is exactly why the reasoning lives in ADRs instead of here.
 
-Each diagram is stored as Mermaid source, which GitHub renders inline. That keeps them
-**diffable**: a change shows up in `git diff` and gets reviewed in the PR, rather than a picture
-going quietly out of date.
+**Diagrams live here as Mermaid source, not as images.** GitHub renders the fences inline, so
+they display in the repo and in pull requests without any image files.
 
-> **Diagram images pending.** These panels were drawn in draw.io from the Mermaid below.
-> The exported PNGs are not committed yet — see "Editing these" at the bottom. The Mermaid
-> renders on its own, so nothing here depends on them.
+That is deliberate. A committed PNG is opaque to review — the architecture can change and the
+picture can quietly stop matching, and no diff will ever say so. Mermaid means a diagram change
+shows up in `git diff` next to the code that motivated it. If you change the architecture and
+forget the diagram, the PR shows an unchanged file that should have changed.
 
 ---
 
@@ -229,29 +229,32 @@ category (male/female × kids/teens/adults)" from a future rewrite into a data-p
 
 ---
 
-## Original whiteboard
+## What the original whiteboard had
 
-The design session that started v2 (2026-07-28) is superseded by the three panels above. Most
-notably it routed results back through the queue, had the phone uploading video through the API
-gateway, and showed the message queues as separate infrastructure rather than as pgmq inside
-Postgres. Image pending alongside the others.
+The 2026-07-28 design session that started v2 is fully superseded by the three panels above.
+The differences worth remembering, since they came up more than once:
+
+- Results routed back to the phone through the message queue and API gateway, rather than a
+  Realtime subscription.
+- The phone uploaded video *through* the API gateway rather than straight to Storage.
+- Message queues were drawn as separate infrastructure rather than as pgmq inside Postgres.
+- MoCap processing was a single service, before the Python extractor was split out.
 
 ---
 
 ## Editing these
 
-Diagrams are drawn in [draw.io](https://app.diagrams.net). To re-import a Mermaid block:
-`Arrange → Insert → Advanced → Mermaid`. For the schema, `Arrange → Insert → Advanced → SQL`
-gives proper entity boxes with one row per column.
+Edit the Mermaid here — it is the source. Change the diagram and the prose describing it in
+the same commit.
 
-**When adding the exported images**, drop them in this directory as
-`system-architecture.png`, `mocap-pipeline.png`, `database-schema.png`, and
-`original-whiteboard-2026-07-28.png`, then add an `![...](...)` line under each heading and
-delete the "Diagram images pending" note at the top.
+To work on one visually, paste a block into [draw.io](https://app.diagrams.net) via
+`Arrange → Insert → Advanced → Mermaid`; it imports as real editable shapes. For the schema,
+`Arrange → Insert → Advanced → SQL` gives proper entity boxes with one row per column. Either
+way, the edit lands back here as Mermaid rather than as an exported image.
 
-**Export as "PNG + XML"** (Advanced options in draw.io's export dialog) rather than plain PNG.
-The draw.io source gets embedded in the file, so anyone can drag the PNG back into draw.io and
-keep editing. A plain PNG has to be redrawn from scratch.
+[mermaid.live](https://mermaid.live) is the quickest way to check a change renders before
+committing it.
 
-**If a diagram and the Mermaid here disagree, fix both in the same commit.** The whole reason
-the source lives here is that an image can drift without anyone noticing.
+If a rendered image ever does get committed alongside one of these, export it from draw.io as
+**"PNG + XML"** (under Advanced in the export dialog). That embeds the draw.io source in the
+file so it stays editable; a plain PNG has to be redrawn from scratch.
