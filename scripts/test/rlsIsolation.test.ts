@@ -116,6 +116,14 @@ let referenceBandId: string;
 let a: Seeded;
 let b: Seeded;
 
+// Populated the instant an auth user is successfully created - independent
+// of `a`/`b`, which are only assigned once seedUser fully returns. If
+// seeding throws partway through (createVideoClip, createPoseExtraction,
+// createAttemptEvaluation, or signInWithPassword all can), the user id is
+// already recorded here, so afterAll can still find and delete it instead
+// of stranding it in the shared project.
+const createdUserIds: string[] = [];
+
 async function seedUser(label: 'a' | 'b'): Promise<Seeded> {
   const email = `rls-test+${runId}-${label}@example.com`;
 
@@ -128,6 +136,7 @@ async function seedUser(label: 'a' | 'b'): Promise<Seeded> {
   });
   if (createError) throw new Error(`createUser(${label}): ${createError.message}`);
   const userId = created.user.id;
+  createdUserIds.push(userId);
 
   // Seeded with the service key so user_id is populated even though issue
   // #4 (auth) has not landed and nothing populates it in production yet.
@@ -210,10 +219,30 @@ afterAll(async () => {
   // video_clips -> pose_extractions -> attempt_evaluations are ON DELETE
   // CASCADE, so removing the clips clears the whole chain. reference_bands
   // is referenced WITHOUT cascade, so it must go after.
-  await admin.from('video_clips').delete().eq('skill', SKILL);
-  await admin.from('reference_bands').delete().eq('skill', SKILL);
-  for (const user of [a, b]) {
-    if (user?.userId) await admin.auth.admin.deleteUser(user.userId);
+  //
+  // Every step is wrapped so one failure (e.g. a partially-seeded run that
+  // never created a clip) cannot skip the rest of cleanup - a half-run
+  // teardown is still better than a stranded auth user in the shared
+  // project, and errors are logged loudly rather than swallowed.
+  try {
+    await admin.from('video_clips').delete().eq('skill', SKILL);
+  } catch (err) {
+    console.error('afterAll: failed to delete video_clips', err);
+  }
+  try {
+    await admin.from('reference_bands').delete().eq('skill', SKILL);
+  } catch (err) {
+    console.error('afterAll: failed to delete reference_bands', err);
+  }
+  // Iterate createdUserIds, not [a, b]: a or b may never have been assigned
+  // if seedUser threw after createUser succeeded but before returning, and
+  // createdUserIds is the one place that id was recorded regardless.
+  for (const userId of createdUserIds) {
+    try {
+      await admin.auth.admin.deleteUser(userId);
+    } catch (err) {
+      console.error(`afterAll: failed to delete auth user ${userId}`, err);
+    }
   }
 }, 60_000);
 
