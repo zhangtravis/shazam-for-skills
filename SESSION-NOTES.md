@@ -13,6 +13,64 @@ For "what is true right now" rather than "what changed", read `STATE.md` instead
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-07-30 — Travis (second session)
+
+**TL;DR:** Storage is no longer the weak link. Attempt videos and their rendered frames are
+scoped to the owning user, and no client can write to either bucket at all. Issue #3 is closed.
+Two things below change behaviour you may be relying on.
+
+**What changed**
+
+- `supabase/migrations/0004_storage_access_scoping.sql` is written and applied. It replaces all
+  three policies from `0002`. Reads resolve an object path back to its owning row and reuse
+  `0003`'s `can_read_clip`, so the reference-vs-owner rule is written in one place instead of
+  two. Scope grew past the issue as filed: `rendered-frames` had the identical hole, and the
+  `attempt/` INSERT policy let any signed-in client write anywhere under that prefix.
+- Client writes to storage are gone entirely — dropped, not scoped. Under RLS an absent policy
+  denies, which is the same call `0003` made for the four tables. Every write in the system,
+  row or object, now goes through the service key. One rule, no exceptions.
+- `scripts/test/rlsIsolation.test.ts` grew six storage assertions and now covers both buckets.
+  It uploads real objects and asserts on returned bytes, not just error codes.
+
+**What this means for you**
+
+1. **Anything reading storage on the publishable key now needs a signed-in user, and only sees
+   its own attempts.** Same shape as the row-level change last session: zero results is correct
+   behaviour, not a bug.
+2. **You cannot upload to either bucket from a client key any more.** Use the service key
+   (`scripts/` already does) or a signed upload URL minted with it. Nothing in `scripts/` needed
+   changing, because the service key carries BYPASSRLS.
+3. **`npm test --workspace scripts` is now 12 tests and uploads real objects.** The "don't run
+   it at the same time as me" warning from last session still stands, and now applies to bucket
+   contents too — the sweep deletes anything under a `rls-test-` folder in either bucket.
+4. **`0002_storage_policies.sql`'s header is now false**, the same way `0001`'s became false
+   last session. Read `0004`'s header instead. Applied migrations do not get edited.
+
+**Worth knowing**
+
+The tests were run **before** the migration and failed on exactly three assertions — B signed
+and downloaded A's attempt video, B reached the rendered frame from A's extraction, and A
+uploaded to an arbitrary `attempt/` path. That is issue #3 reproduced rather than assumed.
+
+One assumption turned out wrong in a useful direction: overwriting another user's existing
+object was *already* denied, because Supabase treats an upsert over an existing object as an
+UPDATE on `storage.objects` and `0002` defined no UPDATE policy. The reachable hole was
+creating new objects, not overwriting them. The assertion stays in place either way.
+
+**Verified this session**
+
+- `npm test --workspace scripts` → 12 passing, against the live database
+- `npm test --workspace pipeline` → 101 passing, 13 files
+- `npm test --workspace supabase-client` → 7 passing
+- `npx tsc --noEmit` clean in all three workspaces
+- `npm run check-state --workspace scripts` → ok
+
+**Still open**
+
+- Whether `0001` matches the live schema is still unverified. The three `storage.objects`
+  policies are now directly measured; the rest of `0001` is not.
+- Migrations are still pasted into Studio by hand (#5, deferred alongside CI).
+
 ## 2026-07-30 — Travis
 
 **TL;DR:** RLS policies are live on all four tables. The anon key now reads nothing unless

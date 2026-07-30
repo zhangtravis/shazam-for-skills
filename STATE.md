@@ -13,7 +13,8 @@
 - `pipeline/` analysis math, reference + attempt entrypoints — `npm test --workspace pipeline` → 101 passing, 13 files
 - All three workspaces typecheck — `npx tsc --noEmit` clean in `pipeline`, `supabase-client`, `scripts`
 - Dependencies install clean from the repo root — `npm install` → 0 vulnerabilities
-- **RLS is live on all four tables**, read-only for `authenticated`, isolation proven both directions with two real auth users — `npm test --workspace scripts` → 6 passing
+- **RLS is live on all four tables**, read-only for `authenticated`, isolation proven both directions with two real auth users — `npm test --workspace scripts` → 12 passing
+- **Storage objects are owner-scoped in both buckets and no client can write to either** — same command; B cannot sign or download A's attempt clip or its rendered frame, A cannot upload or overwrite, reference clips stay readable by any signed-in user
 - `scripts/.env` credentials authenticate against the live v2 project — `npm run audit-rls --workspace scripts` (publishable key reads 0 rows, secret key sees them)
 
 ## Not built yet
@@ -27,17 +28,16 @@ the Python pose extractor · reference generation
 - Nothing assigned.
 - **All eight ADRs are Accepted.** 0003 (laterality) and 0005 (canonicalization) have Richard's
   sign-off, so **#9 and #10 are unblocked**. 0003 still lands before 0005.
-- **31 open issues**: 24 in `v1`, 1 in `v1.5`, 6 in `v2`. `#2` (RLS policies) is closed.
-  Next up: `gh issue list --label phase:0b-foundations` — `#3` is the remaining security one.
+- **30 open issues**: 23 in `v1`, 1 in `v1.5`, 6 in `v2`. Both security issues in
+  `phase:0b-foundations` are done — `#2` (table RLS) and `#3` (storage access).
+  Next up: `gh issue list --label phase:0b-foundations`.
 
 ## Blocked / needs a human
 
-- **`0002_storage_policies.sql` grants unscoped read on the whole `video-clips` bucket**
-  to `anon, authenticated` → cross-user video leak once accounts exist. Issue #3, blocks Phase 3.
 - **Migrations are applied by hand in the Supabase Studio SQL editor.** No CLI or DB
   credentials configured. Issue #5, deferred with CI.
-- **Whether `0001_schema.sql` and `0002_storage_policies.sql` match the live schema is
-  unverified.** Only RLS state on the four tables has been directly measured.
+- **Whether `0001_schema.sql` matches the live schema is unverified.** Directly measured:
+  RLS state on the four tables, and the three `storage.objects` policies. Nothing else.
 
 ## Process
 

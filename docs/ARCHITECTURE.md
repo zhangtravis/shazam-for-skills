@@ -141,11 +141,12 @@ solved problem.
 ## Storage buckets
 
 Two buckets, both private (signed URL or the service-role key required to
-read; see `supabase/migrations/0002_storage_policies.sql`):
+read; see `supabase/migrations/0004_storage_access_scoping.sql`, which
+supersedes every policy in `0002_storage_policies.sql`):
 
 | Bucket | Path convention |
 |---|---|
-| `video-clips` | `<skill>/<role>/<filename>` - e.g. `basketball-free-throw/reference/free-throw-back.mp4`. Only the `attempt/` prefix is anon-writable (uploads); reference clips are uploaded by server-side tooling with the service-role key. |
+| `video-clips` | `<skill>/<role>/<filename>` - e.g. `basketball-free-throw/reference/free-throw-back.mp4`. Neither bucket is client-writable: every upload uses the service-role key or a signed upload URL minted with it. Reads are scoped to the owning user, with reference clips readable by any signed-in user. |
 | `rendered-frames` | `<skill>/<pose_extraction_id>/<phase>.png` - cached skeleton-overlay stills, regenerable from a `pose_extractions` row at any time via `scripts/renderExtractionStills.ts`. |
 
 All path construction goes through `supabase-client/src/paths.ts` - never

@@ -6,18 +6,26 @@ import type { ClipRole, SkillId } from './types';
  * key required to read):
  *
  *   video-clips/<skill>/<role>/<filename>
- *     role is 'reference' or 'attempt' - the anon INSERT policy only
- *     allows writes under the attempt/ prefix (see
- *     supabase/migrations/0002_storage_policies.sql); reference clips are
- *     uploaded by server-side tooling with the service-role key.
+ *     role is 'reference' or 'attempt'. Reads are scoped to the owning user:
+ *     the SELECT policy resolves this path back to its video_clips row
+ *     (storage_path = name) and applies the same reference-or-own rule the
+ *     table itself uses. Reference clips stay readable by any signed-in
+ *     user. See supabase/migrations/0004_storage_access_scoping.sql.
  *
  *   rendered-frames/<skill>/<pose_extraction_id>/<phase>.png
  *     cached skeleton-overlay stills, regenerable from a pose_extractions
- *     row at any time.
+ *     row at any time. Segment 2 is what its SELECT policy scopes on, so a
+ *     frame is visible exactly when its extraction is.
+ *
+ * There are no client write policies on either bucket. Every upload goes
+ * through the service-role key, or through a signed upload URL that key
+ * minted - a signed URL is authorized by its signature, not by RLS.
  *
  * Every writer and reader of these buckets must build paths through the
  * functions below, never inline template strings, so the two can never
- * drift apart.
+ * drift apart. The read policies now depend on that: an object whose path
+ * does not match its video_clips.storage_path is unreadable by anyone but
+ * the service key.
  */
 
 export const VIDEO_CLIPS_BUCKET = 'video-clips';
