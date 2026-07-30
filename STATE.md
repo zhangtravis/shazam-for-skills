@@ -13,7 +13,7 @@
 - `pipeline/` analysis math, reference + attempt entrypoints — `npm test --workspace pipeline` → 101 passing, 13 files
 - All three workspaces typecheck — `npx tsc --noEmit` clean in `pipeline`, `supabase-client`, `scripts`
 - Dependencies install clean from the repo root — `npm install` → 0 vulnerabilities
-- `supabase-client` data layer + `scripts/` CLI tooling exist and compile. **Still not run against a live DB from this machine** — `scripts/.env` now exists (copied from v1, whose project v2 reuses) but no command has been run against it, so the credentials are unverified
+- `supabase-client` data layer + `scripts/` CLI tooling exist, compile, and now run successfully against the live DB — `scripts/.env` credentials authenticate, confirmed by `npm test --workspace scripts` → 6 passing: RLS policies on all four tables are read-only for `authenticated`, isolation proven both directions with two real users
 
 ## Not built yet
 
@@ -31,19 +31,16 @@ the Python pose extractor · reference generation
 
 ## Blocked / needs a human
 
-- **RLS is enabled on all four tables with no table policies** → currently deny-all for
-  `anon`/`authenticated`. Invisible today because `scripts/` uses the service-role key,
-  which bypasses RLS. Blocks the app.
 - **`0002_storage_policies.sql` grants unscoped read on the whole `video-clips` bucket**
   to `anon, authenticated` → cross-user video leak once accounts exist. Fix before Phase 3.
 - **Migrations are applied by hand in the Supabase Studio SQL editor.** No CLI or DB
   credentials configured. Needs a Supabase access token + DB password as CI secrets.
-- **The v1 Supabase project is repurposed for v2** (confirmed 2026-07-29), so `scripts/.env`
-  targets the right project. No command has been run against it yet, so whether those
-  credentials still authenticate is unverified.
-- **What is actually applied in that project is unknown.** v1 left 3 of 8 migrations pasted
-  but never applied. Since it is the same project, `supabase/migrations/` may not match the
-  live schema. Audit before trusting a query result. Blocks nothing until a live call runs.
+- **`0003_rls_policies.sql` is confirmed applied**, and the v1 Supabase project is confirmed
+  repurposed for v2 (2026-07-29) — `scripts/.env` credentials authenticate against it, proven by
+  `scripts/auditRlsState.ts` (publishable key reads 0 rows from all four tables, secret key sees
+  them) and `scripts/test/rlsIsolation.test.ts` (6/6, per-user isolation proven both directions).
+  Whether `0001_schema.sql` and `0002_storage_policies.sql` fully match the live schema is still
+  unverified — only RLS state on the four tables has been directly measured.
 
 ## Where truth lives
 
