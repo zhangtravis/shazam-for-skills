@@ -7,7 +7,10 @@ export type SupabaseRole = 'anon' | 'service';
 export interface SupabaseStoreConfig {
   /** Defaults to `process.env.SUPABASE_URL`. */
   url?: string;
-  /** Defaults to `process.env.SUPABASE_ANON_KEY` - safe to ship client-side. */
+  /** Defaults to `process.env.SUPABASE_PUBLISHABLE_KEY`, falling back to
+   * `process.env.SUPABASE_ANON_KEY` - safe to ship client-side. Supabase
+   * renamed this key from "anon" to "publishable"; both names are accepted
+   * so a project on either generation of keys works unchanged. */
   anonKey?: string;
   /** Defaults to `process.env.SUPABASE_SECRET_KEY` - service-role, NEVER
    * ships client-side. Lives only in server-side tooling and Supabase's own
@@ -15,11 +18,23 @@ export interface SupabaseStoreConfig {
   serviceKey?: string;
 }
 
+// Supabase renamed the two API keys: "anon" became "publishable"
+// (sb_publishable_...) and "service_role" became "secret" (sb_secret_...).
+// Legacy JWT-style keys still work. Accept both names for the client-side
+// key so a project on either generation works without editing code - the
+// service key only ever had one name here, so it needs no alias.
+const PUBLISHABLE_ENV_VARS = ['SUPABASE_PUBLISHABLE_KEY', 'SUPABASE_ANON_KEY'] as const;
+
 function resolveKey(role: SupabaseRole, config: SupabaseStoreConfig): string {
-  const key = role === 'anon' ? (config.anonKey ?? process.env.SUPABASE_ANON_KEY) : (config.serviceKey ?? process.env.SUPABASE_SECRET_KEY);
+  const key =
+    role === 'anon'
+      ? (config.anonKey ?? PUBLISHABLE_ENV_VARS.map((name) => process.env[name]).find(Boolean))
+      : (config.serviceKey ?? process.env.SUPABASE_SECRET_KEY);
   if (!key) {
-    const envVar = role === 'anon' ? 'SUPABASE_ANON_KEY' : 'SUPABASE_SECRET_KEY';
-    throw new Error(`SupabaseStore: no ${role} key supplied and ${envVar} is not set`);
+    // Name every variable that would have worked, so the fix is obvious
+    // rather than requiring a read of this file.
+    const envVars = role === 'anon' ? PUBLISHABLE_ENV_VARS.join(' or ') : 'SUPABASE_SECRET_KEY';
+    throw new Error(`SupabaseStore: no ${role} key supplied and ${envVars} is not set`);
   }
   return key;
 }

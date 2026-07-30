@@ -230,9 +230,9 @@ It cannot live in `pipeline/` — `CLAUDE.md` requires that workspace stay free 
 Node-only imports. An RLS test is inherently an integration test: the thing under test is
 Postgres's row filter, so it needs real Postgres and a real JWT.
 
-**It must use `SUPABASE_ANON_KEY`.** `SupabaseStore` resolves `role: 'service'` to
+**It must use `SUPABASE_PUBLISHABLE_KEY`.** `SupabaseStore` resolves `role: 'service'` to
 `SUPABASE_SECRET_KEY`, which has `BYPASSRLS` — a test written on the service key passes against
-arbitrarily broken policies. `SUPABASE_ANON_KEY` is currently in neither `.env` nor
+arbitrarily broken policies. `SUPABASE_PUBLISHABLE_KEY` is currently in neither `.env` nor
 `.env.example`; both need it.
 
 ### Fixture
@@ -293,4 +293,4 @@ service key afterwards to confirm it is genuinely unchanged.
 1. **Apply `0003` in the Supabase Studio SQL editor.** CI is disabled, so migrations remain
    hand-applied. Until this happens the policies exist only as a file.
 2. **Confirm email/password auth is enabled** in the project, or supply the JWT secret.
-3. **Add `SUPABASE_ANON_KEY`** to `scripts/.env`.
+3. **Add `SUPABASE_PUBLISHABLE_KEY`** to `scripts/.env`.

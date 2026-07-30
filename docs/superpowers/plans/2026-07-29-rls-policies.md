@@ -15,7 +15,7 @@ Design spec: `docs/superpowers/specs/2026-07-29-rls-policies-design.md`. Issue: 
 - **No INSERT, UPDATE or DELETE policies.** Under RLS an absent policy denies. Writes stay service-role-only by construction.
 - **Do not edit `0001_schema.sql` or `0002_storage_policies.sql`.** `CLAUDE.md` forbids editing an applied migration. `0003`'s header comment supersedes `0001`'s stale "RLS is intentionally left disabled" claim in prose.
 - **`pipeline/` stays pure** — no filesystem, no network, no Node-only imports. The RLS test therefore lives in `scripts/`, never in `pipeline/`.
-- **The test must authenticate with `SUPABASE_ANON_KEY`.** `SUPABASE_SECRET_KEY` carries `BYPASSRLS`; a test using it passes against arbitrarily broken policies.
+- **The test must authenticate with `SUPABASE_PUBLISHABLE_KEY`.** `SUPABASE_SECRET_KEY` carries `BYPASSRLS`; a test using it passes against arbitrarily broken policies.
 - **The test must use a throwaway skill id**, format `rls-test-<runId>`. `upsertReferenceBand` conflicts on the `skill` unique constraint, so a real skill id would overwrite a genuine reference band.
 - **Test users use the email prefix `rls-test+<runId>@example.com`** so an orphaned user from a crashed run is identifiable and removable.
 - **All table access goes through `SupabaseStore`** per `CLAUDE.md`. The two exceptions, both test-only and both commented as such: the Auth admin API (not a table operation, absent from the store) and teardown row deletes (the store has no delete methods and the app never deletes these rows).
@@ -31,7 +31,7 @@ Establishes that `scripts/` can run tests at all, adds the anon key the RLS test
 **Files:**
 - Modify: `scripts/package.json` (add `vitest` devDependency, `test` and `audit-rls` scripts)
 - Modify: `scripts/tsconfig.json:22` (widen `include` so `test/` is typechecked)
-- Modify: `scripts/.env.example` (add `SUPABASE_ANON_KEY`)
+- Modify: `scripts/.env.example` (add `SUPABASE_PUBLISHABLE_KEY`)
 - Create: `scripts/auditRlsState.ts`
 - Create: `scripts/test/env.ts` (shared env accessor)
 - Create: `scripts/test/smoke.test.ts` (proves the lane runs; deleted in Task 2)
@@ -65,7 +65,7 @@ In `"devDependencies"` add, matching the version `pipeline/package.json` already
 
 Without this, `npx tsc --noEmit` in `scripts/` silently skips every test file.
 
-- [ ] **Step 3: Add `SUPABASE_ANON_KEY` to `scripts/.env.example`**
+- [ ] **Step 3: Add `SUPABASE_PUBLISHABLE_KEY` to `scripts/.env.example`**
 
 Append below the existing `SUPABASE_SECRET_KEY` line:
 
@@ -73,7 +73,7 @@ Append below the existing `SUPABASE_SECRET_KEY` line:
 # Publishable/anon key - safe to ship client-side. Required by the RLS
 # isolation test: the secret key has BYPASSRLS and would make it pass
 # against arbitrarily broken policies.
-SUPABASE_ANON_KEY=
+SUPABASE_PUBLISHABLE_KEY=
 ```
 
 Then put the real value in `scripts/.env` (which is gitignored). **This is a human step** —
@@ -128,7 +128,7 @@ describe('scripts test lane', () => {
   });
 
   it('reads both keys from scripts/.env', () => {
-    expect(requireEnv('SUPABASE_ANON_KEY').length).toBeGreaterThan(20);
+    expect(requireEnv('SUPABASE_PUBLISHABLE_KEY').length).toBeGreaterThan(20);
     expect(requireEnv('SUPABASE_SECRET_KEY').length).toBeGreaterThan(20);
   });
 });
@@ -140,7 +140,7 @@ describe('scripts test lane', () => {
 npm test --workspace scripts
 ```
 
-Expected: PASS, 2 tests. If it fails on `SUPABASE_ANON_KEY is not set`, the human step above has
+Expected: PASS, 2 tests. If it fails on `SUPABASE_PUBLISHABLE_KEY is not set`, the human step above has
 not happened yet — stop and ask, do not work around it by using the secret key.
 
 - [ ] **Step 8: Write the audit script**
@@ -187,7 +187,7 @@ async function countRows(
 
 async function main(): Promise<void> {
   const url = requireEnv('SUPABASE_URL');
-  const anon = createClient(url, requireEnv('SUPABASE_ANON_KEY'));
+  const anon = createClient(url, requireEnv('SUPABASE_PUBLISHABLE_KEY'));
   const service = createClient(url, requireEnv('SUPABASE_SECRET_KEY'));
 
   console.log('table'.padEnd(22) + 'anon'.padEnd(18) + 'service');
@@ -261,7 +261,7 @@ Create `scripts/test/rlsIsolation.test.ts`:
  * scripts/ rather than pipeline/, which CLAUDE.md requires stay free of
  * network and Node-only imports.
  *
- * It authenticates with SUPABASE_ANON_KEY on purpose. SUPABASE_SECRET_KEY
+ * It authenticates with SUPABASE_PUBLISHABLE_KEY on purpose. SUPABASE_SECRET_KEY
  * has BYPASSRLS, so a test written on it would pass against arbitrarily
  * broken policies.
  *
@@ -434,7 +434,7 @@ async function seedUser(label: 'a' | 'b'): Promise<Seeded> {
 
 beforeAll(async () => {
   url = requireEnv('SUPABASE_URL');
-  anonKey = requireEnv('SUPABASE_ANON_KEY');
+  anonKey = requireEnv('SUPABASE_PUBLISHABLE_KEY');
   admin = createClient(url, requireEnv('SUPABASE_SECRET_KEY'));
   store = new SupabaseStore('service');
 
