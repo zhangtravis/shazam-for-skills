@@ -17,7 +17,7 @@ For "what is true right now" rather than "what changed", read `STATE.md` instead
 
 **TL;DR:** Storage is no longer the weak link. Attempt videos and their rendered frames are
 scoped to the owning user, and no client can write to either bucket at all. Issue #3 is closed.
-Two things below change behaviour you may be relying on.
+The first two items below change behaviour you may be relying on.
 
 **What changed**
 
@@ -31,6 +31,8 @@ Two things below change behaviour you may be relying on.
   row or object, now goes through the service key. One rule, no exceptions.
 - `scripts/test/rlsIsolation.test.ts` grew six storage assertions and now covers both buckets.
   It uploads real objects and asserts on returned bytes, not just error codes.
+- `paths.ts` and `docs/ARCHITECTURE.md` both still claimed the `attempt/` prefix was
+  anon-writable. Corrected. If you had either of those in your head, that is the bit to drop.
 
 **What this means for you**
 
