@@ -1,5 +1,6 @@
 /**
- * Live RLS isolation test for the four core tables.
+ * Live RLS isolation test for the four core tables and the two storage
+ * buckets.
  *
  * This cannot be a unit test: the thing under test IS Postgres's row
  * filter, so it needs real Postgres and a real JWT. It therefore lives in
@@ -14,10 +15,17 @@
  * on the `skill` unique constraint - a real skill id would overwrite a
  * genuine reference band.
  *
- * See docs/superpowers/specs/2026-07-29-rls-policies-design.md.
+ * See docs/superpowers/specs/2026-07-29-rls-policies-design.md and
+ * docs/superpowers/specs/2026-07-30-storage-access-scoping-design.md.
  */
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { SupabaseStore, videoClipPath } from 'supabase-client';
+import {
+  RENDERED_FRAMES_BUCKET,
+  SupabaseStore,
+  VIDEO_CLIPS_BUCKET,
+  renderedFramePath,
+  videoClipPath,
+} from 'supabase-client';
 import type {
   ContractMetrics,
   DiffResult,
@@ -104,6 +112,8 @@ interface Seeded {
   clipId: string;
   extractionId: string;
   evaluationId: string;
+  /** Path of this user's uploaded attempt object, within VIDEO_CLIPS_BUCKET. */
+  attemptPath: string;
   client: SupabaseClient;
 }
 
@@ -113,6 +123,8 @@ let admin: SupabaseClient;
 let store: SupabaseStore;
 let referenceClipId: string;
 let referenceBandId: string;
+let referenceObjectPath: string;
+let frameObjectPath: string;
 let a: Seeded;
 let b: Seeded;
 
@@ -123,6 +135,22 @@ let b: Seeded;
 // already recorded here, so afterAll can still find and delete it instead
 // of stranding it in the shared project.
 const createdUserIds: string[] = [];
+
+// Every object this run uploads, recorded the instant the upload succeeds.
+// Same rationale as createdUserIds: if seeding throws partway through, the
+// object is already recorded here and afterAll can still remove it instead
+// of stranding it in the shared project's buckets.
+const createdObjects: Array<{ bucket: string; path: string }> = [];
+
+async function uploadFixture(
+  bucket: string,
+  path: string,
+  contents: string,
+  contentType: string,
+): Promise<void> {
+  await store.uploadObject(bucket, path, Buffer.from(contents), contentType);
+  createdObjects.push({ bucket, path });
+}
 
 async function seedUser(label: 'a' | 'b'): Promise<Seeded> {
   const email = `rls-test+${runId}-${label}@example.com`;
@@ -138,14 +166,20 @@ async function seedUser(label: 'a' | 'b'): Promise<Seeded> {
   const userId = created.user.id;
   createdUserIds.push(userId);
 
+  const attemptPath = videoClipPath(SKILL, 'attempt', `${label}.mp4`);
+
   // Seeded with the service key so user_id is populated even though issue
   // #4 (auth) has not landed and nothing populates it in production yet.
   const clip = await store.createVideoClip({
     skill: SKILL,
     role: 'attempt',
-    storagePath: videoClipPath(SKILL, 'attempt', `${label}.mp4`),
+    storagePath: attemptPath,
     userId,
   });
+
+  // Distinguishable contents so test 12 can prove B's bytes survived an
+  // overwrite attempt. An error code alone would not prove that.
+  await uploadFixture(VIDEO_CLIPS_BUCKET, attemptPath, `attempt-${label}`, 'video/mp4');
   const extraction = await store.createPoseExtraction({
     clipId: clip.id,
     fps: 30,
@@ -182,6 +216,7 @@ async function seedUser(label: 'a' | 'b'): Promise<Seeded> {
     clipId: clip.id,
     extractionId: extraction.id,
     evaluationId: evaluation.id,
+    attemptPath,
     client,
   };
 }
@@ -192,16 +227,23 @@ beforeAll(async () => {
   admin = createClient(url, requireEnv('SUPABASE_SECRET_KEY'));
   store = new SupabaseStore('service');
 
+  // Idempotent - these buckets already exist in the shared project, but a
+  // fresh project would otherwise fail with "Bucket not found".
+  await store.ensureBucket(VIDEO_CLIPS_BUCKET);
+  await store.ensureBucket(RENDERED_FRAMES_BUCKET);
+
   // Shared reference data must exist before any evaluation:
   // attempt_evaluations.reference_band_id is `not null references
   // reference_bands(id)`.
+  referenceObjectPath = videoClipPath(SKILL, 'reference', 'reference.mp4');
   const referenceClip = await store.createVideoClip({
     skill: SKILL,
     role: 'reference',
     label: `rls-test-reference-${runId}`,
-    storagePath: videoClipPath(SKILL, 'reference', 'reference.mp4'),
+    storagePath: referenceObjectPath,
   });
   referenceClipId = referenceClip.id;
+  await uploadFixture(VIDEO_CLIPS_BUCKET, referenceObjectPath, 'reference', 'video/mp4');
   const band = await store.upsertReferenceBand({
     skill: SKILL,
     metrics: profile,
@@ -211,6 +253,12 @@ beforeAll(async () => {
 
   a = await seedUser('a');
   b = await seedUser('b');
+
+  // rendered-frames paths embed a pose_extractions id, so this can only be
+  // built once user A's extraction exists. It is A's, which is what makes
+  // test 10 meaningful: B must not be able to reach it.
+  frameObjectPath = renderedFramePath(SKILL, a.extractionId, 'release');
+  await uploadFixture(RENDERED_FRAMES_BUCKET, frameObjectPath, 'frame-a', 'image/png');
 }, 60_000);
 
 // Idempotent cleanup pass promised by the design spec ("Mitigated by a
@@ -237,6 +285,52 @@ beforeAll(async () => {
 // The `like('skill', 'rls-test-%')` / email-prefix `rls-test+` filters are
 // the entire safety mechanism here. This project is shared with a second
 // developer, so a broadened filter would silently delete real work.
+// Recursively collects every object path under `prefix`. storage.list()
+// returns one level at a time, and a folder placeholder is distinguished
+// from a real object by having a null `id` - same walk as
+// SupabaseStore.deleteBucketEntirely, but scoped to a prefix instead of a
+// whole bucket, because these buckets hold real data.
+async function listObjectsUnder(bucket: string, prefix: string): Promise<string[]> {
+  const found: string[] = [];
+  const walk = async (current: string): Promise<void> => {
+    const { data, error } = await admin.storage.from(bucket).list(current, { limit: 1000 });
+    if (error) throw new Error(`list ${bucket}/${current || '/'}: ${error.message}`);
+    for (const entry of data ?? []) {
+      const fullPath = current ? `${current}/${entry.name}` : entry.name;
+      if (entry.id === null) await walk(fullPath);
+      else found.push(fullPath);
+    }
+  };
+  await walk(prefix);
+  return found;
+}
+
+// Storage counterpart to the table sweep below. Both buckets are keyed by
+// skill at the top level, so a `rls-test-` folder prefix is the same safety
+// anchor the `like('skill', 'rls-test-%')` filters use. Do not broaden it.
+async function sweepStaleStorage(): Promise<void> {
+  for (const bucket of [VIDEO_CLIPS_BUCKET, RENDERED_FRAMES_BUCKET]) {
+    try {
+      const { data: folders, error } = await admin.storage.from(bucket).list('', { limit: 1000 });
+      if (error) {
+        console.error(`afterAll: failed to list ${bucket} for sweep`, error);
+        continue;
+      }
+      const stale = (folders ?? []).filter((entry) => entry.name.startsWith('rls-test-'));
+      for (const folder of stale) {
+        const paths = await listObjectsUnder(bucket, folder.name);
+        if (paths.length === 0) continue;
+        const { error: removeError } = await admin.storage.from(bucket).remove(paths);
+        if (removeError) {
+          console.error(`afterAll: failed to sweep ${bucket}/${folder.name}`, removeError);
+        }
+      }
+    } catch (err) {
+      console.error(`afterAll: failed to sweep stale objects in ${bucket}`, err);
+    }
+  }
+}
+
 async function sweepStaleTestData(): Promise<void> {
   try {
     await admin.from('video_clips').delete().like('skill', 'rls-test-%');
@@ -295,6 +389,19 @@ afterAll(async () => {
   // never created a clip) cannot skip the rest of cleanup - a half-run
   // teardown is still better than a stranded auth user in the shared
   // project, and errors are logged loudly rather than swallowed.
+  // Objects first: removing the video_clips rows below does not touch
+  // storage, and a deleted row makes the object unreachable by path lookup
+  // for anything but the service key.
+  for (const bucket of [VIDEO_CLIPS_BUCKET, RENDERED_FRAMES_BUCKET]) {
+    const paths = createdObjects.filter((o) => o.bucket === bucket).map((o) => o.path);
+    if (paths.length === 0) continue;
+    try {
+      await admin.storage.from(bucket).remove(paths);
+    } catch (err) {
+      console.error(`afterAll: failed to remove objects from ${bucket}`, err);
+    }
+  }
+
   try {
     await admin.from('video_clips').delete().eq('skill', SKILL);
   } catch (err) {
@@ -320,6 +427,7 @@ afterAll(async () => {
   // run's own rows above (which the prefix sweep also matches - deleting
   // already-deleted rows is a harmless no-op).
   await sweepStaleTestData();
+  await sweepStaleStorage();
 }, 60_000);
 
 // ---------------------------------------------------------------- assertions
@@ -437,5 +545,87 @@ describe('RLS isolation on the four core tables', () => {
       expect(error, `${table} should not error`).toBeNull();
       expect(count ?? 0, `${table} should be empty for anon`).toBe(0);
     }
+  });
+});
+
+describe('storage object isolation', () => {
+  it('7: user A can sign and download their own attempt object', async () => {
+    const { data: signed, error: signError } = await a.client.storage
+      .from(VIDEO_CLIPS_BUCKET)
+      .createSignedUrl(a.attemptPath, 60);
+    expect(signError).toBeNull();
+    expect(signed?.signedUrl).toBeTruthy();
+
+    const { data: blob, error: downloadError } = await a.client.storage
+      .from(VIDEO_CLIPS_BUCKET)
+      .download(a.attemptPath);
+    expect(downloadError).toBeNull();
+    expect(await blob!.text()).toBe('attempt-a');
+  });
+
+  it('8: user B cannot sign or download user A\'s attempt object', async () => {
+    // Both endpoints, because they are different Storage routes: the
+    // acceptance criterion names signing, while SupabaseStore.downloadObject
+    // uses download.
+    const { data: signed, error: signError } = await b.client.storage
+      .from(VIDEO_CLIPS_BUCKET)
+      .createSignedUrl(a.attemptPath, 60);
+    expect(signError, 'B must not be able to sign A\'s attempt clip').not.toBeNull();
+    expect(signed).toBeNull();
+
+    const { error: downloadError } = await b.client.storage
+      .from(VIDEO_CLIPS_BUCKET)
+      .download(a.attemptPath);
+    expect(downloadError, 'B must not be able to download A\'s attempt clip').not.toBeNull();
+  });
+
+  it('9: both users can sign the shared reference object', async () => {
+    for (const user of [a, b]) {
+      const { data, error } = await user.client.storage
+        .from(VIDEO_CLIPS_BUCKET)
+        .createSignedUrl(referenceObjectPath, 60);
+      expect(error, 'reference clips stay readable by any signed-in user').toBeNull();
+      expect(data?.signedUrl).toBeTruthy();
+    }
+  });
+
+  it('10: a rendered frame follows its extraction\'s visibility', async () => {
+    const { data: own, error: ownError } = await a.client.storage
+      .from(RENDERED_FRAMES_BUCKET)
+      .createSignedUrl(frameObjectPath, 60);
+    expect(ownError, 'A owns the extraction this frame belongs to').toBeNull();
+    expect(own?.signedUrl).toBeTruthy();
+
+    const { error: otherError } = await b.client.storage
+      .from(RENDERED_FRAMES_BUCKET)
+      .createSignedUrl(frameObjectPath, 60);
+    expect(otherError, 'B must not reach a frame from A\'s extraction').not.toBeNull();
+  });
+
+  it('11: user A cannot upload a new object into video-clips', async () => {
+    const { error } = await a.client.storage
+      .from(VIDEO_CLIPS_BUCKET)
+      .upload(videoClipPath(SKILL, 'attempt', 'forged.mp4'), Buffer.from('forged'), {
+        contentType: 'video/mp4',
+      });
+    expect(error, 'no client INSERT policy exists on storage.objects').not.toBeNull();
+  });
+
+  it('12: user A cannot overwrite user B\'s attempt object', async () => {
+    await a.client.storage
+      .from(VIDEO_CLIPS_BUCKET)
+      .upload(b.attemptPath, Buffer.from('tampered'), {
+        contentType: 'video/mp4',
+        upsert: true,
+      });
+
+    // Assert on the bytes, not on the returned error. A write that is
+    // rejected and a write that is silently dropped both leave B's file
+    // intact, and it is the file being intact that issue #3 cares about.
+    const { data, error } = await admin.storage
+      .from(VIDEO_CLIPS_BUCKET)
+      .download(b.attemptPath);
+    expect(error).toBeNull();
+    expect(await data!.text()).toBe('attempt-b');
   });
 });
