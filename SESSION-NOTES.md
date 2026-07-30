@@ -13,6 +13,89 @@ For "what is true right now" rather than "what changed", read `STATE.md` instead
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-07-30 — Travis
+
+**TL;DR:** RLS policies are live on all four tables. The anon key now reads nothing unless
+someone is signed in, and a signed-in user sees only their own attempts. There is a new test
+that proves this against the real database. Three things below need action from you before
+you next run anything in `scripts/`.
+
+**What changed**
+
+- `supabase/migrations/0003_rls_policies.sql` is written and applied. SELECT-only policies for
+  `authenticated`. There are no write policies at all, which is deliberate: under RLS an absent
+  policy denies, so client writes are impossible by construction rather than by a rule someone
+  has to remember. Every insert still goes through server-side tooling on the secret key.
+- New test lane in `scripts/`. `npm test --workspace scripts` runs `rlsIsolation.test.ts`,
+  which creates two real auth users, signs both in, and checks each can only see its own rows.
+  Six assertions, all passing.
+- New probe: `npm run audit-rls --workspace scripts` reports what the publishable key can read
+  versus what the secret key can read.
+- `supabase-client` now accepts `SUPABASE_PUBLISHABLE_KEY` as well as the legacy
+  `SUPABASE_ANON_KEY`, and has its own small test suite for key resolution.
+- CI is switched off for now. `.github/workflows/ci.yml` is still there;
+  `gh workflow enable CI` brings it back. We are prioritising MVP speed.
+- All seven ADRs are Accepted, including 0003 (laterality) and 0005 (canonicalization), so
+  **#9 and #10 are unblocked**.
+
+**What this means for you**
+
+1. **Add `SUPABASE_PUBLISHABLE_KEY` to your `scripts/.env`.** Supabase dashboard, Project
+   Settings, API Keys, the publishable one. Without it the new tests fail immediately. Your
+   `SUPABASE_SECRET_KEY` is unchanged and everything else in `scripts/` works exactly as
+   before, because the secret key bypasses RLS entirely.
+2. **Do not run `npm test --workspace scripts` at the same time as me.** Its cleanup deletes
+   anything with the `rls-test-` prefix. If our runs overlap, my cleanup can delete your
+   in-flight fixtures. It cannot touch real data, the filters are anchored to that prefix. It
+   will just fail your run in a confusing way.
+3. **If you point anything at the anon/publishable key, expect zero rows.** That is correct
+   behaviour now, not a bug. You need a signed-in user. This is exactly the failure mode that
+   would have looked like a data bug once the app existed, which is why it was worth doing
+   before the app exists.
+4. **`0001_schema.sql`'s header comment is now false.** It still says RLS is intentionally left
+   disabled on these tables. It is not. I did not edit it, because we do not edit applied
+   migrations. Read `0003_rls_policies.sql`'s header instead.
+5. **Storage is now the weak link.** `0002_storage_policies.sql` still lets any signed-in user
+   read the entire `video-clips` bucket, so a row can be hidden while its video stays
+   downloadable. That is issue #3, and I left a comment on it: `paths.ts` builds
+   `<skill>/<role>/<filename>` with no user segment, so #3 cannot be fixed by writing a
+   smarter policy. It needs a user segment in the path, or signed URLs for everything.
+
+**Verified this session**
+
+- `npm test --workspace scripts` → 6 passing, against the live database
+- `npm test --workspace pipeline` → 101 passing, 13 files
+- `npm test --workspace supabase-client` → 7 passing
+- `npx tsc --noEmit` clean in all three workspaces
+- `npm run check-state --workspace scripts` → ok
+- The audit probe measured the publishable key reading 0 rows from all four tables while the
+  secret key sees them
+
+**Process change, same day: we are done with pull requests**
+
+- **Work goes straight to `main` now.** No feature branches required, no PRs. ADR
+  `0008-commit-directly-to-main.md` records it; ADR 0007 is amended to point at it.
+- **`Closes #N` moves into the commit message.** GitHub honours the closing keyword from a
+  commit pushed to the default branch exactly as it did from a PR, so issues still close
+  themselves and the board still matches reality. Nothing about Issues changes.
+- **Two things this makes load-bearing, since CI is also off.** There is now no review and no
+  automated check anywhere:
+  1. `npm test --workspace pipeline` before every push.
+  2. `npm run check-state --workspace scripts` before every push — this is what catches
+     conflict markers, which the old repo committed four separate times.
+- **`SESSION-NOTES.md` is now the only handoff channel.** We used to have two: a PR description
+  per unit of work, and this file per session. One is gone. If an entry does not get written,
+  you can only find out what I did by reading diffs.
+
+**Still open**
+
+- The RLS work above is now merged to `main` (it went through PR #34 before this change).
+- Whether `0001` and `0002` actually match the live schema is still unverified. Only RLS state
+  on the four tables was measured directly.
+- Migrations are still pasted into Studio by hand. That is #5, deferred alongside CI.
+- Next up is **#9, kinematic laterality**, which is your area. It is unblocked and testable
+  against the `real-clip-free-throw-back` fixture that the current heuristic gets wrong.
+
 ## 2026-07-29 — Travis
 
 **TL;DR:** No code changes. Planned the v2 production architecture, reviewed everything

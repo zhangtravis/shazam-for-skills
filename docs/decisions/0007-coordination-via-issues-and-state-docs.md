@@ -1,8 +1,13 @@
 # 0007. Coordination via GitHub Issues plus two small docs
 
 **Date:** 2026-07-29
-**Status:** Accepted
+**Status:** Accepted — pull-request portion superseded by [0008](0008-commit-directly-to-main.md)
 **Deciders:** Travis
+
+> **Amendment (2026-07-30):** work now lands on `main` directly; there are no pull requests.
+> The `Closes #N` link moved from the PR description into the commit message, which GitHub
+> honours identically. Everything else below stands. See [0008](0008-commit-directly-to-main.md)
+> for what that costs — chiefly that `SESSION-NOTES.md` is now the *only* handoff channel.
 
 ## Context
 

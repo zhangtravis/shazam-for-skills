@@ -7,12 +7,12 @@ Three panels describing the v2 architecture, plus the original whiteboard they c
 silently and nobody notices, which is exactly why the reasoning lives in ADRs instead of here.
 
 **Diagrams live here as Mermaid source, not as images.** GitHub renders the fences inline, so
-they display in the repo and in pull requests without any image files.
+they display in the repo without any image files.
 
-That is deliberate. A committed PNG is opaque to review — the architecture can change and the
-picture can quietly stop matching, and no diff will ever say so. Mermaid means a diagram change
-shows up in `git diff` next to the code that motivated it. If you change the architecture and
-forget the diagram, the PR shows an unchanged file that should have changed.
+That is deliberate. A committed PNG is opaque — the architecture can change and the picture can
+quietly stop matching, and no diff will ever say so. Mermaid means a diagram change shows up in
+`git diff` next to the code that motivated it. If you change the architecture and forget the
+diagram, the commit shows an unchanged file that should have changed.
 
 ---
 

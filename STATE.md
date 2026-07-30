@@ -1,19 +1,20 @@
 # STATE — read this first
 
-<!-- HARD RULES (CI-enforced by scripts/checkState.ts):
+<!-- HARD RULES (enforced by scripts/checkState.ts — run it yourself, CI is off):
      1. This file is REWRITTEN in place, never appended to. Max 60 lines.
      2. It holds only CURRENT state. History goes in SESSION-NOTES.md.
      3. Nothing enters "Works today" without the command that verified it.
-     4. Conflict markers are a CI failure. Resolve, never commit. -->
+     4. Never commit a conflict marker. -->
 
-**Last updated:** 2026-07-29 · Travis's session
+**Last updated:** 2026-07-30 · Travis's session
 
 ## Works today
 
 - `pipeline/` analysis math, reference + attempt entrypoints — `npm test --workspace pipeline` → 101 passing, 13 files
 - All three workspaces typecheck — `npx tsc --noEmit` clean in `pipeline`, `supabase-client`, `scripts`
 - Dependencies install clean from the repo root — `npm install` → 0 vulnerabilities
-- `supabase-client` data layer + `scripts/` CLI tooling exist, compile, and now run successfully against the live DB — `scripts/.env` credentials authenticate, confirmed by `npm test --workspace scripts` → 6 passing: RLS policies on all four tables are read-only for `authenticated`, isolation proven both directions with two real users
+- **RLS is live on all four tables**, read-only for `authenticated`, isolation proven both directions with two real auth users — `npm test --workspace scripts` → 6 passing
+- `scripts/.env` credentials authenticate against the live v2 project — `npm run audit-rls --workspace scripts` (publishable key reads 0 rows, secret key sees them)
 
 ## Not built yet
 
@@ -23,24 +24,26 @@ the Python pose extractor · reference generation
 
 ## In flight
 
-- Nothing assigned. Phase 0a (this doc set) is the only completed work; no code written yet.
-- **All seven ADRs are Accepted** — 0003 (laterality) and 0005 (canonicalization) got Richard's
+- Nothing assigned.
+- **All eight ADRs are Accepted.** 0003 (laterality) and 0005 (canonicalization) have Richard's
   sign-off, so **#9 and #10 are unblocked**. 0003 still lands before 0005.
-- **32 open issues** cover the whole backlog: 25 in `v1`, 1 in `v1.5`, 6 in `v2`.
-  Start with `gh issue list --label phase:0b-foundations` — #2 and #3 are the security ones.
+- **31 open issues**: 24 in `v1`, 1 in `v1.5`, 6 in `v2`. `#2` (RLS policies) is closed.
+  Next up: `gh issue list --label phase:0b-foundations` — `#3` is the remaining security one.
 
 ## Blocked / needs a human
 
 - **`0002_storage_policies.sql` grants unscoped read on the whole `video-clips` bucket**
-  to `anon, authenticated` → cross-user video leak once accounts exist. Fix before Phase 3.
+  to `anon, authenticated` → cross-user video leak once accounts exist. Issue #3, blocks Phase 3.
 - **Migrations are applied by hand in the Supabase Studio SQL editor.** No CLI or DB
-  credentials configured. Needs a Supabase access token + DB password as CI secrets.
-- **`0003_rls_policies.sql` is confirmed applied**, and the v1 Supabase project is confirmed
-  repurposed for v2 (2026-07-29) — `scripts/.env` credentials authenticate against it, proven by
-  `scripts/auditRlsState.ts` (publishable key reads 0 rows from all four tables, secret key sees
-  them) and `scripts/test/rlsIsolation.test.ts` (6/6, per-user isolation proven both directions).
-  Whether `0001_schema.sql` and `0002_storage_policies.sql` fully match the live schema is still
-  unverified — only RLS state on the four tables has been directly measured.
+  credentials configured. Issue #5, deferred with CI.
+- **Whether `0001_schema.sql` and `0002_storage_policies.sql` match the live schema is
+  unverified.** Only RLS state on the four tables has been directly measured.
+
+## Process
+
+Work lands on `main` directly — no branches, no PRs (`docs/decisions/0008-*.md`). CI is
+disabled, so `npm test --workspace pipeline` and `npm run check-state --workspace scripts` are
+the only gates and you have to run them yourself.
 
 ## Where truth lives
 

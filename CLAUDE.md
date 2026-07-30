@@ -16,14 +16,20 @@ has zero context outside this repo.
 
 ## Session end (before any push)
 
-1. `npm test --workspace pipeline` must pass. Unverified is not done. CI is disabled (see
-   § CI/CD), so this is a manual step — nothing checks a push for you.
-2. Rewrite `STATE.md` to match reality.
-3. Prepend one `SESSION-NOTES.md` entry. Fill in "What this means for you" honestly,
-   including when the answer is "nothing".
-4. Open a PR with **`Closes #N`** in the description. That line is what ties the PR to its
-   task and auto-closes the issue on merge — without it the board drifts from reality.
-   The PR description is the handoff.
+**Work goes straight to `main`. No branches required, no pull requests** — see
+`docs/decisions/0008-commit-directly-to-main.md`.
+
+1. `npm test --workspace pipeline` must pass. Unverified is not done.
+2. `npm run check-state --workspace scripts` must pass.
+   Steps 1 and 2 are the only gates that exist: CI is disabled (§ CI/CD) and there is no PR
+   review, so nothing checks a push for you. Skipping them breaks `main` for both of us.
+3. Rewrite `STATE.md` to match reality.
+4. Prepend one `SESSION-NOTES.md` entry. Fill in "What this means for you" honestly, including
+   when the answer is "nothing". **This is now the only handoff channel** — without PR
+   descriptions, an unwritten entry means the other person can only find out by reading diffs.
+5. Put **`Closes #N`** in the commit message. GitHub honours the closing keyword from a commit
+   pushed to the default branch exactly as it did from a PR, so issues still close themselves
+   and the board still matches reality.
 
 ## Where truth lives
 
