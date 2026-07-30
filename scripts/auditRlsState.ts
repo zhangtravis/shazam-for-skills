@@ -11,6 +11,12 @@
  * row counts answers the operative question directly: can a client
  * actually read these tables?
  *
+ * Row counts alone cannot distinguish "RLS on with no policies" from "RLS
+ * on with policies that correctly exclude anon" - both produce anon 0,
+ * service > 0. As of the RLS-policies migration, policies exist and this
+ * script will report exactly that reading for the correct, working state -
+ * do not read `anon 0` as proof issue #2 is still open.
+ *
  * See docs/superpowers/specs/2026-07-29-rls-policies-design.md "Step 0".
  */
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
@@ -48,9 +54,11 @@ async function main(): Promise<void> {
   }
 
   console.log('\nHow to read this:');
-  console.log('  anon 0, service > 0   -> RLS is ON with no policies. Issue #2 confirmed.');
-  console.log('  anon == service > 0   -> RLS is OFF. 0001_schema.sql is right, the issue is wrong.');
-  console.log('  anon ERROR            -> investigate before writing the migration.');
+  console.log('  anon 0, service > 0   -> anon cannot read. Consistent with EITHER "RLS on,');
+  console.log('                           no policies" OR "RLS on, policies correctly exclude');
+  console.log('                           anon" - row counts alone cannot tell these apart.');
+  console.log('  anon == service > 0   -> RLS is OFF, or a policy grants anon full read access.');
+  console.log('  anon ERROR            -> investigate before trusting any row-count reading here.');
 }
 
 main().catch((err: unknown) => {

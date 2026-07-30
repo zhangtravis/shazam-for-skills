@@ -213,6 +213,77 @@ beforeAll(async () => {
   b = await seedUser('b');
 }, 60_000);
 
+// Idempotent cleanup pass promised by the design spec ("Mitigated by a
+// rls-test+<runid>@ email prefix and an idempotent cleanup pass that
+// deletes anything matching the prefix"). Unlike the current-run cleanup
+// in afterAll below - which only knows about SKILL and createdUserIds - this
+// sweeps by prefix, so it also reclaims orphans left behind by a PREVIOUS
+// run that crashed, timed out in beforeAll (60s), or was killed before its
+// own afterAll fired. Those rows and auth users would otherwise be
+// stranded in the shared project forever.
+//
+// Deliberately only called from afterAll, never at the start of a run: a
+// sweep at the start cannot tell "stale leftover from a dead run" apart
+// from "a second copy of this test currently running against the same
+// shared project", and deleting the latter's in-flight fixtures out from
+// under it would be worse than leaving stale rows around.
+//
+// Every step is independently wrapped so one failure cannot skip the
+// rest, same rationale as the current-run cleanup below. Ordering matters:
+// video_clips first (cascades to pose_extractions and attempt_evaluations),
+// then reference_bands (no cascade), then auth users - do not reverse
+// this.
+//
+// The `like('skill', 'rls-test-%')` / email-prefix `rls-test+` filters are
+// the entire safety mechanism here. This project is shared with a second
+// developer, so a broadened filter would silently delete real work.
+async function sweepStaleTestData(): Promise<void> {
+  try {
+    await admin.from('video_clips').delete().like('skill', 'rls-test-%');
+  } catch (err) {
+    console.error('afterAll: failed to sweep stale video_clips', err);
+  }
+  try {
+    await admin.from('reference_bands').delete().like('skill', 'rls-test-%');
+  } catch (err) {
+    console.error('afterAll: failed to sweep stale reference_bands', err);
+  }
+  try {
+    // listUsers is paginated (confirmed via @supabase/auth-js's Pagination
+    // type: nextPage/lastPage/total). Walk every page rather than assuming
+    // stale users all fit on the first one; nextPage is null on the last
+    // page.
+    let page = 1;
+    for (;;) {
+      const { data, error } = await admin.auth.admin.listUsers({
+        page,
+        perPage: 200,
+      });
+      if (error) {
+        console.error('afterAll: failed to list auth users for sweep', error);
+        break;
+      }
+      const stale = data.users.filter((u) =>
+        (u.email ?? '').startsWith('rls-test+'),
+      );
+      for (const user of stale) {
+        try {
+          await admin.auth.admin.deleteUser(user.id);
+        } catch (err) {
+          console.error(
+            `afterAll: failed to sweep stale auth user ${user.id}`,
+            err,
+          );
+        }
+      }
+      if (!data.nextPage) break;
+      page = data.nextPage;
+    }
+  } catch (err) {
+    console.error('afterAll: failed to sweep stale auth users', err);
+  }
+}
+
 afterAll(async () => {
   // Teardown uses a raw service client: SupabaseStore has no delete
   // methods because the application never deletes these rows.
@@ -244,6 +315,11 @@ afterAll(async () => {
       console.error(`afterAll: failed to delete auth user ${userId}`, err);
     }
   }
+
+  // Reclaim orphans from any prior crashed/killed run, in addition to this
+  // run's own rows above (which the prefix sweep also matches - deleting
+  // already-deleted rows is a harmless no-op).
+  await sweepStaleTestData();
 }, 60_000);
 
 // ---------------------------------------------------------------- assertions
