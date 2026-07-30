@@ -2,7 +2,7 @@
 
 **Date:** 2026-07-29
 **Issue:** [#2](https://github.com/zhangtravis/shazam-for-skills/issues/2) — Write RLS policies for all four tables
-**Status:** Approved, not yet implemented
+**Status:** Implemented 2026-07-29 — migration 0003, test `scripts/test/rlsIsolation.test.ts`
 **Author:** Travis (design session with Claude)
 
 Read `docs/ARCHITECTURE.md` § Data model for what the four tables mean. This spec only
