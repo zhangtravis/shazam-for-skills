@@ -13,6 +13,77 @@ For "what is true right now" rather than "what changed", read `STATE.md` instead
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-07-31 — Richard (second session)
+
+**TL;DR:** The full attempt loop runs end to end against the live project now - real video,
+real extraction, real coaching call (when the key works), real rendered stills, real persisted
+row. Built a local UI to look at all of it without an app. One real blocker: the Anthropic key
+in `scripts/.env` is dead, so coaching *quality* is still unverified even though the loop's
+*plumbing* is proven.
+
+**What changed**
+
+- New `coach/` workspace, ported from the archived build: strict tool-use JSON schema, grounding
+  system prompt (now built from `skill.name` instead of hardcoded to basketball - a five-minute
+  change worth doing now, not later), deterministic fallback. Retired the thinner duplicate that
+  was living in `pipeline/src/coachOutput.ts`.
+- `analyzeAttempt.ts` now calls `coach` for real, derives `priorFlaws` from the previous
+  evaluation's own coaching text (not just a joint-name guess), and renders each attempt's own
+  key-frame stills with the real flaw-callout joint - previously only reference clips got stills
+  at all. The render-and-upload loop is shared (`renderKeyFrameStills.ts`) between reference and
+  attempt paths now instead of being reference-only.
+- Widened the renderer's joint set from 4 to 6 (added shoulder/hip) - `coach`'s `Joint` type
+  already declared them, the renderer just hadn't caught up.
+- New `devtools/` directory - a standing home for tools like this, not one-off scratch scripts.
+  First tool: `devtools/review`, a small dependency-free local server + vanilla-JS page for
+  browsing reference clips and attempts against live data - metrics, phases, diffs
+  color-coded in/out-of-band, coaching text, rendered stills. Needed three new read-only
+  `SupabaseStore` methods (`getVideoClipById`, `getPoseExtractionById`,
+  `listAttemptEvaluationsForSkill`, `listSkills`) - nothing else changed there.
+
+**What this means for you**
+
+1. **`ANTHROPIC_API_KEY` needs a real value.** The live run hit a 401 and fell back correctly
+   (logged loudly, no crash, persisted fallback output) - which proves the degrade path works,
+   but nobody has actually seen real Claude coaching output yet. That was the entire point of
+   porting `coach`. If you have a working key, drop it into `scripts/.env` and re-run
+   `npx tsx analyzeAttempt.ts <label>` from `scripts/`.
+2. **`devtools/review` is genuinely useful for this today, not just in principle.** Run
+   `npm run start --workspace devtools-review`, open `http://localhost:4500` - it's already
+   showing all 8 reference clips and the one real attempt from this session.
+3. **Worth a look, not confirmed as a problem:** the 8 newly-seeded reference clips (mixed
+   camera angles, first footage that isn't the original two lab clips) resolve laterality to
+   `left` for 3 of 8, `right` for 5 of 8. Plausible (different people, different angles), but I
+   only rendered-and-checked this by eye for the original two clips, not these eight.
+4. **Multi-sport generalization hasn't started.** `ContractMetrics`, the four phase names
+   (`setup`/`dip`/`release`/`followThrough`), and `checkAttemptValidity`'s wrist-raise check are
+   all still basketball-specific. Real design work, not a quick pass - flagging so it doesn't
+   look forgotten.
+
+**Verified this session**
+
+- A real (non-`--dry-run`) attempt run against the live project: extraction, canonicalization,
+  laterality, diff against the 8-clip pooled band, fallback coaching (real Claude call 401'd),
+  persistence (`video_clips`/`pose_extractions`/`attempt_evaluations`), rendered stills uploaded
+  - all checked directly in Supabase and in `devtools/review`.
+- `devtools/review`'s four API routes against live data, and the actual rendered page in a real
+  browser (confirmed images load - first attempt looked broken but was a screenshot-timing
+  artifact, not a real bug, confirmed via `img.complete`/`naturalWidth`).
+- `npm test --workspace pipeline` → 109/14, `npm test --workspace coach` → 18/4,
+  `npm test --workspace supabase-client` → 7/1. `npx tsc --noEmit` clean in all five workspaces.
+  `npm run check-state --workspace scripts` → ok.
+- Did not re-verify RLS/storage isolation this session (no `SUPABASE_PUBLISHABLE_KEY` on this
+  machine) - nothing touched that area, so no reason to expect it moved.
+
+**Still open**
+
+- Get a working `ANTHROPIC_API_KEY` in, then actually read what Claude says about a real
+  attempt before calling the loop validated.
+- Multi-sport generalization - next up, sequenced after the above since judging output quality
+  on a broken key isn't possible yet and shouldn't be deferred further by a bigger detour.
+- Commits from this session are local only, not pushed - wanted the API-key blocker and the
+  laterality-variance note surfaced before pushing.
+
 ## 2026-07-31 — Richard
 
 **TL;DR:** #9 and #10 are done - `pickShootingSide` is gone, replaced by a declared per-skill

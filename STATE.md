@@ -10,41 +10,47 @@
 
 ## Works today
 
-- `pipeline/` analysis math, now including canonicalization + kinematic laterality (#9, #10)
-  — `npm test --workspace pipeline` → 115 passing, 14 files
-- All three workspaces typecheck — `npx tsc --noEmit` clean in `pipeline`, `supabase-client`, `scripts`
-- Dependencies install clean from the repo root — `npm install` → 0 vulnerabilities
-- **RLS is live on all four tables**, read-only for `authenticated`, isolation proven both directions with two real auth users — carried over from last session, not re-verified this session (no `SUPABASE_PUBLISHABLE_KEY` in this machine's `scripts/.env` yet)
-- **Storage objects are owner-scoped in both buckets and no client can write to either** — same caveat as above
-- `content/skills.json` declares each skill's `laterality` config (`model`/`limbSet`/`signal`/`landmark`) — no more hardcoded shooting-side function
+- Full attempt loop, real Supabase writes, real video: extract → canonicalize → laterality →
+  validity → diff against the pooled reference band → coach → render flaw-callout stills →
+  persist — `npx tsx analyzeAttempt.ts free-throw-right` (no `--dry-run`), verified via a real
+  run against the live project, output checked in `devtools/review`
+- `coach/` (new workspace): real Claude call + deterministic fallback, ported from the archived
+  build — `npm test --workspace coach` → 18 passing, 4 files
+- `devtools/review` (new): local UI for browsing reference clips + attempts against live data,
+  verified in a real browser (skeleton-overlay stills render correctly) — `npm run start
+  --workspace devtools-review`, http://localhost:4500
+- `pipeline/` — `npm test --workspace pipeline` → 109 passing, 14 files (coachOutput tests moved
+  to `coach/`; gained `keyEventsSmoothingBoundary.test.ts` from Travis)
+- All four workspaces typecheck — `npx tsc --noEmit` clean in `pipeline`, `coach`,
+  `supabase-client`, `scripts`, `devtools/review`
+- `npm install` from root → 0 vulnerabilities
 
 ## Not built yet
 
-API service · both workers · both pgmq queues · the Expo app · any real Claude call
-(`pipeline/src/coachOutput.ts`'s `fallbackFeedback` is a deterministic stand-in) · auth ·
-the Python pose extractor · reference generation · `bilateral_symmetric`/`stance_handedness`
-laterality models (declared, throw if requested — nothing needs them yet)
+API service · both workers · both pgmq queues · the Expo app · auth · the Python pose extractor ·
+reference generation · `bilateral_symmetric`/`stance_handedness` laterality models · multi-sport
+metric/phase system (still hardcoded to basketball's six metrics + four phase names — next up)
 
 ## In flight
 
-- **#9 (laterality) and #10 (canonicalization) are implemented and tested, not yet committed.**
-  Found and fixed a real bug along the way, not just wired the ADRs as designed: a naive
-  kinematic signal picked the WRONG arm on `real-clip-free-throw-right`, because an occluded
-  landmark's noisy position estimate outscored the true, visible one. Fix is confidence-gating
-  every signal on per-frame visibility before computing anything from it — see
-  `docs/PIPELINE.md` §4.2. Confirmed by rendering the actual frames, not just re-reading the
-  numbers.
-- Canonicalization measurably changes nothing for today's six metrics (verified against both
-  real fixtures) - value is future-proofing, not a score change. See `docs/PIPELINE.md` §4.1
-  before assuming it fixed a back-view discrepancy; it didn't, because there wasn't one to fix.
+- **Real Claude coaching is unverified — `ANTHROPIC_API_KEY` in `scripts/.env` returns 401
+  Invalid authentication credentials.** The real run above degraded to fallback correctly (no
+  crash, logged loudly), so the *plumbing* is proven, but the actual coaching text quality —
+  the reason `coach` got ported — is not yet judged by anyone. Needs a valid key.
+- Multi-sport generalization (#9/#10's sibling concern) not started: `ContractMetrics`, the four
+  phase names, and `checkAttemptValidity`'s wrist-raise assumption are still basketball-specific.
+- Worth a look, not yet investigated: the 8 newly-seeded reference clips (mixed camera angles,
+  first non-lab-condition footage) resolve laterality to `left` for 3 of 8 and `right` for 5 of
+  8 — plausibly correct (different people, different angles) but unconfirmed by rendering, unlike
+  the original two clips.
 - **30 open issues** as of last session: 23 in `v1`, 1 in `v1.5`, 6 in `v2`.
 
 ## Blocked / needs a human
 
-- **Migrations are applied by hand in the Supabase Studio SQL editor.** No CLI or DB
-  credentials configured. Issue #5, deferred with CI.
-- **Whether `0001_schema.sql` matches the live schema is unverified.** Directly measured:
-  RLS state on the four tables, and the three `storage.objects` policies. Nothing else.
+- **`ANTHROPIC_API_KEY` needs a valid value** — see "In flight" above.
+- Migrations are applied by hand in the Supabase Studio SQL editor. No CLI or DB credentials
+  configured. Issue #5, deferred with CI.
+- Whether `0001_schema.sql` matches the live schema beyond RLS state is still unverified.
 
 ## Process
 
