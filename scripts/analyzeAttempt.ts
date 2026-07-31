@@ -27,6 +27,9 @@ import { analyzeAttempt as runAnalyzeAttempt, type FrameLandmarks, type Laterali
 import { generateFeedback, type DrillSpec, type SkillConfig } from 'coach';
 import { SupabaseStore, VIDEO_CLIPS_BUCKET, videoClipPath, type AttemptEvaluationRow } from 'supabase-client';
 import { probeVideo } from './probeVideo';
+import { renderKeyFrameStills } from './renderKeyFrameStills';
+
+const STILLS_WORK_DIR = path.join('output', 'rendered_frames');
 
 const PORT = process.env.EXTRACT_SERVER_PORT || 8934;
 const BASE_URL = `http://localhost:${PORT}`;
@@ -187,6 +190,24 @@ async function main() {
         });
         evaluationId = evaluation.id;
         console.log(`  persisted: video_clips.id=${clipId} pose_extractions.id=${extractionId} attempt_evaluations.id=${evaluationId}`);
+
+        // Two-pass rendering (docs/PIPELINE.md §11): only now, after coach
+        // output exists, can a flaw-callout marker be drawn - the base
+        // overlay alone doesn't need to wait on any of this, but there's no
+        // reason to render it separately first when the priority-joint pick
+        // is already in hand by this point in the same run.
+        await renderKeyFrameStills({
+          store,
+          skill: SKILL_ID,
+          extractionId: extraction.id,
+          videoPath: filePath,
+          fps: result.fps,
+          landmarks: frames,
+          phases: result.phases,
+          side: result.side,
+          priorityJointFor: (phase) => feedback.perPhaseFeedback[phase]?.priorityJoint ?? null,
+          workDir: STILLS_WORK_DIR,
+        });
       } catch (e) {
         persistError = e instanceof Error ? e.message : String(e);
         console.error(`  PERSIST FAILED: ${persistError}`);

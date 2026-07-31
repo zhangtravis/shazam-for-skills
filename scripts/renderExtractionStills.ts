@@ -7,10 +7,11 @@
 //   rendered-frames/<skill>/<pose_extraction_id>/<phase>.png
 //
 // No flaw-callout marker is drawn - a reference still is the gold standard
-// by definition, nothing to flag. Uploaded stills are keyed by
-// pose_extraction_id, so re-running `extractReferencePoses.ts` (which
-// writes a NEW extraction row) naturally produces a new, distinct set of
-// stills rather than silently overwriting the old ones.
+// by definition, nothing to flag (see renderKeyFrameStills.ts). Uploaded
+// stills are keyed by pose_extraction_id, so re-running
+// `extractReferencePoses.ts` (which writes a NEW extraction row) naturally
+// produces a new, distinct set of stills rather than silently overwriting
+// the old ones.
 //
 // Numeric data (phases, metrics, tolerance bands) is NOT cached here - it's
 // already natively queryable straight from `pose_extractions`/
@@ -19,24 +20,19 @@
 import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
-import { type Phase } from 'pipeline';
-import { SupabaseStore, RENDERED_FRAMES_BUCKET, renderedFramePath } from 'supabase-client';
+import { SupabaseStore } from 'supabase-client';
 import { probeVideo } from './probeVideo';
-import { renderAnnotatedFrame } from './renderAnnotatedFrame';
+import { renderKeyFrameStills } from './renderKeyFrameStills';
 
 const SKILL_ID = process.argv[2] || 'basketball-free-throw';
 const DOWNLOADS_DIR = 'downloads';
 const WORK_DIR = 'output/rendered_frames';
-const PHASES: Phase[] = ['setup', 'dip', 'release', 'followThrough'];
 
 async function main() {
   const store = new SupabaseStore('service');
-  await store.ensureBucket(RENDERED_FRAMES_BUCKET);
 
   const extractions = await store.getLatestPoseExtractionsForSkill(SKILL_ID, 'reference');
   if (extractions.length === 0) throw new Error(`no reference pose_extractions for skill "${SKILL_ID}" - run "npm run extract-references" first`);
-
-  fs.mkdirSync(WORK_DIR, { recursive: true });
 
   for (const extraction of extractions) {
     const label = extraction.clip.label ?? extraction.clip.id;
@@ -53,26 +49,17 @@ async function main() {
     console.log(`\n[${label}] extraction ${extraction.id}`);
     const probe = await probeVideo(clipPath);
 
-    for (const phase of PHASES) {
-      const frameIdx = extraction.key_frames[phase];
-      const fl = extraction.landmarks[frameIdx];
-      if (!fl?.detected || !fl.image) {
-        console.warn(`  ${phase}: frame ${frameIdx} not detected, skipping still`);
-        continue;
-      }
-      const stillLocal = path.join(WORK_DIR, `${extraction.id}_${phase}.png`);
-      await renderAnnotatedFrame({
-        videoPath: clipPath,
-        timestampSeconds: frameIdx / probe.fps,
-        imageLandmarks: fl.image,
-        side: extraction.shooting_side,
-        priorityJoint: null, // reference = gold standard, no flaw callout
-        outPath: stillLocal,
-      });
-      const remotePath = renderedFramePath(SKILL_ID, extraction.id, phase);
-      await store.uploadObject(RENDERED_FRAMES_BUCKET, remotePath, fs.readFileSync(stillLocal), 'image/png');
-      console.log(`  uploaded ${remotePath}`);
-    }
+    await renderKeyFrameStills({
+      store,
+      skill: SKILL_ID,
+      extractionId: extraction.id,
+      videoPath: clipPath,
+      fps: probe.fps,
+      landmarks: extraction.landmarks,
+      phases: extraction.key_frames,
+      side: extraction.shooting_side,
+      workDir: WORK_DIR,
+    });
   }
 
   console.log('\nDone. Reference stills cached in the rendered-frames bucket.');
