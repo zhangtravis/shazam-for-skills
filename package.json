@@ -5,6 +5,7 @@
     "pipeline",
     "coach",
     "supabase-client",
-    "scripts"
+    "scripts",
+    "devtools/*"
   ]
 }

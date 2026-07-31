@@ -1,0 +1,22 @@
+{
+  "name": "devtools-review",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local, service-key-backed web UI for browsing reference clips and attempts: metrics, diffs, coach feedback, and rendered stills, side by side. Human QA for the pipeline + coach output - see devtools/README.md.",
+  "scripts": {
+    "start": "tsx server.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "pipeline": "0.1.0",
+    "coach": "0.1.0",
+    "supabase-client": "0.1.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.2",
+    "typescript": "^5.4.5",
+    "@types/node": "^22.10.0"
+  }
+}

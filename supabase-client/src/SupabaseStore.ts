@@ -96,6 +96,12 @@ export class SupabaseStore {
     return data;
   }
 
+  async getVideoClipById(id: string): Promise<VideoClipRow | null> {
+    const { data, error } = await this.client.from('video_clips').select('*').eq('id', id).maybeSingle();
+    if (error) throw new Error(`getVideoClipById: ${error.message}`);
+    return data;
+  }
+
   // ---------------------------------------------------------------- pose_extractions
 
   async createPoseExtraction(input: {
@@ -139,6 +145,12 @@ export class SupabaseStore {
       .limit(1)
       .maybeSingle();
     if (error) throw new Error(`getLatestPoseExtraction: ${error.message}`);
+    return data;
+  }
+
+  async getPoseExtractionById(id: string): Promise<PoseExtractionRow | null> {
+    const { data, error } = await this.client.from('pose_extractions').select('*').eq('id', id).maybeSingle();
+    if (error) throw new Error(`getPoseExtractionById: ${error.message}`);
     return data;
   }
 
@@ -232,6 +244,36 @@ export class SupabaseStore {
       .maybeSingle();
     if (error) throw new Error(`getLatestAttemptEvaluationForSkill: ${error.message}`);
     return data;
+  }
+
+  async getAttemptEvaluationById(id: string): Promise<AttemptEvaluationRow | null> {
+    const { data, error } = await this.client.from('attempt_evaluations').select('*').eq('id', id).maybeSingle();
+    if (error) throw new Error(`getAttemptEvaluationById: ${error.message}`);
+    return data;
+  }
+
+  /** Every attempt_evaluations row for a skill, newest first - the listing
+   * counterpart to `getLatestAttemptEvaluationForSkill`. Used by the review
+   * devtool (see devtools/review/) to browse attempt history; nothing in
+   * the pipeline/coach flow itself needs more than the single latest row. */
+  async listAttemptEvaluationsForSkill(skill: SkillId, limit = 50): Promise<AttemptEvaluationRow[]> {
+    const { data, error } = await this.client
+      .from('attempt_evaluations')
+      .select('*, pose_extractions!inner(clip_id, video_clips!inner(skill, role))')
+      .eq('pose_extractions.video_clips.skill', skill)
+      .eq('pose_extractions.video_clips.role', 'attempt')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (error) throw new Error(`listAttemptEvaluationsForSkill: ${error.message}`);
+    return data ?? [];
+  }
+
+  /** Every distinct skill with at least one video_clips row - drives the
+   * review devtool's skill picker without a hardcoded skill list anywhere. */
+  async listSkills(): Promise<SkillId[]> {
+    const { data, error } = await this.client.from('video_clips').select('skill');
+    if (error) throw new Error(`listSkills: ${error.message}`);
+    return [...new Set((data ?? []).map((r) => r.skill as SkillId))].sort();
   }
 
   // ---------------------------------------------------------------- storage

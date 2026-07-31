@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Pipeline + coach review</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header>
+    <h1>Pipeline + coach review</h1>
+    <label>
+      Skill
+      <select id="skill-select"><option>loading…</option></select>
+    </label>
+    <nav>
+      <button class="tab-btn active" data-tab="references">Reference clips</button>
+      <button class="tab-btn" data-tab="attempts">Attempts</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="tab-references" class="tab-panel active">
+      <div id="references-list" class="card-grid"></div>
+    </section>
+
+    <section id="tab-attempts" class="tab-panel">
+      <div class="attempts-layout">
+        <div id="attempts-list" class="attempts-list"></div>
+        <div id="attempt-detail" class="attempt-detail">
+          <p class="empty-state">Select an attempt on the left.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
