@@ -11,7 +11,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.45.0"
+    "@supabase/supabase-js": "^2.45.0",
+    "pipeline": "0.1.0",
+    "coach": "0.1.0"
   },
   "devDependencies": {
     "typescript": "^5.4.5",

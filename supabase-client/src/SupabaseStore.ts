@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { FrameLandmarks, Phases, Side, ToleranceProfile, ContractMetrics, DiffResult, CoachOutput } from 'pipeline';
+import type { FrameLandmarks, Phases, Side, ToleranceProfile, ContractMetrics, DiffResult } from 'pipeline';
+import type { CoachOutput } from 'coach';
 import type { AttemptEvaluationRow, ClipRole, DtwConfidence, PoseExtractionRow, ReferenceBandRow, SkillId, VideoClipRow } from './types';
 
 export type SupabaseRole = 'anon' | 'service';

@@ -1,4 +1,5 @@
-import type { FrameLandmarks, Phases, Side, ToleranceProfile, ContractMetrics, DiffResult, CoachOutput } from 'pipeline';
+import type { FrameLandmarks, Phases, Side, ToleranceProfile, ContractMetrics, DiffResult } from 'pipeline';
+import type { CoachOutput } from 'coach';
 
 /** e.g. "basketball-free-throw" - used as-is in the API, storage paths, and
  * every table's `skill` column. Never invent a second slug for the same skill. */

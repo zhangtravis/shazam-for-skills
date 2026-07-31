@@ -7,7 +7,12 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
 import { createCanvas, loadImage } from 'canvas';
-import { LEFT_ELBOW, RIGHT_ELBOW, LEFT_KNEE, RIGHT_KNEE, LEFT_WRIST, RIGHT_WRIST, LEFT_ANKLE, RIGHT_ANKLE, type Side } from 'pipeline';
+import {
+  LEFT_ELBOW, RIGHT_ELBOW, LEFT_KNEE, RIGHT_KNEE, LEFT_WRIST, RIGHT_WRIST,
+  LEFT_ANKLE, RIGHT_ANKLE, LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP,
+  type Side,
+} from 'pipeline';
+import type { Joint } from 'coach';
 
 const execFileAsync = promisify(execFile);
 
@@ -24,12 +29,16 @@ const TELESTRATOR = '#FFD447';
 const CHALK = '#F2F4F6';
 const FLAG = '#FF6B4A';
 
-type Joint = 'elbow' | 'knee' | 'wrist' | 'ankle';
+// Full six-joint set `coach`'s Joint type declares, not just the four
+// basketball's own metrics touch - a future skill's priority joint (e.g.
+// hip rotation in a golf swing) must already be drawable here.
 const JOINT_TO_LANDMARKS: Record<Joint, [number, number]> = {
   elbow: [LEFT_ELBOW, RIGHT_ELBOW],
   knee: [LEFT_KNEE, RIGHT_KNEE],
   wrist: [LEFT_WRIST, RIGHT_WRIST],
   ankle: [LEFT_ANKLE, RIGHT_ANKLE],
+  shoulder: [LEFT_SHOULDER, RIGHT_SHOULDER],
+  hip: [LEFT_HIP, RIGHT_HIP],
 };
 
 async function extractStillFrame(videoPath: string, timestampSeconds: number, outPath: string): Promise<void> {

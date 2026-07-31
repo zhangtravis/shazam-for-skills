@@ -4,10 +4,11 @@
 // a regression check against the reference clips themselves and as the
 // model for a future real-upload driver.
 //
-// Coaching text here is the deterministic fallback (pipeline's
-// `fallbackFeedback`) - a real Claude call (a separate `coach` package) is
-// a later phase; this script's `diffs` output is exactly what that call
-// will eventually consume, unchanged.
+// Coaching is a real Claude call (the `coach` package) when
+// ANTHROPIC_API_KEY is set in scripts/.env; otherwise (or on any API
+// failure/refusal) `coach` degrades to its own deterministic fallback
+// automatically - this script doesn't need to know which happened except
+// to log `feedback.source`.
 //
 // Usage:
 //   npx tsx analyzeAttempt.ts                      # all reference clips, as attempts
@@ -15,14 +16,16 @@
 //   npx tsx analyzeAttempt.ts --dry-run            # no DB/storage writes
 //
 // Requires the static server running (`npm run server`) and
-// SUPABASE_URL/SUPABASE_SECRET_KEY in scripts/.env.
+// SUPABASE_URL/SUPABASE_SECRET_KEY in scripts/.env. ANTHROPIC_API_KEY is
+// optional - without it every attempt uses the deterministic fallback.
 import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Page } from 'playwright';
-import { analyzeAttempt as runAnalyzeAttempt, fallbackFeedback, type FrameLandmarks, type DrillCatalogEntry, type LateralityConfig } from 'pipeline';
-import { SupabaseStore, VIDEO_CLIPS_BUCKET, videoClipPath } from 'supabase-client';
+import { analyzeAttempt as runAnalyzeAttempt, type FrameLandmarks, type LateralityConfig, type Phase } from 'pipeline';
+import { generateFeedback, type DrillSpec, type SkillConfig } from 'coach';
+import { SupabaseStore, VIDEO_CLIPS_BUCKET, videoClipPath, type AttemptEvaluationRow } from 'supabase-client';
 import { probeVideo } from './probeVideo';
 
 const PORT = process.env.EXTRACT_SERVER_PORT || 8934;
@@ -36,8 +39,16 @@ const labels = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 
 const skillEntry = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'content', 'skills.json'), 'utf8')) as {
   id: string;
+  name: string;
+  instructions: string[];
   laterality: LateralityConfig;
-  drillCatalog: DrillCatalogEntry[];
+  drillCatalog: DrillSpec[];
+};
+const skillConfig: SkillConfig = {
+  id: skillEntry.id,
+  name: skillEntry.name,
+  instructions: skillEntry.instructions,
+  drills: skillEntry.drillCatalog,
 };
 
 function fmt(n: unknown, d = 1): string {
@@ -58,12 +69,27 @@ async function extractFrames(page: Page, label: string, probe: { fps: number; fr
   }));
 }
 
-/** Resolves fallbackFeedback's drillNames back to full catalog objects. */
+/** Resolves the coach's drillNames back to full catalog objects. */
 function resolveDrills(drillNames: string[]) {
   return drillNames
     .map((name) => skillEntry.drillCatalog.find((d) => d.name === name))
-    .filter((d): d is DrillCatalogEntry => !!d)
+    .filter((d): d is DrillSpec => !!d)
     .map(({ name, why, how }) => ({ name, why, how }));
+}
+
+/** Short, grounded flaw descriptions from the previous attempt's own
+ * coaching text - only the phases it actually flagged (priorityJoint set),
+ * so the model compares against real prior claims rather than a joint-name
+ * guess. Null on a first session (no previous evaluation), which is what
+ * forces coach's own progressNote to null regardless of what the model
+ * writes. */
+function derivePriorFlaws(previous: AttemptEvaluationRow | null): string[] | null {
+  if (!previous) return null;
+  const perPhase = previous.coach_output.perPhaseFeedback as Partial<Record<Phase, { feedback: string; priorityJoint: string | null }>>;
+  const flaws = Object.values(perPhase)
+    .filter((p): p is { feedback: string; priorityJoint: string } => !!p && p.priorityJoint !== null)
+    .map((p) => p.feedback);
+  return flaws.length > 0 ? flaws : null;
 }
 
 async function main() {
@@ -76,6 +102,7 @@ async function main() {
   const clipRows = await store.getVideoClips(SKILL_ID, 'reference');
   const targets = labels.length ? labels : clipRows.map((c) => c.label!).sort();
   console.log(`\nclips to analyze: ${targets.join(', ')}${DRY_RUN ? '  (DRY RUN - no DB/storage writes)' : ''}`);
+  console.log(process.env.ANTHROPIC_API_KEY ? 'coach: ANTHROPIC_API_KEY set - real Claude calls' : 'coach: no ANTHROPIC_API_KEY - deterministic fallback only');
 
   fs.mkdirSync(ARTIFACT_DIR, { recursive: true });
 
@@ -117,9 +144,16 @@ async function main() {
       );
     }
 
-    const feedback = fallbackFeedback(result.diffs, skillEntry.drillCatalog);
+    const previous = await store.getLatestAttemptEvaluationForSkill(SKILL_ID);
+    const priorFlaws = derivePriorFlaws(previous);
+
+    const feedback = await generateFeedback({ diff: result.diffs, skill: skillConfig, priorFlaws });
     const drills = resolveDrills(feedback.drillNames);
     console.log(`  feedback (source=${feedback.source}): ${feedback.overallFeedback}`);
+    for (const [phase, pf] of Object.entries(feedback.perPhaseFeedback)) {
+      console.log(`    ${phase.padEnd(14)} joint=${String(pf?.priorityJoint).padEnd(9)} ${pf?.feedback}`);
+    }
+    if (feedback.progressNote) console.log(`    progressNote: ${feedback.progressNote}`);
 
     let clipId: string | null = null;
     let extractionId: string | null = null;
@@ -127,8 +161,6 @@ async function main() {
     let persistError: string | null = null;
     if (!DRY_RUN) {
       try {
-        const previous = await store.getLatestAttemptEvaluationForSkill(SKILL_ID);
-
         const storagePath = videoClipPath(SKILL_ID, 'attempt', `${label}-${Date.now()}.mp4`);
         await store.uploadObject(VIDEO_CLIPS_BUCKET, storagePath, fs.readFileSync(filePath), 'video/mp4');
         const clip = await store.createVideoClip({ skill: SKILL_ID, role: 'attempt', storagePath });
@@ -177,13 +209,14 @@ async function main() {
       metrics: result.metrics,
       canonicalYawDegrees: result.canonicalYawDegrees,
       diffs: result.diffs,
+      priorFlaws,
       feedback: { ...feedback, drills },
     };
     const artifactPath = path.join(ARTIFACT_DIR, `${label}.json`);
     fs.writeFileSync(artifactPath, JSON.stringify(artifact, null, 2));
     console.log(`  artifact: ${path.relative(HERE, artifactPath)}`);
 
-    summaries.push({ label, status: 'ok', evaluationId });
+    summaries.push({ label, status: 'ok', evaluationId, coachSource: feedback.source });
   }
 
   await browser.close();
@@ -194,7 +227,7 @@ async function main() {
       console.log(`  ${String(s.label).padEnd(20)} INVALID (${s.failure})`);
       continue;
     }
-    console.log(`  ${String(s.label).padEnd(20)} attempt_evaluations.id=${s.evaluationId ?? 'dry-run'}`);
+    console.log(`  ${String(s.label).padEnd(20)} coach=${s.coachSource}  attempt_evaluations.id=${s.evaluationId ?? 'dry-run'}`);
   }
   console.log(`\nartifacts: ${path.relative(process.cwd(), ARTIFACT_DIR)}/`);
 }

@@ -1,0 +1,60 @@
+import type { MetricName, Phase } from 'pipeline';
+import type { PhaseDiffGroup } from './contract';
+import { METRIC_INFO, roundForUnit } from './contract';
+import type { CoachOutput, PhaseFeedback, SkillConfig } from './types';
+
+const UNIT_SUFFIX = { deg: '°', s: 's', ratio: 'x' } as const;
+
+function formatValue(value: number, unit: 'deg' | 's' | 'ratio'): string {
+  return `${roundForUnit(value, unit)}${UNIT_SUFFIX[unit]}`;
+}
+
+/** Deterministic, threshold-based coaching — no API call. Same shape as the
+ * Claude path except priorityJoint stays null everywhere: there is no model
+ * judgment to anchor a flaw callout to, so rendering skips callouts entirely
+ * for fallback output rather than guessing. */
+export function fallbackCoaching(grouped: PhaseDiffGroup[], skill: SkillConfig): CoachOutput {
+  const perPhaseFeedback: Partial<Record<Phase, PhaseFeedback>> = {};
+  const flagged: MetricName[] = [];
+
+  for (const group of grouped) {
+    const outOfBand = group.diffs.filter(({ diff }) => !diff.inBand);
+    flagged.push(...outOfBand.map(({ name }) => name));
+
+    if (outOfBand.length === 0) {
+      perPhaseFeedback[group.phase] = {
+        feedback: 'All measurements here are within the reference range — keep this part of your motion consistent.',
+        priorityJoint: null,
+      };
+      continue;
+    }
+
+    // Lead with the largest absolute deviation from the reference mean.
+    const worst = outOfBand.reduce((a, b) =>
+      Math.abs(b.diff.deltaFromMean) > Math.abs(a.diff.deltaFromMean) ? b : a,
+    );
+    const info = METRIC_INFO[worst.name];
+    const direction = worst.diff.deltaFromMean > 0 ? 'above' : 'below';
+    perPhaseFeedback[group.phase] = {
+      feedback:
+        `${info.label} measured ${formatValue(worst.diff.userValue, info.unit)}, ` +
+        `${direction} the reference of ${formatValue(worst.diff.referenceMean, info.unit)}. ` +
+        `Work on bringing it toward the reference on your next attempts.`,
+      priorityJoint: null,
+    };
+  }
+
+  const total = grouped.reduce((n, g) => n + g.diffs.length, 0);
+  const overallFeedback =
+    flagged.length === 0
+      ? 'Every measurement landed inside the reference range — a very consistent attempt. Focus on repeating this motion.'
+      : `${flagged.length} of ${total} measurements landed outside the reference range. Focus on the flagged phases above, one fix at a time.`;
+
+  // Prefer drills that target a flagged metric; pad from the catalog if fewer
+  // than two match so the response always carries a practice plan.
+  const targeted = skill.drills.filter((d) => d.fixes.some((m) => flagged.includes(m)));
+  const padded = [...targeted, ...skill.drills.filter((d) => !targeted.includes(d))];
+  const drillNames = padded.slice(0, 2).map((d) => d.name);
+
+  return { source: 'fallback', perPhaseFeedback, overallFeedback, drillNames, progressNote: null };
+}

@@ -16,6 +16,5 @@ export * from './cameraAngle';
 export * from './validity';
 export * from './renderable';
 export * from './dtw';
-export * from './coachOutput';
 export * from './analyzeReferenceClip';
 export * from './analyzeAttempt';

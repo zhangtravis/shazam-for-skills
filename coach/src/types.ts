@@ -1,0 +1,77 @@
+import type { DiffResult, MetricName, Phase } from 'pipeline';
+
+/** Named joints the renderer knows how to circle a flaw callout at - see
+ * `scripts/renderAnnotatedFrame.ts`'s `JOINT_TO_LANDMARKS`. Wider than the
+ * four joints basketball's six metrics touch (adds shoulder/hip) since a
+ * future skill's priority joint won't be limited to what one sport needs -
+ * see docs/ARCHITECTURE.md's multi-sport generalization notes. */
+export type Joint = 'elbow' | 'wrist' | 'shoulder' | 'knee' | 'hip' | 'ankle';
+
+/** One drill in a skill's catalog. `fixes` names the pipeline metrics the
+ * drill addresses - used by the deterministic fallback to pick relevant
+ * drills without a model call, and matches `content/skills.json`'s
+ * `drillCatalog[].fixes` field name exactly (no adapter needed at the
+ * boundary). */
+export interface DrillSpec {
+  name: string;
+  why: string;
+  how: string;
+  fixes: MetricName[];
+}
+
+/** The per-skill content the coach needs, loaded by the caller from
+ * content/skills.json (this package does no file I/O). */
+export interface SkillConfig {
+  id: string;
+  name: string;
+  instructions: string[];
+  drills: DrillSpec[];
+}
+
+export interface PhaseFeedback {
+  feedback: string;
+  /** Side-agnostic joint the feedback centers on - rendering resolves
+   * left/right via the clip's own laterality resolution. `null` for an
+   * in-band phase, and always `null` on fallback output (see fallback.ts's
+   * own doc comment for why). */
+  priorityJoint: Joint | null;
+}
+
+export type CoachSource = 'claude' | 'fallback';
+
+/** Shape returned by both the Claude call and the deterministic fallback -
+ * the caller treats them identically except for `source`. Persisted as
+ * `attempt_evaluations.coach_output` (see supabase-client's
+ * `AttemptEvaluationRow`). */
+export interface CoachOutput {
+  source: CoachSource;
+  perPhaseFeedback: Partial<Record<Phase, PhaseFeedback>>;
+  overallFeedback: string;
+  drillNames: string[];
+  progressNote: string | null;
+}
+
+// ---- Client injection ----
+// Minimal structural view of the Anthropic SDK client so tests can inject a
+// fake. The real `new Anthropic()` instance satisfies this shape.
+
+export interface CoachClientResponse {
+  stop_reason: string | null;
+  content: Array<{ type: string; name?: string; input?: unknown }>;
+}
+
+export interface CoachClient {
+  messages: {
+    create(params: any): Promise<CoachClientResponse>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  };
+}
+
+export interface GenerateFeedbackOptions {
+  diff: DiffResult;
+  skill: SkillConfig;
+  /** focus_areas from the user's previous session for this skill; empty or
+   * absent on a first session (forces progressNote to null). */
+  priorFlaws?: string[] | null;
+  client?: CoachClient;
+  model?: string;
+}

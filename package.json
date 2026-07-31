@@ -3,6 +3,7 @@
   "private": true,
   "workspaces": [
     "pipeline",
+    "coach",
     "supabase-client",
     "scripts"
   ]

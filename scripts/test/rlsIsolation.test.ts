@@ -29,7 +29,6 @@ import {
 import type {
   ContractMetrics,
   DiffResult,
-  CoachOutput,
   FrameLandmarks,
   MetricDiff,
   Phase,
@@ -37,6 +36,7 @@ import type {
   ToleranceBand,
   ToleranceProfile,
 } from 'pipeline';
+import type { CoachOutput } from 'coach';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { requireEnv } from './env';
 

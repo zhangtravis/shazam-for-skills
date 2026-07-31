@@ -1,0 +1,21 @@
+{
+  "name": "coach",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Feedback generation: turns a pipeline DiffResult into metric-grounded coaching via one Claude call (strict tool-use JSON), with a deterministic threshold fallback. Zero filesystem access - the API key, skills.json loading, and file I/O live in the caller (/scripts today, an API service later).",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.70.0",
+    "pipeline": "0.1.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.5",
+    "vitest": "^3.2.0"
+  }
+}

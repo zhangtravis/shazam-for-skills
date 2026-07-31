@@ -1,0 +1,117 @@
+import Anthropic from '@anthropic-ai/sdk';
+import { groupDiffByPhase } from './contract';
+import type { PhaseDiffGroup } from './contract';
+import { fallbackCoaching } from './fallback';
+import { buildSystemPrompt, buildUserPayload } from './prompt';
+import { buildCoachTool } from './schema';
+import type {
+  CoachClient,
+  CoachOutput,
+  GenerateFeedbackOptions,
+  PhaseFeedback,
+  SkillConfig,
+} from './types';
+import type { Phase } from 'pipeline';
+
+export * from './types';
+export { groupDiffByPhase, METRIC_INFO, JOINTS } from './contract';
+export { fallbackCoaching } from './fallback';
+export { buildSystemPrompt } from './prompt';
+
+// claude-sonnet-5 rejects a non-default `temperature` with a 400 (see
+// CLAUDE.md § Stack facts) - determinism comes from the strict tool schema +
+// forced tool_choice instead. Do not add temperature.
+const DEFAULT_MODEL = 'claude-sonnet-5';
+
+// max_tokens caps thinking + output together on Sonnet 5 (adaptive thinking
+// is on by default); 8000 leaves headroom without needing streaming.
+const MAX_TOKENS = 8000;
+
+/** Turns a pipeline DiffResult into structured coaching via one Claude call.
+ * Falls back to deterministic threshold feedback on any API failure or
+ * safety refusal — callers render both identically (fallback just carries
+ * no priorityJoint, so no flaw callouts render). */
+export async function generateFeedback(opts: GenerateFeedbackOptions): Promise<CoachOutput> {
+  const grouped = groupDiffByPhase(opts.diff);
+  const priorFlaws = opts.priorFlaws && opts.priorFlaws.length > 0 ? opts.priorFlaws : null;
+
+  try {
+    return await requestCoaching(grouped, opts, priorFlaws);
+  } catch (err) {
+    // Deliberate broad catch: the contract mandates degrading to fallback on
+    // any coach-call failure. Loudly logged, never silent.
+    console.error('[coach] Claude call failed; using deterministic fallback:', err);
+    return fallbackCoaching(grouped, opts.skill);
+  }
+}
+
+async function requestCoaching(
+  grouped: PhaseDiffGroup[],
+  opts: GenerateFeedbackOptions,
+  priorFlaws: string[] | null,
+): Promise<CoachOutput> {
+  const client: CoachClient = opts.client ?? new Anthropic();
+  const tool = buildCoachTool(
+    grouped.map((g) => g.phase),
+    opts.skill.drills.map((d) => d.name),
+  );
+
+  const response = await client.messages.create({
+    model: opts.model ?? DEFAULT_MODEL,
+    max_tokens: MAX_TOKENS,
+    system: buildSystemPrompt(opts.skill),
+    messages: [
+      {
+        role: 'user',
+        content: JSON.stringify(buildUserPayload(grouped, opts.skill, priorFlaws), null, 2),
+      },
+    ],
+    tools: [tool],
+    tool_choice: { type: 'tool', name: 'submit_coaching' },
+  });
+
+  // Sonnet 5's safety classifiers return HTTP 200 with stop_reason "refusal";
+  // treat it like any other failure and degrade to the fallback path.
+  if (response.stop_reason === 'refusal') {
+    throw new Error('coach call declined by safety classifiers (stop_reason: refusal)');
+  }
+
+  const block = response.content.find((b) => b.type === 'tool_use' && b.name === 'submit_coaching');
+  if (!block || typeof block.input !== 'object' || block.input === null) {
+    throw new Error(`no submit_coaching tool_use block in response (stop_reason: ${response.stop_reason})`);
+  }
+  return parseResult(block.input as Record<string, unknown>, opts.skill, priorFlaws);
+}
+
+/** Validates the (schema-guaranteed) tool input into the CoachOutput shape. */
+function parseResult(
+  input: Record<string, unknown>,
+  skill: SkillConfig,
+  priorFlaws: string[] | null,
+): CoachOutput {
+  const rawPhases = input.phases as Array<{ phase: Phase; feedback: string; priorityJoint: string | null }>;
+  const rawDrillNames = input.drillNames as string[];
+  if (!Array.isArray(rawPhases) || !Array.isArray(rawDrillNames)) {
+    throw new Error('coach tool input missing phases/drillNames arrays');
+  }
+
+  const perPhaseFeedback: Partial<Record<Phase, PhaseFeedback>> = {};
+  for (const p of rawPhases) {
+    perPhaseFeedback[p.phase] = { feedback: p.feedback, priorityJoint: p.priorityJoint as PhaseFeedback['priorityJoint'] };
+  }
+
+  const catalogNames = new Set(skill.drills.map((d) => d.name));
+  const drillNames = rawDrillNames.slice(0, 3);
+  for (const name of drillNames) {
+    if (!catalogNames.has(name)) throw new Error(`coach picked unknown drill "${name}"`);
+  }
+
+  return {
+    source: 'claude',
+    perPhaseFeedback,
+    overallFeedback: String(input.overallFeedback ?? ''),
+    drillNames,
+    // null on the user's first session, whatever the model said.
+    progressNote: priorFlaws ? ((input.progressNote as string | null) ?? null) : null,
+  };
+}
