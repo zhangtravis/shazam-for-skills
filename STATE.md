@@ -6,31 +6,38 @@
      3. Nothing enters "Works today" without the command that verified it.
      4. Never commit a conflict marker. -->
 
-**Last updated:** 2026-07-30 · Travis's session
+**Last updated:** 2026-07-31 · Richard's session
 
 ## Works today
 
-- `pipeline/` analysis math, reference + attempt entrypoints — `npm test --workspace pipeline` → 101 passing, 13 files
+- `pipeline/` analysis math, now including canonicalization + kinematic laterality (#9, #10)
+  — `npm test --workspace pipeline` → 115 passing, 14 files
 - All three workspaces typecheck — `npx tsc --noEmit` clean in `pipeline`, `supabase-client`, `scripts`
 - Dependencies install clean from the repo root — `npm install` → 0 vulnerabilities
-- **RLS is live on all four tables**, read-only for `authenticated`, isolation proven both directions with two real auth users — `npm test --workspace scripts` → 12 passing
-- **Storage objects are owner-scoped in both buckets and no client can write to either** — same command; B cannot sign or download A's attempt clip or its rendered frame, A cannot upload or overwrite, reference clips stay readable by any signed-in user
-- `scripts/.env` credentials authenticate against the live v2 project — `npm run audit-rls --workspace scripts` (publishable key reads 0 rows, secret key sees them)
+- **RLS is live on all four tables**, read-only for `authenticated`, isolation proven both directions with two real auth users — carried over from last session, not re-verified this session (no `SUPABASE_PUBLISHABLE_KEY` in this machine's `scripts/.env` yet)
+- **Storage objects are owner-scoped in both buckets and no client can write to either** — same caveat as above
+- `content/skills.json` declares each skill's `laterality` config (`model`/`limbSet`/`signal`/`landmark`) — no more hardcoded shooting-side function
 
 ## Not built yet
 
 API service · both workers · both pgmq queues · the Expo app · any real Claude call
 (`pipeline/src/coachOutput.ts`'s `fallbackFeedback` is a deterministic stand-in) · auth ·
-the Python pose extractor · reference generation
+the Python pose extractor · reference generation · `bilateral_symmetric`/`stance_handedness`
+laterality models (declared, throw if requested — nothing needs them yet)
 
 ## In flight
 
-- Nothing assigned.
-- **All eight ADRs are Accepted.** 0003 (laterality) and 0005 (canonicalization) have Richard's
-  sign-off, so **#9 and #10 are unblocked**. 0003 still lands before 0005.
-- **30 open issues**: 23 in `v1`, 1 in `v1.5`, 6 in `v2`. Both security issues in
-  `phase:0b-foundations` are done — `#2` (table RLS) and `#3` (storage access).
-  Next up: `gh issue list --label phase:0b-foundations`.
+- **#9 (laterality) and #10 (canonicalization) are implemented and tested, not yet committed.**
+  Found and fixed a real bug along the way, not just wired the ADRs as designed: a naive
+  kinematic signal picked the WRONG arm on `real-clip-free-throw-right`, because an occluded
+  landmark's noisy position estimate outscored the true, visible one. Fix is confidence-gating
+  every signal on per-frame visibility before computing anything from it — see
+  `docs/PIPELINE.md` §4.2. Confirmed by rendering the actual frames, not just re-reading the
+  numbers.
+- Canonicalization measurably changes nothing for today's six metrics (verified against both
+  real fixtures) - value is future-proofing, not a score change. See `docs/PIPELINE.md` §4.1
+  before assuming it fixed a back-view discrepancy; it didn't, because there wasn't one to fix.
+- **30 open issues** as of last session: 23 in `v1`, 1 in `v1.5`, 6 in `v2`.
 
 ## Blocked / needs a human
 

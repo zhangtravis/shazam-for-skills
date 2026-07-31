@@ -56,20 +56,24 @@ workspaces.
 
 ## Two pipeline entrypoints
 
-- **`analyzeReferenceClip(frames)`** (`pipeline/src/analyzeReferenceClip.ts`)
-  - offline, one curated reference clip at a time: derive shooting
-  side/fps/phases/features (`deriveRenderableClip`) → collapse to the six
-  contract metrics (`computePhaseMetrics`) → this clip's camera orientation
-  (`computeCameraOrientation`, `orientationToYawDegrees`). Every reference
-  clip for a skill is analyzed this way; there is no "representative clip"
-  concept - every clip gets its own extraction and contributes to the
-  skill's aggregate band (see "Data model" below).
+Both take a skill's declared `LateralityConfig` (`pipeline/src/laterality.ts`
+- see `content/skills.json`'s `laterality` field) alongside the raw
+landmarks, since which side is the working limb is no longer a hardcoded
+function - see "Canonicalization and laterality" below.
 
-- **`analyzeAttempt(frames, referenceProfile)`** (`pipeline/src/analyzeAttempt.ts`)
-  - the live-attempt path: shooting side → validity gate
-  (`checkAttemptValidity`, rejects degenerate input BEFORE phase detection
-  runs) → features/phases → release-raise check (`checkReleaseIsRaise`) →
-  metrics → camera orientation (descriptive metadata only) → diff against
+- **`analyzeReferenceClip(frames, lateralityConfig)`** (`pipeline/src/analyzeReferenceClip.ts`)
+  - offline, one curated reference clip at a time: derive canonical-frame
+  side/fps/phases/features (`deriveRenderableClip`) → collapse to the six
+  contract metrics (`computePhaseMetrics`). Every reference clip for a skill
+  is analyzed this way; there is no "representative clip" concept - every
+  clip gets its own extraction and contributes to the skill's aggregate band
+  (see "Data model" below).
+
+- **`analyzeAttempt(frames, referenceProfile, lateralityConfig)`** (`pipeline/src/analyzeAttempt.ts`)
+  - the live-attempt path: canonicalize (`canonicalizeFrames`) → resolve
+  laterality (`resolveLaterality`) → validity gate (`checkAttemptValidity`,
+  rejects degenerate input BEFORE phase detection runs) → features/phases →
+  release-raise check (`checkReleaseIsRaise`) → metrics → diff against
   `referenceProfile` (`alignAndDiff`). Returns a discriminated union
   (`{valid: false, validity}` vs. the full result) so an invalid attempt
   can never be mistaken for a real diff.
@@ -78,15 +82,37 @@ Both entrypoints are pure functions over already-extracted landmarks -
 neither touches Supabase, the filesystem, or a browser. `scripts/` is what
 drives extraction and persistence around them.
 
+## Canonicalization and laterality
+
+Two stages run on every clip - reference or attempt - before any feature is
+computed, replacing what used to be a single hardcoded `pickShootingSide`
+visibility check. Full detail (including a real occlusion-noise bug this
+uncovered and fixed) in `docs/PIPELINE.md` §4; short version:
+
+- **Canonicalization** (`canonicalizeFrames`) rotates a clip's world
+  landmarks into a single body-relative frame, so metrics that depend on an
+  absolute lateral/forward axis are comparable across clips filmed from
+  different azimuths. Measurably a no-op for the current six metrics (all
+  are single-joint angles, a fixed-axis angle, or a distance ratio - each
+  already rotation-invariant) - the value is in what it enables later
+  (a decomposed flare metric, a consistent renderer frame), not a change to
+  today's numbers.
+- **Laterality** (`resolveLaterality`) picks the working limb from a
+  declared per-skill config (`model`/`limbSet`/`signal`/`landmark`) instead
+  of wrist visibility, so it generalizes past "shooting arm" and works from
+  any camera azimuth without needing to know it. Only `model: 'dominant_limb'`
+  is implemented; `bilateral_symmetric`/`stance_handedness` are declared
+  types with no consumer yet and throw if requested.
+
 **Camera angle does not gate which reference data an attempt is compared
 against.** Earlier iterations of this pipeline grouped reference clips by
 camera angle and matched an attempt to whichever group's orientation was
 closest. That grouping has been retired: there is exactly one tolerance
 profile per skill (see `reference_bands` below), built from every reference
 clip regardless of camera angle. `computeCameraOrientation` /
-`orientationToYawDegrees` are still computed and persisted per extraction,
-but purely as descriptive metadata (useful for QA - see "Known limitation"
-below), not as a routing decision.
+`orientationToYawDegrees` are still computed (as part of canonicalization)
+and persisted per extraction, but purely as descriptive metadata (useful for
+QA - see "Known limitation" below), not as a routing decision.
 
 ## Two extraction runtimes, one shared math layer
 
@@ -106,7 +132,15 @@ Chromium GPU-flag tuning.
 ## Data model
 
 Four Supabase tables, each owning exactly one concept (full DDL in
-`supabase/migrations/0001_schema.sql`):
+`supabase/migrations/0001_schema.sql`). RLS is enabled on all four
+(`0003_rls_policies.sql`): read-only for `authenticated`, no write policies
+anywhere - every write, from any caller, goes through the service-role key.
+`SupabaseStore('service')` (what `scripts/` uses) carries BYPASSRLS and is
+unaffected; `SupabaseStore('anon')` sees only reference rows plus rows owned
+by the signed-in user (`video_clips.user_id` isn't populated by anything yet
+- no auth system exists - so an anon-key attempt row is unreadable by
+anyone until issue #4 lands). See `docs/superpowers/specs/2026-07-29-rls-policies-design.md`
+and `STATE.md` for what's actually been verified live.
 
 ```
 video_clips          - what the clip IS (metadata, storage location, role)
@@ -123,20 +157,21 @@ attempt_evaluations     - the COMPARISON result for one attempt against a band
 
 - **`attempt_evaluations`** - `id, pose_extraction_id, reference_band_id, previous_evaluation_id, diffs, coach_output, feedback_text, created_at`. `previous_evaluation_id` links to the same skill's prior evaluation (if any), an explicit queryable chain for progress-note memory recall rather than something reconstructed from context. `coach_output` holds the full structured feedback shape (`pipeline/src/coachOutput.ts`'s `CoachOutput`) even when it came from the deterministic fallback rather than a real LLM call.
 
-**Known limitation - camera-angle pooling and shooting-side detection:**
-`pickShootingSide` (`pipeline/src/shootingSide.ts`) determines the shooting
-arm from wrist visibility, which is reliable for side-view clips but
-documented as unreliable for back/front-view clips (see `docs/PIPELINE.md`
-§4 - back and front views can make both wrists appear similarly
-visible/occluded). Because `reference_bands` now pools every reference
-clip for a skill into one band regardless of camera angle, a back/front-view
-clip with an incorrectly detected shooting side could inject wrong-arm
-metrics into the shared band with no isolation from side-view clips, the
-way per-angle-group banding used to provide. `pose_extractions.side_corrected`
-exists as a placeholder for a future correction (algorithmic or manual) but
-is always `false` today - no such correction is implemented. Treat this as
-an open risk when adding new reference clips from back/front angles, not a
-solved problem.
+**Known limitation - camera-angle pooling and laterality detection:**
+`resolveLaterality` (`pipeline/src/laterality.ts`) determines the working
+limb from a kinematic signal, confidence-gated against occlusion noise (see
+`docs/PIPELINE.md` §4.2) - this closed a real bug (an occluded landmark's
+noisy position estimate outscoring the true, visible limb), but it does not
+resolve the case where the motion itself is genuinely close to symmetric
+(a back/front-view clip whose release doesn't favor one arm kinematically
+either). Because `reference_bands` pools every reference clip for a skill
+into one band regardless of camera angle, a clip like that could still
+inject a low-confidence side pick into the shared band with no isolation
+from side-view clips, the way per-angle-group banding used to provide.
+`pose_extractions.side_corrected` exists as a placeholder for a future
+correction (algorithmic or manual) but is always `false` today - no such
+correction is implemented. Treat this as an open risk when adding new
+reference clips from back/front angles, not a solved problem.
 
 ## Storage buckets
 
@@ -185,7 +220,7 @@ Every file in `pipeline/src/` has a corresponding test file in
 test exist, both are expected:
 
 - **Synthetic unit tests** - isolate one function's logic with constructed
-  inputs (e.g. `shootingSide.test.ts`'s tie-break and NaN-degenerate cases).
+  inputs (e.g. `laterality.test.ts`'s per-signal and confidence-gating cases).
 - **Real-clip regression anchors** - `pipeline/test/fixtures/real-clip-*.json`
   are actual captured landmark series from real reference clips. Tests built
   on them (e.g. `renderable.test.ts`, `analyzeReferenceClip.test.ts`,

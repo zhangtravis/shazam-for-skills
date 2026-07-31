@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { checkAttemptValidity, checkReleaseIsRaise } from '../src/validity';
-import { pickShootingSide } from '../src/shootingSide';
+import { resolveLaterality } from '../src/laterality';
 import { extractFeatureSeries } from '../src/features';
 import { detectPhases } from '../src/keyEvents';
-import { makeImageLandmarks, makeWorldLandmarks } from './fixtures';
+import { makeImageLandmarks, makeWorldLandmarks, BASKETBALL_LATERALITY_CONFIG } from './fixtures';
 import * as L from '../src/landmarks';
 import type { FrameLandmarks } from '../src/types';
 import realRight from './fixtures/real-clip-free-throw-right.json';
@@ -110,7 +110,7 @@ describe('checkReleaseIsRaise', () => {
 describe('validity gate on real captured data (must not reject good clips)', () => {
   it('passes a real, valid free-throw clip through both checks', () => {
     const frames = realRight as unknown as FrameLandmarks[];
-    const { side } = pickShootingSide(frames);
+    const { side } = resolveLaterality(frames, BASKETBALL_LATERALITY_CONFIG);
 
     const pre = checkAttemptValidity(frames, side);
     expect(pre.valid).toBe(true);

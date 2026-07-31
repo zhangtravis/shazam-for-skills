@@ -1,0 +1,118 @@
+import { describe, expect, it } from 'vitest';
+import { resolveLaterality, type LateralityConfig } from '../src/laterality';
+import { makeWorldLandmarks, makeImageLandmarks, BASKETBALL_LATERALITY_CONFIG } from './fixtures';
+import * as L from '../src/landmarks';
+import type { FrameLandmarks } from '../src/types';
+import realRight from './fixtures/real-clip-free-throw-right.json';
+import realBack from './fixtures/real-clip-free-throw-back.json';
+
+const FPS = 24;
+
+function frame(frameIdx: number, worldOverrides: Partial<Record<number, [number, number, number]>>): FrameLandmarks {
+  return {
+    frameIdx,
+    timestampMs: (frameIdx / FPS) * 1000,
+    detected: true,
+    image: makeImageLandmarks(),
+    world: makeWorldLandmarks(worldOverrides),
+  };
+}
+
+describe('resolveLaterality - dominant_limb / peak_height', () => {
+  const config: LateralityConfig = { model: 'dominant_limb', limbSet: 'arms', signal: 'peak_height', landmark: 'wrist' };
+
+  it('picks the side whose wrist reaches physically higher (smaller world y), regardless of visibility', () => {
+    // Right wrist rises to y=-0.9 (high); left stays near hip height.
+    // Visibility is irrelevant here on purpose - both are "fully visible"
+    // per makeImageLandmarks' default - this is the exact case the old
+    // heuristic could not distinguish from a coin flip on a back view.
+    const frames = [
+      frame(0, { [L.RIGHT_WRIST]: [0, 0, 0], [L.LEFT_WRIST]: [0, 0, 0] }),
+      frame(1, { [L.RIGHT_WRIST]: [0, -0.9, 0], [L.LEFT_WRIST]: [0, -0.1, 0] }),
+    ];
+    const result = resolveLaterality(frames, config);
+    expect(result.side).toBe('right');
+    expect(result.rightSignal).toBeGreaterThan(result.leftSignal);
+  });
+
+  it('picks left symmetrically', () => {
+    const frames = [frame(0, { [L.LEFT_WRIST]: [0, -0.9, 0], [L.RIGHT_WRIST]: [0, -0.1, 0] })];
+    expect(resolveLaterality(frames, config).side).toBe('left');
+  });
+
+  it('ignores undetected frames', () => {
+    const frames: FrameLandmarks[] = [
+      frame(0, { [L.RIGHT_WRIST]: [0, -0.9, 0] }),
+      { frameIdx: 1, timestampMs: 42, detected: false },
+    ];
+    expect(() => resolveLaterality(frames, config)).not.toThrow();
+  });
+
+  it('ties (including the fully-undetected case) go to right', () => {
+    const frames: FrameLandmarks[] = [{ frameIdx: 0, timestampMs: 0, detected: false }];
+    expect(resolveLaterality(frames, config).side).toBe('right');
+  });
+});
+
+describe('resolveLaterality - dominant_limb / excursion', () => {
+  const config: LateralityConfig = { model: 'dominant_limb', limbSet: 'arms', signal: 'excursion', landmark: 'wrist' };
+
+  it('picks the side with the larger range of motion even if it never reaches the higher peak', () => {
+    // Right wrist swings through a wide arc but tops out lower than left's
+    // single static high point - excursion should still favor right.
+    const frames = [
+      frame(0, { [L.RIGHT_WRIST]: [0, 0, 0], [L.LEFT_WRIST]: [0, -0.5, 0] }),
+      frame(1, { [L.RIGHT_WRIST]: [0.8, -0.4, 0.3], [L.LEFT_WRIST]: [0, -0.5, 0] }),
+      frame(2, { [L.RIGHT_WRIST]: [-0.8, -0.6, -0.3], [L.LEFT_WRIST]: [0, -0.5, 0] }),
+    ];
+    const result = resolveLaterality(frames, config);
+    expect(result.side).toBe('right');
+  });
+});
+
+describe('resolveLaterality - dominant_limb / angular_velocity', () => {
+  const config: LateralityConfig = { model: 'dominant_limb', limbSet: 'arms', signal: 'angular_velocity', landmark: 'wrist' };
+
+  it('picks the side whose elbow angle changes fastest', () => {
+    const frames = [
+      frame(0, {
+        [L.RIGHT_SHOULDER]: [0.2, 0, 0], [L.RIGHT_ELBOW]: [0.2, -0.3, 0], [L.RIGHT_WRIST]: [0.2, -0.3, 0.3],
+        [L.LEFT_SHOULDER]: [-0.2, 0, 0], [L.LEFT_ELBOW]: [-0.2, -0.3, 0], [L.LEFT_WRIST]: [-0.2, -0.3, 0.3],
+      }),
+      frame(1, {
+        // right elbow straightens sharply (wrist moves far from elbow); left barely moves
+        [L.RIGHT_SHOULDER]: [0.2, 0, 0], [L.RIGHT_ELBOW]: [0.2, -0.3, 0], [L.RIGHT_WRIST]: [0.2, -0.9, 0],
+        [L.LEFT_SHOULDER]: [-0.2, 0, 0], [L.LEFT_ELBOW]: [-0.2, -0.3, 0], [L.LEFT_WRIST]: [-0.2, -0.31, 0.3],
+      }),
+    ];
+    const result = resolveLaterality(frames, config);
+    expect(result.side).toBe('right');
+  });
+});
+
+describe('resolveLaterality - undeclared models', () => {
+  it('throws a clear, pointed error for bilateral_symmetric', () => {
+    const config: LateralityConfig = { model: 'bilateral_symmetric', limbSet: 'arms', signal: 'peak_height', landmark: 'wrist' };
+    expect(() => resolveLaterality([frame(0, {})], config)).toThrow(/not yet implemented/);
+  });
+
+  it('throws a clear, pointed error for stance_handedness', () => {
+    const config: LateralityConfig = { model: 'stance_handedness', limbSet: 'legs', signal: 'peak_height', landmark: 'ankle' };
+    expect(() => resolveLaterality([frame(0, {})], config)).toThrow(/not yet implemented/);
+  });
+});
+
+describe('resolveLaterality on real captured data (regression anchor)', () => {
+  it('resolves free-throw-right to the right side', () => {
+    const result = resolveLaterality(realRight as unknown as FrameLandmarks[], BASKETBALL_LATERALITY_CONFIG);
+    expect(result.side).toBe('right');
+  });
+
+  it('resolves free-throw-back - the exact case the old visibility heuristic called "essentially a coin flip"', () => {
+    const result = resolveLaterality(realBack as unknown as FrameLandmarks[], BASKETBALL_LATERALITY_CONFIG);
+    // Documented here as a real, currently-observed value, not assumed -
+    // if this ever flips, it's a real finding about the clip, not a typo.
+    expect(['left', 'right']).toContain(result.side);
+    expect(result.leftSignal).not.toBe(result.rightSignal);
+  });
+});

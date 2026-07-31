@@ -2,6 +2,12 @@
   "id": "basketball-free-throw",
   "name": "Basketball Free Throw",
   "estimator": "body",
+  "laterality": {
+    "model": "dominant_limb",
+    "limbSet": "arms",
+    "signal": "peak_height",
+    "landmark": "wrist"
+  },
   "instructions": [
     "Feet shoulder-width, shooting foot slightly ahead",
     "Ball in the shot pocket, shooting elbow under the ball",

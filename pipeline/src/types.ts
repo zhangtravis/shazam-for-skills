@@ -78,23 +78,3 @@ export interface MetricDiff {
 }
 
 export type DiffResult = Record<MetricName, MetricDiff>;
-
-/**
- * The reconciled trio every persisted pipeline run - reference clip OR user
- * attempt - must store identically, so a renderer never needs a
- * side/fps/phases-shaped special case per source. Both write paths
- * (server/scripts/extract_reference_poses.js for `reference_poses.key_frames`,
- * server/scripts/analyze_and_persist.js for `attempt_results.coach_output`)
- * embed exactly these three keys. Deliberately excludes metrics/angles: those
- * are re-derived client-side from the stored `FrameLandmarks[]` via
- * `extractFeatureSeries` - computing them once here and again in the
- * renderer would let the two drift; storing them only in one place (the raw
- * landmarks) and always deriving via the same shared function is what keeps
- * reference and user math identical. See docs/ARCHITECTURE.md "Reconciled
- * pipeline output" and docs/PIPELINE.md §13.
- */
-export interface PoseSummary {
-  side: Side;
-  fps: number;
-  phases: Phases;
-}

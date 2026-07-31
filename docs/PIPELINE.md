@@ -110,35 +110,116 @@ correctly working implementation so you can tell early if something is off.
 
 ---
 
-## 4. Shooting-side (left/right) determination
+## 4. Canonicalization, then laterality (left/right) determination
 
-- The clip's dominant/shooting arm should be auto-selected per clip, not
-  hardcoded, since reference clips may be filmed from angles that favor
-  either side.
-- **For side-view clips** (camera roughly perpendicular to the shooter):
-  average wrist visibility across the whole clip reliably identifies the
-  shooting arm — the shooting-side wrist is consistently far more visible
-  than the other one.
-- **For back-view clips (camera behind the shooter): this heuristic is not
-  reliable.** Average visibility margins between the two wrists can come out
-  razor-thin (within one or two percentage points) — essentially a coin flip
-  — because both wrists can be similarly visible/occluded throughout a
-  behind-the-back view. Checking visibility specifically at the release frame
-  does not reliably fix this either: near the top of the motion both arms can
-  appear similarly visible from directly behind. Do not trust a simple
-  visibility heuristic to disambiguate shooting side on back-view footage.
-  Treat this as an open problem requiring one of: a dedicated ball-position
-  signal, an explicit hint (from metadata or the user), or accepting that
-  arm-specific metrics computed from back-view reference clips are inherently
-  less trustworthy than symmetric metrics (stance width, knee bend) for that
-  angle group, and weighting/documenting them accordingly rather than
-  presenting them with false confidence.
-- Whatever side is selected for a clip must be used consistently everywhere
+Two stages, in this order, both running on world landmarks before any
+feature is computed - `pipeline/src/canonicalize.ts` and
+`pipeline/src/laterality.ts`. See `docs/decisions/0005-canonicalization.md`
+and `docs/decisions/0003-laterality-model.md` for the full decisions; this
+section is the implementation-level detail.
+
+### 4.1 Canonicalization
+
+MediaPipe's world-space landmarks are camera-relative: the x-z plane's axes
+are defined by the camera's own position, not by the subject's body, so two
+clips of the same real motion filmed from different azimuths produce
+landmark coordinates in different frames of reference. Canonicalization
+estimates a single yaw angle per clip (the shoulder-line direction,
+averaged over the whole clip - `computeCameraOrientation`) and rotates every
+frame's world landmarks by its negative, about the vertical (y) axis only,
+so every clip ends up in the same body-relative frame: x = the subject's own
+left-right axis, z = their own forward direction.
+
+**What this measurably changes today: nothing, for the six contract
+metrics.** Verified in `pipeline/test/canonicalize.test.ts` against both
+real fixtures: `elbowAngle`, `kneeAngle`, `elbowFlare`, and
+`stanceWidthRatio` are numerically identical before and after
+canonicalization, to floating-point precision. This isn't a bug in the
+canonicalization stage - it follows from the six metrics' own formulas.
+`elbowAngle`/`kneeAngle` are single-joint angles (all vectors emanate from
+one point), which any rotation preserves. `elbowFlare` is measured against
+a FIXED reference vector `(0,-1,0)` that is itself aligned with the
+rotation axis, so a rotation about that axis leaves the angle to it
+unchanged. `stanceWidthRatio` is a ratio of two Euclidean distances, which
+any rigid rotation preserves. None of the four needed a body-relative frame
+to already be azimuth-comparable.
+
+The value of canonicalization is what it enables going forward, not a
+score change on today's fixture pair: a future metric that decomposes a
+vector into its lateral vs. forward components (e.g. a true "does the
+elbow flare sideways vs. reach forward" split, rather than the current
+single combined angle) is NOT azimuth-invariant without a shared body-frame
+- and storage of a body-relative frame is also what a future renderer needs
+to draw a consistent left/right overlay regardless of which angle a clip
+was filmed from. Establish the frame now, cheaply, rather than needing it
+later and having no clip to retrofit it onto.
+
+**What canonicalization does NOT fix:** MediaPipe's own per-view estimation
+noise. Monocular depth accuracy still varies with self-occlusion regardless
+of any coordinate rotation - see §4.2 below for a concrete case where this
+noise, not an axis mismatch, was the actual problem.
+
+### 4.2 Laterality
+
+The clip's dominant/working limb is auto-selected per clip via a declared
+per-skill config (`LateralityConfig` - `model`, `limbSet`, `signal`,
+`landmark`), not a hardcoded function - see
+`docs/decisions/0003-laterality-model.md` for why (it has to generalize past
+"shooting arm" to legs, to bilateral skills, and to skills where the
+left/right asymmetry itself is the metric). Only `model: 'dominant_limb'`
+is implemented today, since it's the only one any skill declares.
+
+**A wrong-looking approach that turned out to be a real bug, not a
+tolerable approximation:** the first implementation picked the side whose
+declared landmark (e.g. wrist) reached the more extreme `peak_height` or
+`excursion` across the WHOLE clip, with no confidence check. On
+`real-clip-free-throw-right` - a side-view clip with one clearly-tracked
+shooting arm - this picked the WRONG side. The far (occluded) wrist's
+world-y hit a more extreme "peak" at frame 44 than the near, correctly-
+tracked wrist's actual release at frame 116 - confirmed by rendering both
+frames and by checking the far wrist's own image-space visibility at frame
+44: **0.23**, against the near wrist's 0.92 at that same frame and 0.96
+averaged across the whole clip. MediaPipe still returns SOME world-space
+estimate for a landmark it can't see, and that estimate is frequently a
+poorly-constrained guess, not a measurement. An occluded landmark's noise
+can be MORE extreme than the true signal, not just flatter or attenuated -
+a global peak/excursion/angular-velocity computation with no confidence
+check has no defense against this and can confidently pick the wrong limb.
+
+**The fix:** every signal is gated on per-frame, per-side tracking
+confidence before it's computed at all (`CONFIDENCE_LANDMARKS` in
+`laterality.ts`, threshold matches `metrics.ts`'s existing `MIN_VISIBILITY`
+= 0.5) - a candidate side's frames are simply excluded from its own signal
+computation once their relevant landmarks' image-space visibility drops
+below the bar. This is the same principle §12's "render it and look" already
+argues for, applied to a stage that didn't exist yet when that principle was
+written: a computed statistic that looks implausible turned out to be
+correct-looking on paper and wrong in fact, and the discrepancy was only
+findable by rendering the actual frame.
+
+**This does not make laterality detection unconditionally reliable.**
+`real-clip-free-throw-back`'s release is visually a near-symmetric
+two-handed finish (both arms extend together toward the rim) - confirmed by
+rendering the release frame directly. Even with confidence gating, its two
+candidate signals come out close (a few percent apart, not the wide margin
+`free-throw-right` shows), and the resolved side genuinely isn't verifiable
+from the motion alone. This is the same failure mode §4 has warned about
+since before this rewrite - a back/front view's laterality signal being
+close to a coin flip - just now backed by a real measurement instead of a
+prediction, and no longer solely a property of visibility specifically:
+kinematic signals are close here too, for the same underlying reason (a
+genuinely close-to-symmetric motion, not a detection bug). Treat a
+resolved side on a back/front-view clip as lower-confidence than on a
+side-view clip, and don't assume confidence gating is a full fix for that
+specific ambiguity - it fixes the occlusion-noise failure mode, not the
+motion-is-genuinely-symmetric one.
+
+- Whatever side is resolved for a clip must be used consistently everywhere
   that clip's data is touched later in the pipeline (feature extraction,
   metric computation, and — importantly — choosing which landmark to
   highlight when rendering a named joint like "elbow"). A hardcoded side
   anywhere downstream will silently be wrong for any clip where the true
-  shooting side differs.
+  working limb differs.
 
 ---
 

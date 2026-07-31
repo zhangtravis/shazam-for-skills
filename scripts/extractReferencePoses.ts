@@ -23,8 +23,9 @@
 import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium, type Page } from 'playwright';
-import { analyzeReferenceClip, buildToleranceProfile, type FrameLandmarks } from 'pipeline';
+import { analyzeReferenceClip, buildToleranceProfile, type FrameLandmarks, type LateralityConfig } from 'pipeline';
 import { SupabaseStore } from 'supabase-client';
 import { probeVideo } from './probeVideo';
 
@@ -32,6 +33,12 @@ const PORT = process.env.EXTRACT_SERVER_PORT || 8934;
 const BASE_URL = `http://localhost:${PORT}`;
 const SKILL_ID = process.argv[2] || 'basketball-free-throw';
 const DOWNLOADS_DIR = 'downloads';
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+const skillEntry = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'content', 'skills.json'), 'utf8')) as {
+  id: string;
+  laterality: LateralityConfig;
+};
 
 interface RawExtractResult {
   results: Array<{ frameIdx: number; timestampMs: number; detected?: boolean; image?: number[][]; world?: number[][] }>;
@@ -83,7 +90,7 @@ async function main() {
     const detectedCount = frames.filter((f) => f.detected).length;
     console.log(`  ${detectedCount}/${frames.length} detected, ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 
-    const analysis = analyzeReferenceClip(frames);
+    const analysis = analyzeReferenceClip(frames, skillEntry.laterality);
     console.log(`  side=${analysis.side} phases=${JSON.stringify(analysis.phases)} yaw=${analysis.canonicalYawDegrees.toFixed(1)}deg`);
     console.log(`  metrics=${JSON.stringify(analysis.metrics)}`);
 

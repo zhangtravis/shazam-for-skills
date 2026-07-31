@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Page } from 'playwright';
-import { analyzeAttempt as runAnalyzeAttempt, fallbackFeedback, type FrameLandmarks, type DrillCatalogEntry } from 'pipeline';
+import { analyzeAttempt as runAnalyzeAttempt, fallbackFeedback, type FrameLandmarks, type DrillCatalogEntry, type LateralityConfig } from 'pipeline';
 import { SupabaseStore, VIDEO_CLIPS_BUCKET, videoClipPath } from 'supabase-client';
 import { probeVideo } from './probeVideo';
 
@@ -36,6 +36,7 @@ const labels = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 
 const skillEntry = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'content', 'skills.json'), 'utf8')) as {
   id: string;
+  laterality: LateralityConfig;
   drillCatalog: DrillCatalogEntry[];
 };
 
@@ -100,7 +101,7 @@ async function main() {
     const detected = frames.filter((f) => f.detected).length;
     console.log(`  landmarks: ${detected}/${frames.length} detected (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
 
-    const result = runAnalyzeAttempt(frames, band.metrics);
+    const result = runAnalyzeAttempt(frames, band.metrics, skillEntry.laterality);
     if (!result.valid) {
       console.error(`  INVALID ATTEMPT: ${result.validity.failure} - ${result.validity.message}`);
       summaries.push({ label, status: 'invalid', failure: result.validity.failure });

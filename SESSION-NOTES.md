@@ -13,6 +13,86 @@ For "what is true right now" rather than "what changed", read `STATE.md` instead
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-07-31 — Richard
+
+**TL;DR:** #9 and #10 are done - `pickShootingSide` is gone, replaced by a declared per-skill
+laterality config plus a canonicalization stage, exactly as your ADRs specced. Along the way I
+found and fixed a real bug your design didn't anticipate: a naive kinematic signal can get
+fooled by an occluded landmark's noise, not just be unable to discriminate the way visibility
+was. Not pushed yet - wanted to flag the bug and the canonicalization finding below before this
+lands on `main`.
+
+**What changed**
+
+- `pipeline/src/laterality.ts` (new) - `resolveLaterality(frames, config)` replaces
+  `pickShootingSide`. Only `dominant_limb` is implemented (basketball's only model);
+  `bilateral_symmetric`/`stance_handedness` are typed but throw - nothing needs them yet, and I'd
+  rather throw than guess at an implementation with no consumer to validate it against.
+- `pipeline/src/canonicalize.ts` (new) - `canonicalizeFrames` rotates world landmarks into a
+  body-relative frame per your spec (yaw from the shoulder line, rotate about y only).
+- `content/skills.json` gained a `laterality` block. `analyzeReferenceClip`/`analyzeAttempt`/
+  `deriveRenderableClip` all take a `LateralityConfig` param now - that's the breaking signature
+  change, and `scripts/extractReferencePoses.ts`/`analyzeAttempt.ts` are updated for it.
+- Stage order matches `docs/design/README.md`'s diagram: canonicalize → laterality → validity →
+  features → phases → metrics.
+
+**The bug, since it's the part your ADRs didn't anticipate**
+
+First pass at `dominant_limb` (peak wrist height, no confidence check) picked the WRONG arm on
+`real-clip-free-throw-right` - a side-view clip with one clearly-tracked shooting arm, the case
+that should've been easy. Rendered the actual frames to check (frame 116, the known release, vs.
+frame 44, where the far wrist hit a more extreme height). The far wrist's own image-space
+visibility at frame 44 is 0.23, against 0.92 for the near wrist same frame. MediaPipe still
+returns a world-space guess for a landmark it can't see, and that guess can be MORE extreme than
+the true signal, not just noisier. Fix: every signal (`peak_height`, `excursion`,
+`angular_velocity`) now only looks at frames where the relevant landmarks clear
+`metrics.ts`'s existing 0.5 visibility bar. Full writeup: `docs/PIPELINE.md` §4.2.
+
+**What this means for you**
+
+1. **Canonicalization is measurably a no-op for the current six metrics** - verified against
+   both real fixtures, not assumed. `elbowAngle`/`kneeAngle` are single-joint angles (rotation-
+   invariant by construction), `elbowFlare` is measured against a fixed axis-aligned vertical
+   (also rotation-invariant under a y-axis rotation specifically), `stanceWidthRatio` is a
+   distance ratio (rotation preserves distances). The stage is real and worth having - a future
+   decomposed flare metric or a renderer needs the frame it establishes - but don't expect it to
+   have changed any number you're looking at today, and don't write docs implying it did.
+   `docs/PIPELINE.md` §4.1 has the full argument if you want to check my math.
+2. **`free-throw-back`'s exact `setup`/`dip` phase indices are no longer asserted in tests.**
+   Its release is a genuinely near-symmetric two-handed finish (rendered and looked - both arms
+   extend together toward the rim). Even confidence-gated, its two candidate signals land a few
+   percent apart, not the wide margin `free-throw-right` shows. That's not a bug I introduced;
+   it's the same back-view ambiguity `docs/PIPELINE.md` §4 has warned about all along, now backed
+   by a real measurement instead of a prediction. `release`/`followThrough` still match exactly.
+3. **The estimated-yaw-from-setup-window idea in the original canonicalization spec isn't what's
+   built.** `docs/design/README.md`'s diagram runs canonicalize BEFORE key-event detection, so
+   "the setup phase" doesn't exist yet at that point - it'd be circular. Used the whole-clip
+   shoulder-line average instead (already-existing `computeCameraOrientation`), which its own doc
+   comment already argued is robust for this specific motion. Flag if you wanted the narrower
+   window enough to reorder the pipeline stages for it.
+4. **content/skills.json shape changed** (new `laterality` field) - if you've got a script or
+   note referencing its old shape, it still has everything it had before, just with one more key.
+
+**Verified this session**
+
+- `npm test --workspace pipeline` → 115 passing, 14 files (up from 101/13)
+- `npm test --workspace supabase-client` → 7 passing
+- `npx tsc --noEmit` clean in all three workspaces
+- `npm run check-state --workspace scripts` → ok
+- Did NOT run `npm test --workspace scripts` (the live RLS isolation suite) - this machine's
+  `scripts/.env` doesn't have `SUPABASE_PUBLISHABLE_KEY` yet. Nothing in this session touched
+  RLS/storage, so I don't expect it to have moved, but it's still unverified by me.
+
+**Still open**
+
+- Not pushed. Want a look at the occlusion-noise fix and the canonicalization no-op finding
+  before this lands, since both are real findings your ADRs didn't call out.
+- `bilateral_symmetric`/`stance_handedness` remain unimplemented (throw with a message pointing
+  at ADR 0003) - whoever adds the next skill needing either will need to design the actual
+  downstream wiring, not just the signal math.
+- Reference clips beyond the original four are sitting in `scripts/downloads/` unseeded
+  (`free-throw-right3`, four `free-throw-woman-*` clips) - separate task, didn't touch them here.
+
 ## 2026-07-30 — Travis (second session)
 
 **TL;DR:** Storage is no longer the weak link. Attempt videos and their rendered frames are

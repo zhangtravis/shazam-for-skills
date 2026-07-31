@@ -31,14 +31,27 @@ function smooth(values: Map<number, number>, idxs: number[], window = 5): Map<nu
  *     peak further back, because the check only ever triggers a break, never
  *     commits to a peak once descent has begun.
  * Smoothing + strict first-reversal stop avoids both failure modes.
+ *
+ * Smoothing is deliberately computed only over frames up to and including
+ * startFrame, not the full series (regression: real-clip-free-throw-woman-right,
+ * where startFrame = release lands exactly on a sharp V-shaped minimum in raw
+ * wristY). A centered window evaluated AT that minimum blends in the post-release
+ * rebound frames just after it, which can make smoothed(release) come out HIGHER
+ * (less extreme) than smoothed(release - 1) even though raw release is the true
+ * minimum. That inversion fails the walk's very first comparison and collapses
+ * dip onto release before a single backward step is taken. Clipping the window
+ * at startFrame is exactly how `smooth` already treats the true start/end of the
+ * whole series - startFrame is the right edge of what this particular search is
+ * allowed to see.
  */
 function nearestLocalMaxBackward(values: Map<number, number>, idxs: number[], startFrame: number): number {
-  const smoothed = smooth(values, idxs);
   const pos = idxs.indexOf(startFrame);
+  const searchIdxs = idxs.slice(0, pos + 1);
+  const smoothed = smooth(values, searchIdxs);
   let bestIdx = startFrame;
-  for (let j = pos - 1; j >= 0; j--) {
-    const i = idxs[j];
-    const iNext = idxs[j + 1];
+  for (let j = searchIdxs.length - 2; j >= 0; j--) {
+    const i = searchIdxs[j];
+    const iNext = searchIdxs[j + 1];
     if (smoothed.get(i)! >= smoothed.get(iNext)!) {
       bestIdx = i;
     } else {

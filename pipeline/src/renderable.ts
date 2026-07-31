@@ -1,5 +1,6 @@
 import type { FrameLandmarks, FrameFeatures, Side, Phases } from './types';
-import { pickShootingSide } from './shootingSide';
+import { canonicalizeFrames } from './canonicalize';
+import { resolveLaterality, type LateralityConfig } from './laterality';
 import { extractFeatureSeries } from './features';
 import { detectPhases } from './keyEvents';
 
@@ -8,11 +9,10 @@ import { detectPhases } from './keyEvents';
  * regardless of `detected`, since it's assigned at decode time before pose
  * detection ever runs) - median of 1000/delta across the whole series, for
  * robustness against any single glitchy gap. This is what lets a renderer
- * work identically across every write path (reference_poses.landmarks,
- * attempt_results.landmarks from any of the three attempt-persistence
- * scripts) without depending on fps being separately stored anywhere: it's
- * always recoverable from the landmarks array alone, the one piece of data
- * every write path unconditionally produces the same way.
+ * work identically across every write path (`pose_extractions.landmarks`
+ * from any source) without depending on fps being separately stored
+ * anywhere: it's always recoverable from the landmarks array alone, the one
+ * piece of data every write path unconditionally produces the same way.
  */
 export function inferFpsFromFrames(frames: FrameLandmarks[]): number {
   if (frames.length < 2) throw new Error('inferFpsFromFrames: need at least 2 frames');
@@ -32,24 +32,34 @@ export interface RenderableClip {
   fps: number;
   phases: Phases;
   features: (FrameFeatures | null)[];
+  canonicalYawDegrees: number;
 }
 
 /**
  * The single reconciliation point for rendering: given ONLY a raw
  * `FrameLandmarks[]` (what every pipeline write path stores, regardless of
- * which script or runtime produced it - reference clip or user attempt),
- * derives everything a renderer needs via the same shared, tested functions
- * every other pipeline stage already uses. Two different rows processed
- * through this function cannot disagree about what "side" or "phases"
- * means, because it's the same code computing both - this is what makes
- * reference and user output genuinely comparable, independent of whatever
- * each write path did or didn't additionally persist. See
- * docs/ARCHITECTURE.md "Reconciled pipeline output".
+ * which script or runtime produced it - reference clip or user attempt) and
+ * the skill's declared laterality config, derives everything a renderer
+ * needs via the same shared, tested functions every other pipeline stage
+ * uses. Two different rows processed through this function cannot disagree
+ * about what "side" or "phases" means, because it's the same code computing
+ * both - this is what makes reference and user output genuinely comparable,
+ * independent of whatever each write path did or didn't additionally
+ * persist. See docs/ARCHITECTURE.md "Reconciled pipeline output".
+ *
+ * Stage order matches `docs/design/README.md`'s MoCap diagram: canonicalize
+ * (world landmarks only) → resolve laterality → extract features → detect
+ * phases. Canonicalization is re-derived here rather than stored
+ * pre-applied, for the same reason phases and features already are: two
+ * rows can't disagree about the result if it's the same code computing it
+ * fresh every time, and `landmarks` stays the raw, unmodified extraction
+ * output.
  */
-export function deriveRenderableClip(frames: FrameLandmarks[]): RenderableClip {
+export function deriveRenderableClip(frames: FrameLandmarks[], lateralityConfig: LateralityConfig): RenderableClip {
   const fps = inferFpsFromFrames(frames);
-  const { side } = pickShootingSide(frames);
-  const features = extractFeatureSeries(frames, side);
+  const { frames: canonicalFrames, yawDegrees } = canonicalizeFrames(frames);
+  const { side } = resolveLaterality(canonicalFrames, lateralityConfig);
+  const features = extractFeatureSeries(canonicalFrames, side);
   const phases = detectPhases(features, fps);
-  return { side, fps, phases, features };
+  return { side, fps, phases, features, canonicalYawDegrees: yawDegrees };
 }

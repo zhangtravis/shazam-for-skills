@@ -1,5 +1,17 @@
 import type { WorldLandmark, Landmark, ContractMetrics, Phase, ToleranceBand } from '../src/types';
+import type { LateralityConfig } from '../src/laterality';
 import * as L from '../src/landmarks';
+
+/** The real skill config (content/skills.json's `laterality` block) -
+ * duplicated here rather than imported so pipeline/ stays free of a
+ * filesystem read (CLAUDE.md: "pipeline/ stays pure"). Keep in sync by
+ * hand; a mismatch would only affect test fidelity, not production. */
+export const BASKETBALL_LATERALITY_CONFIG: LateralityConfig = {
+  model: 'dominant_limb',
+  limbSet: 'arms',
+  signal: 'peak_height',
+  landmark: 'wrist',
+};
 
 /** 33-point world-space array, all zeros by default - override specific
  * landmark indices for a test (e.g. `{ [L.RIGHT_ELBOW]: [0.1, -0.3, 0] }`). */

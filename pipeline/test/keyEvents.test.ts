@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { detectPhases } from '../src/keyEvents';
-import { pickShootingSide } from '../src/shootingSide';
+import { resolveLaterality } from '../src/laterality';
 import { extractFeatureSeries } from '../src/features';
 import { computePhaseMetrics } from '../src/metrics';
+import { BASKETBALL_LATERALITY_CONFIG } from './fixtures';
 import type { FrameFeatures, FrameLandmarks } from '../src/types';
 import realClip from './fixtures/real-clip-free-throw-right.json';
 
@@ -95,7 +96,7 @@ describe('detectPhases - synthetic motion shapes', () => {
 describe('full chain on real captured data (regression anchor)', () => {
   it('reproduces the validated phases for free-throw-right.mp4', () => {
     const frames = realClip as unknown as FrameLandmarks[];
-    const { side } = pickShootingSide(frames);
+    const { side } = resolveLaterality(frames, BASKETBALL_LATERALITY_CONFIG);
     const features = extractFeatureSeries(frames, side);
     const phases = detectPhases(features, FPS);
 
