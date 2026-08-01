@@ -7,10 +7,12 @@ import type { FrameLandmarks } from '../src/types';
 import realRight from './fixtures/real-clip-free-throw-right.json';
 import realBack from './fixtures/real-clip-free-throw-back.json';
 import realRight2 from './fixtures/real-clip-free-throw-right2.json';
+import realWomanRight from './fixtures/real-clip-free-throw-woman-right.json';
 
 const rightFrames = realRight as unknown as FrameLandmarks[];
 const backFrames = realBack as unknown as FrameLandmarks[];
 const right2Frames = realRight2 as unknown as FrameLandmarks[];
+const womanRightFrames = realWomanRight as unknown as FrameLandmarks[];
 
 function referenceMetrics(frames: FrameLandmarks[]) {
   return analyzeReferenceClip(frames, BASKETBALL_LATERALITY_CONFIG).metrics;
@@ -72,12 +74,30 @@ describe('analyzeAttempt - regression anchors on real captured data', () => {
     expect(result.canonicalYawDegrees).toBe(analyzeReferenceClip(rightFrames, BASKETBALL_LATERALITY_CONFIG).canonicalYawDegrees);
   });
 
-  it('flags an out-of-band metric when the attempt differs from a tight single-clip band (free-throw-back vs. a band built only from free-throw-right - a different shooter, a different camera angle)', () => {
+  it('flags an out-of-band metric when the attempt differs from a tight single-clip band (free-throw-woman-right vs. a band built only from free-throw-right - a different shooter, a different camera angle)', () => {
+    // Not free-throw-back here on purpose - see the abstention test below.
+    // free-throw-woman-right has a decisive excursion margin (~1.1%), so
+    // this exercises the diff/out-of-band mechanism without also exercising
+    // the laterality-confidence gate.
     const profile = buildToleranceProfile([referenceMetrics(rightFrames)]);
-    const result = analyzeAttempt(backFrames, profile, BASKETBALL_LATERALITY_CONFIG);
+    const result = analyzeAttempt(womanRightFrames, profile, BASKETBALL_LATERALITY_CONFIG);
     expect(result.valid).toBe(true);
     if (!result.valid) return;
     const outOfBand = Object.values(result.diffs).filter((d) => !d.inBand);
     expect(outOfBand.length).toBeGreaterThan(0);
+  });
+
+  it('abstains on free-throw-back rather than confidently picking a side (~0.5% excursion margin - the real clip that motivated CONFIDENCE_MARGIN_RATIO, see docs/PIPELINE.md §4.2)', () => {
+    // This is the honest limit of excursion-as-signal: on a well-formed
+    // two-handed motion, both arms travel together until release, so their
+    // bounding boxes are nearly identical by construction. Locking this in
+    // as a regression anchor, not just a laterality.ts unit test, so a
+    // future change to analyzeAttempt's gate ordering can't silently start
+    // diffing this clip against a side it isn't actually confident about.
+    const profile = buildToleranceProfile([referenceMetrics(rightFrames)]);
+    const result = analyzeAttempt(backFrames, profile, BASKETBALL_LATERALITY_CONFIG);
+    expect(result.valid).toBe(false);
+    if (result.valid) return;
+    expect(result.validity.failure).toBe('ambiguous_laterality');
   });
 });

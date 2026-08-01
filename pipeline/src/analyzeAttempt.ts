@@ -1,7 +1,7 @@
 import type { FrameLandmarks, ContractMetrics, Side, Phases, FrameFeatures, DiffResult, ToleranceProfile } from './types';
 import { canonicalizeFrames } from './canonicalize';
 import { resolveLaterality, type LateralityConfig } from './laterality';
-import { checkAttemptValidity, checkReleaseIsRaise, type ValidityResult } from './validity';
+import { checkAttemptValidity, checkReleaseIsRaise, checkLateralityConfidence, type ValidityResult } from './validity';
 import { extractFeatureSeries } from './features';
 import { detectPhases } from './keyEvents';
 import { computePhaseMetrics } from './metrics';
@@ -39,7 +39,17 @@ export interface InvalidAttempt {
  * C. Validity gate - reject degenerate input (empty clip, no person, no
  *    shot-shaped wrist motion) BEFORE phase detection runs on it. Unlike
  *    curated reference clips, live user video has no such guarantee - see
- *    docs/PIPELINE.md §13.
+ *    docs/PIPELINE.md §13. Runs BEFORE the laterality-confidence gate
+ *    (step below) deliberately: an empty/no-person/barely-tracked clip has
+ *    no real laterality signal on EITHER side either, and "that clip had no
+ *    frames we could read" is a more specific, more actionable message than
+ *    "couldn't tell which arm is which" for that case - the gross checks
+ *    don't need a correct `side` to fire (they don't look at per-side data
+ *    at all until the wrist-travel check, the last of the three).
+ * C2. Gate on laterality's OWN confidence, now that gross degenerate-input
+ *    cases are ruled out. A low-confidence pick makes every downstream
+ *    side-specific measurement meaningless, not just `side` itself - see
+ *    `laterality.ts`'s `CONFIDENCE_MARGIN_RATIO`.
  * D. Per-frame world-space features, then phase boundaries.
  * E. Confirm the detected release is really a raise above setup, not e.g.
  *    a bend-down that happened to pass the coarser wrist-travel check above.
@@ -54,10 +64,14 @@ export function analyzeAttempt(
   lateralityConfig: LateralityConfig,
 ): AttemptAnalysis | InvalidAttempt {
   const { frames: canonicalFrames, yawDegrees } = canonicalizeFrames(frames);
-  const { side } = resolveLaterality(canonicalFrames, lateralityConfig);
+  const laterality = resolveLaterality(canonicalFrames, lateralityConfig);
+  const { side } = laterality;
 
   const validity = checkAttemptValidity(canonicalFrames, side);
   if (!validity.valid) return { valid: false, validity };
+
+  const lateralityCheck = checkLateralityConfidence(laterality);
+  if (!lateralityCheck.valid) return { valid: false, validity: lateralityCheck };
 
   const fps = inferFpsFromFrames(canonicalFrames);
   const features = extractFeatureSeries(canonicalFrames, side);

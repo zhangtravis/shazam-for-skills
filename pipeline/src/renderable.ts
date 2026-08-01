@@ -33,6 +33,16 @@ export interface RenderableClip {
   phases: Phases;
   features: (FrameFeatures | null)[];
   canonicalYawDegrees: number;
+  /** False when `resolveLaterality` couldn't confidently tell the two
+   * candidate sides apart (see laterality.ts's `CONFIDENCE_MARGIN_RATIO`).
+   * `side`/`features`/`phases` are still computed and returned - this is a
+   * curated reference clip, not a live attempt, so there is no validity
+   * gate to hard-fail here - but a caller aggregating multiple clips into a
+   * tolerance band MUST check this and exclude an unconfident clip rather
+   * than silently pooling a possibly-wrong-arm clip in. See
+   * docs/PIPELINE.md §4.2 and `extractReferencePoses.ts`. */
+  lateralityConfident: boolean;
+  lateralityMarginRatio: number;
 }
 
 /**
@@ -58,8 +68,16 @@ export interface RenderableClip {
 export function deriveRenderableClip(frames: FrameLandmarks[], lateralityConfig: LateralityConfig): RenderableClip {
   const fps = inferFpsFromFrames(frames);
   const { frames: canonicalFrames, yawDegrees } = canonicalizeFrames(frames);
-  const { side } = resolveLaterality(canonicalFrames, lateralityConfig);
-  const features = extractFeatureSeries(canonicalFrames, side);
+  const laterality = resolveLaterality(canonicalFrames, lateralityConfig);
+  const features = extractFeatureSeries(canonicalFrames, laterality.side);
   const phases = detectPhases(features, fps);
-  return { side, fps, phases, features, canonicalYawDegrees: yawDegrees };
+  return {
+    side: laterality.side,
+    fps,
+    phases,
+    features,
+    canonicalYawDegrees: yawDegrees,
+    lateralityConfident: laterality.confident,
+    lateralityMarginRatio: laterality.marginRatio,
+  };
 }

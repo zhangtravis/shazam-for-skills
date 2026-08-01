@@ -6,7 +6,8 @@ export type ValidityFailure =
   | 'low_detection_rate'
   | 'no_person'
   | 'insufficient_wrist_travel'
-  | 'no_arm_raise';
+  | 'no_arm_raise'
+  | 'ambiguous_laterality';
 
 export interface ValidityResult {
   valid: boolean;
@@ -126,4 +127,29 @@ export function checkReleaseIsRaise(
     };
   }
   return { valid: true, failure: null, message: null, detectionRate, wristTravelBodyFractions: 0 };
+}
+
+/**
+ * Gate on `resolveLaterality`'s own confidence. Runs in `analyzeAttempt`
+ * AFTER `checkAttemptValidity`'s gross degenerate-input checks (no_frames /
+ * no_person / low_detection_rate don't need a correct `side` to fire, and
+ * are more specific, more actionable failures than "ambiguous" for a clip
+ * with no real signal at all) but BEFORE anything that trusts `side` for a
+ * genuine per-arm measurement - a low-confidence side pick makes every
+ * downstream side-specific measurement meaningless, not just `side` itself.
+ * See `laterality.ts`'s `CONFIDENCE_MARGIN_RATIO` for why a margin this thin
+ * isn't trusted, and docs/PIPELINE.md §4.2 for the real clip that motivated
+ * it - a naive signal would have confidently picked the wrong arm there.
+ */
+export function checkLateralityConfidence(laterality: { confident: boolean }): ValidityResult {
+  if (!laterality.confident) {
+    return {
+      valid: false,
+      failure: 'ambiguous_laterality',
+      message: "Couldn't confidently tell which arm is your shooting arm from this clip - the two sides looked too similar to call. Try filming more from the side, with the shooting arm clearly unobstructed.",
+      detectionRate: 1,
+      wristTravelBodyFractions: 0,
+    };
+  }
+  return { valid: true, failure: null, message: null, detectionRate: 1, wristTravelBodyFractions: 0 };
 }

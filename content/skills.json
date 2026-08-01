@@ -5,7 +5,7 @@
   "laterality": {
     "model": "dominant_limb",
     "limbSet": "arms",
-    "signal": "peak_height",
+    "signal": "excursion",
     "landmark": "wrist"
   },
   "instructions": [

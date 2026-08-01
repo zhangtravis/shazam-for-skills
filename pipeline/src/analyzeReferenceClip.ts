@@ -5,14 +5,16 @@ import type { LateralityConfig } from './laterality';
 
 /**
  * Everything derived from ONE curated reference clip. Every reference clip
- * for a skill gets analyzed this way and contributes its `metrics` to that
- * skill's single tolerance profile (see `diff.ts`'s `buildToleranceProfile`)
- * - there is no per-clip "representative" selection or per-camera-angle
- * grouping; this is the offline, no-latency-pressure counterpart to
- * `analyzeAttempt`, and deliberately returns the exact same shape (`side`,
- * `fps`, `phases`, `features`, `metrics`, `canonicalYawDegrees`) so
- * reference and attempt data are trivially comparable - see
- * docs/ARCHITECTURE.md.
+ * for a skill gets analyzed this way; each clip whose `lateralityConfident`
+ * is true contributes its `metrics` to that skill's single tolerance
+ * profile (see `diff.ts`'s `buildToleranceProfile`) - a caller MUST filter
+ * on that field before aggregating, an unconfident clip's `metrics` may be
+ * measuring the wrong arm entirely (see docs/PIPELINE.md §4.2). There is no
+ * per-clip "representative" selection or per-camera-angle grouping; this is
+ * the offline, no-latency-pressure counterpart to `analyzeAttempt`, and
+ * deliberately returns the exact same shape (`side`, `fps`, `phases`,
+ * `features`, `metrics`, `canonicalYawDegrees`) so reference and attempt
+ * data are trivially comparable - see docs/ARCHITECTURE.md.
  */
 export interface ReferenceClipAnalysis {
   side: Side;
@@ -21,6 +23,8 @@ export interface ReferenceClipAnalysis {
   features: (FrameFeatures | null)[];
   metrics: ContractMetrics;
   canonicalYawDegrees: number;
+  lateralityConfident: boolean;
+  lateralityMarginRatio: number;
 }
 
 /**
@@ -36,7 +40,10 @@ export interface ReferenceClipAnalysis {
  *    metrics, one value per phase.
  */
 export function analyzeReferenceClip(frames: FrameLandmarks[], lateralityConfig: LateralityConfig): ReferenceClipAnalysis {
-  const { side, fps, phases, features, canonicalYawDegrees } = deriveRenderableClip(frames, lateralityConfig);
+  const { side, fps, phases, features, canonicalYawDegrees, lateralityConfident, lateralityMarginRatio } = deriveRenderableClip(
+    frames,
+    lateralityConfig,
+  );
   const metrics = computePhaseMetrics(features, phases, fps);
-  return { side, fps, phases, features, metrics, canonicalYawDegrees };
+  return { side, fps, phases, features, metrics, canonicalYawDegrees, lateralityConfident, lateralityMarginRatio };
 }

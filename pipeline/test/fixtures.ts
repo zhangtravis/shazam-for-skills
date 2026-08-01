@@ -9,7 +9,7 @@ import * as L from '../src/landmarks';
 export const BASKETBALL_LATERALITY_CONFIG: LateralityConfig = {
   model: 'dominant_limb',
   limbSet: 'arms',
-  signal: 'peak_height',
+  signal: 'excursion',
   landmark: 'wrist',
 };
 

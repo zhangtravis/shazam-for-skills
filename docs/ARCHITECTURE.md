@@ -72,11 +72,15 @@ function - see "Canonicalization and laterality" below.
 - **`analyzeAttempt(frames, referenceProfile, lateralityConfig)`** (`pipeline/src/analyzeAttempt.ts`)
   - the live-attempt path: canonicalize (`canonicalizeFrames`) → resolve
   laterality (`resolveLaterality`) → validity gate (`checkAttemptValidity`,
-  rejects degenerate input BEFORE phase detection runs) → features/phases →
-  release-raise check (`checkReleaseIsRaise`) → metrics → diff against
-  `referenceProfile` (`alignAndDiff`). Returns a discriminated union
-  (`{valid: false, validity}` vs. the full result) so an invalid attempt
-  can never be mistaken for a real diff.
+  rejects degenerate input BEFORE phase detection runs) → laterality-
+  confidence gate (`checkLateralityConfidence`, rejects a too-close-to-call
+  side pick - deliberately AFTER the gross validity checks so an empty/no-
+  person clip still reports that more specific reason, see the stage
+  doc comment in `analyzeAttempt.ts`) → features/phases → release-raise
+  check (`checkReleaseIsRaise`) → metrics → diff against `referenceProfile`
+  (`alignAndDiff`). Returns a discriminated union (`{valid: false,
+  validity}` vs. the full result) so an invalid attempt can never be
+  mistaken for a real diff.
 
 Both entrypoints are pure functions over already-extracted landmarks -
 neither touches Supabase, the filesystem, or a browser. `scripts/` is what
@@ -157,21 +161,31 @@ attempt_evaluations     - the COMPARISON result for one attempt against a band
 
 - **`attempt_evaluations`** - `id, pose_extraction_id, reference_band_id, previous_evaluation_id, diffs, coach_output, feedback_text, created_at`. `previous_evaluation_id` links to the same skill's prior evaluation (if any), an explicit queryable chain for progress-note memory recall rather than something reconstructed from context. `coach_output` holds the full structured feedback shape (`pipeline/src/coachOutput.ts`'s `CoachOutput`) even when it came from the deterministic fallback rather than a real LLM call.
 
-**Known limitation - camera-angle pooling and laterality detection:**
+**Known limitation - camera-angle pooling, and laterality's honest limit:**
 `resolveLaterality` (`pipeline/src/laterality.ts`) determines the working
-limb from a kinematic signal, confidence-gated against occlusion noise (see
-`docs/PIPELINE.md` §4.2) - this closed a real bug (an occluded landmark's
-noisy position estimate outscoring the true, visible limb), but it does not
-resolve the case where the motion itself is genuinely close to symmetric
-(a back/front-view clip whose release doesn't favor one arm kinematically
-either). Because `reference_bands` pools every reference clip for a skill
-into one band regardless of camera angle, a clip like that could still
-inject a low-confidence side pick into the shared band with no isolation
-from side-view clips, the way per-angle-group banding used to provide.
-`pose_extractions.side_corrected` exists as a placeholder for a future
-correction (algorithmic or manual) but is always `false` today - no such
-correction is implemented. Treat this as an open risk when adding new
-reference clips from back/front angles, not a solved problem.
+limb from a kinematic signal (`excursion` - range of motion across the
+clip, not final position - as of GitHub issue #9; see `docs/PIPELINE.md`
+§4.2), confidence-gated against occlusion noise. This closed two real bugs:
+an occluded landmark's noisy position estimate outscoring the true, visible
+limb, and (separately) a two-handed motion's guide arm legitimately
+out-scoring the shooting arm on a final-position signal. It does not
+resolve - and cannot, since it's physical rather than a bug - the case
+where the motion itself is genuinely close to symmetric (a back-view clip
+whose release doesn't favor one arm kinematically either): that clip's
+`confident` comes back `false`, and BOTH `analyzeAttempt` (hard-fails with
+`ambiguous_laterality`, see `validity.ts`) and `extractReferencePoses.ts`
+(excludes the clip's metrics from the pooled `reference_bands` row, while
+still writing its `pose_extractions` row) now handle that explicitly rather
+than silently trusting a coin-flip-adjacent pick. What remains open: the
+`CONFIDENCE_MARGIN_RATIO` threshold (`laterality.ts`) is a starting point
+calibrated against a small number of real clips, not a value derived from
+theory or validated against a large clip set - revisit if a wider set of
+reference clips shows it wrong in either direction. `reference_bands` still
+pools every CONFIDENT reference clip for a skill into one band regardless
+of camera angle (that part of the design is unchanged and is a separate
+concern from laterality confidence). `pose_extractions.side_corrected`
+exists as a placeholder for a future manual correction but is always
+`false` today - no such correction is implemented.
 
 ## Storage buckets
 

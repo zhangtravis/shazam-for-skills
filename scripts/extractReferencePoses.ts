@@ -72,7 +72,10 @@ async function main() {
   await page.goto(`${BASE_URL}/scripts/extract.html`);
   await page.waitForFunction(() => (window as any).pageReady === true);
 
+  // All extraction ids (every clip, confident or not - each still gets a
+  // pose_extractions row). Only the confident subset feeds the pooled band.
   const extractionIds: string[] = [];
+  const confidentExtractionIds: string[] = [];
   const allMetrics = [];
 
   for (const clipRow of clipRows) {
@@ -93,6 +96,18 @@ async function main() {
     const analysis = analyzeReferenceClip(frames, skillEntry.laterality);
     console.log(`  side=${analysis.side} phases=${JSON.stringify(analysis.phases)} yaw=${analysis.canonicalYawDegrees.toFixed(1)}deg`);
     console.log(`  metrics=${JSON.stringify(analysis.metrics)}`);
+    console.log(`  lateralityConfident=${analysis.lateralityConfident} marginRatio=${analysis.lateralityMarginRatio.toFixed(4)}`);
+
+    // Every clip still gets its own pose_extractions row - that's raw
+    // per-clip history, useful regardless of confidence. But only a
+    // confident clip's metrics go into the pooled tolerance profile below:
+    // an unconfident `side` pick means `analysis.metrics` may be measuring
+    // the wrong arm entirely, and pooling that in would quietly widen (or
+    // corrupt) the band for every future attempt diffed against it. See
+    // `analyzeReferenceClip.ts`'s doc comment and docs/PIPELINE.md §4.2.
+    if (!analysis.lateralityConfident) {
+      console.warn(`  SKIPPING from reference band: laterality margin (${(analysis.lateralityMarginRatio * 100).toFixed(2)}%) too thin to trust "${analysis.side}" as the shooting arm.`);
+    }
 
     const extraction = await store.createPoseExtraction({
       clipId: clipRow.id,
@@ -106,17 +121,25 @@ async function main() {
     console.log(`  wrote pose_extractions.id=${extraction.id}`);
 
     extractionIds.push(extraction.id);
-    allMetrics.push(analysis.metrics);
+    if (analysis.lateralityConfident) {
+      confidentExtractionIds.push(extraction.id);
+      allMetrics.push(analysis.metrics);
+    }
   }
   await browser.close();
 
   if (allMetrics.length === 0) {
-    throw new Error('No clips were extracted - nothing to aggregate into a reference_bands row.');
+    throw new Error('No clips were extracted with confident laterality - nothing to aggregate into a reference_bands row.');
+  }
+
+  const skipped = extractionIds.length - confidentExtractionIds.length;
+  if (skipped > 0) {
+    console.warn(`\n${skipped} of ${extractionIds.length} clip(s) excluded from the reference band on laterality confidence - see SKIPPING lines above.`);
   }
 
   const profile = buildToleranceProfile(allMetrics);
-  const band = await store.upsertReferenceBand({ skill: SKILL_ID, metrics: profile, sourceExtractionIds: extractionIds });
-  console.log(`\nwrote reference_bands.id=${band.id} from ${extractionIds.length} clip(s): ${clipRows.map((c) => c.label).join(', ')}`);
+  const band = await store.upsertReferenceBand({ skill: SKILL_ID, metrics: profile, sourceExtractionIds: confidentExtractionIds });
+  console.log(`\nwrote reference_bands.id=${band.id} from ${confidentExtractionIds.length} clip(s) (of ${extractionIds.length} extracted)`);
 
   fs.mkdirSync('output', { recursive: true });
   fs.writeFileSync(path.join('output', `${SKILL_ID}.reference-band.json`), JSON.stringify(profile, null, 2));

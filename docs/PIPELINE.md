@@ -167,24 +167,27 @@ per-skill config (`LateralityConfig` - `model`, `limbSet`, `signal`,
 `docs/decisions/0003-laterality-model.md` for why (it has to generalize past
 "shooting arm" to legs, to bilateral skills, and to skills where the
 left/right asymmetry itself is the metric). Only `model: 'dominant_limb'`
-is implemented today, since it's the only one any skill declares.
+is implemented today, since it's the only one any skill declares. The
+production skill config (`content/skills.json`) uses `signal: 'excursion'`
+- see below for why, and for why `peak_height` (the original choice) was
+wrong in a way that isn't just an implementation bug.
 
-**A wrong-looking approach that turned out to be a real bug, not a
-tolerable approximation:** the first implementation picked the side whose
-declared landmark (e.g. wrist) reached the more extreme `peak_height` or
-`excursion` across the WHOLE clip, with no confidence check. On
-`real-clip-free-throw-right` - a side-view clip with one clearly-tracked
-shooting arm - this picked the WRONG side. The far (occluded) wrist's
-world-y hit a more extreme "peak" at frame 44 than the near, correctly-
-tracked wrist's actual release at frame 116 - confirmed by rendering both
-frames and by checking the far wrist's own image-space visibility at frame
-44: **0.23**, against the near wrist's 0.92 at that same frame and 0.96
-averaged across the whole clip. MediaPipe still returns SOME world-space
-estimate for a landmark it can't see, and that estimate is frequently a
-poorly-constrained guess, not a measurement. An occluded landmark's noise
-can be MORE extreme than the true signal, not just flatter or attenuated -
-a global peak/excursion/angular-velocity computation with no confidence
-check has no defense against this and can confidently pick the wrong limb.
+**Bug #1 (occlusion noise, fixed by confidence gating):** the first
+implementation picked the side whose declared landmark (e.g. wrist) reached
+the more extreme `peak_height` across the WHOLE clip, with no confidence
+check. On `real-clip-free-throw-right` - a side-view clip with one clearly-
+tracked shooting arm - this picked the WRONG side. The far (occluded)
+wrist's world-y hit a more extreme "peak" at frame 44 than the near,
+correctly-tracked wrist's actual release at frame 116 - confirmed by
+rendering both frames and by checking the far wrist's own image-space
+visibility at frame 44: **0.23**, against the near wrist's 0.92 at that
+same frame and 0.96 averaged across the whole clip. MediaPipe still returns
+SOME world-space estimate for a landmark it can't see, and that estimate is
+frequently a poorly-constrained guess, not a measurement. An occluded
+landmark's noise can be MORE extreme than the true signal, not just
+flatter or attenuated - a global peak/excursion/angular-velocity
+computation with no confidence check has no defense against this and can
+confidently pick the wrong limb.
 
 **The fix:** every signal is gated on per-frame, per-side tracking
 confidence before it's computed at all (`CONFIDENCE_LANDMARKS` in
@@ -197,22 +200,59 @@ written: a computed statistic that looks implausible turned out to be
 correct-looking on paper and wrong in fact, and the discrepancy was only
 findable by rendering the actual frame.
 
-**This does not make laterality detection unconditionally reliable.**
-`real-clip-free-throw-back`'s release is visually a near-symmetric
-two-handed finish (both arms extend together toward the rim) - confirmed by
-rendering the release frame directly. Even with confidence gating, its two
-candidate signals come out close (a few percent apart, not the wide margin
-`free-throw-right` shows), and the resolved side genuinely isn't verifiable
-from the motion alone. This is the same failure mode §4 has warned about
-since before this rewrite - a back/front view's laterality signal being
-close to a coin flip - just now backed by a real measurement instead of a
-prediction, and no longer solely a property of visibility specifically:
-kinematic signals are close here too, for the same underlying reason (a
-genuinely close-to-symmetric motion, not a detection bug). Treat a
-resolved side on a back/front-view clip as lower-confidence than on a
-side-view clip, and don't assume confidence gating is a full fix for that
-specific ambiguity - it fixes the occlusion-noise failure mode, not the
-motion-is-genuinely-symmetric one.
+**Bug #2 (peak_height is conceptually wrong for a two-handed motion, fixed
+by switching to excursion):** confidence gating fixes occlusion noise, but
+it does NOT fix a second, separate problem that surfaced on back-view
+clips, where BOTH arms are visible throughout and there's nothing to gate
+out. `peak_height` measures a single frame's extreme world-y - i.e. how
+high the wrist ultimately got, not what the arm DID to get there. On a
+free throw, the guide hand rides alongside the shooting hand for most of
+the motion and can legitimately reach a HIGHER final position than the
+shooting hand (measured on `real-clip-free-throw-back`: shooting-arm wrist
+peak 0.941, guide-arm wrist peak 0.973 - the guide hand 3.3% higher).
+`peak_height` picked the guide arm on this clip - not noise, not a
+detection failure, just the wrong question. "Which hand ended up highest"
+and "which arm did the shooting motion" are different questions, and nothing
+about confidence gating touches that gap.
+
+`excursion` (3D bounding-box diagonal of the landmark's position range
+across the clip) asks the right question instead - range of motion across
+dip → rise → release → follow-through, not final position - and is
+empirically correct where `peak_height` wasn't (8/8 vs 4/8 on the clips
+checked so far; see `laterality.ts`'s `excursionSignal` doc comment for the
+measured numbers). Confidence gating and excursion are a complementary
+pair, not substitutes for each other: gating fixes the occlusion/side-view
+failure mode (delete the untracked arm's noise entirely), excursion fixes
+the back-view failure mode (both arms tracked fine, nothing to delete, need
+to distinguish by motion instead of position).
+
+**Even excursion has a real, honest limit, which is why there is now an
+abstention mechanism.** `real-clip-free-throw-back`'s release is visually a
+near-symmetric two-handed finish (both arms extend together toward the
+rim) - confirmed by rendering the release frame directly - and its two
+excursion signals come out just 0.5% apart, in the same range as the OLD
+visibility heuristic's own "essentially a coin flip" margins. This is
+physical, not a measurement bug: both hands travel together until release
+on a well-formed shot, so their bounding boxes are close by construction.
+`resolveLaterality` now returns `confident: boolean` alongside `side`
+(`marginRatio` between the two candidate signals, gated against
+`CONFIDENCE_MARGIN_RATIO = 0.01` - a starting point calibrated against one
+0.5%-margin real clip and a couple of 2-3%-margin real clips, not derived
+from theory). `checkLateralityConfidence` in `validity.ts` turns
+`confident: false` into a hard failure for a live attempt (`analyzeAttempt`
+rejects with `ambiguous_laterality`, AFTER the gross degenerate-input
+checks in `checkAttemptValidity` so a genuinely empty/no-person clip still
+reports the more specific `no_frames`/`low_detection_rate`/`no_person`
+reason - see `analyzeAttempt.ts`'s stage doc comment). For a curated
+reference clip there's no live user to re-prompt, so
+`extractReferencePoses.ts` instead excludes an unconfident clip's metrics
+from the pooled tolerance profile (still writes its `pose_extractions` row
+- that's raw history, useful regardless of confidence - just doesn't let it
+define the band). Treat a resolved side on a back/front-view clip as
+lower-confidence than on a side-view clip on principle, but check
+`confident`/`marginRatio` directly rather than eyeballing camera angle -
+some back-view clips still clear the bar (see `laterality.ts` test fixtures
+for measured examples of both).
 
 - Whatever side is resolved for a clip must be used consistently everywhere
   that clip's data is touched later in the pipeline (feature extraction,

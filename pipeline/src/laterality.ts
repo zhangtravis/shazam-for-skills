@@ -28,6 +28,22 @@ export interface LateralityResult {
   side: Side;
   leftSignal: number;
   rightSignal: number;
+  /** False when the two candidate signals are too close to trust the pick -
+   * see `CONFIDENCE_MARGIN_RATIO`'s doc comment. Every arm-specific metric
+   * downstream depends on having picked the correct side, so an
+   * unconfident result contaminates everything after it, not just `side`
+   * itself - callers MUST treat `confident: false` as a hard failure
+   * (analyzeAttempt does; a reference clip must be excluded from
+   * `buildToleranceProfile` rather than silently pooled in - see
+   * docs/PIPELINE.md §4.2's "honest caveat"). */
+  confident: boolean;
+  /** `|leftSignal - rightSignal| / max(|leftSignal|, |rightSignal|)` when
+   * both sides are finite. `Infinity` when exactly one side is non-finite
+   * (the ordinary occluded-limb case - only one real candidate exists, so
+   * the pick is maximally confident). 0 when BOTH sides are non-finite
+   * (neither arm was ever confidently tracked - no evidence either way).
+   * Exposed for logging/diagnostics; `confident` is the field to branch on. */
+  marginRatio: number;
 }
 
 const POSITION_LANDMARK_INDEX: Record<PositionLandmark, Record<Side, number>> = {
@@ -75,19 +91,60 @@ function confidentWorldPoints(frames: FrameLandmarks[], limbSet: LimbSet, side: 
   return frames.filter((f) => isConfidentlyTracked(f, limbSet, side)).map((f) => f.world![landmarkIdx]);
 }
 
-/** World y is y-down (see types.ts), so physically higher is a SMALLER y -
+/**
+ * World y is y-down (see types.ts), so physically higher is a SMALLER y -
  * negate the minimum so "larger signal = more dominant limb" holds
- * uniformly across every signal type, not just this one. */
+ * uniformly across every signal type, not just this one.
+ *
+ * CAUTION - conceptually unsound for a two-handed motion, not just noisy.
+ * On a free throw the guide hand rides the ball up through the set and the
+ * rise, releasing only near the top, so both wrists finish at nearly the
+ * same height - and the guide hand can legitimately reach the HIGHER peak
+ * (measured on a real back-view clip: guide-hand wrist 0.973 vs
+ * shooting-hand wrist 0.941, a clean 3.2% margin the WRONG way). Height is
+ * not the property that separates a working limb from a supporting one;
+ * both go up. Confidence gating (see `CONFIDENCE_LANDMARKS`) hides this on
+ * a side view by eliminating the occluded arm entirely, which is why this
+ * signal looked fine in isolation before back-view (both-arms-visible)
+ * clips existed to test it against. Prefer `excursion` - it asks what the
+ * limb DID (how far it ranged through the motion), not just where it ended
+ * up, and is measured correct on every real clip checked so far where this
+ * is not. Kept as a declared option (a future skill's motion may
+ * genuinely be about reaching a peak height, e.g. a vertical jump) but is
+ * NOT the recommended default for an arms-plus-ball motion like this one -
+ * see docs/PIPELINE.md §4.2 and content/skills.json.
+ */
 function peakHeightSignal(frames: FrameLandmarks[], limbSet: LimbSet, side: Side, landmarkIdx: number): number {
   const points = confidentWorldPoints(frames, limbSet, side, landmarkIdx);
   if (points.length === 0) return -Infinity;
   return -Math.min(...points.map((p) => p[1]));
 }
 
-/** Total range of motion (the 3D diagonal of the landmark's bounding box
+/**
+ * Total range of motion (the 3D diagonal of the landmark's bounding box
  * across the clip), not path length - a bounding-box range is far less
  * sensitive to jitter inflating the number than summing frame-to-frame
- * displacement would be. */
+ * displacement would be. Measures motion rather than position: the working
+ * arm travels through the whole shot (dip, rise, release, follow-through)
+ * while a supporting arm drops out partway, so their ranges differ even
+ * when their peak heights don't. The recommended default for basketball -
+ * measured correct on every real reference clip checked (see
+ * docs/PIPELINE.md §4.2), against `peak_height`'s wrong pick on a
+ * both-arms-visible back view.
+ *
+ * Not a free lunch, and the margin is NOT always comfortable: max-min per
+ * axis is still six extreme values, so this only avoids `peak_height`'s
+ * occlusion-noise failure mode because it runs AFTER confidence gating
+ * (see `CONFIDENCE_LANDMARKS`) - gating and excursion are a pair, neither
+ * is sufficient alone. And on a real back-view clip the margin between the
+ * two candidate arms came out at 0.5% - thin enough that `resolveLaterality`
+ * treats it as not confident (see `CONFIDENCE_MARGIN_RATIO`) rather than
+ * silently trusting a coin-flip-adjacent pick. That thinness is physical,
+ * not a measurement bug: both hands travel together until release on a
+ * well-formed shot, so their bounding boxes are close by construction.
+ * "Excursion identifies the working limb" is measured to be true on the
+ * clips checked so far, not proven true in general.
+ */
 function excursionSignal(frames: FrameLandmarks[], limbSet: LimbSet, side: Side, landmarkIdx: number): number {
   const points = confidentWorldPoints(frames, limbSet, side, landmarkIdx);
   if (points.length === 0) return -Infinity;
@@ -107,7 +164,11 @@ function excursionSignal(frames: FrameLandmarks[], limbSet: LimbSet, side: Side,
  * tracked point. Consecutive-in-the-filtered-series, not consecutive frame
  * indices - skipping an occluded frame rather than computing a velocity
  * across it avoids manufacturing a large Δangle from one confidently-tracked
- * frame to a noisy one. */
+ * frame to a noisy one.
+ *
+ * Unlike `peak_height`/`excursion`, this has not been checked against real
+ * captured clips - only the two signals above were empirically compared
+ * (see docs/PIPELINE.md §4.2). Treat it as plausible but unvalidated. */
 function angularVelocitySignal(frames: FrameLandmarks[], limbSet: LimbSet, side: Side): number {
   const jointAngleOf = JOINT_ANGLE_FN[limbSet];
   const confident = frames.filter((f) => isConfidentlyTracked(f, limbSet, side));
@@ -131,6 +192,38 @@ function computeSignal(frames: FrameLandmarks[], config: LateralityConfig, side:
 }
 
 /**
+ * Below this relative margin between the two candidate signals, the pick is
+ * not trusted - see `excursionSignal`'s "honest caveat" and
+ * docs/PIPELINE.md §4.2. Calibrated against two real measured margins, not
+ * derived from theory: a 0.5% margin (free-throw-back's excursion signal -
+ * both arms genuinely travel together until release on a well-formed shot)
+ * is exactly the case this exists to catch, and sits in the same range as
+ * the OLD visibility heuristic's own "essentially a coin flip" margins
+ * (~0.2%). A 2.1%-3.3% margin (seen on other real clips, both signals) is
+ * treated as decisive. 1% sits between the two - a starting point, not a
+ * constant with a derivation; revisit if a wider set of clips shows it
+ * wrong in either direction.
+ */
+export const CONFIDENCE_MARGIN_RATIO = 0.01;
+
+/** `Infinity` when exactly one side is non-finite (typically -Infinity from
+ * `peakHeightSignal`/`excursionSignal`/`angularVelocitySignal` never seeing a
+ * confidently-tracked frame on that side) - this is the ordinary occluded-limb
+ * case (e.g. a side-view free throw where the far arm is never visible) and
+ * is maximally confident: there is no real competing candidate to be unsure
+ * against. 0 when BOTH sides are non-finite (neither arm was ever
+ * confidently tracked - a genuine absence of evidence, not a thin margin,
+ * and not something to trust) or both signals are exactly zero. */
+function marginRatio(a: number, b: number): number {
+  const aFinite = Number.isFinite(a);
+  const bFinite = Number.isFinite(b);
+  if (aFinite !== bFinite) return Infinity;
+  if (!aFinite) return 0;
+  const denom = Math.max(Math.abs(a), Math.abs(b));
+  return denom === 0 ? 0 : Math.abs(a - b) / denom;
+}
+
+/**
  * Resolves which side is the working limb from a declared per-skill config,
  * replacing the old visibility-based `pickShootingSide` (retired - see
  * docs/decisions/0003-laterality-model.md). Motion-based rather than
@@ -144,7 +237,9 @@ function computeSignal(frames: FrameLandmarks[], config: LateralityConfig, side:
  * `dominant_limb`: the side whose declared signal is larger wins. Ties
  * (including the degenerate case where neither side was confidently tracked
  * anywhere, both signals `-Infinity`) go to `right`, matching the old
- * function's tie-break convention.
+ * function's tie-break convention - but a caller MUST check `confident`
+ * before trusting `side` at all; a tie or a near-tie is exactly the case
+ * `confident: false` exists to flag.
  */
 export function resolveLaterality(frames: FrameLandmarks[], config: LateralityConfig): LateralityResult {
   if (config.model !== 'dominant_limb') {
@@ -154,5 +249,12 @@ export function resolveLaterality(frames: FrameLandmarks[], config: LateralityCo
   }
   const leftSignal = computeSignal(frames, config, 'left');
   const rightSignal = computeSignal(frames, config, 'right');
-  return { side: rightSignal >= leftSignal ? 'right' : 'left', leftSignal, rightSignal };
+  const margin = marginRatio(leftSignal, rightSignal);
+  return {
+    side: rightSignal >= leftSignal ? 'right' : 'left',
+    leftSignal,
+    rightSignal,
+    confident: margin >= CONFIDENCE_MARGIN_RATIO,
+    marginRatio: margin,
+  };
 }

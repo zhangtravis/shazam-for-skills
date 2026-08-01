@@ -93,3 +93,19 @@ leaving reference clips silently mis-measured.
 Land this **before** canonicalization ([0005](0005-canonicalization.md)). It is smaller, it is
 independently testable, and it removes the band-corruption risk immediately rather than waiting
 on a larger pipeline stage.
+
+## Update (2026-08-01, GitHub issue #9)
+
+The `model`/`limbSet`/`landmark` config surface decided above is unchanged. The illustrative
+`signal: peak_height` in the yaml sketch above is now stale: `content/skills.json`'s production
+config uses `signal: excursion` instead, and `resolveLaterality` now also returns a `confident`
+flag callers must check. `peak_height` turned out to have a second, distinct failure mode beyond
+the occlusion-noise one this ADR anticipated in "Bad" - it measures final position, not range of
+motion, so on a two-handed motion (free throw) a guide arm can legitimately end up higher than
+the shooting arm and get picked with no bug involved. `excursion` (range of motion across the
+clip) doesn't have that failure mode and was measured correct where `peak_height` wasn't (8/8 vs
+4/8 on real clips checked). Even `excursion` has a real limit on a near-symmetric two-handed
+release (margins as thin as 0.5% on `real-clip-free-throw-back`), which is why `confident` /
+`marginRatio` and an explicit abstention path (`ambiguous_laterality` in `validity.ts`, and
+excluding unconfident clips from `extractReferencePoses.ts`'s pooled band) exist now. Full
+writeup: `docs/PIPELINE.md` §4.2.
