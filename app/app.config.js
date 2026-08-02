@@ -27,6 +27,12 @@ module.exports = {
         recordAudioAndroid: false,
       },
     ],
+    [
+      'expo-image-picker',
+      {
+        photosPermission: 'Pick a clip of your attempt so your coach can break down the film.',
+      },
+    ],
   ],
   experiments: {
     typedRoutes: true,

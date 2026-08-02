@@ -13,5 +13,9 @@ node_modules/
 # same "generated output, not source" reasoning as scripts/output/ above
 /workers/output/
 
+# devtools/review's live-upload scratch (temp video, rendered-stills cache
+# for the live-run SSE route) - same reasoning as workers/output/ above
+/devtools/review/output/
+
 # editor local history
 .history/

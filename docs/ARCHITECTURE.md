@@ -40,10 +40,12 @@ workers/            Two long-running queue consumers: mocapWorker.ts
 app/                Expo React Native frontend. Talks only to api/ - no
                     Supabase client, no anon key (auth doesn't exist yet).
 devtools/           Standing local tools for human QA (e.g. devtools/review,
-                    a read-only browser for pipeline+coach output).
-supabase/           SQL migrations - the Supabase CLI's own expected layout
-                    (migrations are applied by hand via the Supabase Studio
-                    SQL editor for this project, not the CLI).
+                    a stage-by-stage pipeline debugger - re-derives every
+                    pipeline stage for a stored clip, or runs a fresh upload
+                    through the real pipeline live over SSE).
+supabase/           SQL migrations - the Supabase CLI's own expected layout,
+                    and (as of this session) actually applied through it -
+                    see `supabase migration list --db-url ...`.
 content/            skills.json - instructions + drill catalog + laterality
                     config, read by scripts/, workers/, and api/.
 docs/               This file + PIPELINE.md (pose-analysis implementation

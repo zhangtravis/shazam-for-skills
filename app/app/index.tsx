@@ -1,4 +1,5 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
+import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -17,13 +18,16 @@ import { colors, layout, radii, spacing, type } from '../theme';
 // recording, double-tap re-entrancy, reduced-motion correctly). What's new
 // here: no separate Confirm route - preview and "Upload & process" live on
 // this same screen (this session's 2-screen flow, not the old 3-screen
-// Camera->Confirm->Results one), and gallery pick is cut for this pass.
+// Camera->Confirm->Results one). Gallery pick reuses the same `preview`
+// stage a recording lands on - it's a second way to populate `videoUri`,
+// not a separate flow.
 const MAX_DURATION_SECONDS = 20;
 const TICK_MS = 100;
 const SKILL_ID = 'basketball-free-throw'; // only skill with real data today - see app/lib/api.ts's listSkills for why this isn't hardcoded further up the stack
 
 const RECORD_ERROR = 'Couldn\'t record. Try again.';
 const CAMERA_DENIED_ERROR = "Camera's off. Allow camera access in Settings to film your shot.";
+const LIBRARY_DENIED_ERROR = "Can't reach your library. Allow photo access in Settings to pick a clip.";
 const UPLOAD_ERROR = "Couldn't upload your attempt. Check your connection and try again.";
 
 function formatTimecode(ms: number): string {
@@ -167,6 +171,23 @@ export default function RecordScreen() {
     }
   }
 
+  async function pickFromLibrary() {
+    if (isRecording) return;
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      setErrorMessage(LIBRARY_DENIED_ERROR);
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['videos'],
+      videoMaxDuration: MAX_DURATION_SECONDS,
+    });
+    if (result.canceled || !result.assets?.[0]?.uri) return;
+    setErrorMessage(null);
+    setVideoUri(result.assets[0].uri);
+    setStage('preview');
+  }
+
   function retake() {
     setVideoUri(null);
     setStage('camera');
@@ -259,9 +280,13 @@ export default function RecordScreen() {
           </View>
         )}
         <View style={styles.controls}>
+          <Pressable style={styles.galleryButton} onPress={pickFromLibrary} disabled={isRecording}>
+            <Text style={styles.galleryButtonText}>Library</Text>
+          </Pressable>
           <Pressable style={[styles.recordButton, isRecording && styles.recordButtonRecording]} onPress={toggleRecording}>
             <View style={[styles.recordButtonInner, isRecording && styles.recordButtonInnerRecording]} />
           </Pressable>
+          <View style={styles.galleryButtonSpacer} />
         </View>
       </View>
     </View>
@@ -291,11 +316,16 @@ const styles = StyleSheet.create({
   progressFill: { height: '100%', backgroundColor: colors.telestrator },
   errorBanner: { backgroundColor: colors.scrim, borderRadius: radii.card, marginHorizontal: spacing.xl, marginBottom: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
   errorBannerText: { ...type.body, color: colors.flag, textAlign: 'center' },
-  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xl },
+  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.xl },
   recordButton: { width: 76, height: 76, borderRadius: 38, borderWidth: 4, borderColor: colors.chalk, alignItems: 'center', justifyContent: 'center' },
   recordButtonRecording: { borderColor: colors.flag },
   recordButtonInner: { width: 60, height: 60, borderRadius: 30, backgroundColor: colors.chalk },
   recordButtonInnerRecording: { backgroundColor: colors.flag },
+  // Fixed-width so the record button stays visually centered - a spacer of
+  // the same width balances the gallery button on the opposite side.
+  galleryButton: { width: 60, alignItems: 'center', justifyContent: 'center' },
+  galleryButtonText: { ...type.data, fontSize: 12, color: colors.chalk },
+  galleryButtonSpacer: { width: 60 },
   previewControls: { flexDirection: 'row', gap: spacing.md, paddingHorizontal: spacing.xl },
   retakeButton: { flex: 1, height: layout.buttonHeight, borderRadius: radii.button, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
   retakeButtonText: { ...type.headline, fontSize: 16, color: colors.chalk },

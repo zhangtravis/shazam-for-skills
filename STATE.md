@@ -6,7 +6,8 @@
      3. Nothing enters "Works today" without the command that verified it.
      4. Never commit a conflict marker. -->
 
-**Last updated:** 2026-08-02 · Richard's session (frontend app + api/workers, verified live)
+**Last updated:** 2026-08-02 · Richard's session (frontend app + api/workers, verified live;
+same-day follow-up: gallery-pick + devtools/review rebuilt into a stage-by-stage debugger)
 
 ## Works today
 
@@ -14,29 +15,35 @@
   not a mock or a dry run.** Real clip uploaded via a signed URL, `mocapWorker.ts` extracted it
   (144/144 frames), `coachWorker.ts` made a real Claude call, `GET /v1/attempts/:id` returned
   `status: "complete"` with real diffs/coachOutput/stillUrls, and the app rendered it correctly
-  in-browser (`expo start --web`, screenshotted) as the featured "JUST FINISHED" card.
-- All 6 migrations (`0001`-`0006`) are applied and, for the first time, tracked by the Supabase
-  CLI (`supabase migration list --db-url ... ` shows all 6 applied) - previously always pasted
-  into Studio by hand with no tracking. `0004` needed `migration repair` (it wasn't idempotent
-  for its own policies, only 0002's old ones - not fixed, just worked around; worth a real fix
-  later). pgmq needed its own dashboard flow, not the generic "Exposed schemas" setting - see
-  `0006`'s corrected header comment.
-- `api`/`workers`/`app` all typecheck clean and have real test coverage - 187 tests total across
-  6 workspaces as of this session, including regression coverage for 3 real bugs found by
-  actually exercising the code (see `652cbcc`/`63ab4dd` for what and why): a history-list bug
-  that silently nulled out every attempt but the newest, a worker that could leave an attempt
-  stuck in `'analyzing'` forever with no error surfaced, and both workers' `main()` running
-  unconditionally on import.
+  in-browser as the featured "JUST FINISHED" card. Gallery-pick (`expo-image-picker`) now built
+  on the Record screen too.
+- **`devtools/review` is now a stage-by-stage pipeline debugger**: every pipeline stage
+  (extraction through diff/feedback/rendering) is its own card, with a scrubbable frame-by-frame
+  skeleton-overlay player and a feature time-series chart - for existing reference clips/attempts
+  (re-derived live from stored `landmarks`, no pipeline changes) AND a fresh upload
+  (`POST /api/live-run`, SSE-streamed, real pipeline, persists like a real attempt). Verified
+  live end-to-end: uploaded a real clip, watched all 12 stages complete over SSE, confirmed it
+  re-derives identically afterward from the historical endpoint. See SESSION-NOTES.md for detail.
+- All 6 migrations (`0001`-`0006`) applied and tracked by the Supabase CLI (`supabase migration
+  list --db-url ...`). `0004` needed `migration repair` (not idempotent for its own policies -
+  worked around, not fixed). pgmq needed its own dashboard flow, not "Exposed schemas" - see
+  `0006`'s corrected header.
+- `api`/`workers`/`app` typecheck clean, 187 tests across 6 workspaces, incl. regression coverage
+  for 3 real bugs found by exercising the code (`652cbcc`/`63ab4dd`). `devtools-review` typechecks
+  clean (`npm run typecheck --workspace devtools-review`); no test suite of its own, hand-verified
+  in-browser instead.
 - `pipeline` → 121 passing; `coach` → 18; `supabase-client` → 7.
-- Two new `.claude`/`.agents` skills installed (`npx skills add supabase/agent-skills`) - useful
-  for any future Supabase-touching session, see their own SKILL.md files.
+- Two new `.claude`/`.agents` skills installed (`npx skills add supabase/agent-skills`).
 
 ## Not built yet
 
 Auth · the Python pose extractor · real Realtime push (app polls instead) · horizontal worker
 scaling · `bilateral_symmetric`/`stance_handedness` laterality models · multi-sport metric/phase
-system (still hardcoded to basketball) · gallery-pick fallback and the live scrubbable
-skeleton-overlay video player (old app had both; cut for this pass, see `app/`'s own notes)
+system (still hardcoded to basketball) · the live scrubbable skeleton-overlay video player (old
+app had it; still cut - needs a new API endpoint exposing raw `pose_extractions.landmarks`, which
+no endpoint returns today, plus a new RN canvas/SVG overlay synced to `expo-video` playback -
+real backend + frontend work, not attempted this pass). Gallery-pick fallback is now built
+(`app/app/index.tsx`'s "Library" button, `expo-image-picker`).
 
 ## In flight
 

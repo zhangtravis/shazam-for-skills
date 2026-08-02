@@ -8,7 +8,7 @@ its own `package.json` and README.
 
 | Tool | What it's for |
 |---|---|
-| [`review/`](review/) | Browse reference clips and attempts - metrics, diffs, coach feedback, rendered stills - to QA the pipeline + coach output without an app. |
+| [`review/`](review/) | Stage-by-stage pipeline debugger: browse reference clips/attempts one pipeline stage at a time (extraction through coaching + rendering), or upload a clip on the spot and watch it move through the real pipeline live. |
 
 ## Adding a new tool here
 

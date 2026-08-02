@@ -15,19 +15,38 @@
     <nav>
       <button class="tab-btn active" data-tab="references">Reference clips</button>
       <button class="tab-btn" data-tab="attempts">Attempts</button>
+      <button class="tab-btn" data-tab="live">Live run</button>
     </nav>
   </header>
 
   <main>
     <section id="tab-references" class="tab-panel active">
-      <div id="references-list" class="card-grid"></div>
+      <div class="split-layout">
+        <div id="references-list" class="item-list"></div>
+        <div id="references-detail" class="item-detail">
+          <p class="empty-state">Select a reference clip on the left.</p>
+        </div>
+      </div>
     </section>
 
     <section id="tab-attempts" class="tab-panel">
-      <div class="attempts-layout">
-        <div id="attempts-list" class="attempts-list"></div>
-        <div id="attempt-detail" class="attempt-detail">
+      <div class="split-layout">
+        <div id="attempts-list" class="item-list"></div>
+        <div id="attempts-detail" class="item-detail">
           <p class="empty-state">Select an attempt on the left.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-live" class="tab-panel">
+      <div class="live-run-panel">
+        <div class="live-run-controls">
+          <input id="live-file" type="file" accept="video/*" />
+          <button id="live-run-btn" disabled>Run through pipeline</button>
+          <span id="live-run-status" class="meta"></span>
+        </div>
+        <div id="live-run-detail" class="item-detail">
+          <p class="empty-state">Pick a clip and press "Run through pipeline" to watch it move through every stage live.</p>
         </div>
       </div>
     </section>
