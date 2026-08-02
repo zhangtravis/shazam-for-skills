@@ -6,6 +6,7 @@ import { AccessibilityInfo, ActivityIndicator, Animated, Pressable, StyleSheet, 
 import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createAttempt, submitAttempt } from '../lib/api';
+import { extensionOf, mimeTypeFor } from '../lib/attemptPaths';
 import { uploadVideo } from '../lib/upload';
 import { colors, layout, radii, spacing, type } from '../theme';
 
@@ -177,8 +178,9 @@ export default function RecordScreen() {
     setStage('uploading');
     setErrorMessage(null);
     try {
-      const { attemptId, uploadUrl } = await createAttempt(SKILL_ID);
-      await uploadVideo(videoUri, uploadUrl, setUploadPct);
+      const extension = extensionOf(videoUri);
+      const { attemptId, uploadUrl } = await createAttempt(SKILL_ID, extension);
+      await uploadVideo(videoUri, uploadUrl, mimeTypeFor(extension), setUploadPct);
       await submitAttempt(attemptId);
       router.push({ pathname: '/session', params: { justSubmittedAttemptId: attemptId, skill: SKILL_ID } });
       // Reset for next time this screen is revisited.

@@ -294,10 +294,30 @@ export class SupabaseStore {
     return data;
   }
 
+  /** The evaluation for ONE specific extraction - NOT "latest for skill".
+   * api/'s GET /v1/attempts/:id needs this: getLatestAttemptEvaluationForSkill
+   * only ever returns the single most recent evaluation across the whole
+   * skill, which is wrong for every attempt except the newest one. Ordered
+   * + limited defensively even though createAttemptEvaluation is 1:1 with
+   * an extraction today - cheap insurance against that ever changing. */
+  async getAttemptEvaluationByExtractionId(extractionId: string): Promise<AttemptEvaluationRow | null> {
+    const { data, error } = await this.client
+      .from('attempt_evaluations')
+      .select('*')
+      .eq('pose_extraction_id', extractionId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) throw new Error(`getAttemptEvaluationByExtractionId: ${error.message}`);
+    return data;
+  }
+
   /** Every attempt_evaluations row for a skill, newest first - the listing
    * counterpart to `getLatestAttemptEvaluationForSkill`. Used by the review
-   * devtool (see devtools/review/) to browse attempt history; nothing in
-   * the pipeline/coach flow itself needs more than the single latest row. */
+   * devtool and by api/'s GET /v1/attempts to browse attempt history - each
+   * row already carries its OWN diffs/coach_output, so a caller building a
+   * per-attempt view from this list should use that directly rather than
+   * re-deriving via getAttemptEvaluationByExtractionId per row. */
   async listAttemptEvaluationsForSkill(skill: SkillId, limit = 50): Promise<AttemptEvaluationRow[]> {
     const { data, error } = await this.client
       .from('attempt_evaluations')

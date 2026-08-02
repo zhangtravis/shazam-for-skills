@@ -9,6 +9,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
+import type { Page } from 'playwright';
 import { analyzeAttempt, type LateralityConfig, type FrameLandmarks } from 'pipeline';
 import { SupabaseStore, QueueStore, VIDEO_CLIPS_BUCKET } from 'supabase-client';
 import { openExtractionSession, extractClipLandmarks } from 'scripts/browserExtraction.ts';
@@ -50,6 +51,98 @@ function lateralityConfigFor(skill: string): LateralityConfig {
   return config;
 }
 
+export interface ExtractJobDeps {
+  store: SupabaseStore;
+  queue: QueueStore;
+  page: Page;
+  baseUrl: string;
+}
+
+/**
+ * Handles one extract_jobs message. Exported and dependency-injected so
+ * this is unit-testable without a real browser/Supabase project - see
+ * test/mocapWorker.test.ts. Already wraps its whole body (download through
+ * enqueueing evaluate_jobs) in one try/catch that records
+ * processing_status='error' on failure - see coachWorker.ts's own doc
+ * comment for the bug this shape exists to prevent, which this file did
+ * NOT have (this one was correct from the start).
+ */
+export async function processExtractJob({ store, queue, page, baseUrl }: ExtractJobDeps, { clipId, skill }: ExtractJob): Promise<void> {
+  const clip = await store.getVideoClipById(clipId);
+  if (!clip) {
+    console.error(`mocapWorker: video_clips ${clipId} not found - skipping`);
+    return;
+  }
+
+  // Extension must match the clip's real container format (api/'s
+  // POST /v1/attempts already validated it against an allowlist when
+  // building storage_path) - a .mov clip served as video/mp4 by the
+  // static server's extension-based MIME lookup can fail to decode.
+  const extension = clip.storage_path.split('.').pop() ?? 'mov';
+  const tempFilename = `${clipId}.${extension}`;
+  const tempPath = path.join(TMP_DIR, tempFilename);
+  try {
+    const videoBytes = await store.downloadObject(VIDEO_CLIPS_BUCKET, clip.storage_path);
+    fs.writeFileSync(tempPath, Buffer.from(videoBytes));
+
+    const probe = await probeVideo(tempPath);
+    const rawResults = await extractClipLandmarks(page, `${baseUrl}/scripts/downloads/_worker_tmp/${tempFilename}`, probe.fps, probe.frameCount);
+    const frames: FrameLandmarks[] = rawResults.map((r) => ({
+      frameIdx: r.frameIdx,
+      timestampMs: r.timestampMs,
+      detected: !!r.detected,
+      image: r.image as FrameLandmarks['image'],
+      world: r.world as FrameLandmarks['world'],
+    }));
+    const detected = frames.filter((f) => f.detected).length;
+    console.log(`  ${detected}/${frames.length} frames detected`);
+
+    const band = await store.getReferenceBand(skill);
+    if (!band) throw new Error(`mocapWorker: no reference_bands row for skill "${skill}"`);
+
+    const result = analyzeAttempt(frames, band.metrics, lateralityConfigFor(skill));
+    if (!result.valid) {
+      console.warn(`  INVALID: ${result.validity.failure} - ${result.validity.message}`);
+      await store.updateProcessingStatus(clipId, 'invalid', result.validity);
+      return;
+    }
+
+    const extraction = await store.createPoseExtraction({
+      clipId,
+      fps: result.fps,
+      canonicalYawDegrees: result.canonicalYawDegrees,
+      shootingSide: result.side,
+      keyFrames: result.phases,
+      features: result.metrics,
+      landmarks: frames,
+    });
+    console.log(`  pose_extractions.id=${extraction.id}`);
+
+    // Base pass only - no priorityJointFor, matching renderKeyFrameStills'
+    // own two-pass contract (docs/PIPELINE.md §11). coachWorker does pass 2.
+    await renderKeyFrameStills({
+      store,
+      skill,
+      extractionId: extraction.id,
+      videoPath: tempPath,
+      fps: result.fps,
+      landmarks: frames,
+      phases: result.phases,
+      side: result.side,
+      workDir: STILLS_WORK_DIR,
+    });
+
+    await store.updateProcessingStatus(clipId, 'analyzing');
+    await queue.send(EVALUATE_JOBS_QUEUE, { extractionId: extraction.id, clipId, skill });
+    console.log(`  -> evaluate_jobs`);
+  } catch (err) {
+    console.error(`mocapWorker: clip ${clipId} failed:`, err);
+    await store.updateProcessingStatus(clipId, 'error', err instanceof Error ? err.message : String(err));
+  } finally {
+    fs.rmSync(tempPath, { force: true });
+  }
+}
+
 async function main() {
   fs.mkdirSync(TMP_DIR, { recursive: true });
   const server = startStaticServer(EXTRACT_PORT);
@@ -65,78 +158,17 @@ async function main() {
     process.exit(0);
   });
 
-  await runQueueLoop<ExtractJob>(queue, EXTRACT_JOBS_QUEUE, VISIBILITY_TIMEOUT_SECONDS, async ({ clipId, skill }) => {
-    const clip = await store.getVideoClipById(clipId);
-    if (!clip) {
-      console.error(`mocapWorker: video_clips ${clipId} not found - skipping`);
-      return;
-    }
-
-    const tempPath = path.join(TMP_DIR, `${clipId}.mp4`);
-    try {
-      const videoBytes = await store.downloadObject(VIDEO_CLIPS_BUCKET, clip.storage_path);
-      fs.writeFileSync(tempPath, Buffer.from(videoBytes));
-
-      const probe = await probeVideo(tempPath);
-      const rawResults = await extractClipLandmarks(page, `${baseUrl}/scripts/downloads/_worker_tmp/${clipId}.mp4`, probe.fps, probe.frameCount);
-      const frames: FrameLandmarks[] = rawResults.map((r) => ({
-        frameIdx: r.frameIdx,
-        timestampMs: r.timestampMs,
-        detected: !!r.detected,
-        image: r.image as FrameLandmarks['image'],
-        world: r.world as FrameLandmarks['world'],
-      }));
-      const detected = frames.filter((f) => f.detected).length;
-      console.log(`  ${detected}/${frames.length} frames detected`);
-
-      const band = await store.getReferenceBand(skill);
-      if (!band) throw new Error(`mocapWorker: no reference_bands row for skill "${skill}"`);
-
-      const result = analyzeAttempt(frames, band.metrics, lateralityConfigFor(skill));
-      if (!result.valid) {
-        console.warn(`  INVALID: ${result.validity.failure} - ${result.validity.message}`);
-        await store.updateProcessingStatus(clipId, 'invalid', result.validity);
-        return;
-      }
-
-      const extraction = await store.createPoseExtraction({
-        clipId,
-        fps: result.fps,
-        canonicalYawDegrees: result.canonicalYawDegrees,
-        shootingSide: result.side,
-        keyFrames: result.phases,
-        features: result.metrics,
-        landmarks: frames,
-      });
-      console.log(`  pose_extractions.id=${extraction.id}`);
-
-      // Base pass only - no priorityJointFor, matching renderKeyFrameStills'
-      // own two-pass contract (docs/PIPELINE.md §11). coachWorker does pass 2.
-      await renderKeyFrameStills({
-        store,
-        skill,
-        extractionId: extraction.id,
-        videoPath: tempPath,
-        fps: result.fps,
-        landmarks: frames,
-        phases: result.phases,
-        side: result.side,
-        workDir: STILLS_WORK_DIR,
-      });
-
-      await store.updateProcessingStatus(clipId, 'analyzing');
-      await queue.send(EVALUATE_JOBS_QUEUE, { extractionId: extraction.id, clipId, skill });
-      console.log(`  -> evaluate_jobs`);
-    } catch (err) {
-      console.error(`mocapWorker: clip ${clipId} failed:`, err);
-      await store.updateProcessingStatus(clipId, 'error', err instanceof Error ? err.message : String(err));
-    } finally {
-      fs.rmSync(tempPath, { force: true });
-    }
-  });
+  await runQueueLoop<ExtractJob>(queue, EXTRACT_JOBS_QUEUE, VISIBILITY_TIMEOUT_SECONDS, (job) => processExtractJob({ store, queue, page, baseUrl }, job));
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+// Only runs when this file is executed directly (`npm run mocap-worker`) -
+// importing it (test/mocapWorker.test.ts does, for processExtractJob) must
+// NOT have the side effect of opening a real browser/Supabase connection
+// and possibly process.exit(1)-ing. Same guard as staticServer.ts's own
+// startStaticServer call, same reason.
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

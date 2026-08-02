@@ -66,17 +66,32 @@ function derivePriorFlaws(previous: AttemptEvaluationRow | null): string[] | nul
   return flaws.length > 0 ? flaws : null;
 }
 
-async function main() {
-  fs.mkdirSync(TMP_DIR, { recursive: true });
-  const store = new SupabaseStore('service');
-  const queue = new QueueStore();
+/**
+ * Handles one evaluate_jobs message. Exported and dependency-injected
+ * (`store`/`queue` passed in rather than read from module scope) so this is
+ * unit-testable without a real Supabase project or a real Claude call - see
+ * test/coachWorker.test.ts, specifically the regression test for the bug
+ * this shape exists to prevent.
+ *
+ * Everything after the "extraction not found" early-return is ONE
+ * try/catch, not just the pass-2-render step's own try/finally:
+ * runQueueLoop's own catch only logs and archives the message, it has no
+ * idea processing_status exists. Without this, ANY failure here (a missing
+ * reference band, a Claude/network error, a download failure) would leave
+ * video_clips.processing_status stuck on mocapWorker's 'analyzing' forever -
+ * the app would poll a non-terminal status indefinitely with no error ever
+ * surfaced. Caught in testing: this file originally only wrapped the pass-2
+ * render step, not the whole handler.
+ */
+export async function processEvaluateJob(store: SupabaseStore, { extractionId, clipId, skill }: EvaluateJob): Promise<void> {
+  const extraction = await store.getPoseExtractionById(extractionId);
+  if (!extraction) {
+    console.error(`coachWorker: pose_extractions ${extractionId} not found - skipping`);
+    return;
+  }
 
-  await runQueueLoop<EvaluateJob>(queue, EVALUATE_JOBS_QUEUE, VISIBILITY_TIMEOUT_SECONDS, async ({ extractionId, clipId, skill }) => {
-    const extraction = await store.getPoseExtractionById(extractionId);
-    if (!extraction) {
-      console.error(`coachWorker: pose_extractions ${extractionId} not found - skipping`);
-      return;
-    }
+  let tempPath: string | null = null;
+  try {
     const band = await store.getReferenceBand(skill);
     if (!band) throw new Error(`coachWorker: no reference_bands row for skill "${skill}"`);
 
@@ -101,34 +116,51 @@ async function main() {
 
     // Pass 2: re-download (see this file's own top comment for why not
     // reused from mocapWorker), re-render with the real priority-joint pick.
-    const tempPath = path.join(TMP_DIR, `${clipId}.mp4`);
-    try {
-      const clip = await store.getVideoClipById(clipId);
-      if (!clip) throw new Error(`coachWorker: video_clips ${clipId} not found`);
-      const videoBytes = await store.downloadObject(VIDEO_CLIPS_BUCKET, clip.storage_path);
-      fs.writeFileSync(tempPath, Buffer.from(videoBytes));
+    const clip = await store.getVideoClipById(clipId);
+    if (!clip) throw new Error(`coachWorker: video_clips ${clipId} not found`);
+    // Extension must match the clip's real container format - see
+    // mocapWorker.ts's identical comment for why this can't be assumed.
+    tempPath = path.join(TMP_DIR, `${clipId}.${clip.storage_path.split('.').pop() ?? 'mov'}`);
+    const videoBytes = await store.downloadObject(VIDEO_CLIPS_BUCKET, clip.storage_path);
+    fs.writeFileSync(tempPath, Buffer.from(videoBytes));
 
-      await renderKeyFrameStills({
-        store,
-        skill,
-        extractionId,
-        videoPath: tempPath,
-        fps: extraction.fps!,
-        landmarks: extraction.landmarks,
-        phases: extraction.key_frames,
-        side: extraction.shooting_side!,
-        priorityJointFor: (phase) => feedback.perPhaseFeedback[phase]?.priorityJoint ?? null,
-        workDir: STILLS_WORK_DIR,
-      });
-    } finally {
-      fs.rmSync(tempPath, { force: true });
-    }
+    await renderKeyFrameStills({
+      store,
+      skill,
+      extractionId,
+      videoPath: tempPath,
+      fps: extraction.fps!,
+      landmarks: extraction.landmarks,
+      phases: extraction.key_frames,
+      side: extraction.shooting_side!,
+      priorityJointFor: (phase) => feedback.perPhaseFeedback[phase]?.priorityJoint ?? null,
+      workDir: STILLS_WORK_DIR,
+    });
 
     await store.updateProcessingStatus(clipId, 'complete');
-  });
+  } catch (err) {
+    console.error(`coachWorker: extraction ${extractionId} failed:`, err);
+    await store.updateProcessingStatus(clipId, 'error', err instanceof Error ? err.message : String(err));
+  } finally {
+    if (tempPath) fs.rmSync(tempPath, { force: true });
+  }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+async function main() {
+  fs.mkdirSync(TMP_DIR, { recursive: true });
+  const store = new SupabaseStore('service');
+  const queue = new QueueStore();
+  await runQueueLoop<EvaluateJob>(queue, EVALUATE_JOBS_QUEUE, VISIBILITY_TIMEOUT_SECONDS, (job) => processEvaluateJob(store, job));
+}
+
+// Only runs when this file is executed directly (`npm run coach-worker`) -
+// importing it (test/coachWorker.test.ts does, for processEvaluateJob) must
+// NOT have the side effect of opening a real Supabase connection and
+// possibly process.exit(1)-ing. Same guard as staticServer.ts's own
+// startStaticServer call, same reason.
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

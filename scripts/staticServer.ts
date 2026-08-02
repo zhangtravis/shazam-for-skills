@@ -27,7 +27,7 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MIME: Record<string, string> = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.wasm': 'application/wasm', '.mp4': 'video/mp4', '.task': 'application/octet-stream',
-  '.json': 'application/json', '.mov': 'video/quicktime', '.png': 'image/png',
+  '.json': 'application/json', '.mov': 'video/quicktime', '.m4v': 'video/x-m4v', '.png': 'image/png',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
 };
 

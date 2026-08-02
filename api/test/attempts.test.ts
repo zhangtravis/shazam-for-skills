@@ -18,6 +18,22 @@ function makeClip(overrides: Partial<VideoClipRow> = {}): VideoClipRow {
   };
 }
 
+function extractionFixture(id: string, clipId: string) {
+  return {
+    id,
+    clip_id: clipId,
+    fps: 24,
+    canonical_yaw_degrees: 0,
+    shooting_side: 'right' as const,
+    side_corrected: false,
+    key_frames: {},
+    features: {},
+    landmarks: [],
+    dtw_confidence: null,
+    created_at: '2026-08-02T00:00:00Z',
+  };
+}
+
 /** Minimal fake satisfying only the methods these routes actually call -
  * same pragmatic style as coach/test/fixtures.ts's fake CoachClient. */
 function makeStore(overrides: Partial<Record<keyof SupabaseStore, unknown>> = {}): SupabaseStore {
@@ -28,7 +44,8 @@ function makeStore(overrides: Partial<Record<keyof SupabaseStore, unknown>> = {}
     updateProcessingStatus: vi.fn().mockResolvedValue(undefined),
     getPrimaryReferenceClip: vi.fn().mockResolvedValue(null),
     getLatestPoseExtraction: vi.fn().mockResolvedValue(null),
-    getLatestAttemptEvaluationForSkill: vi.fn().mockResolvedValue(null),
+    getPoseExtractionById: vi.fn().mockResolvedValue(null),
+    getAttemptEvaluationByExtractionId: vi.fn().mockResolvedValue(null),
     listAttemptEvaluationsForSkill: vi.fn().mockResolvedValue([]),
     listSkills: vi.fn().mockResolvedValue(['basketball-free-throw']),
     getReferenceBand: vi.fn().mockResolvedValue(null),
@@ -60,6 +77,30 @@ describe('POST /v1/attempts', () => {
     expect(store.createVideoClip).toHaveBeenCalledWith(
       expect.objectContaining({ skill: 'basketball-free-throw', role: 'attempt', processingStatus: 'pending' }),
     );
+  });
+
+  it('defaults to a .mov storage path when no extension is given (matches the safe iOS-recording default)', async () => {
+    const store = makeStore();
+    const app = buildServer(store, makeQueue());
+
+    await app.inject({ method: 'POST', url: '/v1/attempts', payload: { skill: 'basketball-free-throw' } });
+
+    expect(store.createVideoClip).toHaveBeenCalledWith(expect.objectContaining({ storagePath: expect.stringMatching(/\.mov$/) }));
+  });
+
+  it('builds the storage path with whatever real extension the app sends (expo-camera writes .mov on iOS, not .mp4)', async () => {
+    const store = makeStore();
+    const app = buildServer(store, makeQueue());
+
+    await app.inject({ method: 'POST', url: '/v1/attempts', payload: { skill: 'basketball-free-throw', extension: 'mp4' } });
+
+    expect(store.createVideoClip).toHaveBeenCalledWith(expect.objectContaining({ storagePath: expect.stringMatching(/\.mp4$/) }));
+  });
+
+  it('rejects an extension outside the allowlist - this becomes part of a Storage object path', async () => {
+    const app = buildServer(makeStore(), makeQueue());
+    const res = await app.inject({ method: 'POST', url: '/v1/attempts', payload: { skill: 'basketball-free-throw', extension: '../evil' } });
+    expect(res.statusCode).toBe(400);
   });
 
   it('rejects a missing skill', async () => {
@@ -126,5 +167,62 @@ describe('GET /v1/attempts', () => {
     const app = buildServer(makeStore(), makeQueue());
     const res = await app.inject({ method: 'GET', url: '/v1/attempts' });
     expect(res.statusCode).toBe(400);
+  });
+});
+
+// Regression coverage for a real bug caught in manual testing: buildAttemptView
+// used to look up "the latest evaluation for the whole skill" instead of the
+// evaluation for THIS attempt's own extraction - correct by coincidence for
+// the single newest attempt, silently wrong (null diffs/coachOutput) for
+// every older one.
+describe('attempt diffs/coachOutput resolve per-extraction, not "latest for skill"', () => {
+  it('GET /v1/attempts/:id uses the evaluation for this extraction even when it is not the newest', async () => {
+    const extraction = extractionFixture('extraction-1', 'clip-1');
+    const evaluation = { id: 'eval-old', pose_extraction_id: 'extraction-1', reference_band_id: 'band-1', previous_evaluation_id: null, diffs: { elbowAngle: 'THIS_ONE' }, coach_output: { source: 'claude' }, feedback_text: 'ok', created_at: '2026-08-01T00:00:00Z' };
+    const store = makeStore({
+      getVideoClipById: vi.fn().mockResolvedValue(makeClip({ processing_status: 'complete' })),
+      getLatestPoseExtraction: vi.fn().mockResolvedValue(extraction),
+      getAttemptEvaluationByExtractionId: vi.fn().mockResolvedValue(evaluation),
+    });
+    const app = buildServer(store, makeQueue());
+
+    const res = await app.inject({ method: 'GET', url: '/v1/attempts/clip-1' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().diffs).toEqual({ elbowAngle: 'THIS_ONE' });
+    expect(store.getAttemptEvaluationByExtractionId).toHaveBeenCalledWith('extraction-1');
+  });
+
+  it('GET /v1/attempts gives each attempt in the list its OWN diffs, not just the newest one\'s', async () => {
+    // Two independent clip/extraction/evaluation chains, linked only by the
+    // ids a real Supabase row would carry (extraction.clip_id, evaluation.pose_extraction_id) -
+    // this is what makes the test actually exercise the join, not just the response shape.
+    const extractions: Record<string, ReturnType<typeof extractionFixture>> = {
+      'extraction-old': extractionFixture('extraction-old', 'clip-old'),
+      'extraction-new': extractionFixture('extraction-new', 'clip-new'),
+    };
+    const clips: Record<string, VideoClipRow> = {
+      'clip-old': makeClip({ id: 'clip-old', processing_status: 'complete' }),
+      'clip-new': makeClip({ id: 'clip-new', processing_status: 'complete' }),
+    };
+    const evalOld = { id: 'eval-old', pose_extraction_id: 'extraction-old', reference_band_id: 'band-1', previous_evaluation_id: null, diffs: { elbowAngle: 'OLD' }, coach_output: { source: 'claude' }, feedback_text: 'old', created_at: '2026-08-01T00:00:00Z' };
+    const evalNew = { id: 'eval-new', pose_extraction_id: 'extraction-new', reference_band_id: 'band-1', previous_evaluation_id: 'eval-old', diffs: { elbowAngle: 'NEW' }, coach_output: { source: 'claude' }, feedback_text: 'new', created_at: '2026-08-02T00:00:00Z' };
+
+    const store = makeStore({
+      listAttemptEvaluationsForSkill: vi.fn().mockResolvedValue([evalNew, evalOld]), // newest first, as the real query returns
+      getPoseExtractionById: vi.fn().mockImplementation((id: string) => Promise.resolve(extractions[id] ?? null)),
+      getVideoClipById: vi.fn().mockImplementation((id: string) => Promise.resolve(clips[id] ?? null)),
+      getLatestPoseExtraction: vi.fn().mockImplementation((clipId: string) => Promise.resolve(clipId === 'clip-old' ? extractions['extraction-old'] : extractions['extraction-new'])),
+    });
+    const app = buildServer(store, makeQueue());
+
+    const res = await app.inject({ method: 'GET', url: '/v1/attempts?skill=basketball-free-throw' });
+
+    expect(res.statusCode).toBe(200);
+    const diffs = res.json().map((v: { diffs: unknown }) => v.diffs);
+    expect(diffs).toContainEqual({ elbowAngle: 'NEW' });
+    expect(diffs).toContainEqual({ elbowAngle: 'OLD' }); // this is the assertion that fails against the old bug
+    // Never re-derives per row when the caller already handed over the right evaluation.
+    expect(store.getAttemptEvaluationByExtractionId).not.toHaveBeenCalled();
   });
 });

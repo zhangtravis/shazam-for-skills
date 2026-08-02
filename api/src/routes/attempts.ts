@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { SupabaseStore, QueueStore, VIDEO_CLIPS_BUCKET, videoClipPath, type VideoClipRow } from 'supabase-client';
+import { SupabaseStore, QueueStore, VIDEO_CLIPS_BUCKET, videoClipPath, type AttemptEvaluationRow, type VideoClipRow } from 'supabase-client';
 import type { Phase } from 'pipeline';
 import { stillUrlsFor, videoUrlFor } from '../media.js';
 
@@ -45,7 +45,21 @@ async function loadReferenceMedia(store: SupabaseStore, skill: string): Promise<
   return { videoUrl, stillUrls };
 }
 
-async function buildAttemptView(store: SupabaseStore, clip: VideoClipRow, reference: AttemptView['reference']): Promise<AttemptView> {
+/**
+ * `knownEvaluation` lets a caller that already has the right evaluation row
+ * (the list endpoint does, from listAttemptEvaluationsForSkill) pass it
+ * straight through instead of this function re-deriving it. When omitted
+ * (the single-attempt endpoint), looks it up by extraction id specifically -
+ * NOT "latest for skill", which is wrong for every attempt except the
+ * newest one (a real bug caught in testing: every older attempt in the
+ * history list was rendering with diffs/coachOutput silently null).
+ */
+async function buildAttemptView(
+  store: SupabaseStore,
+  clip: VideoClipRow,
+  reference: AttemptView['reference'],
+  knownEvaluation?: AttemptEvaluationRow | null,
+): Promise<AttemptView> {
   const extraction = await store.getLatestPoseExtraction(clip.id);
   const [videoUrl, stillUrls] = await Promise.all([
     videoUrlFor(store, clip.storage_path),
@@ -55,8 +69,8 @@ async function buildAttemptView(store: SupabaseStore, clip: VideoClipRow, refere
   let diffs: unknown = null;
   let coachOutput: unknown = null;
   if (extraction) {
-    const evaluation = await store.getLatestAttemptEvaluationForSkill(clip.skill);
-    if (evaluation && evaluation.pose_extraction_id === extraction.id) {
+    const evaluation = knownEvaluation !== undefined ? knownEvaluation : await store.getAttemptEvaluationByExtractionId(extraction.id);
+    if (evaluation) {
       diffs = evaluation.diffs;
       coachOutput = evaluation.coach_output;
     }
@@ -84,13 +98,22 @@ async function buildAttemptView(store: SupabaseStore, clip: VideoClipRow, refere
   };
 }
 
+// expo-camera writes .mov on iOS, not .mp4 - the storage path has to match
+// the clip's REAL container format (see app/lib/attemptPaths.ts's own doc
+// comment for the downstream reason this matters) or playback breaks later.
+// Allowlisted rather than trusted verbatim - this becomes part of a Storage
+// object path.
+const ALLOWED_VIDEO_EXTENSIONS = new Set(['mov', 'mp4', 'm4v']);
+
 export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore, queue: QueueStore): void {
   // Creates the video_clips row and a signed upload URL - nothing runs yet.
-  app.post<{ Body: { skill: string } }>('/v1/attempts', async (req, reply) => {
-    const { skill } = req.body;
+  app.post<{ Body: { skill: string; extension?: string } }>('/v1/attempts', async (req, reply) => {
+    const { skill, extension } = req.body;
     if (!skill) return reply.code(400).send({ error: 'missing skill' });
+    const ext = (extension ?? 'mov').toLowerCase();
+    if (!ALLOWED_VIDEO_EXTENSIONS.has(ext)) return reply.code(400).send({ error: `unsupported extension "${extension}"` });
 
-    const storagePath = videoClipPath(skill, 'attempt', `${Date.now()}.mp4`);
+    const storagePath = videoClipPath(skill, 'attempt', `${Date.now()}.${ext}`);
     const clip = await store.createVideoClip({ skill, role: 'attempt', storagePath, processingStatus: 'pending' });
     const uploadUrl = await store.createSignedUploadUrl(VIDEO_CLIPS_BUCKET, storagePath);
 
@@ -129,13 +152,16 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
     const evaluations = await store.listAttemptEvaluationsForSkill(skill, limit ? Number(limit) : 50);
     const reference = await loadReferenceMedia(store, skill);
 
-    const clips = await Promise.all(
+    const pairs = await Promise.all(
       evaluations.map(async (evaluation) => {
         const extraction = await store.getPoseExtractionById(evaluation.pose_extraction_id);
-        return extraction ? store.getVideoClipById(extraction.clip_id) : null;
+        const clip = extraction ? await store.getVideoClipById(extraction.clip_id) : null;
+        return clip ? { clip, evaluation } : null;
       }),
     );
-    const views = await Promise.all(clips.filter((c): c is NonNullable<typeof c> => !!c).map((clip) => buildAttemptView(store, clip, reference)));
+    const views = await Promise.all(
+      pairs.filter((p): p is NonNullable<typeof p> => !!p).map(({ clip, evaluation }) => buildAttemptView(store, clip, reference, evaluation)),
+    );
 
     return reply.send(views);
   });

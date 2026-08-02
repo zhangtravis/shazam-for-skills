@@ -112,8 +112,11 @@ export function getSkillContent(skill: string): Promise<SkillContent> {
   return request(`/v1/skills/${encodeURIComponent(skill)}/content`);
 }
 
-export async function createAttempt(skill: string): Promise<{ attemptId: string; uploadUrl: string }> {
-  return request('/v1/attempts', { method: 'POST', body: JSON.stringify({ skill }) });
+/** `extension` (no dot, e.g. "mov") is what the storage path and the
+ * signed upload URL get built with server-side - see app/lib/attemptPaths.ts's
+ * own doc comment for why this can't just be assumed to be "mp4". */
+export async function createAttempt(skill: string, extension: string): Promise<{ attemptId: string; uploadUrl: string }> {
+  return request('/v1/attempts', { method: 'POST', body: JSON.stringify({ skill, extension }) });
 }
 
 export async function submitAttempt(attemptId: string): Promise<{ status: string }> {
