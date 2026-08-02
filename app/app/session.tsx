@@ -68,7 +68,7 @@ export default function SessionScreen() {
 
       {justSubmittedAttemptId && !currentComplete && (
         <View style={styles.processingCard}>
-          <ProcessingBar status={currentAttempt?.status ?? 'pending'} />
+          <ProcessingBar status={currentAttempt?.status ?? 'pending'} error={currentAttempt?.error} />
         </View>
       )}
 
