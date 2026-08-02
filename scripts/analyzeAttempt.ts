@@ -22,12 +22,13 @@ import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, type Page } from 'playwright';
+import type { Page } from 'playwright';
 import { analyzeAttempt as runAnalyzeAttempt, type FrameLandmarks, type LateralityConfig, type Phase } from 'pipeline';
 import { generateFeedback, type DrillSpec, type SkillConfig } from 'coach';
 import { SupabaseStore, VIDEO_CLIPS_BUCKET, videoClipPath, type AttemptEvaluationRow } from 'supabase-client';
 import { probeVideo } from './probeVideo';
 import { renderKeyFrameStills } from './renderKeyFrameStills';
+import { openExtractionSession, extractClipLandmarks } from './browserExtraction';
 
 const STILLS_WORK_DIR = path.join('output', 'rendered_frames');
 
@@ -59,11 +60,8 @@ function fmt(n: unknown, d = 1): string {
 }
 
 async function extractFrames(page: Page, label: string, probe: { fps: number; frameCount: number }): Promise<FrameLandmarks[]> {
-  const raw = (await page.evaluate(
-    async ({ url, fps, frameCount }) => (window as any).extractLandmarks(url, fps, frameCount),
-    { url: `${BASE_URL}/scripts/downloads/${label}.mp4`, fps: probe.fps, frameCount: probe.frameCount },
-  )) as { results: Array<{ frameIdx: number; timestampMs: number; detected?: boolean; image?: number[][]; world?: number[][] }> };
-  return raw.results.map((r) => ({
+  const results = await extractClipLandmarks(page, `${BASE_URL}/scripts/downloads/${label}.mp4`, probe.fps, probe.frameCount);
+  return results.map((r) => ({
     frameIdx: r.frameIdx,
     timestampMs: r.timestampMs,
     detected: !!r.detected,
@@ -109,11 +107,7 @@ async function main() {
 
   fs.mkdirSync(ARTIFACT_DIR, { recursive: true });
 
-  const browser = await chromium.launch();
-  const page = await browser.newPage();
-  page.on('pageerror', (err) => console.error('  [page error]', err));
-  await page.goto(`${BASE_URL}/scripts/extract.html`);
-  await page.waitForFunction(() => (window as any).pageReady === true);
+  const { browser, page } = await openExtractionSession(BASE_URL);
 
   const summaries: Array<Record<string, unknown>> = [];
 

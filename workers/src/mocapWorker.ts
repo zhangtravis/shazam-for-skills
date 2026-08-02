@@ -1,0 +1,142 @@
+// Consumes extract_jobs: downloads an attempt's uploaded video, runs it
+// through the same extraction + analyzeAttempt path scripts/analyzeAttempt.ts
+// already proves out, persists the extraction, renders the BASE skeleton
+// stills (no flaw callout - that needs coach output, which doesn't exist
+// yet at this stage), and hands off to evaluate_jobs for coachWorker.ts.
+//
+// Run: npm run mocap-worker --workspace workers
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
+import { analyzeAttempt, type LateralityConfig, type FrameLandmarks } from 'pipeline';
+import { SupabaseStore, QueueStore, VIDEO_CLIPS_BUCKET } from 'supabase-client';
+import { openExtractionSession, extractClipLandmarks } from 'scripts/browserExtraction.ts';
+import { startStaticServer } from 'scripts/staticServer.ts';
+import { probeVideo } from 'scripts/probeVideo.ts';
+import { renderKeyFrameStills } from 'scripts/renderKeyFrameStills.ts';
+import { runQueueLoop } from './queueLoop';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: path.join(HERE, '..', '..', 'scripts', '.env') });
+
+// A distinct port from `npm run server`'s 8934 - this worker runs its own
+// static-file server instance so it never depends on a developer having
+// the dev one up (see staticServer.ts's `startStaticServer` doc comment).
+const EXTRACT_PORT = Number(process.env.WORKER_EXTRACT_PORT) || 8936;
+const EXTRACT_JOBS_QUEUE = 'extract_jobs';
+const EVALUATE_JOBS_QUEUE = 'evaluate_jobs';
+const VISIBILITY_TIMEOUT_SECONDS = 120; // must comfortably exceed one clip's real extraction time (~20-30s)
+const TMP_DIR = path.join(HERE, '..', '..', 'scripts', 'downloads', '_worker_tmp');
+const STILLS_WORK_DIR = path.join(HERE, '..', 'output', 'rendered_frames');
+
+interface ExtractJob {
+  clipId: string;
+  skill: string;
+}
+
+const skillsPath = path.join(HERE, '..', '..', 'content', 'skills.json');
+const skillConfigs = new Map<string, LateralityConfig>();
+function lateralityConfigFor(skill: string): LateralityConfig {
+  if (!skillConfigs.has(skill)) {
+    const all = JSON.parse(fs.readFileSync(skillsPath, 'utf8')) as { id: string; laterality: LateralityConfig };
+    // Single-skill file today (content/skills.json is one object, not an
+    // array) - this map exists so the day a second skill's file is added,
+    // only this function's read needs to change, not every caller.
+    skillConfigs.set(all.id, all.laterality);
+  }
+  const config = skillConfigs.get(skill);
+  if (!config) throw new Error(`mocapWorker: no laterality config for skill "${skill}"`);
+  return config;
+}
+
+async function main() {
+  fs.mkdirSync(TMP_DIR, { recursive: true });
+  const server = startStaticServer(EXTRACT_PORT);
+  const baseUrl = `http://localhost:${EXTRACT_PORT}`;
+  const { browser, page } = await openExtractionSession(baseUrl);
+
+  const store = new SupabaseStore('service');
+  const queue = new QueueStore();
+
+  process.on('SIGINT', async () => {
+    await browser.close();
+    server.close();
+    process.exit(0);
+  });
+
+  await runQueueLoop<ExtractJob>(queue, EXTRACT_JOBS_QUEUE, VISIBILITY_TIMEOUT_SECONDS, async ({ clipId, skill }) => {
+    const clip = await store.getVideoClipById(clipId);
+    if (!clip) {
+      console.error(`mocapWorker: video_clips ${clipId} not found - skipping`);
+      return;
+    }
+
+    const tempPath = path.join(TMP_DIR, `${clipId}.mp4`);
+    try {
+      const videoBytes = await store.downloadObject(VIDEO_CLIPS_BUCKET, clip.storage_path);
+      fs.writeFileSync(tempPath, Buffer.from(videoBytes));
+
+      const probe = await probeVideo(tempPath);
+      const rawResults = await extractClipLandmarks(page, `${baseUrl}/scripts/downloads/_worker_tmp/${clipId}.mp4`, probe.fps, probe.frameCount);
+      const frames: FrameLandmarks[] = rawResults.map((r) => ({
+        frameIdx: r.frameIdx,
+        timestampMs: r.timestampMs,
+        detected: !!r.detected,
+        image: r.image as FrameLandmarks['image'],
+        world: r.world as FrameLandmarks['world'],
+      }));
+      const detected = frames.filter((f) => f.detected).length;
+      console.log(`  ${detected}/${frames.length} frames detected`);
+
+      const band = await store.getReferenceBand(skill);
+      if (!band) throw new Error(`mocapWorker: no reference_bands row for skill "${skill}"`);
+
+      const result = analyzeAttempt(frames, band.metrics, lateralityConfigFor(skill));
+      if (!result.valid) {
+        console.warn(`  INVALID: ${result.validity.failure} - ${result.validity.message}`);
+        await store.updateProcessingStatus(clipId, 'invalid', result.validity);
+        return;
+      }
+
+      const extraction = await store.createPoseExtraction({
+        clipId,
+        fps: result.fps,
+        canonicalYawDegrees: result.canonicalYawDegrees,
+        shootingSide: result.side,
+        keyFrames: result.phases,
+        features: result.metrics,
+        landmarks: frames,
+      });
+      console.log(`  pose_extractions.id=${extraction.id}`);
+
+      // Base pass only - no priorityJointFor, matching renderKeyFrameStills'
+      // own two-pass contract (docs/PIPELINE.md §11). coachWorker does pass 2.
+      await renderKeyFrameStills({
+        store,
+        skill,
+        extractionId: extraction.id,
+        videoPath: tempPath,
+        fps: result.fps,
+        landmarks: frames,
+        phases: result.phases,
+        side: result.side,
+        workDir: STILLS_WORK_DIR,
+      });
+
+      await store.updateProcessingStatus(clipId, 'analyzing');
+      await queue.send(EVALUATE_JOBS_QUEUE, { extractionId: extraction.id, clipId, skill });
+      console.log(`  -> evaluate_jobs`);
+    } catch (err) {
+      console.error(`mocapWorker: clip ${clipId} failed:`, err);
+      await store.updateProcessingStatus(clipId, 'error', err instanceof Error ? err.message : String(err));
+    } finally {
+      fs.rmSync(tempPath, { force: true });
+    }
+  });
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -1,7 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { FrameLandmarks, Phases, Side, ToleranceProfile, ContractMetrics, DiffResult } from 'pipeline';
 import type { CoachOutput } from 'coach';
-import type { AttemptEvaluationRow, ClipRole, DtwConfidence, PoseExtractionRow, ReferenceBandRow, SkillId, VideoClipRow } from './types';
+import type { AttemptEvaluationRow, ClipRole, DtwConfidence, PoseExtractionRow, ProcessingStatus, ReferenceBandRow, SkillId, VideoClipRow } from './types';
 
 export type SupabaseRole = 'anon' | 'service';
 
@@ -65,6 +65,10 @@ export class SupabaseStore {
     storagePath: string;
     userId?: string | null;
     sessionId?: string | null;
+    /** role='attempt' only - api/ sets this to 'pending' at creation time so
+     * GET /v1/attempts/:id has a real status to report even before submit
+     * enqueues anything. Leave unset for reference clips. */
+    processingStatus?: ProcessingStatus;
   }): Promise<VideoClipRow> {
     const { data, error } = await this.client
       .from('video_clips')
@@ -75,10 +79,48 @@ export class SupabaseStore {
         storage_path: input.storagePath,
         user_id: input.userId ?? null,
         session_id: input.sessionId ?? null,
+        processing_status: input.processingStatus ?? null,
       })
       .select()
       .single();
     if (error) throw new Error(`createVideoClip: ${error.message}`);
+    return data;
+  }
+
+  /** The only writer of processing_status/processing_error - api/ (marking
+   * 'processing' at submit time) and both workers (every other transition).
+   * `error` is opaque JSON (a ValidityResult for 'invalid', a caught
+   * exception's message for 'error') - this method doesn't interpret it,
+   * just persists whatever the caller already decided happened. */
+  async updateProcessingStatus(clipId: string, status: ProcessingStatus, error?: unknown): Promise<void> {
+    const { error: dbError } = await this.client
+      .from('video_clips')
+      .update({ processing_status: status, processing_error: error ?? null })
+      .eq('id', clipId);
+    if (dbError) throw new Error(`updateProcessingStatus(${clipId}, ${status}): ${dbError.message}`);
+  }
+
+  /**
+   * The single reference clip api/ renders as "the" reference side of every
+   * attempt comparison, oldest first. A skill's reference_bands row pools
+   * every reference clip's metrics with no single representative (see
+   * docs/ARCHITECTURE.md's "Data model" - that pooling is deliberate), so
+   * there is no principled "correct" clip to show as video. Oldest-first is
+   * a simple, stable, arbitrary choice - the DIFF a user sees is always
+   * against the full pooled band regardless of which clip this returns;
+   * this only decides which video plays next to theirs. Revisit if a skill
+   * ever wants the visually closest-matching clip instead.
+   */
+  async getPrimaryReferenceClip(skill: SkillId): Promise<VideoClipRow | null> {
+    const { data, error } = await this.client
+      .from('video_clips')
+      .select('*')
+      .eq('skill', skill)
+      .eq('role', 'reference')
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    if (error) throw new Error(`getPrimaryReferenceClip: ${error.message}`);
     return data;
   }
 
@@ -289,6 +331,17 @@ export class SupabaseStore {
   async uploadObject(bucket: string, path: string, body: Blob | ArrayBuffer | Buffer, contentType: string): Promise<void> {
     const { error } = await this.client.storage.from(bucket).upload(path, body, { contentType, upsert: true });
     if (error) throw new Error(`uploadObject(${bucket}/${path}): ${error.message}`);
+  }
+
+  /** For the phone-uploads-directly-to-Storage step in docs/design/README.md's
+   * system diagram - api/ mints this with the service key, the app PUTs the
+   * raw video bytes straight to the returned URL, the service key itself
+   * never reaches the client. The returned URL already carries its
+   * one-time token; no separate auth step needed on the PUT. */
+  async createSignedUploadUrl(bucket: string, path: string): Promise<string> {
+    const { data, error } = await this.client.storage.from(bucket).createSignedUploadUrl(path);
+    if (error) throw new Error(`createSignedUploadUrl(${bucket}/${path}): ${error.message}`);
+    return data.signedUrl;
   }
 
   async downloadObject(bucket: string, path: string): Promise<ArrayBuffer> {

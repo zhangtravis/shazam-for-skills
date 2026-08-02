@@ -1,0 +1,304 @@
+import { CameraView, useCameraPermissions } from 'expo-camera';
+import { router } from 'expo-router';
+import { useVideoPlayer, VideoView } from 'expo-video';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, ActivityIndicator, Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { createAttempt, submitAttempt } from '../lib/api';
+import { uploadVideo } from '../lib/upload';
+import { colors, layout, radii, spacing, type } from '../theme';
+
+// Record (home) screen - full-bleed live viewfinder, Snapchat grammar, zero
+// chrome (shazam-planning/docs/ui-design.md §1). Recording/permission/blur
+// handling ported near-verbatim from the archived hackathon app's Camera
+// screen - it was already the best-built screen there (handles blur-mid-
+// recording, double-tap re-entrancy, reduced-motion correctly). What's new
+// here: no separate Confirm route - preview and "Upload & process" live on
+// this same screen (this session's 2-screen flow, not the old 3-screen
+// Camera->Confirm->Results one), and gallery pick is cut for this pass.
+const MAX_DURATION_SECONDS = 20;
+const TICK_MS = 100;
+const SKILL_ID = 'basketball-free-throw'; // only skill with real data today - see app/lib/api.ts's listSkills for why this isn't hardcoded further up the stack
+
+const RECORD_ERROR = 'Couldn\'t record. Try again.';
+const CAMERA_DENIED_ERROR = "Camera's off. Allow camera access in Settings to film your shot.";
+const UPLOAD_ERROR = "Couldn't upload your attempt. Check your connection and try again.";
+
+function formatTimecode(ms: number): string {
+  const totalTenths = Math.floor(ms / 100);
+  const minutes = Math.floor(totalTenths / 600);
+  const seconds = Math.floor((totalTenths % 600) / 10);
+  const tenths = totalTenths % 10;
+  return `REC ${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${tenths}`;
+}
+
+type Stage = 'camera' | 'preview' | 'uploading';
+
+export default function RecordScreen() {
+  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [stage, setStage] = useState<Stage>('camera');
+  const [videoUri, setVideoUri] = useState<string | null>(null);
+  const [uploadPct, setUploadPct] = useState(0);
+
+  const insets = useSafeAreaInsets();
+  const cameraRef = useRef<CameraView>(null);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+
+  const isFocusedRef = useRef(true);
+  const isRecordingRef = useRef(false);
+  const cancelledByBlurRef = useRef(false);
+  const startingRef = useRef(false);
+
+  const player = useVideoPlayer(videoUri ?? null, (p) => {
+    p.loop = true;
+    p.muted = true;
+    if (videoUri) p.play();
+  });
+
+  useEffect(() => {
+    isRecordingRef.current = isRecording;
+  }, [isRecording]);
+
+  useFocusEffect(
+    useCallback(() => {
+      isFocusedRef.current = true;
+      return () => {
+        isFocusedRef.current = false;
+        if (isRecordingRef.current) {
+          cancelledByBlurRef.current = true;
+          cameraRef.current?.stopRecording();
+          if (intervalRef.current) {
+            clearInterval(intervalRef.current);
+            intervalRef.current = null;
+          }
+          setIsRecording(false);
+          setElapsedMs(0);
+        }
+      };
+    }, []),
+  );
+
+  useEffect(() => {
+    if (cameraPermission?.status === 'undetermined') requestCameraPermission();
+  }, [cameraPermission, requestCameraPermission]);
+
+  useEffect(() => {
+    let mounted = true;
+    AccessibilityInfo.isReduceMotionEnabled().then((enabled) => {
+      if (mounted) setReducedMotion(enabled);
+    });
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReducedMotion);
+    return () => {
+      mounted = false;
+      sub.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isRecording || reducedMotion) {
+      pulseAnim.setValue(1);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, { toValue: 0.25, duration: 500, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 1, duration: 500, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [isRecording, reducedMotion, pulseAnim]);
+
+  useEffect(() => () => {
+    if (intervalRef.current) clearInterval(intervalRef.current);
+  }, []);
+
+  async function toggleRecording() {
+    if (isRecording) {
+      cameraRef.current?.stopRecording();
+      return;
+    }
+    if (!cameraPermission?.granted) {
+      setErrorMessage(CAMERA_DENIED_ERROR);
+      return;
+    }
+    if (!cameraRef.current || startingRef.current) return;
+    startingRef.current = true;
+
+    cancelledByBlurRef.current = false;
+    setErrorMessage(null);
+    setElapsedMs(0);
+    setIsRecording(true);
+    intervalRef.current = setInterval(() => {
+      setElapsedMs((ms) => Math.min(ms + TICK_MS, MAX_DURATION_SECONDS * 1000));
+    }, TICK_MS);
+
+    try {
+      const result = await cameraRef.current.recordAsync({ maxDuration: MAX_DURATION_SECONDS });
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
+      }
+      setIsRecording(false);
+      if (cancelledByBlurRef.current || !isFocusedRef.current) return;
+      if (!result?.uri) {
+        setErrorMessage(RECORD_ERROR);
+        return;
+      }
+      setVideoUri(result.uri);
+      setStage('preview');
+    } catch (err) {
+      console.error(err);
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
+      }
+      setIsRecording(false);
+      if (!cancelledByBlurRef.current && isFocusedRef.current) setErrorMessage(RECORD_ERROR);
+    } finally {
+      startingRef.current = false;
+    }
+  }
+
+  function retake() {
+    setVideoUri(null);
+    setStage('camera');
+    setErrorMessage(null);
+  }
+
+  async function uploadAndProcess() {
+    if (!videoUri) return;
+    setStage('uploading');
+    setErrorMessage(null);
+    try {
+      const { attemptId, uploadUrl } = await createAttempt(SKILL_ID);
+      await uploadVideo(videoUri, uploadUrl, setUploadPct);
+      await submitAttempt(attemptId);
+      router.push({ pathname: '/session', params: { justSubmittedAttemptId: attemptId, skill: SKILL_ID } });
+      // Reset for next time this screen is revisited.
+      setStage('camera');
+      setVideoUri(null);
+    } catch (err) {
+      console.error(err);
+      setStage('preview');
+      setErrorMessage(UPLOAD_ERROR);
+    }
+  }
+
+  const permissionsGranted = !!cameraPermission?.granted;
+  const permissionsDenied = !permissionsGranted && cameraPermission?.status === 'denied';
+  const progressPct = Math.min(100, (elapsedMs / (MAX_DURATION_SECONDS * 1000)) * 100);
+
+  if (stage === 'preview' || stage === 'uploading') {
+    return (
+      <View style={styles.container}>
+        {videoUri && <VideoView player={player} style={styles.viewfinder} contentFit="cover" nativeControls={false} />}
+
+        <View style={[styles.bottomBlock, { paddingBottom: insets.bottom + spacing.xl }]}>
+          {errorMessage && (
+            <View style={styles.errorBanner}>
+              <Text style={styles.errorBannerText}>{errorMessage}</Text>
+            </View>
+          )}
+          {stage === 'uploading' ? (
+            <View style={styles.uploadingRow}>
+              <ActivityIndicator color={colors.chalk} />
+              <Text style={styles.uploadingText}>Uploading… {Math.round(uploadPct * 100)}%</Text>
+            </View>
+          ) : (
+            <View style={styles.previewControls}>
+              <Pressable style={styles.retakeButton} onPress={retake}>
+                <Text style={styles.retakeButtonText}>Retake</Text>
+              </Pressable>
+              <Pressable style={styles.uploadButton} onPress={uploadAndProcess}>
+                <Text style={styles.uploadButtonText}>Upload & process</Text>
+              </Pressable>
+            </View>
+          )}
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      {permissionsGranted ? (
+        <CameraView ref={cameraRef} style={styles.viewfinder} facing="back" mode="video" videoQuality="720p" mute />
+      ) : permissionsDenied ? (
+        <View style={styles.deniedPanel}>
+          <Text style={styles.deniedPanelText}>{CAMERA_DENIED_ERROR}</Text>
+        </View>
+      ) : (
+        <View style={styles.viewfinder} />
+      )}
+
+      {isRecording && (
+        <View style={[styles.chyron, { top: insets.top + spacing.xs }]}>
+          <Animated.View style={[styles.recDot, { opacity: pulseAnim }]} />
+          <Text style={styles.chyronText}>{formatTimecode(elapsedMs)}</Text>
+        </View>
+      )}
+
+      <View style={styles.bottomBlock}>
+        {isRecording && (
+          <View style={styles.progressTrack}>
+            <View style={[styles.progressFill, { width: `${progressPct}%` }]} />
+          </View>
+        )}
+        {errorMessage && (
+          <View style={styles.errorBanner}>
+            <Text style={styles.errorBannerText}>{errorMessage}</Text>
+          </View>
+        )}
+        <View style={styles.controls}>
+          <Pressable style={[styles.recordButton, isRecording && styles.recordButtonRecording]} onPress={toggleRecording}>
+            <View style={[styles.recordButtonInner, isRecording && styles.recordButtonInnerRecording]} />
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.court },
+  viewfinder: { flex: 1 },
+  deniedPanel: { flex: 1, backgroundColor: colors.panel, alignItems: 'center', justifyContent: 'center', paddingHorizontal: layout.cardPadding },
+  deniedPanelText: { ...type.body, color: colors.chalk, textAlign: 'center' },
+  chyron: {
+    position: 'absolute',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.scrim,
+    borderRadius: radii.chip,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+  },
+  recDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.flag },
+  chyronText: { ...type.data, color: colors.chalk },
+  bottomBlock: { position: 'absolute', bottom: 48, left: 0, right: 0 },
+  progressTrack: { height: 3, backgroundColor: colors.scrim, borderRadius: radii.chip, marginHorizontal: spacing.xl, marginBottom: spacing.md, overflow: 'hidden' },
+  progressFill: { height: '100%', backgroundColor: colors.telestrator },
+  errorBanner: { backgroundColor: colors.scrim, borderRadius: radii.card, marginHorizontal: spacing.xl, marginBottom: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
+  errorBannerText: { ...type.body, color: colors.flag, textAlign: 'center' },
+  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xl },
+  recordButton: { width: 76, height: 76, borderRadius: 38, borderWidth: 4, borderColor: colors.chalk, alignItems: 'center', justifyContent: 'center' },
+  recordButtonRecording: { borderColor: colors.flag },
+  recordButtonInner: { width: 60, height: 60, borderRadius: 30, backgroundColor: colors.chalk },
+  recordButtonInnerRecording: { backgroundColor: colors.flag },
+  previewControls: { flexDirection: 'row', gap: spacing.md, paddingHorizontal: spacing.xl },
+  retakeButton: { flex: 1, height: layout.buttonHeight, borderRadius: radii.button, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
+  retakeButtonText: { ...type.headline, fontSize: 16, color: colors.chalk },
+  uploadButton: { flex: 2, height: layout.buttonHeight, borderRadius: radii.button, backgroundColor: colors.telestrator, alignItems: 'center', justifyContent: 'center' },
+  uploadButtonText: { ...type.headline, fontSize: 16, color: colors.court },
+  uploadingRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center', justifyContent: 'center' },
+  uploadingText: { ...type.body, color: colors.chalk },
+});

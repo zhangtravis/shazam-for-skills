@@ -6,71 +6,69 @@
      3. Nothing enters "Works today" without the command that verified it.
      4. Never commit a conflict marker. -->
 
-**Last updated:** 2026-08-01 · Richard's session (second pass, issue #37)
+**Last updated:** 2026-08-02 · Richard's session (frontend app + api/workers)
 
 ## Works today
 
-- Full attempt loop, real Supabase writes, real video, real Claude coaching: extract →
-  canonicalize → laterality (+ confidence gate) → validity → diff against the pooled reference
-  band → coach → render flaw-callout stills — verified via
-  `npx tsx analyzeAttempt.ts free-throw-woman-left2 --dry-run`, coach output judged good
-- Laterality signal is `excursion`, not `peak_height` (issue #9) — `resolveLaterality` returns
-  `confident`/`marginRatio`; a too-close-to-call clip is hard-rejected (`ambiguous_laterality`)
-  for a live attempt, excluded from the pooled band for a reference clip. See `docs/PIPELINE.md`
-  §4.2. Reference band re-extracted with the fix — all 8 seeded clips now confident.
-- **New (issue #37): per-skill laterality declarations are now validated, not trusted.**
-  `pipeline/src/mirror.ts` (reusable landmark mirror), `lateralityValidation.ts` (signal-scoring
-  harness), `pipeline/test/lateralityDeclarations.test.ts` (guard - fails if a skill's declared
-  signal is wrong on any ground-truth clip, real or mirrored, or if its cited evidence
-  (`validatedAgainstFixtures`/`worstMarginRatio` in `content/skills.json`) is stale). Proven to
-  actually catch a bad declaration (reverted basketball to `peak_height` locally, guard failed
-  with the exact 4/8 numbers from the issue, reverted back). Human-facing report:
-  `npm run laterality-report --workspace scripts`. See `docs/decisions/0009-*.md`.
-- `coach/`, `devtools/review` (both new this week): real Claude call + fallback; local QA UI —
-  `npm test --workspace coach` → 18 passing; `npm run start --workspace devtools-review`
-- `pipeline/` — `npm test --workspace pipeline` → 121 passing, 16 files
-- `pipeline`/`scripts` typecheck clean (`npx tsc --noEmit`); `gh` CLI now installed but NOT
-  authenticated — run `gh auth login` to enable issue access
-- `npm install` from root → 0 vulnerabilities
+- **A real, local end-to-end app loop, verified in the browser against real Supabase data**:
+  new `api/` (Fastify), `workers/` (mocapWorker.ts + coachWorker.ts, pgmq-backed), and `app/`
+  (Expo) — three named interim substitutions (no auth, Playwright not Python, polling not
+  Realtime), see `docs/decisions/0010-*.md`. `app/session` verified end-to-end via
+  `expo start --web`: real signed-URL stills, both sides skeleton-overlaid, real metrics,
+  real coach text, real resolved drills — screenshotted, not just typechecked.
+- `api/` unit-tested against a mocked store (`npm test --workspace api` → 8 passing,
+  Fastify `inject()`, no real server needed); `workers/test/queueLoop.test.ts` → 3 passing.
+  All three typecheck clean (`npx tsc --noEmit -p api|workers|app`).
+- **Not yet verified live**: the actual record→upload→process loop through `api/`+`workers/` —
+  blocked on two migrations needing manual application (see Blocked, below). Everything
+  downstream of a manual `submit` call is code-complete and typechecked, not yet proven with a
+  real queued job.
+- `scripts/browserExtraction.ts` (new): the browser-harness bootstrap, previously duplicated
+  between `analyzeAttempt.ts`/`extractReferencePoses.ts`, now shared by both plus
+  `mocapWorker.ts`. Re-verified via a real `analyzeAttempt.ts --dry-run` run after the refactor.
+- Full attempt loop (extract → canonicalize → laterality → validity → diff → coach → stills):
+  `npx tsx analyzeAttempt.ts <label> --dry-run` from `scripts/`.
+- `pipeline` → `npm test --workspace pipeline` → 121 passing; `coach` → 18 passing;
+  `supabase-client` → 7 passing. `pipeline`/`scripts`/`api`/`workers`/`app` typecheck clean.
 
 ## Not built yet
 
-API service · both workers · both pgmq queues · the Expo app · auth · the Python pose extractor ·
-`bilateral_symmetric`/`stance_handedness` laterality models (unimplemented, not just unvalidated
-- separate from issue #37) · multi-sport metric/phase system (still hardcoded to basketball)
+Auth · the Python pose extractor · real Realtime push (app polls instead) · horizontal worker
+scaling · `bilateral_symmetric`/`stance_handedness` laterality models · multi-sport metric/phase
+system (still hardcoded to basketball) · gallery-pick fallback and the live scrubbable
+skeleton-overlay video player (old app had both; cut for this pass, see `app/`'s own notes)
 
 ## In flight
 
-- Multi-sport generalization not started: `ContractMetrics`, the four phase names, and
-  `checkAttemptValidity`'s wrist-raise assumption are still basketball-specific. Issue #37's
-  validation framework is ready for a second skill's ground truth once real footage exists.
-- `CONFIDENCE_MARGIN_RATIO` (1%) and the new `MIN_VALIDATION_MARGIN_RATIO` (0.1%) are both
-  starting points calibrated against a handful of real clips, not a large clip set.
-- `scripts` test suite has one pre-existing failure unrelated to this work:
-  `rlsIsolation.test.ts` needs `SUPABASE_PUBLISHABLE_KEY` in `scripts/.env`, not currently set.
-- **30 open issues** as of 2026-07-31 (not re-checked today).
+- **Two migrations need manual application before the new record→process loop is live**:
+  `0005_attempt_processing_status.sql` (straightforward) and `0006_queues.sql` (needs the
+  `pgmq` extension enabled + `pgmq_public` schema exposed in the dashboard FIRST — see that
+  file's header for exact steps). Until then, `POST /v1/attempts` 500s on the missing column;
+  every read-only endpoint (skills, reference clips, attempt history) already works.
+- Multi-sport generalization still not started (unchanged from last session).
+- `scripts` test suite still has one pre-existing failure: `rlsIsolation.test.ts` needs
+  `SUPABASE_PUBLISHABLE_KEY` in `scripts/.env`, not set.
 
 ## Blocked / needs a human
 
-- Migrations are applied by hand in the Supabase Studio SQL editor. No CLI or DB credentials
-  configured. Issue #5, deferred with CI.
-- Whether `0001_schema.sql` matches the live schema beyond RLS state is still unverified.
+- Apply `supabase/migrations/0005_attempt_processing_status.sql` and `0006_queues.sql` (dashboard
+  steps first, see its header) via Studio, then re-verify the live loop with `curl` before
+  trusting it end-to-end.
+- Migrations still applied by hand generally (#5, deferred with CI).
 
 ## Process
 
-Work lands on `main` directly — no branches, no PRs (`docs/decisions/0008-*.md`). CI is
-disabled, so `npm test --workspace pipeline` and `npm run check-state --workspace scripts` are
-the only gates and you have to run them yourself.
+Work lands on `main` directly (`docs/decisions/0008-*.md`). CI is disabled — `npm test
+--workspace pipeline` and `npm run check-state --workspace scripts` are the only gates.
 
 ## Where truth lives
 
 | Question | File |
 |---|---|
 | What is the architecture? | `docs/ARCHITECTURE.md` |
-| What does the v2 system look like? | `docs/design/README.md` (diagrams) |
+| What does the v2 system look like, and what's still interim? | `docs/design/README.md`, `docs/decisions/0010-*.md` |
 | How does the pose math work? | `docs/PIPELINE.md` |
 | Why was X decided? | `docs/decisions/NNNN-*.md` |
 | What is the DB schema? | `supabase/migrations/` |
 | What changed recently, and why? | `SESSION-NOTES.md` |
-| What is assigned and open? | GitHub Issues (`gh issue list --milestone v1`) |
 | How do I work in this repo? | `CLAUDE.md` |

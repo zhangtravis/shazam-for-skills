@@ -1,0 +1,27 @@
+{
+  "name": "api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "HTTP surface for the app: creates attempts, mints signed upload URLs, enqueues extract_jobs, and serves reads (attempts/reference clips/skills) with signed media URLs attached. Never touches pipeline math directly - composes supabase-client's SupabaseStore/QueueStore. See docs/decisions/0010-api-workers-interim-scope.md for what's real vs. interim (no auth, no Python extractor, polling not Realtime).",
+  "main": "src/index.ts",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "dev": "tsx watch src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "fastify": "^5.2.1",
+    "@fastify/cors": "^10.0.2",
+    "dotenv": "^16.4.5",
+    "pipeline": "0.1.0",
+    "supabase-client": "0.1.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.2",
+    "typescript": "^5.4.5",
+    "@types/node": "^22.10.0",
+    "vitest": "^3.2.0"
+  }
+}

@@ -31,34 +31,48 @@ const MIME: Record<string, string> = {
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
 };
 
-const server = http.createServer((req, res) => {
-  const filePath = path.join(ROOT, decodeURIComponent((req.url ?? '/').split('?')[0]));
-  fs.stat(filePath, (statErr, stat) => {
-    if (statErr) {
-      res.writeHead(404);
-      res.end(`not found: ${filePath}`);
-      return;
-    }
-    const contentType = MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
-    const range = req.headers.range;
+/** Starts the server and returns it (listening) - factored out so
+ * workers/mocapWorker.ts can run its own instance (a different port, since
+ * it runs alongside `npm run server`'s own copy during local dev) rather
+ * than depending on that one already being up. Called unconditionally at
+ * the bottom of this file too, so `npm run server` behaves exactly as
+ * before. */
+export function startStaticServer(port: number): http.Server {
+  const server = http.createServer((req, res) => {
+    const filePath = path.join(ROOT, decodeURIComponent((req.url ?? '/').split('?')[0]));
+    fs.stat(filePath, (statErr, stat) => {
+      if (statErr) {
+        res.writeHead(404);
+        res.end(`not found: ${filePath}`);
+        return;
+      }
+      const contentType = MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
+      const range = req.headers.range;
 
-    if (range) {
-      const match = /bytes=(\d*)-(\d*)/.exec(range);
-      const start = match?.[1] ? parseInt(match[1], 10) : 0;
-      const end = match?.[2] ? parseInt(match[2], 10) : stat.size - 1;
-      res.writeHead(206, {
-        'Content-Type': contentType,
-        'Content-Length': end - start + 1,
-        'Content-Range': `bytes ${start}-${end}/${stat.size}`,
-        'Accept-Ranges': 'bytes',
-      });
-      fs.createReadStream(filePath, { start, end }).pipe(res);
-    } else {
-      res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': stat.size, 'Accept-Ranges': 'bytes' });
-      fs.createReadStream(filePath).pipe(res);
-    }
+      if (range) {
+        const match = /bytes=(\d*)-(\d*)/.exec(range);
+        const start = match?.[1] ? parseInt(match[1], 10) : 0;
+        const end = match?.[2] ? parseInt(match[2], 10) : stat.size - 1;
+        res.writeHead(206, {
+          'Content-Type': contentType,
+          'Content-Length': end - start + 1,
+          'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+          'Accept-Ranges': 'bytes',
+        });
+        fs.createReadStream(filePath, { start, end }).pipe(res);
+      } else {
+        res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': stat.size, 'Accept-Ranges': 'bytes' });
+        fs.createReadStream(filePath).pipe(res);
+      }
+    });
   });
-});
+  server.listen(port, () => console.log(`serving ${ROOT} on http://localhost:${port}`));
+  return server;
+}
 
-const PORT = Number(process.env.EXTRACT_SERVER_PORT) || 8934;
-server.listen(PORT, () => console.log(`serving ${ROOT} on http://localhost:${PORT}`));
+// Only auto-starts when run directly (`npm run server`) - importing this
+// module (workers/mocapWorker.ts does) must NOT have the side effect of
+// binding a port the importer didn't ask for.
+if (import.meta.url === `file://${process.argv[1]}`) {
+  startStaticServer(Number(process.env.EXTRACT_SERVER_PORT) || 8934);
+}

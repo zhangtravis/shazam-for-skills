@@ -13,6 +13,65 @@ For "what is true right now" rather than "what changed", read `STATE.md` instead
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-02 — Richard (fifth session, frontend app + api/workers)
+
+**TL;DR:** There's a real Expo app now, and a real API/worker pair to run it against — not a
+mock. Verified in a browser against live Supabase data: real signed-URL stills (both sides
+skeleton-overlaid), real metrics, real coach text, real resolved drills. One thing is NOT yet
+proven live: the actual record→upload→process loop, blocked on two migrations that need manual
+application. Everything downstream of that is written and typechecked, just not exercised yet.
+
+**What changed**
+
+- New workspaces: `api/` (Fastify, no auth, composes `SupabaseStore`/`QueueStore`), `workers/`
+  (`mocapWorker.ts` + `coachWorker.ts`, pgmq-backed poll loops), `app/` (Expo, talks only to
+  `api/`, never touches Supabase directly). Three deliberate interim substitutions — no auth,
+  Playwright not the Python extractor, polling not Realtime — recorded in new
+  `docs/decisions/0010-api-workers-interim-scope.md`, not silently decided.
+- New migrations (**not yet applied — see "What this means for you"**): `0005_attempt_processing_status.sql`
+  (adds `video_clips.processing_status`/`processing_error` — the single thing `api/` polls,
+  replacing "infer status by checking whether extraction/evaluation rows exist yet") and
+  `0006_queues.sql` (pgmq `extract_jobs`/`evaluate_jobs` — needs a dashboard step first, see its
+  header).
+- Refactored `scripts/browserExtraction.ts` out of `analyzeAttempt.ts`/`extractReferencePoses.ts`
+  (previously near-duplicated between them) so `mocapWorker.ts` is a third clean caller instead
+  of a third copy. Re-verified both existing scripts still work with a real extraction run after
+  the refactor, not just typecheck.
+- Found and fixed a real data gap while verifying in-browser: the reference band's "primary"
+  clip (the one shown as the comparison video) had no rendered stills — its extraction had been
+  re-run (laterality/excursion signal change) since `render-frames` last ran. Re-ran it; fixed.
+- `app/` ports the old hackathon app's genuinely good pieces (theme tokens, the per-phase
+  key-frame-stills pattern, `MetricRow`'s color-coded delta, the native-streaming upload
+  approach) into one `AttemptComparisonCard` component (`size: 'compact' | 'featured'`) instead
+  of the old app's three independent, never-converged versions of "show an attempt."
+- Cut for this pass, on purpose: gallery-pick fallback, and the old app's live scrubbable
+  skeleton-overlay video player (needs raw per-frame landmarks in the API response, which
+  today's endpoints deliberately don't send to keep list-response payloads small — the
+  four-key-frame-stills pattern already satisfies "frame by frame side by side" on its own).
+
+**What this means for you**
+
+1. **Before the record→process loop will work, apply two migrations by hand in Studio**:
+   `0005_attempt_processing_status.sql`, then `0006_queues.sql` (read its header first — the SQL
+   alone isn't enough, the `pgmq` extension and `pgmq_public` schema need enabling in the
+   dashboard first). Until then `POST /v1/attempts` 500s with a clear "column not found" error.
+2. **Everything read-only already works against real data right now**: `GET /v1/skills`,
+   `/v1/reference-clips`, `/v1/reference-band`, `/v1/attempts`, `/v1/skills/:id/content` — try
+   `npm run start --workspace api` then `cd app && npx expo start --web`, navigate to
+   `/session?skill=basketball-free-throw`.
+3. Run `npm run render-frames --workspace scripts` if you re-extract a reference clip again —
+   this bit me this session (see "What changed" above) and would bite the app the same way.
+4. `workers/`'s two entrypoints are `npm run mocap-worker --workspace workers` / `npm run
+   coach-worker --workspace workers` — both need to be running for a submitted attempt to ever
+   reach `complete`.
+
+**Still open**
+
+- The live curl-verified record→process loop is the next real thing to prove, once the
+  migrations above are applied.
+- Multi-sport generalization, `bilateral_symmetric`/`stance_handedness` laterality — unchanged
+  from last session.
+
 ## 2026-08-01 — Richard (fourth session, issue #37)
 
 **TL;DR:** Issue #9 fixed basketball's own laterality declaration. This session builds the thing

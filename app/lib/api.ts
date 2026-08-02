@@ -1,0 +1,129 @@
+import Constants from 'expo-constants';
+
+// The app never talks to Supabase directly - no anon key, no RLS to reason
+// about (auth doesn't exist yet - see docs/decisions/0010-*.md). api/ holds
+// the service key server-side and is the only thing with real access.
+//
+// Points at a LAN IP, not localhost: a physical phone and this laptop are
+// two different devices on the same network, same pattern the old app used
+// for its local extraction server. Find your laptop's IP with
+// `ipconfig getifaddr en0` (Mac Wi-Fi), set EXPO_PUBLIC_API_URL in
+// app/.env, restart the dev server (extra is read at config-eval time, a
+// hot reload won't pick up a change). localhost only works from a
+// simulator or `expo start --web` on this same machine.
+function apiUrl(): string {
+  const { apiUrl } = (Constants.expoConfig?.extra ?? {}) as { apiUrl?: string };
+  if (!apiUrl) {
+    throw new Error('EXPO_PUBLIC_API_URL is not set - see app/lib/api.ts\'s own doc comment.');
+  }
+  return apiUrl;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${apiUrl()}${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...init?.headers },
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new Error(`${init?.method ?? 'GET'} ${path} -> ${res.status}: ${body}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export type ProcessingStatus = 'pending' | 'processing' | 'analyzing' | 'complete' | 'invalid' | 'error';
+
+export interface ExtractionSummary {
+  id: string;
+  fps: number | null;
+  side: string | null;
+  phases: Record<string, number>;
+  metrics: Record<string, { phase: string; value: number }>;
+  canonicalYawDegrees: number | null;
+}
+
+export interface MetricDiff {
+  phase: string;
+  userValue: number;
+  referenceMean: number;
+  referenceRange: [number, number];
+  deltaFromMean: number;
+  inBand: boolean;
+}
+
+export interface PhaseFeedback {
+  feedback: string;
+  priorityJoint: string | null;
+}
+
+export interface CoachOutput {
+  source: 'claude' | 'fallback';
+  perPhaseFeedback: Partial<Record<string, PhaseFeedback>>;
+  overallFeedback: string;
+  drillNames: string[];
+  progressNote: string | null;
+}
+
+export interface StillUrls {
+  setup: string | null;
+  dip: string | null;
+  release: string | null;
+  followThrough: string | null;
+}
+
+export interface ReferenceMedia {
+  videoUrl: string | null;
+  stillUrls: StillUrls | null;
+}
+
+export interface AttemptView {
+  attemptId: string;
+  skill: string;
+  status: ProcessingStatus | null;
+  error: unknown | null;
+  createdAt: string;
+  videoUrl: string | null;
+  extraction: ExtractionSummary | null;
+  diffs: Record<string, MetricDiff> | null;
+  coachOutput: CoachOutput | null;
+  stillUrls: StillUrls | null;
+  reference: ReferenceMedia | null;
+}
+
+export interface DrillContent {
+  name: string;
+  why: string;
+  how: string;
+  fixes: string[];
+}
+
+export interface SkillContent {
+  id: string;
+  name: string;
+  instructions: string[];
+  drillCatalog: DrillContent[];
+}
+
+export function listSkills(): Promise<string[]> {
+  return request('/v1/skills');
+}
+
+export function getSkillContent(skill: string): Promise<SkillContent> {
+  return request(`/v1/skills/${encodeURIComponent(skill)}/content`);
+}
+
+export async function createAttempt(skill: string): Promise<{ attemptId: string; uploadUrl: string }> {
+  return request('/v1/attempts', { method: 'POST', body: JSON.stringify({ skill }) });
+}
+
+export async function submitAttempt(attemptId: string): Promise<{ status: string }> {
+  return request(`/v1/attempts/${attemptId}/submit`, { method: 'POST' });
+}
+
+export function getAttempt(attemptId: string): Promise<AttemptView> {
+  return request(`/v1/attempts/${attemptId}`);
+}
+
+export function listAttempts(skill: string, limit = 50): Promise<AttemptView[]> {
+  return request(`/v1/attempts?skill=${encodeURIComponent(skill)}&limit=${limit}`);
+}

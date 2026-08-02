@@ -6,6 +6,9 @@
     "coach",
     "supabase-client",
     "scripts",
-    "devtools/*"
+    "devtools/*",
+    "api",
+    "workers",
+    "app"
   ]
 }

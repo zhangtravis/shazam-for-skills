@@ -24,10 +24,11 @@ import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, type Page } from 'playwright';
+import type { Page } from 'playwright';
 import { analyzeReferenceClip, buildToleranceProfile, type FrameLandmarks, type LateralityConfig } from 'pipeline';
 import { SupabaseStore } from 'supabase-client';
 import { probeVideo } from './probeVideo';
+import { openExtractionSession, extractClipLandmarks as extractRaw } from './browserExtraction';
 
 const PORT = process.env.EXTRACT_SERVER_PORT || 8934;
 const BASE_URL = `http://localhost:${PORT}`;
@@ -40,16 +41,9 @@ const skillEntry = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'content', '
   laterality: LateralityConfig;
 };
 
-interface RawExtractResult {
-  results: Array<{ frameIdx: number; timestampMs: number; detected?: boolean; image?: number[][]; world?: number[][] }>;
-}
-
 async function extractClipLandmarks(page: Page, label: string, fps: number, frameCount: number): Promise<FrameLandmarks[]> {
-  const raw = (await page.evaluate(
-    async ({ url, fps, frameCount }) => (window as any).extractLandmarks(url, fps, frameCount),
-    { url: `${BASE_URL}/scripts/downloads/${label}.mp4`, fps, frameCount },
-  )) as RawExtractResult;
-  return raw.results.map((r) => ({
+  const results = await extractRaw(page, `${BASE_URL}/scripts/downloads/${label}.mp4`, fps, frameCount);
+  return results.map((r) => ({
     frameIdx: r.frameIdx,
     timestampMs: r.timestampMs,
     detected: !!r.detected,
@@ -66,11 +60,7 @@ async function main() {
     throw new Error(`No reference video_clips rows for skill "${SKILL_ID}" - run "npm run seed-references" first.`);
   }
 
-  const browser = await chromium.launch();
-  const page = await browser.newPage();
-  page.on('pageerror', (err) => console.error('  [page error]', err));
-  await page.goto(`${BASE_URL}/scripts/extract.html`);
-  await page.waitForFunction(() => (window as any).pageReady === true);
+  const { browser, page } = await openExtractionSession(BASE_URL);
 
   // All extraction ids (every clip, confident or not - each still gets a
   // pose_extractions row). Only the confident subset feeds the pooled band.

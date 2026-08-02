@@ -4,9 +4,10 @@ Record a video of someone attempting a physical skill; a pose model tracks
 their joints, and the pipeline compares the measured form against a
 gold-standard reference, frame by frame.
 
-**Current scope: the CV/motion-capture pipeline and the Supabase data
-layer.** See `docs/ARCHITECTURE.md` for what's here, what's deferred (a
-client app, a real LLM coaching call), and why.
+**Current scope: pipeline, coaching, data layer, a real API/worker pair, and
+a first Expo app — minus auth.** See `docs/ARCHITECTURE.md` for what's here
+and `docs/decisions/0010-api-workers-interim-scope.md` for exactly what's
+real vs. a named interim stand-in.
 
 ## Start here
 
@@ -45,4 +46,16 @@ npm run seed-references
 npm run extract-references
 npm run render-frames
 npm run analyze-attempt -- --dry-run
+```
+
+To run the app against a real local backend (needs the reference clips above already seeded,
+plus `0005_attempt_processing_status.sql` and `0006_queues.sql` applied - see that second
+file's header for a manual dashboard step it needs first):
+
+```
+npm run start --workspace api                 # terminal 1
+npm run mocap-worker --workspace workers       # terminal 2
+npm run coach-worker --workspace workers       # terminal 3
+cd app && cp .env.example .env                 # fill in EXPO_PUBLIC_API_URL
+npx expo start --web                           # or --ios / --android for a device on the same LAN
 ```

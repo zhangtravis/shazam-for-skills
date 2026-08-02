@@ -1,0 +1,127 @@
+import { useLocalSearchParams } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import AttemptComparisonCard from '../components/AttemptComparisonCard';
+import ProcessingBar from '../components/ProcessingBar';
+import SkillPicker from '../components/SkillPicker';
+import { getSkillContent, listAttempts, listSkills, type AttemptView, type SkillContent } from '../lib/api';
+import { useAttemptPolling } from '../lib/useAttemptPolling';
+import { colors, layout, spacing, type } from '../theme';
+
+type HistoryFilter = 'all' | 'skill';
+
+/**
+ * The combined processing + history screen (this session's "2nd screen").
+ * Single scroll: skill dropdown -> processing bar for whatever was just
+ * submitted -> that attempt promoted to a featured AttemptComparisonCard
+ * once complete -> past attempts, newest first, filterable to just the
+ * selected skill or across all of them.
+ */
+export default function SessionScreen() {
+  const { justSubmittedAttemptId, skill: paramSkill } = useLocalSearchParams<{ justSubmittedAttemptId?: string; skill?: string }>();
+  const [skill, setSkill] = useState(paramSkill ?? 'basketball-free-throw');
+  const [skillContent, setSkillContent] = useState<SkillContent | null>(null);
+  const [filter, setFilter] = useState<HistoryFilter>('all');
+  const [history, setHistory] = useState<AttemptView[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+
+  const { attempt: currentAttempt } = useAttemptPolling(justSubmittedAttemptId ?? null);
+  const currentComplete = currentAttempt?.status === 'complete';
+
+  useEffect(() => {
+    getSkillContent(skill)
+      .then(setSkillContent)
+      .catch((err) => console.error('[session] getSkillContent failed:', err));
+  }, [skill]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setHistoryLoading(true);
+
+    async function load() {
+      try {
+        const attempts =
+          filter === 'skill'
+            ? await listAttempts(skill)
+            : await listAcrossAllSkills();
+        if (!cancelled) setHistory(attempts.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+      } catch (err) {
+        console.error('[session] loading attempts failed:', err);
+      } finally {
+        if (!cancelled) setHistoryLoading(false);
+      }
+    }
+    load();
+    return () => {
+      cancelled = true;
+    };
+    // Re-fetches once the just-submitted attempt completes, so it also
+    // appears (or updates) in the history list below, not just the
+    // featured card above.
+  }, [skill, filter, currentComplete]);
+
+  return (
+    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      <View style={styles.header}>
+        <SkillPicker value={skill} onChange={setSkill} />
+      </View>
+
+      {justSubmittedAttemptId && !currentComplete && (
+        <View style={styles.processingCard}>
+          <ProcessingBar status={currentAttempt?.status ?? 'pending'} />
+        </View>
+      )}
+
+      {currentAttempt && currentComplete && (
+        <AttemptComparisonCard attempt={currentAttempt} skillContent={skillContent} size="featured" />
+      )}
+
+      <View style={styles.divider} />
+
+      <View style={styles.historyHeader}>
+        <Text style={type.headline}>Previous attempts</Text>
+        <View style={styles.filterRow}>
+          <FilterChip label="Recent" active={filter === 'all'} onPress={() => setFilter('all')} />
+          <FilterChip label="This skill" active={filter === 'skill'} onPress={() => setFilter('skill')} />
+        </View>
+      </View>
+
+      {historyLoading && <Text style={styles.emptyText}>Loading…</Text>}
+      {!historyLoading && history.length === 0 && <Text style={styles.emptyText}>No film yet. Record your first attempt.</Text>}
+
+      {history
+        .filter((a) => a.attemptId !== currentAttempt?.attemptId)
+        .map((attempt) => (
+          <AttemptComparisonCard key={attempt.attemptId} attempt={attempt} skillContent={skillContent} size="compact" />
+        ))}
+    </ScrollView>
+  );
+}
+
+async function listAcrossAllSkills(): Promise<AttemptView[]> {
+  const skills = await listSkills();
+  const perSkill = await Promise.all(skills.map((s) => listAttempts(s)));
+  return perSkill.flat();
+}
+
+function FilterChip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  return (
+    <Pressable style={[styles.chip, active && styles.chipActive]} onPress={onPress}>
+      <Text style={[type.label, active && styles.chipTextActive]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.court },
+  content: { padding: layout.screenGutter, gap: spacing.lg, paddingBottom: spacing.xxl },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  processingCard: { backgroundColor: colors.panel, borderRadius: 14, padding: layout.cardPadding },
+  divider: { height: 1, backgroundColor: colors.line },
+  historyHeader: { gap: spacing.sm },
+  filterRow: { flexDirection: 'row', gap: spacing.sm },
+  chip: { paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: 999, backgroundColor: colors.panel },
+  chipActive: { backgroundColor: colors.telestrator },
+  chipTextActive: { color: colors.court },
+  emptyText: { ...type.body, color: colors.slate, textAlign: 'center', paddingVertical: spacing.xl },
+});

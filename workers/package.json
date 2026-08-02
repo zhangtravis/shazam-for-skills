@@ -1,0 +1,27 @@
+{
+  "name": "workers",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Two long-running queue consumers backing the app's async processing loop: mocapWorker.ts (extract_jobs -> pose extraction + base stills) and coachWorker.ts (evaluate_jobs -> Claude coaching + flaw-callout stills). See docs/decisions/0010-api-workers-interim-scope.md for what's real vs. interim here.",
+  "scripts": {
+    "mocap-worker": "tsx src/mocapWorker.ts",
+    "coach-worker": "tsx src/coachWorker.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "pipeline": "0.1.0",
+    "coach": "0.1.0",
+    "supabase-client": "0.1.0",
+    "scripts": "0.1.0",
+    "playwright": "^1.61.1"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.2",
+    "typescript": "^5.4.5",
+    "@types/node": "^22.10.0",
+    "vitest": "^3.2.0"
+  }
+}

@@ -6,12 +6,15 @@ joints, and the pipeline compares the measured form against a
 gold-standard reference, frame by frame, producing a structured diff a
 coaching layer can turn into feedback.
 
-**Current scope: the CV/motion-capture pipeline and the Supabase data
-layer.** There is no `app/` (mobile/web client) workspace and no LLM
-integration in this repo yet - `pipeline/src/coachOutput.ts`'s
-`fallbackFeedback` is the only feedback-generation code here, a
-deterministic, non-LLM stand-in with the same output shape a real coaching
-call will eventually produce.
+**Current scope: pipeline, coaching, data layer, API/workers, and a first
+Expo app - minus auth.** `coach/` makes a real Claude call (falls back to a
+deterministic stand-in automatically); `api/` + `workers/` are a real,
+production-shaped HTTP surface and queue-consumer pair, not a throwaway
+bridge - but they run locally on a laptop today, with no auth and a
+Node/Playwright extraction path standing in for the not-yet-built Python
+service. See "API, workers, and the app" below and
+`docs/decisions/0010-api-workers-interim-scope.md` for exactly what's real
+vs. interim and why.
 
 ## Repo layout
 
@@ -19,23 +22,37 @@ call will eventually produce.
 pipeline/          Platform-agnostic pose-analysis math and orchestration.
                     Zero Node-only imports, zero filesystem access -
                     importable from a laptop script today, on-device later.
-supabase-client/    Generalized Supabase data-access layer (SupabaseStore
-                    class + storage path builders). Knows the schema, knows
-                    nothing about pipeline math.
-scripts/            Node-only laptop tooling that wires the two together:
-                    headless-browser pose extraction, CLI entrypoints, the
-                    local dev static server.
+coach/              Feedback generation: DiffResult -> Claude call (strict
+                    tool-use JSON) with an automatic deterministic fallback.
+supabase-client/    Generalized Supabase data-access layer (SupabaseStore +
+                    QueueStore + storage path builders). Knows the schema,
+                    knows nothing about pipeline math.
+scripts/            Node-only laptop tooling: headless-browser pose
+                    extraction, CLI entrypoints, the local dev static server.
+api/                HTTP surface for the app - creates attempts, mints
+                    signed upload URLs, enqueues jobs, serves reads with
+                    signed media URLs attached. Never touches pipeline math
+                    directly; composes SupabaseStore/QueueStore.
+workers/            Two long-running queue consumers: mocapWorker.ts
+                    (extract_jobs -> extraction + base stills) and
+                    coachWorker.ts (evaluate_jobs -> coaching + flaw-callout
+                    stills). See "API, workers, and the app" below.
+app/                Expo React Native frontend. Talks only to api/ - no
+                    Supabase client, no anon key (auth doesn't exist yet).
+devtools/           Standing local tools for human QA (e.g. devtools/review,
+                    a read-only browser for pipeline+coach output).
 supabase/           SQL migrations - the Supabase CLI's own expected layout
                     (migrations are applied by hand via the Supabase Studio
                     SQL editor for this project, not the CLI).
-content/            skills.json - instructions + drill catalog, read by
-                    scripts/ and (later) any client.
-docs/               This file + PIPELINE.md (the pose-analysis
-                    implementation guide).
+content/            skills.json - instructions + drill catalog + laterality
+                    config, read by scripts/, workers/, and api/.
+docs/               This file + PIPELINE.md (pose-analysis implementation
+                    guide) + design/ (system diagrams) + decisions/ (ADRs).
 ```
 
-Each of `pipeline`, `supabase-client`, `scripts` is an npm workspace (see
-root `package.json`). `content/` and `supabase/` are plain directories, not
+Each of `pipeline`, `coach`, `supabase-client`, `scripts`, `api`, `workers`,
+`app`, and everything under `devtools/` is an npm workspace (see root
+`package.json`). `content/` and `supabase/` are plain directories, not
 workspaces.
 
 ## Where to start reading
@@ -153,7 +170,7 @@ reference_bands        - the AGGREGATE derived from every reference extraction f
 attempt_evaluations     - the COMPARISON result for one attempt against a band
 ```
 
-- **`video_clips`** - `id, skill, role ('reference'|'attempt'), label, storage_path, user_id, session_id, created_at`. `label` is a human-readable identifier and is only ever set for `role='reference'` (enforced by a check constraint); `storage_path` is always the real file location and is never overloaded to double as a label. `user_id`/`session_id` are unused today (no auth/session system exists) - present so a future multi-user feature is a data backfill, not a schema migration.
+- **`video_clips`** - `id, skill, role ('reference'|'attempt'), label, storage_path, user_id, session_id, processing_status, processing_error, created_at`. `label` is a human-readable identifier and is only ever set for `role='reference'` (enforced by a check constraint); `storage_path` is always the real file location and is never overloaded to double as a label. `user_id`/`session_id` are unused today (no auth/session system exists) - present so a future multi-user feature is a data backfill, not a schema migration. `processing_status` (`pending`/`processing`/`analyzing`/`complete`/`invalid`/`error`, `0005_attempt_processing_status.sql`) is only meaningful for `role='attempt'` rows - it's the single source of truth `api/`'s `GET /v1/attempts/:id` polls, written by `api/` (submit) and both workers (every later transition), so a caller never has to infer status by checking whether `pose_extractions`/`attempt_evaluations` rows exist yet.
 
 - **`pose_extractions`** - `id, clip_id, fps, canonical_yaw_degrees, shooting_side, side_corrected, key_frames, features, landmarks, dtw_confidence, created_at`. **One row per (clip, extraction run), not one row per clip.** Re-running extraction (e.g. after improving the pose model or feature logic) inserts a new row against the same `clip_id` rather than overwriting the old one - extraction history is preserved. Callers wanting "the current extraction" for a clip take the most recent row (`SupabaseStore.getLatestPoseExtraction` / `getLatestPoseExtractionsForSkill`). `features` (the six `ContractMetrics`) is the same shape whether the extraction came from a reference clip or a live attempt - this is what makes the two trivially diffable. `landmarks` is the raw per-frame `FrameLandmarks[]`, including undetected frames.
 
@@ -186,6 +203,61 @@ of camera angle (that part of the design is unchanged and is a separate
 concern from laterality confidence). `pose_extractions.side_corrected`
 exists as a placeholder for a future manual correction but is always
 `false` today - no such correction is implemented.
+
+## API, workers, and the app
+
+The real end-to-end loop, running locally today (see
+`docs/decisions/0010-api-workers-interim-scope.md` for what's a deliberate
+stand-in vs. the eventual production shape from `docs/design/README.md`):
+
+```
+1. App     POST /v1/attempts {skill}
+   api/    creates video_clips (role=attempt) -> {attemptId, uploadUrl}
+2. App     PUT video bytes directly to Storage via uploadUrl
+3. App     POST /v1/attempts/:id/submit
+   api/    marks processing_status='processing', enqueues extract_jobs
+4. mocapWorker.ts   extract_jobs -> download clip -> extract (Playwright/
+                    Chromium harness, same as scripts/analyzeAttempt.ts) ->
+                    analyzeAttempt() -> invalid: mark 'invalid', done. valid:
+                    createPoseExtraction, render BASE stills, mark
+                    'analyzing', enqueue evaluate_jobs
+5. coachWorker.ts   evaluate_jobs -> re-derive the diff (alignAndDiff, cheap
+                    and pure - not persisted twice) -> generateFeedback() ->
+                    createAttemptEvaluation -> render the flaw-callout pass
+                    onto the stills (two-pass rendering, docs/PIPELINE.md
+                    §11) -> mark 'complete'
+6. App     polls GET /v1/attempts/:id every ~2s until status is terminal
+```
+
+- **`api/`** (Fastify) never touches pipeline math directly - every route
+  composes `SupabaseStore`/`QueueStore` calls. No auth middleware anywhere;
+  CORS is wide open. Endpoints: `POST /v1/attempts`, `POST
+  /v1/attempts/:id/submit`, `GET /v1/attempts/:id`, `GET
+  /v1/attempts?skill=`, `GET /v1/reference-clips?skill=`, `GET
+  /v1/reference-band?skill=`, `GET /v1/skills`, `GET
+  /v1/skills/:id/content` (instructions + drill catalog - the only place
+  `content/skills.json` gets read over HTTP, since `coach_output` only
+  carries `drillNames`, not resolved drill text).
+- **`workers/`** are plain poll loops (`workers/src/queueLoop.ts`) against
+  pgmq via Supabase's hosted Queues feature (`QueueStore`, `supabase-js`
+  against the `pgmq_public` schema - no separate Postgres connection
+  needed). Requires a one-time manual step before either queue exists: enable
+  the `pgmq` extension and expose `pgmq_public` in the Supabase dashboard,
+  then apply `supabase/migrations/0006_queues.sql` - see that file's header
+  for exact steps. Stateless by design: `coachWorker.ts` re-downloads the
+  video rather than assuming `mocapWorker.ts`'s temp file still exists, since
+  the two are independently scalable processes in the real architecture, not
+  a pipeline sharing local state.
+- **`app/`** talks only to `api/` over HTTP - no Supabase client, no anon
+  key. This is what makes skipping auth clean rather than a hack: the app
+  never needed direct database access in the first place, `api/` (holding
+  the service key server-side) was always meant to be the only thing with
+  real access once auth exists too.
+- **Browser-based extraction** (`scripts/browserExtraction.ts`) is shared by
+  `scripts/analyzeAttempt.ts`, `scripts/extractReferencePoses.ts`, and
+  `workers/src/mocapWorker.ts` - factored out from what used to be duplicated
+  between the first two, so the worker became a third clean caller instead
+  of a third copy.
 
 ## Storage buckets
 
@@ -225,7 +297,7 @@ Run from the `scripts/` directory; each needs `SUPABASE_URL` and
 | `npm run download-references [skillId]` | Pulls every registered reference clip from `video-clips` into `downloads/`. |
 | `npm run extract-references [skillId]` | Full reference-clip pipeline run: extract landmarks → `analyzeReferenceClip` → insert a `pose_extractions` row per clip → aggregate every clip's current extraction into one `reference_bands` row. |
 | `npm run render-frames [skillId]` | Renders and uploads skeleton-overlay stills for each reference clip's current extraction into `rendered-frames`. |
-| `npm run analyze-attempt -- [label] [--dry-run]` | Runs the full live-attempt path (validity → phases → metrics → diff → fallback feedback) against a downloaded clip; persists `video_clips` + `pose_extractions` + `attempt_evaluations` rows unless `--dry-run`. |
+| `npm run analyze-attempt -- [label] [--dry-run]` | Runs the full live-attempt path (validity → phases → metrics → diff → `coach`'s real Claude call, automatic fallback if no key/on error) against a downloaded clip; persists `video_clips` + `pose_extractions` + `attempt_evaluations` rows and renders stills unless `--dry-run`. Same orchestration `workers/` runs, just synchronous and driven by a local file instead of a queue message. |
 | `npm run laterality-report [skillId]` | Scores every candidate `LateralitySignal` against a skill's ground-truth clips (real + mirrored) and recommends which to declare - see "Testing" below and GitHub issue #37. Read-only, no DB/network access. |
 
 ## Testing
@@ -268,13 +340,20 @@ function's signature changes.
 
 ## Out of scope
 
-- A real coaching/LLM call - `pipeline/src/coachOutput.ts`'s
-  `fallbackFeedback` (deterministic, threshold-based) is the only feedback
-  path today. Its input (`DiffResult`) is exactly what a real coaching call
-  would consume, unchanged.
-- A mobile/web client - on-device pose extraction will need its own
-  integration once that phase starts; `docs/PIPELINE.md` and
-  `scripts/extract.html` are the relevant prior art (the same browser-based
-  extraction harness is designed to also run inside a WebView).
-- Auth/multi-user support - `video_clips.user_id`/`session_id` exist in the
-  schema for this but nothing populates or reads them yet.
+- **Auth/multi-user support** - `video_clips.user_id`/`session_id` exist in
+  the schema for this but nothing populates or reads them yet. This is the
+  main thing standing between today's local loop and the real production
+  architecture - see `docs/decisions/0010-api-workers-interim-scope.md`.
+- **The Python/MediaPipe pose extractor** (ADR 0002) - `workers/`'s
+  `mocapWorker.ts` uses the same Node/Playwright/Chromium harness
+  `scripts/` already proved out, not the not-yet-built production service.
+- **pgmq/pgmq queues deployed anywhere but this Supabase project's own
+  Postgres** and **real horizontal scaling of either worker** - both run as
+  a single local process today.
+- **Realtime push to the phone** - the app polls `api/` instead; Realtime
+  needs an RLS-scoped signed-in user to subscribe as, which doesn't exist
+  without auth.
+- On-device pose extraction for a live phone camera feed - `docs/PIPELINE.md`
+  and `scripts/extract.html` are the relevant prior art (the same
+  browser-based harness is designed to also run inside a WebView) if that
+  phase starts later.

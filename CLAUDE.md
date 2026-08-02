@@ -62,7 +62,8 @@ Never duplicate content between these. Link instead. The previous repo's handoff
 - **All storage paths go through `supabase-client/src/paths.ts`.** Never an inline template
   string. A reader and a writer drifting on a path convention cost the previous build weeks
   of silent 404s.
-- **All Supabase access goes through `SupabaseStore`.** One method per real operation.
+- **All Supabase access goes through `SupabaseStore` (rows/storage) or `QueueStore` (pgmq).**
+  One method per real operation.
 - **Schema changes are migrations**, numbered, in `supabase/migrations/`. Never edit an
   applied migration.
 - **Adding a real-clip test assertion beats adding a synthetic one.** Synthetic tests cannot
@@ -90,10 +91,18 @@ write to it. `../shazam-planning` holds pre-build design docs only.
 
 ## Stack facts
 
-- Node workspaces: `pipeline`, `supabase-client`, `scripts`. `npm install` runs at the **root**.
-- Tests: `npm test --workspace pipeline` (101 tests, no network needed).
+- Node workspaces: `pipeline`, `coach`, `supabase-client`, `scripts`, `api`, `workers`, `app`,
+  `devtools/*`. `npm install` runs at the **root**.
+- Tests: `npm test --workspace pipeline` (121 tests, no network needed) is the main gate. `coach`,
+  `supabase-client`, `api`, `workers` each have their own smaller suites.
 - `claude-sonnet-5` **rejects a non-default `temperature` with a 400.** Grounding comes from
   strict tool schemas and forced `tool_choice`, not sampling params. It also runs adaptive
   thinking by default, and `max_tokens` caps thinking plus output together.
-- Python is used for exactly one service (the pose extractor). Everything else is TypeScript.
-- Expo Go is not usable for this project. Use EAS development builds.
+- Python is used for exactly one service (the pose extractor), **not built yet** —
+  `workers/mocapWorker.ts` uses the Playwright/Chromium extraction path instead in the meantime.
+  See `docs/decisions/0010-api-workers-interim-scope.md`.
+- Expo Go is not usable for this project. Use EAS development builds (for a real device — local
+  verification of `app/` so far has been `expo start --web`, no device needed).
+- **There is no auth yet, on purpose.** `app/` never talks to Supabase directly — only to `api/`,
+  which holds the service key server-side. Don't add a Supabase client to `app/`; add a route to
+  `api/` instead.

@@ -7,6 +7,14 @@ export type SkillId = string;
 
 export type ClipRole = 'reference' | 'attempt';
 
+/**
+ * Lifecycle a role='attempt' row moves through - written by api/ and
+ * workers/, read by api/'s GET /v1/attempts/:id for polling (see
+ * docs/decisions/0010-api-workers-interim-scope.md). Always null for
+ * role='reference' rows.
+ */
+export type ProcessingStatus = 'pending' | 'processing' | 'analyzing' | 'complete' | 'invalid' | 'error';
+
 export interface VideoClipRow {
   id: string;
   skill: SkillId;
@@ -17,6 +25,11 @@ export interface VideoClipRow {
   storage_path: string;
   user_id: string | null;
   session_id: string | null;
+  processing_status: ProcessingStatus | null;
+  /** Set only when processing_status is 'invalid' (validity gate's
+   * ValidityResult) or 'error' (a caught exception's message) - null
+   * otherwise, including for reference clips. */
+  processing_error: unknown | null;
   created_at: string;
 }
 

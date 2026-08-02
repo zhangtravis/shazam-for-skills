@@ -6,6 +6,11 @@ Three panels describing the v2 architecture, plus the original whiteboard they c
 `docs/ARCHITECTURE.md` or `docs/decisions/` disagree, the docs win — a picture can go stale
 silently and nobody notices, which is exactly why the reasoning lives in ADRs instead of here.
 
+**Current real gap: this diagram is the target, not what's running today.** Auth (steps 1),
+Realtime (step 18), and the Python pose extractor (inside step 9) are all built as named interim
+substitutions instead — see `docs/decisions/0010-api-workers-interim-scope.md` and
+`docs/ARCHITECTURE.md`'s "API, workers, and the app" for exactly what's real vs. stand-in.
+
 **Diagrams live here as Mermaid source, not as images.** GitHub renders the fences inline, so
 they display in the repo without any image files.
 
