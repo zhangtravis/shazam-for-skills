@@ -13,13 +13,34 @@ For "what is true right now" rather than "what changed", read `STATE.md` instead
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
-## 2026-08-02 — Richard (fifth session, frontend app + api/workers)
+## 2026-08-02 — Richard (fifth session, frontend app + api/workers, verified live)
 
-**TL;DR:** There's a real Expo app now, and a real API/worker pair to run it against — not a
-mock. Verified in a browser against live Supabase data: real signed-URL stills (both sides
-skeleton-overlaid), real metrics, real coach text, real resolved drills. One thing is NOT yet
-proven live: the actual record→upload→process loop, blocked on two migrations that need manual
-application. Everything downstream of that is written and typechecked, just not exercised yet.
+**TL;DR:** There's a real Expo app now, a real API/worker pair to run it against, and — as of
+this same session — a real, live-verified record→upload→process loop, not a mock and not just a
+dry run. Uploaded an actual clip through a signed URL, both workers picked it up off pgmq,
+extraction + a real Claude call ran for real, `GET /v1/attempts/:id` came back `complete` with
+real diffs/coachOutput/stillUrls, and the app rendered it correctly in-browser as the featured
+"JUST FINISHED" card. Also: this project's migrations went through the Supabase CLI for the
+first time ever (previously always pasted into Studio by hand), and a test-and-improve pass on
+the new code caught and fixed 3 real bugs before anyone hit them.
+
+**Getting the last mile working, since it wasn't straightforward:**
+- pgmq is NOT the generic "enable an extension, add it to Exposed schemas" pattern I originally
+  wrote into `0006`'s header — that was wrong, assumed from generic custom-schema docs. Queues is
+  its own managed integration: Dashboard → Integrations → Queues Postgres Module to enable it,
+  then Queues → Settings → "Expose Queues via PostgREST" specifically. Corrected in `0006`'s
+  header before it could mislead anyone else.
+- The direct DB connection string (`db.<ref>.supabase.co`) is IPv6-only and didn't resolve on
+  this network — needed the **Session pooler** connection string instead (Transaction pooler
+  doesn't support the prepared statements `db push` needs).
+- This project had never used the Supabase CLI before, so `0001`-`0004` had no migration-history
+  record even though they were already live. `db push --include-all` replayed them; `0004`
+  failed (`create policy ... already exists`) because it isn't idempotent for its own new
+  policies, only for `0002`'s old ones (a real gap — every other migration follows the `drop
+  policy if exists` pattern, `0004` only half does). Used `supabase migration repair --status
+  applied 0004` rather than edit an applied migration or risk a partial re-run — its actual
+  policies were already correct and untouched (Postgres rolled back the failed transaction
+  cleanly). `0005`/`0006` then applied cleanly.
 
 **What changed**
 
@@ -51,26 +72,31 @@ application. Everything downstream of that is written and typechecked, just not 
 
 **What this means for you**
 
-1. **Before the record→process loop will work, apply two migrations by hand in Studio**:
-   `0005_attempt_processing_status.sql`, then `0006_queues.sql` (read its header first — the SQL
-   alone isn't enough, the `pgmq` extension and `pgmq_public` schema need enabling in the
-   dashboard first). Until then `POST /v1/attempts` 500s with a clear "column not found" error.
-2. **Everything read-only already works against real data right now**: `GET /v1/skills`,
-   `/v1/reference-clips`, `/v1/reference-band`, `/v1/attempts`, `/v1/skills/:id/content` — try
-   `npm run start --workspace api` then `cd app && npx expo start --web`, navigate to
-   `/session?skill=basketball-free-throw`.
-3. Run `npm run render-frames --workspace scripts` if you re-extract a reference clip again —
-   this bit me this session (see "What changed" above) and would bite the app the same way.
-4. `workers/`'s two entrypoints are `npm run mocap-worker --workspace workers` / `npm run
-   coach-worker --workspace workers` — both need to be running for a submitted attempt to ever
-   reach `complete`.
+1. **The full loop is live and working now** — `scripts/.env` has a working `SUPABASE_DB_URL`
+   (Session pooler, real password) if you need to run `supabase db push`/`migration list` again.
+   All 6 migrations show as applied: `supabase migration list --db-url "$SUPABASE_DB_URL"`.
+2. **Both workers need to be running for a submitted attempt to ever reach `complete`**:
+   `npm run mocap-worker --workspace workers` / `npm run coach-worker --workspace workers`.
+3. 3 real bugs found and fixed this session by actually exercising the new code, not just
+   typechecking — see commits `652cbcc`/`63ab4dd`: a history-list bug that silently nulled out
+   every attempt but the newest, a worker that could leave an attempt stuck in `'analyzing'`
+   forever with no error surfaced, and both workers' `main()` running unconditionally on import
+   (would break any future test or reuse). Also fixed: every attempt video was stored as `.mp4`
+   regardless of its real format (expo-camera writes `.mov` on iOS).
+4. `0004_storage_access_scoping.sql`'s policies aren't idempotent for themselves (see above) —
+   noted in STATE.md as a small real follow-up, not fixed this session (didn't want to edit an
+   applied migration under time pressure; a new small migration adding the missing `drop policy
+   if exists` guards would let `db push` replay cleanly without `migration repair` next time).
+5. Installed two Supabase skills (`npx skills add supabase/agent-skills`, now in
+   `.claude/skills/`) - worth using next time anything Supabase-related comes up; caught my own
+   wrong pgmq guidance this session before it went further.
 
 **Still open**
 
-- The live curl-verified record→process loop is the next real thing to prove, once the
-  migrations above are applied.
 - Multi-sport generalization, `bilateral_symmetric`/`stance_handedness` laterality — unchanged
   from last session.
+- Gallery-pick fallback and the live scrubbable skeleton-overlay video player from the old app —
+  deliberately cut for this pass, see STATE.md "Not built yet."
 
 ## 2026-08-01 — Richard (fourth session, issue #37)
 

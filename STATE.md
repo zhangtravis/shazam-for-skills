@@ -6,30 +6,30 @@
      3. Nothing enters "Works today" without the command that verified it.
      4. Never commit a conflict marker. -->
 
-**Last updated:** 2026-08-02 · Richard's session (frontend app + api/workers)
+**Last updated:** 2026-08-02 · Richard's session (frontend app + api/workers, verified live)
 
 ## Works today
 
-- **A real, local end-to-end app loop, verified in the browser against real Supabase data**:
-  new `api/` (Fastify), `workers/` (mocapWorker.ts + coachWorker.ts, pgmq-backed), and `app/`
-  (Expo) — three named interim substitutions (no auth, Playwright not Python, polling not
-  Realtime), see `docs/decisions/0010-*.md`. `app/session` verified end-to-end via
-  `expo start --web`: real signed-URL stills, both sides skeleton-overlaid, real metrics,
-  real coach text, real resolved drills — screenshotted, not just typechecked.
-- `api/` unit-tested against a mocked store (`npm test --workspace api` → 8 passing,
-  Fastify `inject()`, no real server needed); `workers/test/queueLoop.test.ts` → 3 passing.
-  All three typecheck clean (`npx tsc --noEmit -p api|workers|app`).
-- **Not yet verified live**: the actual record→upload→process loop through `api/`+`workers/` —
-  blocked on two migrations needing manual application (see Blocked, below). Everything
-  downstream of a manual `submit` call is code-complete and typechecked, not yet proven with a
-  real queued job.
-- `scripts/browserExtraction.ts` (new): the browser-harness bootstrap, previously duplicated
-  between `analyzeAttempt.ts`/`extractReferencePoses.ts`, now shared by both plus
-  `mocapWorker.ts`. Re-verified via a real `analyzeAttempt.ts --dry-run` run after the refactor.
-- Full attempt loop (extract → canonicalize → laterality → validity → diff → coach → stills):
-  `npx tsx analyzeAttempt.ts <label> --dry-run` from `scripts/`.
-- `pipeline` → `npm test --workspace pipeline` → 121 passing; `coach` → 18 passing;
-  `supabase-client` → 7 passing. `pipeline`/`scripts`/`api`/`workers`/`app` typecheck clean.
+- **The full record→upload→process loop, verified live end-to-end against the real project,
+  not a mock or a dry run.** Real clip uploaded via a signed URL, `mocapWorker.ts` extracted it
+  (144/144 frames), `coachWorker.ts` made a real Claude call, `GET /v1/attempts/:id` returned
+  `status: "complete"` with real diffs/coachOutput/stillUrls, and the app rendered it correctly
+  in-browser (`expo start --web`, screenshotted) as the featured "JUST FINISHED" card.
+- All 6 migrations (`0001`-`0006`) are applied and, for the first time, tracked by the Supabase
+  CLI (`supabase migration list --db-url ... ` shows all 6 applied) - previously always pasted
+  into Studio by hand with no tracking. `0004` needed `migration repair` (it wasn't idempotent
+  for its own policies, only 0002's old ones - not fixed, just worked around; worth a real fix
+  later). pgmq needed its own dashboard flow, not the generic "Exposed schemas" setting - see
+  `0006`'s corrected header comment.
+- `api`/`workers`/`app` all typecheck clean and have real test coverage - 187 tests total across
+  6 workspaces as of this session, including regression coverage for 3 real bugs found by
+  actually exercising the code (see `652cbcc`/`63ab4dd` for what and why): a history-list bug
+  that silently nulled out every attempt but the newest, a worker that could leave an attempt
+  stuck in `'analyzing'` forever with no error surfaced, and both workers' `main()` running
+  unconditionally on import.
+- `pipeline` → 121 passing; `coach` → 18; `supabase-client` → 7.
+- Two new `.claude`/`.agents` skills installed (`npx skills add supabase/agent-skills`) - useful
+  for any future Supabase-touching session, see their own SKILL.md files.
 
 ## Not built yet
 
@@ -40,21 +40,19 @@ skeleton-overlay video player (old app had both; cut for this pass, see `app/`'s
 
 ## In flight
 
-- **Two migrations need manual application before the new record→process loop is live**:
-  `0005_attempt_processing_status.sql` (straightforward) and `0006_queues.sql` (needs the
-  `pgmq` extension enabled + `pgmq_public` schema exposed in the dashboard FIRST — see that
-  file's header for exact steps). Until then, `POST /v1/attempts` 500s on the missing column;
-  every read-only endpoint (skills, reference clips, attempt history) already works.
-- Multi-sport generalization still not started (unchanged from last session).
+- `0004_storage_access_scoping.sql`'s own policies aren't idempotent (see above) - a small
+  follow-up migration adding the missing `drop policy if exists` would let `db push` replay
+  cleanly without needing `migration repair` again.
+- Multi-sport generalization still not started.
 - `scripts` test suite still has one pre-existing failure: `rlsIsolation.test.ts` needs
   `SUPABASE_PUBLISHABLE_KEY` in `scripts/.env`, not set.
 
 ## Blocked / needs a human
 
-- Apply `supabase/migrations/0005_attempt_processing_status.sql` and `0006_queues.sql` (dashboard
-  steps first, see its header) via Studio, then re-verify the live loop with `curl` before
-  trusting it end-to-end.
-- Migrations still applied by hand generally (#5, deferred with CI).
+- Nothing right now - the migration/pgmq blocker from earlier this session is resolved.
+- Longer-term: real migrations-in-CI (#5) still doesn't exist; `db push --db-url` now proves the
+  CLI path works against this project (needs the Session pooler host, not the IPv6-only direct
+  connection - this network has no outbound IPv6), so that's a real option when CI comes back.
 
 ## Process
 

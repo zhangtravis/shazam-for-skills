@@ -9,5 +9,9 @@ node_modules/
 /scripts/models/
 /scripts/output/
 
+# workers' own scratch dirs (temp video downloads, rendered-stills cache) -
+# same "generated output, not source" reasoning as scripts/output/ above
+/workers/output/
+
 # editor local history
 .history/
