@@ -13,7 +13,8 @@
     "download-references": "tsx downloadReferenceClips.ts",
     "extract-references": "tsx extractReferencePoses.ts",
     "render-frames": "tsx renderExtractionStills.ts",
-    "analyze-attempt": "tsx analyzeAttempt.ts"
+    "analyze-attempt": "tsx analyzeAttempt.ts",
+    "laterality-report": "tsx lateralitySignalReport.ts"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^0.10.35",

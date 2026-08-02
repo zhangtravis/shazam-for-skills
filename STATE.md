@@ -6,50 +6,49 @@
      3. Nothing enters "Works today" without the command that verified it.
      4. Never commit a conflict marker. -->
 
-**Last updated:** 2026-08-01 · Richard's session
+**Last updated:** 2026-08-01 · Richard's session (second pass, issue #37)
 
 ## Works today
 
-- Full attempt loop, real Supabase writes, real video, real Claude coaching (valid key now in
-  `scripts/.env`): extract → canonicalize → laterality (+ confidence gate) → validity → diff
-  against the pooled reference band → coach → render flaw-callout stills — verified via
+- Full attempt loop, real Supabase writes, real video, real Claude coaching: extract →
+  canonicalize → laterality (+ confidence gate) → validity → diff against the pooled reference
+  band → coach → render flaw-callout stills — verified via
   `npx tsx analyzeAttempt.ts free-throw-woman-left2 --dry-run`, coach output judged good
-  (grounded, specific, correctly prioritized the actual out-of-tolerance metric)
-- Laterality signal is now `excursion` (range of motion), not `peak_height` (final position) —
-  GitHub issue #9. `peak_height` had a real conceptual bug on two-handed motions: a guide arm
-  can legitimately reach a higher final position than the shooting arm. `resolveLaterality` also
-  now returns `confident`/`marginRatio`; `analyzeAttempt` hard-rejects a too-close-to-call clip
-  (`ambiguous_laterality`, in `validity.ts`), `extractReferencePoses.ts` excludes an unconfident
-  clip from the pooled band instead of silently trusting it. See `docs/PIPELINE.md` §4.2.
-- Reference band re-extracted against all 8 seeded clips with the corrected signal — all 8 came
-  back `lateralityConfident=true` (previously-unconfirmed left/right split is now resolved) —
-  `npx tsx extractReferencePoses.ts`, `reference_bands.id=776c9ec1-83b2-47c4-8a32-52d3efbe6134`
-- `coach/` (new workspace): real Claude call + deterministic fallback, ported from the archived
-  build — `npm test --workspace coach` → 18 passing, 4 files
-- `devtools/review` (new): local UI for browsing reference clips + attempts against live data,
-  verified in a real browser (skeleton-overlay stills render correctly) — `npm run start
-  --workspace devtools-review`, http://localhost:4500
-- `pipeline/` — `npm test --workspace pipeline` → 110 passing, 14 files
-- All four workspaces typecheck — `npx tsc --noEmit` clean in `pipeline`, `coach`,
-  `supabase-client`, `scripts`, `devtools/review`
+- Laterality signal is `excursion`, not `peak_height` (issue #9) — `resolveLaterality` returns
+  `confident`/`marginRatio`; a too-close-to-call clip is hard-rejected (`ambiguous_laterality`)
+  for a live attempt, excluded from the pooled band for a reference clip. See `docs/PIPELINE.md`
+  §4.2. Reference band re-extracted with the fix — all 8 seeded clips now confident.
+- **New (issue #37): per-skill laterality declarations are now validated, not trusted.**
+  `pipeline/src/mirror.ts` (reusable landmark mirror), `lateralityValidation.ts` (signal-scoring
+  harness), `pipeline/test/lateralityDeclarations.test.ts` (guard - fails if a skill's declared
+  signal is wrong on any ground-truth clip, real or mirrored, or if its cited evidence
+  (`validatedAgainstFixtures`/`worstMarginRatio` in `content/skills.json`) is stale). Proven to
+  actually catch a bad declaration (reverted basketball to `peak_height` locally, guard failed
+  with the exact 4/8 numbers from the issue, reverted back). Human-facing report:
+  `npm run laterality-report --workspace scripts`. See `docs/decisions/0009-*.md`.
+- `coach/`, `devtools/review` (both new this week): real Claude call + fallback; local QA UI —
+  `npm test --workspace coach` → 18 passing; `npm run start --workspace devtools-review`
+- `pipeline/` — `npm test --workspace pipeline` → 121 passing, 16 files
+- `pipeline`/`scripts` typecheck clean (`npx tsc --noEmit`); `gh` CLI now installed but NOT
+  authenticated — run `gh auth login` to enable issue access
 - `npm install` from root → 0 vulnerabilities
 
 ## Not built yet
 
 API service · both workers · both pgmq queues · the Expo app · auth · the Python pose extractor ·
-reference generation · `bilateral_symmetric`/`stance_handedness` laterality models · multi-sport
-metric/phase system (still hardcoded to basketball's six metrics + four phase names — next up)
+`bilateral_symmetric`/`stance_handedness` laterality models (unimplemented, not just unvalidated
+- separate from issue #37) · multi-sport metric/phase system (still hardcoded to basketball)
 
 ## In flight
 
-- Multi-sport generalization (#9's sibling concern) not started: `ContractMetrics`, the four
-  phase names, and `checkAttemptValidity`'s wrist-raise assumption are still basketball-specific.
-- `CONFIDENCE_MARGIN_RATIO` (1%, in `laterality.ts`) is a starting point calibrated against a
-  handful of real clips, not validated against a large clip set — revisit if a wider set of
-  reference clips shows it wrong in either direction.
-- Issue #37 referenced by Richard's most recent instructions but not yet obtained (no `gh` CLI
-  available, repo is private, unauthenticated GitHub API 404s) — still needs a human to paste it.
-- **30 open issues** as of 2026-07-31: 23 in `v1`, 1 in `v1.5`, 6 in `v2` (not re-checked today).
+- Multi-sport generalization not started: `ContractMetrics`, the four phase names, and
+  `checkAttemptValidity`'s wrist-raise assumption are still basketball-specific. Issue #37's
+  validation framework is ready for a second skill's ground truth once real footage exists.
+- `CONFIDENCE_MARGIN_RATIO` (1%) and the new `MIN_VALIDATION_MARGIN_RATIO` (0.1%) are both
+  starting points calibrated against a handful of real clips, not a large clip set.
+- `scripts` test suite has one pre-existing failure unrelated to this work:
+  `rlsIsolation.test.ts` needs `SUPABASE_PUBLISHABLE_KEY` in `scripts/.env`, not currently set.
+- **30 open issues** as of 2026-07-31 (not re-checked today).
 
 ## Blocked / needs a human
 

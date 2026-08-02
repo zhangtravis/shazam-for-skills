@@ -261,6 +261,21 @@ for measured examples of both).
   anywhere downstream will silently be wrong for any clip where the true
   working limb differs.
 
+**Everything above fixes basketball's declaration. It does not stop the
+NEXT skill from declaring the wrong signal just as confidently and just as
+silently** - see GitHub issue #37 and
+`docs/decisions/0009-laterality-signal-validation.md`. A per-skill `signal`
+choice is only as trustworthy as the evidence behind it, so
+`content/skills.json`'s `laterality` block now cites that evidence
+(`validatedAgainstFixtures`, `worstMarginRatio`), and
+`pipeline/test/lateralityDeclarations.test.ts` re-derives it from real
+fixtures (plus their mirror images - `pipeline/src/mirror.ts` - for free,
+unlabelled opposite-side coverage) and fails the suite if a declared signal
+is wrong on any of them, or if the cited evidence doesn't match what's
+actually measured. Run `npm run laterality-report --workspace scripts`
+before declaring (or changing) any skill's signal - it prints exactly this
+measurement, per candidate signal, instead of making you guess.
+
 ---
 
 ## 5. Feature extraction (per-frame, world-space only)

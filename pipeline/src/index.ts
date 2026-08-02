@@ -8,6 +8,8 @@ export * from './landmarks';
 export * from './angles';
 export * from './canonicalize';
 export * from './laterality';
+export * from './mirror';
+export * from './lateralityValidation';
 export * from './features';
 export * from './keyEvents';
 export * from './metrics';

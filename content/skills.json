@@ -6,7 +6,14 @@
     "model": "dominant_limb",
     "limbSet": "arms",
     "signal": "excursion",
-    "landmark": "wrist"
+    "landmark": "wrist",
+    "validatedAgainstFixtures": [
+      "real-clip-free-throw-right.json",
+      "real-clip-free-throw-right2.json",
+      "real-clip-free-throw-back.json",
+      "real-clip-free-throw-woman-right.json"
+    ],
+    "worstMarginRatio": 0.004854488971701219
   },
   "instructions": [
     "Feet shoulder-width, shooting foot slightly ahead",

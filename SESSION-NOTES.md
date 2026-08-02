@@ -13,6 +13,49 @@ For "what is true right now" rather than "what changed", read `STATE.md` instead
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-01 — Richard (fourth session, issue #37)
+
+**TL;DR:** Issue #9 fixed basketball's own laterality declaration. This session builds the thing
+that stops the NEXT skill from making the same mistake silently: a mirror helper, a
+signal-scoring harness, and a test that fails if a skill's declared signal is actually wrong
+against real evidence. Proved it works by deliberately breaking basketball's declaration and
+watching the guard catch it with the exact numbers from the issue.
+
+**What changed**
+
+- `pipeline/src/mirror.ts` - flips a clip's landmarks left-for-right (swap L/R indices, reflect
+  the lateral axis). A right-handed clip's mirror is a left-handed clip by construction, with
+  real tracking noise and no manual labelling - this is what makes "known handedness" coverage
+  double for free.
+- `pipeline/src/lateralityValidation.ts` - scores every candidate signal (`peak_height`,
+  `excursion`, `angular_velocity`) against a skill's known-handedness clips and reports
+  correctness + worst margin. Run it directly: `npm run laterality-report --workspace scripts`.
+- `pipeline/test/lateralityDeclarations.test.ts` - the actual guard. Reads whatever signal
+  `content/skills.json` declares, re-derives its correctness from real fixtures (`laterality-
+  ground-truth.json`), and fails the suite if it's wrong on any clip or if the evidence fields
+  now required in the declaration (`validatedAgainstFixtures`, `worstMarginRatio`) are stale.
+- `content/skills.json`'s `laterality` block now cites its evidence instead of just naming a
+  signal. Sanity-checked the guard for real: reverted the signal to `peak_height` locally, ran
+  the suite, watched it fail with the same 4/8 numbers issue #37 was filed with, reverted back.
+- New ADR: `docs/decisions/0009-laterality-signal-validation.md` - includes why the "just combine
+  every signal by confidence" idea from the issue doesn't work (the most confident signal on the
+  back clip, `angular_velocity`, is also the most wrong one - it isn't measuring anything real on
+  a free throw, so combining amplifies it instead of diluting it).
+- Installed the `gh` CLI (not yet authenticated - run `gh auth login` when you get a chance).
+
+**What this means for you**
+
+1. **If you're adding a new skill (issue #22), you now need real ground-truth clips before you
+   can declare a signal for it** - drop them in `pipeline/test/fixtures/`, add an entry to
+   `laterality-ground-truth.json`, run `npm run laterality-report` to see which signal actually
+   works, then declare it with the evidence fields filled in. The guard will fail loudly if you
+   skip this or declare something the fixtures don't support.
+2. **`bilateral_symmetric`/`stance_handedness` are still unimplemented, not just unvalidated** -
+   a squat and a golf swing both need laterality models this framework doesn't cover yet. Noted
+   in the issue, not solved by this session.
+3. Nothing about issue #9's actual fix changed - this session is purely the guard-rail on top of
+   it.
+
 ## 2026-08-01 — Richard (third session)
 
 **TL;DR:** Fixed a real conceptual bug in laterality detection (issue #9) - switched the signal

@@ -226,6 +226,7 @@ Run from the `scripts/` directory; each needs `SUPABASE_URL` and
 | `npm run extract-references [skillId]` | Full reference-clip pipeline run: extract landmarks → `analyzeReferenceClip` → insert a `pose_extractions` row per clip → aggregate every clip's current extraction into one `reference_bands` row. |
 | `npm run render-frames [skillId]` | Renders and uploads skeleton-overlay stills for each reference clip's current extraction into `rendered-frames`. |
 | `npm run analyze-attempt -- [label] [--dry-run]` | Runs the full live-attempt path (validity → phases → metrics → diff → fallback feedback) against a downloaded clip; persists `video_clips` + `pose_extractions` + `attempt_evaluations` rows unless `--dry-run`. |
+| `npm run laterality-report [skillId]` | Scores every candidate `LateralitySignal` against a skill's ground-truth clips (real + mirrored) and recommends which to declare - see "Testing" below and GitHub issue #37. Read-only, no DB/network access. |
 
 ## Testing
 
@@ -245,6 +246,20 @@ test exist, both are expected:
   etc.), add a new real-clip-backed assertion rather than relying solely on
   synthetic cases - synthetic tests can't catch a change that's wrong only
   on real, noisy data.
+- **Declaration validation** - `lateralityDeclarations.test.ts` is a
+  different kind of test from the two above: it doesn't check the pipeline's
+  CODE, it checks a skill's `content/skills.json` DATA against real
+  ground-truth clips (real-clip fixtures plus their mirror images, via
+  `pipeline/src/mirror.ts`) and fails if the declared `laterality.signal`
+  is measurably wrong, or if the evidence it cites
+  (`validatedAgainstFixtures`/`worstMarginRatio`) doesn't match what's
+  actually measured. See GitHub issue #37,
+  `docs/decisions/0009-laterality-signal-validation.md`, and
+  `docs/PIPELINE.md` §4.2. Ground truth for each skill lives in
+  `pipeline/test/fixtures/laterality-ground-truth.json` - a second skill's
+  ground truth is a new entry there plus its own real-clip fixtures, no new
+  TypeScript in the guard itself (fixtures are picked up via
+  `import.meta.glob`, not one-by-one static imports).
 
 This test suite is the primary correctness signal for this repo - there is
 no separate integration/QA environment. Keep it passing, and extend it

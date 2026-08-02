@@ -1,0 +1,13 @@
+[
+  {
+    "skillId": "basketball-free-throw",
+    "limbSet": "arms",
+    "landmark": "wrist",
+    "clips": [
+      { "fixture": "real-clip-free-throw-right.json", "side": "right" },
+      { "fixture": "real-clip-free-throw-right2.json", "side": "right" },
+      { "fixture": "real-clip-free-throw-back.json", "side": "right" },
+      { "fixture": "real-clip-free-throw-woman-right.json", "side": "right" }
+    ]
+  }
+]
