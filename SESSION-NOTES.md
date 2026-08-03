@@ -135,6 +135,23 @@ pipeline runs, persisting the result as a real attempt.
   Live-run button stuck disabled and no way to tell anything had failed; all now show a real error
   and recover. Also fixed a `URL.createObjectURL` leak (never revoked across repeated live-runs in
   one session) and deduplicated the live-run-button-enabled check that existed in two places.
+- **Follow-up: every stage card now shows a visual, not just metadata** (the ask was "a screenshot
+  of what the data looks like at that stage"), for both Reference clips and Attempts.
+  Canonicalization gets a small yaw compass (no image-space analog exists for a world-landmark
+  rotation); laterality gets the representative frame with the chosen side's arm chain highlighted
+  and everything else muted; validity/laterality-confidence/release-is-raise/phases/metrics/diff
+  all get real skeleton-overlaid stills captured client-side from the clip's own video (`grabStill`
+  in `app.js`), reusing the same `POSE_CONNECTIONS`/palette-drawing code the scrub player uses.
+- **Found and fixed a real, non-obvious video-capture reliability bug while verifying the above.**
+  Seeking an already-loaded `<video>` to an arbitrary timestamp doesn't mean the frame is ready
+  the moment `currentTime` updates - the browser decodes forward from the nearest earlier keyframe
+  first, which can take anywhere from under 100ms to tens of seconds depending on the seek
+  distance. A fixed delay after `seeked` (what this used to do) is a guess that's wrong under
+  load. Fixed by waiting on `requestVideoFrameCallback` until its `metadata.mediaTime` actually
+  confirms the target frame decoded, instead of assuming enough time has passed. Also removed a
+  "priming seek" that used to run before the first real capture - it made that first real capture
+  a *backward* seek, and a backward seek right after a forward one stalls Chromium's decoder badly.
+  Every real capture is now a single clean forward seek.
 
 **What this means for you**
 
@@ -169,6 +186,11 @@ pipeline runs, persisting the result as a real attempt.
    rate than others; the new stage-by-stage view surfaces this for the first time (the old tool
    never showed a detection rate at all), worth a look before trusting any clip's tolerance-band
    contribution too much.
+8. A stage card's still capture can occasionally take a few seconds to appear ("Generating
+   preview…" staying up a bit) - that's the `requestVideoFrameCallback` confirmation wait (see
+   "What changed" above) doing its job on a clip whose target frame is far from the nearest
+   keyframe, not a hang. It's correct, not fast, by design - a slow still beats a silently wrong
+   one.
 
 **Still open**
 

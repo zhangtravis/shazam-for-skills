@@ -274,6 +274,13 @@ async function getReferenceClipStages(skill: SkillId, clipId: string) {
   const clip = await store.getVideoClipById(clipId);
   const videoUrl = clip ? await trySignedUrl(VIDEO_CLIPS_BUCKET, clip.storage_path) : null;
   const { stages } = runStages(extraction.landmarks, { lateralityConfig: lateralityConfigFor(skill), referenceBand: null, isReference: true });
+  // Reference clips get base skeleton stills too (renderExtractionStills.ts,
+  // no priorityJointFor - a reference has nothing to flag) - append the same
+  // "rendering" stage attempts get, so the already-rendered artifact shows
+  // up here instead of nowhere.
+  if (stages.some((s) => s.name === 'metrics')) {
+    stages.push(renderingStage(await stillUrlsFor(skill, extraction.id)));
+  }
   return { stages, videoUrl };
 }
 

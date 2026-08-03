@@ -15,6 +15,15 @@ const POSE_CONNECTIONS = [
 ];
 const TELESTRATOR = '#FFD447';
 const CHALK = '#F2F4F6';
+const MUTED = '#8a8a94';
+
+// Which landmark indices count as "the left/right arm" for the
+// emphasize-chosen-side still (laterality stage). Arms only, not a
+// hardcoded full-body split: `content/skills.json`'s only real skill today
+// declares `limbSet: "arms"`, and a stage's own data doesn't carry the
+// skill's limbSet to key off of - arms is the honest default until a
+// leg-based skill exists to motivate passing it through.
+const SIDE_CHAINS = { left: [11, 13, 15, 17, 19, 21], right: [12, 14, 16, 18, 20, 22] };
 
 const state = { skill: null, tab: 'references', attempts: [], selectedAttemptId: null, selectedReferenceId: null };
 
@@ -127,6 +136,40 @@ function kvTable(obj, skipKeys = []) {
   return table;
 }
 
+/** Draws one frame's skeleton onto an already-sized 2D context - shared by
+ * the live scrub player (which clears its own transparent overlay canvas
+ * before calling this) and `grabStill`'s static captures (which draw a
+ * video frame first, then call this directly on top - no clear, or the
+ * video frame underneath would be erased). `opts.emphasizeSide`
+ * ('left'|'right') draws that side's arm chain at full brightness and
+ * everything else muted, to show visually which side a laterality pick
+ * landed on; omitted, everything draws at normal weight. */
+function drawSkeleton(ctx2d, frameLandmarks, width, height, opts = {}) {
+  if (!frameLandmarks?.detected || !frameLandmarks.image) return;
+  const points = frameLandmarks.image.map(([x, y]) => [x * width, y * height]);
+  const visible = frameLandmarks.image.map(([, , , v]) => v >= 0.5);
+  const emphasized = opts.emphasizeSide ? new Set(SIDE_CHAINS[opts.emphasizeSide]) : null;
+
+  for (const [a, b] of POSE_CONNECTIONS) {
+    if (!visible[a] || !visible[b]) continue;
+    const isEmphasized = !emphasized || emphasized.has(a) || emphasized.has(b);
+    ctx2d.strokeStyle = isEmphasized ? TELESTRATOR : MUTED;
+    ctx2d.lineWidth = isEmphasized ? 2 : 1;
+    ctx2d.beginPath();
+    ctx2d.moveTo(points[a][0], points[a][1]);
+    ctx2d.lineTo(points[b][0], points[b][1]);
+    ctx2d.stroke();
+  }
+  points.forEach(([x, y], i) => {
+    if (!visible[i]) return;
+    const isEmphasized = !emphasized || emphasized.has(i);
+    ctx2d.fillStyle = isEmphasized ? CHALK : MUTED;
+    ctx2d.beginPath();
+    ctx2d.arc(x, y, isEmphasized ? 3 : 2, 0, 2 * Math.PI);
+    ctx2d.fill();
+  });
+}
+
 // ---------------------------------------------------------------- frame-by-frame scrub player
 
 /** `<video>` + `<canvas>` skeleton overlay, scrubbable across every
@@ -176,26 +219,7 @@ function scrubPlayer(videoUrl, landmarks, fps) {
       canvas.height = height;
     }
     ctx.clearRect(0, 0, width, height);
-    const fl = landmarks[frameIdx];
-    if (!fl?.detected || !fl.image) return;
-    const points = fl.image.map(([x, y]) => [x * width, y * height]);
-    const visible = fl.image.map(([, , , v]) => v >= 0.5);
-    ctx.strokeStyle = TELESTRATOR;
-    ctx.lineWidth = 2;
-    for (const [a, b] of POSE_CONNECTIONS) {
-      if (!visible[a] || !visible[b]) continue;
-      ctx.beginPath();
-      ctx.moveTo(points[a][0], points[a][1]);
-      ctx.lineTo(points[b][0], points[b][1]);
-      ctx.stroke();
-    }
-    ctx.fillStyle = CHALK;
-    points.forEach(([x, y], i) => {
-      if (!visible[i]) return;
-      ctx.beginPath();
-      ctx.arc(x, y, 3, 0, 2 * Math.PI);
-      ctx.fill();
-    });
+    drawSkeleton(ctx, landmarks[frameIdx], width, height);
   }
 
   function seekAndDraw(frameIdx) {
@@ -209,6 +233,223 @@ function scrubPlayer(videoUrl, landmarks, fps) {
   video.addEventListener('seeked', () => draw(Number(slider.value)));
   slider.addEventListener('input', () => seekAndDraw(Number(slider.value)));
 
+  return wrap;
+}
+
+// ---------------------------------------------------------------- static still capture
+
+/** Infers fps from landmarks' own timestamps - same math as
+ * pipeline/src/renderable.ts's inferFpsFromFrames, ported here (the app has
+ * no dependency on the pipeline package, matching the existing
+ * `metricInfo`-style duplication convention elsewhere in this repo) since a
+ * still capture may be needed before the 'features' stage has actually run
+ * (canonicalize/laterality/validity all render before it in pipeline order,
+ * for a live run in particular). */
+function inferFps(landmarks) {
+  const deltas = [];
+  for (let i = 1; i < landmarks.length; i++) {
+    const delta = landmarks[i].timestampMs - landmarks[i - 1].timestampMs;
+    if (delta > 0) deltas.push(delta);
+  }
+  if (deltas.length === 0) return 30;
+  deltas.sort((a, b) => a - b);
+  return 1000 / deltas[Math.floor(deltas.length / 2)];
+}
+
+/** Seeking a phone-camera MP4 to an arbitrary timestamp makes the browser
+ * decode forward from the nearest earlier keyframe before the frame is
+ * actually ready - 'seeked' fires well before that finishes, so a fixed
+ * delay after it is a guess that's wrong under load (confirmed directly:
+ * reliably produced a stale, unrelated frame even at 2000ms). Waiting on
+ * `requestVideoFrameCallback` until its `metadata.mediaTime` actually lands
+ * within `epsilon` of the target is the only way to know the right frame
+ * decoded rather than guess. `maxFrameWaits` needs to be generous - each
+ * intermediate frame decoded on the way to the target fires its own
+ * callback, and giving up early doesn't fail loud, it silently hands back
+ * whatever frame the decoder was on (confirmed directly: too low a bound
+ * reliably returned an early in-clip frame instead of the target).
+ * `timeoutMs` is a last-resort fallback for browsers where rVFC never fires
+ * at all. */
+function seekVideo(video, timeSeconds, { epsilon = 0.05, maxFrameWaits = 600, timeoutMs = 45000 } = {}) {
+  return new Promise((resolve) => {
+    if (Math.abs(video.currentTime - timeSeconds) < 0.01) {
+      resolve();
+      return;
+    }
+    let settled = false;
+    const timer = setTimeout(finish, timeoutMs);
+    function finish() {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    }
+    if (typeof video.requestVideoFrameCallback === 'function') {
+      let waits = 0;
+      const checkFrame = () => {
+        if (settled) return;
+        video.requestVideoFrameCallback((now, metadata) => {
+          if (settled) return;
+          waits += 1;
+          if (Math.abs(metadata.mediaTime - timeSeconds) < epsilon || waits >= maxFrameWaits) {
+            finish();
+          } else {
+            checkFrame();
+          }
+        });
+      };
+      checkFrame();
+    } else {
+      video.addEventListener('seeked', () => setTimeout(finish, 500), { once: true });
+    }
+    video.currentTime = timeSeconds;
+  });
+}
+
+/** Lazily creates one hidden <video> per flowchart `ctx`, reused for every
+ * static still capture within it - several stage cards for the SAME clip
+ * can each want a still (phases alone wants four), and reloading the video
+ * per capture would be wasteful. Appended into `ctx.container` (hidden via
+ * CSS, see .grabber-video) so it's torn down automatically the next time
+ * that container is cleared for a new selection, rather than needing
+ * separate cleanup code. */
+function ensureGrabber(ctx) {
+  if (!ctx.grabberReady) {
+    // See .grabber-video's own CSS comment for why this is positioned
+    // off-screen rather than display:none/opacity:0/near-zero size/clipped
+    // by an ancestor.
+    const video = document.createElement('video');
+    video.className = 'grabber-video';
+    video.muted = true;
+    video.playsInline = true;
+    video.src = ctx.videoUrl;
+    ctx.container.appendChild(video);
+    ctx.grabberReady = new Promise((resolve, reject) => {
+      // No priming seek here on purpose - there used to be one (to a
+      // mid-clip time, to force the decoder to paint at least once before
+      // any caller trusts this video's pixels). Confirmed directly in this
+      // browser that it actively broke things instead: it made the very
+      // first real capture a *backward* seek (mid-clip back to whatever
+      // early frame was actually wanted), and backward seeks immediately
+      // after a forward one make Chromium's decoder stall for tens of
+      // seconds or longer. grabStill's own seekVideo call already waits
+      // for a confirmed decoded frame via requestVideoFrameCallback, so it
+      // doesn't need a warm-up - and every real request stays a single
+      // clean forward seek from 0 this way.
+      video.addEventListener('loadedmetadata', () => resolve(video), { once: true });
+      video.addEventListener('error', () => reject(new Error('video failed to load for still capture')), { once: true });
+    });
+  }
+  return ctx.grabberReady;
+}
+
+/** Captures one frame as a static <canvas> (video pixels + skeleton, via
+ * the shared `drawSkeleton`) - returns null if there's no video to capture
+ * from (e.g. a signed URL failed to mint) or no landmarks for that frame.
+ * Calls are serialized per `ctx` behind `ctx.grabQueue`: concurrent seeks
+ * on the one shared <video> element would race each other and can capture
+ * the wrong frame, so a caller wanting several stills at once (e.g.
+ * Promise.all for two frames) still gets them one at a time under the hood. */
+async function grabStill(ctx, frameIdx, opts = {}) {
+  if (!ctx.videoUrl || !ctx.landmarks || frameIdx == null) return null;
+  const task = async () => {
+    const video = await ensureGrabber(ctx);
+    const fps = ctx.fps || inferFps(ctx.landmarks);
+    await seekVideo(video, frameIdx / fps);
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth || 360;
+    canvas.height = video.videoHeight || 640;
+    const c2d = canvas.getContext('2d');
+    c2d.drawImage(video, 0, 0, canvas.width, canvas.height);
+    drawSkeleton(c2d, ctx.landmarks[frameIdx], canvas.width, canvas.height, opts);
+    return canvas;
+  };
+  const result = (ctx.grabQueue ?? Promise.resolve()).then(task, task);
+  ctx.grabQueue = result.catch(() => {}); // one failed capture must not jam the queue for the next one
+  return result;
+}
+
+/** The "representative frame" for stages that don't have a more specific
+ * natural frame of their own (laterality, validity gates). Prefers the
+ * `setup` phase frame when it's already known (`ctx.phases`, populated
+ * before any card is even clickable in the historical/full-stage-array
+ * path - see updateCtxFromStage) - not just for meaning (setup is an
+ * actual named moment, an arbitrary early frame isn't), but because it
+ * reuses the exact frames the phase stills already capture reliably, side-
+ * stepping a real, narrow flakiness confirmed directly in this browser:
+ * seeking a freshly loaded video back to at or near its true start (t=0)
+ * can silently capture a stale, unrelated frame, even with a generous
+ * settle delay, while seeking to a later time in the same clip does not.
+ * Only falls back to a first-few-frames heuristic when phases aren't known
+ * yet (e.g. early in a live run, before that stage has arrived). Memoized
+ * on ctx since it never changes for a given clip once computed. */
+function representativeFrameIdx(ctx) {
+  if (ctx.phases?.setup != null) return ctx.phases.setup;
+  if (ctx.representativeFrameIdx == null) {
+    const minIdx = 5;
+    const landmarks = ctx.landmarks ?? [];
+    let idx = landmarks.findIndex((f, i) => i >= minIdx && f.detected);
+    if (idx < 0) idx = landmarks.findIndex((f) => f.detected);
+    ctx.representativeFrameIdx = idx >= 0 ? idx : 0;
+  }
+  return ctx.representativeFrameIdx;
+}
+
+/** The four phase-indexed stills, captured once per ctx and reused by every
+ * card that wants them (phases, metrics, diff all show the same four -
+ * that's deliberate, they're different views of the same key moments). */
+function grabPhaseStills(ctx, phases) {
+  if (!ctx.phaseStillsPromise) {
+    ctx.phaseStillsPromise = Promise.all(PHASES.map(async (phase) => [phase, await grabStill(ctx, phases[phase])])).then(Object.fromEntries);
+  }
+  return ctx.phaseStillsPromise;
+}
+
+function stillFigure(canvas, caption) {
+  const fig = el('figure', 'still-figure');
+  fig.appendChild(canvas ? Object.assign(canvas, { className: 'still-canvas' }) : el('div', 'still-missing', ['unavailable']));
+  fig.appendChild(el('figcaption', null, [caption]));
+  return fig;
+}
+
+function phaseStillsRow(stillsByPhase) {
+  return el('div', 'stills-row', PHASES.map((phase) => stillFigure(stillsByPhase[phase], phase)));
+}
+
+/** Canonicalization has no direct image-space analog (it rotates WORLD
+ * landmarks, invisible in a 2D frame) - a small compass diagram of the
+ * measured shoulder-line yaw is the honest visual for this stage, not a
+ * fabricated annotated frame that wouldn't actually look any different. */
+function yawCompass(yawDegrees) {
+  const wrap = el('div', 'compass-wrap');
+  const canvas = document.createElement('canvas');
+  canvas.width = 120;
+  canvas.height = 120;
+  canvas.className = 'compass-canvas';
+  const c2d = canvas.getContext('2d');
+  const cx = 60;
+  const cy = 60;
+  const r = 46;
+  c2d.strokeStyle = '#e2e2e6';
+  c2d.lineWidth = 1;
+  c2d.beginPath();
+  c2d.arc(cx, cy, r, 0, 2 * Math.PI);
+  c2d.stroke();
+  const rad = ((yawDegrees ?? 0) * Math.PI) / 180;
+  const dx = Math.sin(rad) * r;
+  const dy = -Math.cos(rad) * r;
+  c2d.strokeStyle = TELESTRATOR;
+  c2d.lineWidth = 3;
+  c2d.beginPath();
+  c2d.moveTo(cx, cy);
+  c2d.lineTo(cx + dx, cy + dy);
+  c2d.stroke();
+  c2d.fillStyle = CHALK;
+  c2d.beginPath();
+  c2d.arc(cx, cy, 3, 0, 2 * Math.PI);
+  c2d.fill();
+  wrap.appendChild(canvas);
+  wrap.appendChild(el('div', 'meta', [`shoulder-line yaw (relative, not a calibrated compass): ${fmt(yawDegrees, 1)}°`]));
   return wrap;
 }
 
@@ -325,8 +566,11 @@ function updateCtxFromStage(ctx, stage) {
 
 /** Dispatches a completed stage to whichever detail renderer understands its
  * `data` shape; anything unhandled falls back to `kvTable` so nothing is
- * ever a dead end. Reads (never sets) `ctx` - see `updateCtxFromStage`. */
-function stageDetail(stage, ctx) {
+ * ever a dead end. Reads (never sets) `ctx` - see `updateCtxFromStage`.
+ * Async: several cases capture a still from the shared grabber video
+ * (`grabStill`), which needs a seek to complete first - see stageCard's
+ * own click handler for how the "Generating preview…" gap is shown. */
+async function stageDetail(stage, ctx) {
   switch (stage.name) {
     case 'extraction':
       return el('div', null, [
@@ -334,27 +578,44 @@ function stageDetail(stage, ctx) {
         scrubPlayer(ctx.videoUrl, stage.data.landmarks, ctx.fps),
       ]);
     case 'canonicalize':
-      return kvTable(stage.data);
-    case 'laterality':
-      return kvTable(stage.data);
+      return el('div', null, [kvTable(stage.data), yawCompass(stage.data.yawDegrees)]);
+    case 'laterality': {
+      const still = await grabStill(ctx, representativeFrameIdx(ctx), { emphasizeSide: stage.data.side });
+      return el('div', null, [kvTable(stage.data), stillFigure(still, `${stage.data.side} emphasized`)]);
+    }
     case 'validity':
-    case 'lateralityConfidence':
-    case 'releaseIsRaise':
-      return kvTable(stage.data, ['message']);
+    case 'lateralityConfidence': {
+      const still = await grabStill(ctx, representativeFrameIdx(ctx));
+      return el('div', null, [kvTable(stage.data, ['message']), stillFigure(still, 'representative frame')]);
+    }
+    case 'releaseIsRaise': {
+      const [setupStill, releaseStill] = await Promise.all([grabStill(ctx, ctx.phases?.setup), grabStill(ctx, ctx.phases?.release)]);
+      return el('div', null, [
+        kvTable(stage.data, ['message']),
+        el('div', 'stills-row compare-row', [stillFigure(setupStill, 'setup'), stillFigure(releaseStill, 'release')]),
+      ]);
+    }
     case 'features':
       return el('div', null, [
         el('div', 'meta', [`fps: ${fmt(stage.data.fps, 2)}`]),
         featureChart(stage.data.features, ctx.phases),
       ]);
-    case 'phases':
+    case 'phases': {
+      const stills = await grabPhaseStills(ctx, stage.data.phases);
       return el('div', null, [
         kvTable(stage.data.phases),
         ctx.features ? featureChart(ctx.features, stage.data.phases) : null,
+        phaseStillsRow(stills),
       ]);
-    case 'metrics':
-      return metricsTable(stage.data.metrics);
-    case 'diff':
-      return diffTable(stage.data.diffs);
+    }
+    case 'metrics': {
+      const stills = ctx.phases ? await grabPhaseStills(ctx, ctx.phases) : null;
+      return el('div', null, [metricsTable(stage.data.metrics), stills ? phaseStillsRow(stills) : null]);
+    }
+    case 'diff': {
+      const stills = ctx.phases ? await grabPhaseStills(ctx, ctx.phases) : null;
+      return el('div', null, [diffTable(stage.data.diffs), stills ? phaseStillsRow(stills) : null]);
+    }
     case 'feedback': {
       const d = stage.data;
       const nodes = [el('div', 'overall-feedback', [`${d.source === 'claude' ? 'Claude' : 'Fallback'}: ${d.overallFeedback}`])];
@@ -386,12 +647,19 @@ function stageCard(stage, ctx) {
   ]);
   const detail = el('div', 'stage-card-detail');
   detail.style.display = 'none';
-  header.addEventListener('click', () => {
+  header.addEventListener('click', async () => {
     if (stage.status === 'running') return; // nothing to show yet - see updateCtxFromStage's own note
     const open = detail.style.display !== 'none';
     detail.style.display = open ? 'none' : 'block';
     if (!open && detail.childElementCount === 0) {
-      detail.appendChild(stageDetail(stage, ctx));
+      // Placeholder goes in synchronously (before the first `await` below)
+      // so a second click while a still is still being captured sees
+      // childElementCount > 0 and just toggles visibility, rather than
+      // kicking off a second, redundant capture.
+      detail.appendChild(el('p', 'meta', ['Generating preview…']));
+      const content = await stageDetail(stage, ctx);
+      detail.textContent = '';
+      detail.appendChild(content);
     }
   });
   card.appendChild(header);
@@ -403,7 +671,10 @@ function stageCard(stage, ctx) {
  * (historical reference clip / attempt). */
 function renderFlowchart(container, stages, videoUrl) {
   container.textContent = '';
-  const ctx = { videoUrl };
+  // `container` itself (not a temporary wrapper) so ensureGrabber's hidden
+  // <video> gets torn down automatically the next time this container is
+  // cleared for a new selection, instead of needing its own cleanup path.
+  const ctx = { videoUrl, container };
   // Populate ctx from every stage BEFORE building any card, so a card can
   // be expanded in any order (see updateCtxFromStage's own comment).
   for (const stage of stages) updateCtxFromStage(ctx, stage);
@@ -419,7 +690,7 @@ function renderFlowchart(container, stages, videoUrl) {
  * identical once both are done. */
 function createLiveFlowchart(container, videoUrl) {
   container.textContent = '';
-  const ctx = { videoUrl };
+  const ctx = { videoUrl, container };
   const strip = el('div', 'flowchart');
   container.appendChild(strip);
   const cardsByName = new Map();

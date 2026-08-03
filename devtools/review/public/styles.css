@@ -147,6 +147,28 @@ table.metrics th { color: var(--muted); font-weight: 500; }
 
 .stage-card-detail { padding: 0.9rem 1rem 1.1rem; border-top: 1px solid var(--border); }
 
+/* ---------------------------------------------------------------- static still capture (per-stage visuals) */
+
+/* Exists only so ensureGrabber has a real <video> element to seek for still
+   capture - never meant to be seen, the resulting canvases are what render.
+   Off-screen, not display:none/opacity:0/near-zero size/clipped by an
+   ancestor - those throttle or blank the decode. seekVideo waits for a
+   confirmed decoded frame (requestVideoFrameCallback), not a fixed delay,
+   so this no longer needs to sit on-screen to decode reliably - and
+   off-screen means no z-index/stacking-context guesswork against page
+   content, unlike an earlier on-screen + z-index:-1 attempt that still
+   bled through behind the reference/attempt list. */
+.grabber-video { position: fixed; top: 0; left: -9999px; width: 320px; height: 569px; pointer-events: none; }
+
+.still-figure { margin: 0; }
+.still-figure .still-canvas { width: 100%; border-radius: 6px; background: #000; display: block; aspect-ratio: 9/16; object-fit: cover; }
+.still-figure figcaption { font-size: 0.7rem; color: var(--muted); text-align: center; margin-top: 0.15rem; text-transform: capitalize; }
+
+.compare-row { grid-template-columns: repeat(2, minmax(0, 180px)); }
+
+.compass-wrap { margin-top: 0.5rem; }
+.compass-canvas { display: block; background: var(--panel); }
+
 /* ---------------------------------------------------------------- frame-by-frame scrub player */
 
 .scrub-player { margin-top: 0.75rem; }

@@ -21,12 +21,12 @@ same-day follow-up: gallery-pick + devtools/review rebuilt) and Travis's session
   needing manual application.
 - **`devtools/review` is now a stage-by-stage pipeline debugger**, not a read-only viewer: every
   stage (extraction through diff/feedback/rendering) is its own card, with a scrubbable
-  frame-by-frame skeleton-overlay player and a feature time-series chart, for stored clips AND a
-  fresh live upload (`POST /api/live-run`, SSE-streamed, persists like a real attempt). Verified
-  live end-to-end, then given a real code-review pass (type-safe `runStages` return value instead
-  of `data: unknown` casts, extension allowlist, fail-fast on a missing reference band, guarded
-  upload size, every frontend loader now shows real errors instead of hanging). See
-  SESSION-NOTES.md for detail on both.
+  frame-by-frame skeleton-overlay player, a feature time-series chart, and a real per-stage
+  visual (yaw compass / skeleton-overlaid stills via client-side `grabStill`) for both Reference
+  clips and Attempts, plus a fresh live upload (`POST /api/live-run`, SSE-streamed, persists like
+  a real attempt). Verified live end-to-end, then given a real code-review pass (type-safe
+  `runStages` return value, extension allowlist, fail-fast on a missing reference band, guarded
+  upload size, every frontend loader shows real errors instead of hanging). See SESSION-NOTES.md.
 - **`extractor/` exists (Python, ADR 0002, MediaPipe native)** — emits `extract.html`'s exact
   `FrameLandmarks` JSON shape, `.venv/bin/pytest` → 9 passing. **Not yet wired into `workers/`**
   (still uses the Playwright/browser harness). **Never run it on footage with a person in it** -
