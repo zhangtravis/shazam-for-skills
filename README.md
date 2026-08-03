@@ -15,7 +15,10 @@ real vs. a named interim stand-in.
    Supabase data model, known limitations.
 2. `docs/PIPELINE.md` - the implementation guide for the pose-analysis math
    itself (phase detection, tolerance bands, DTW, robustness gates) - read
-   before touching any stage's logic.
+   before touching any stage's logic. Written skill-agnostically: §0 is the
+   five things a skill declares, §1-§13 are the mechanics, and
+   `basketball-free-throw` (the only skill implemented today) is the worked
+   example throughout.
 3. `pipeline/src/index.ts` - start reading code here.
 
 ## Setup

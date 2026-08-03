@@ -60,20 +60,72 @@ real backend + frontend work, not attempted this pass). Gallery-pick fallback is
 - Longer-term: real migrations-in-CI (#5) still doesn't exist; `db push --db-url` now proves the
   CLI path works against this project (needs the Session pooler host, not the IPv6-only direct
   connection - this network has no outbound IPv6), so that's a real option when CI comes back.
+**Last updated:** 2026-08-02 · Richard's app/api/workers session + Travis's extractor session
+
+## Works today
+
+- **A real, local end-to-end app loop, verified in the browser against real Supabase data**:
+  new `api/` (Fastify), `workers/` (mocapWorker + coachWorker, pgmq-backed), `app/` (Expo) —
+  three named interim substitutions (no auth, Playwright not Python, polling not Realtime),
+  see ADR 0010. Verified via `expo start --web`: real signed-URL stills, real metrics, real
+  coach text, real drills — screenshotted, not just typechecked.
+- `npm test --workspace api` → 8 passing (mocked store, Fastify `inject()`); `workers` → 3;
+  `pipeline` → 121; `coach` → 18; `supabase-client` → 7. `api`/`workers`/`app` typecheck clean.
+- `scripts/browserExtraction.ts` (new): browser-harness bootstrap shared by `analyzeAttempt.ts`,
+  `extractReferencePoses.ts`, and `mocapWorker.ts`. Re-verified with a real `--dry-run`.
+- Full attempt loop: `npx tsx analyzeAttempt.ts <label> --dry-run` from `scripts/`.
+- `extractor/` (new, Python, ADR 0002): MediaPipe native extraction emitting `extract.html`'s
+  exact JSON shape — `.venv/bin/pytest` → 9 passing. **Never run on footage with a person.**
+- `npm run fetch-model --workspace scripts` downloads the 9MB pose model (both paths verified).
+  This clears the long-standing "nothing can extract poses on a fresh clone" blocker.
+- **RLS live on all four tables**, storage owner-scoped in both buckets — `npm test --workspace
+  scripts` → 12 passing, verified 2026-07-30 on Travis's machine only.
+
+## Not built yet
+
+Auth · real Realtime push (app polls) · horizontal worker scaling · reference generation ·
+`bilateral_symmetric`/`stance_handedness` · multi-sport metric/phase system (still hardcoded to
+basketball) · gallery-pick fallback and the scrubbable skeleton-overlay player
+
+## In flight
+
+- **Two migrations need manual application before record→process is live**:
+  `0005_attempt_processing_status.sql`, then `0006_queues.sql` (needs `pgmq` enabled +
+  `pgmq_public` exposed in the dashboard FIRST — see that file's header). Until then
+  `POST /v1/attempts` 500s; every read-only endpoint already works.
+- **`extractor/` is not wired into `workers/`.** `mocapWorker.ts` still uses the browser harness.
+  The swap waits on #12's metric-level comparison (ContractMetrics delta vs. band width).
+- **Reference generation (#18)** — designed, no code. Both gates dropped from v1 (#19, #20 → v2).
+- **One extraction runtime (#38)** — `ARCHITECTURE.md` now matches ADR 0001; `extract.html` and
+  `staticServer.ts` are transitional.
+- Multi-sport generalization still not started.
+
+## Blocked / needs a human
+
+- **Whether the 8 seeded reference clips are permitted as reference data is unresolved.** The
+  2026-07-30 decision says reference data starts from scratch and the previous build's
+  user-uploaded footage is not reference-grade. The live band is built from those clips.
+- **Travis's machine has no reference clips and no `scripts/.env`** — so the Python extractor is
+  unverified against real footage, and `rlsIsolation.test.ts` cannot run.
+- Apply migrations `0005`/`0006` via Studio, then re-verify the live loop with `curl`.
+- Migrations are applied by hand generally (#5, deferred with CI).
+- **No Google AI Studio / Veo billing.** Flow generates clips free in a browser, so this blocks
+  only an API-driven generator, not v1.
+- **Apple Developer account is available, Google OAuth is not** — bears on #4 and #8.
 
 ## Process
 
-Work lands on `main` directly (`docs/decisions/0008-*.md`). CI is disabled — `npm test
---workspace pipeline` and `npm run check-state --workspace scripts` are the only gates.
+Work lands on `main` directly (ADR 0008). CI is disabled — `npm test --workspace pipeline` and
+`npm run check-state --workspace scripts` are the only gates.
 
 ## Where truth lives
 
 | Question | File |
 |---|---|
 | What is the architecture? | `docs/ARCHITECTURE.md` |
-| What does the v2 system look like, and what's still interim? | `docs/design/README.md`, `docs/decisions/0010-*.md` |
 | How does the pose math work? | `docs/PIPELINE.md` |
 | Why was X decided? | `docs/decisions/NNNN-*.md` |
 | What is the DB schema? | `supabase/migrations/` |
 | What changed recently, and why? | `SESSION-NOTES.md` |
+| What is assigned and open? | GitHub Issues (`gh issue list --milestone v1`) |
 | How do I work in this repo? | `CLAUDE.md` |
