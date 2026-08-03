@@ -17,5 +17,16 @@ node_modules/
 # for the live-run SSE route) - same reasoning as workers/output/ above
 /devtools/review/output/
 
+# generated reference clips awaiting ingest, and the ones already ingested.
+# Large media, same reasoning as scripts/downloads/. The prompt that produced
+# each clip has its durable home in video_clips.generation, not in git.
+/scripts/reference-inbox/*/
+/scripts/reference-archive/*/
+
+# python extractor (the only Python in the repo - see ADR 0002)
+/extractor/.venv/
+__pycache__/
+.pytest_cache/
+
 # editor local history
 .history/

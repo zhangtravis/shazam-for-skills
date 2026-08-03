@@ -20,8 +20,9 @@ vs. interim and why.
 
 ```
 pipeline/          Platform-agnostic pose-analysis math and orchestration.
-                    Zero Node-only imports, zero filesystem access -
-                    importable from a laptop script today, on-device later.
+                    Zero Node-only imports, zero filesystem access - runs in
+                    a laptop script, api/, and workers/. Not shipped to the
+                    phone (ADR 0001).
 coach/              Feedback generation: DiffResult -> Claude call (strict
                     tool-use JSON) with an automatic deterministic fallback.
 supabase-client/    Generalized Supabase data-access layer (SupabaseStore +
@@ -29,6 +30,10 @@ supabase-client/    Generalized Supabase data-access layer (SupabaseStore +
                     knows nothing about pipeline math.
 scripts/            Node-only laptop tooling: headless-browser pose
                     extraction, CLI entrypoints, the local dev static server.
+extractor/          The only Python in the repo (ADR 0002): MediaPipe native
+                    pose extraction, video in -> FrameLandmarks JSON out.
+                    Serves both extraction jobs (#38). Not yet wired into
+                    workers/, which still uses the browser harness.
 api/                HTTP surface for the app - creates attempts, mints
                     signed upload URLs, enqueues jobs, serves reads with
                     signed media URLs attached. Never touches pipeline math
@@ -137,20 +142,49 @@ clip regardless of camera angle. `computeCameraOrientation` /
 and persisted per extraction, but purely as descriptive metadata (useful for
 QA - see "Known limitation" below), not as a routing decision.
 
-## Two extraction runtimes, one shared math layer
+## One extraction runtime, one shared math layer
 
-| What | Where | Why |
+[ADR 0001](decisions/0001-server-side-pose-extraction.md) decided extraction
+runs off-device for **both** jobs - reference clips and user attempts - and
+its first stated consequence is "one extraction runtime instead of two." The
+hackathon build's duplication (a browser harness for reference clips, a
+WebView for attempts) is the exact problem that ADR names. [ADR
+0002](decisions/0002-python-only-for-the-extractor.md) names the replacement:
+one Python service in `extractor/`, MediaPipe's native binding, no browser
+and no WASM.
+
+| Job | Runs where | Notes |
 |---|---|---|
-| Reference clip pose extraction | `scripts/extractReferencePoses.ts` (Node, laptop, offline) | One-time, no latency pressure. Drives a headless browser running `scripts/extract.html`'s `@mediapipe/tasks-vision` harness over each reference `.mp4`. |
-| Live user pose extraction | on-device (not built yet) | Must be real-time. `scripts/extract.html` is deliberately framework-agnostic browser code (not Node, not any specific client framework) so the same harness can run under headless Playwright today and inside an on-device WebView later. |
-| Angle / key-event / DTW / diff math | `pipeline/` (shared, platform-agnostic) | Identical math regardless of which runtime produced the landmarks - see `docs/PIPELINE.md` for the full implementation guide, including the failure modes that shaped this design. |
+| Reference clip extraction | the extractor ([#12](https://github.com/zhangtravis/shazam-for-skills/issues/12)) | Offline, batch, no latency pressure. Driven by `scripts/ingestReferences.ts`. |
+| User attempt extraction | **the same extractor, the same code path** | Asynchronous, not real-time; the target is p50 < 30s ([#24](https://github.com/zhangtravis/shazam-for-skills/issues/24)). The app uploads a clip and never runs a pose model ([#17](https://github.com/zhangtravis/shazam-for-skills/issues/17)): no MediaPipe, no WebView, no `pipeline` in the bundle. |
+| Angle / key-event / DTW / diff math | `pipeline/` (shared, platform-agnostic) | Identical math regardless of which job produced the landmarks - see `docs/PIPELINE.md` for the full implementation guide, including the failure modes that shaped this design. |
 
-**Known-fragile path, revisit if unstable:** headless-Chromium MediaPipe
-extraction opens a WebGL context internally even with `delegate: 'CPU'` -
-watch for `WebGL: CONTEXT_LOST_WEBGL`. If this becomes unreliable, the
-fallback is a pure-Node ML runtime (`@tensorflow-models/pose-detection` on
-`tfjs-node`, CPU backend) or MediaPipe's Python binding, not further
-Chromium GPU-flag tuning.
+**Sharing one runtime is a correctness requirement, not just deduplication.**
+A tolerance band is a measurement comparison: `diffMetric` asks whether a
+user's value falls inside a range built from reference clips. That is only
+meaningful if both numbers came from the same instrument. Extract references
+with MediaPipe's native binding and attempts with the WASM build under a CPU
+delegate, and any systematic difference between those two implementations
+lands in the user's diff *as if it were a form error* - a constant offset on
+every user, invisible in testing because both paths "work", and
+indistinguishable from real coaching signal. Two extraction runtimes means
+every band is calibrated to an instrument that does not measure the user.
+
+**What runs today is transitional.** `scripts/extractReferencePoses.ts`
+still drives a headless browser over `scripts/extract.html`'s
+`@mediapipe/tasks-vision` harness. That path is being replaced, not extended:
+`extract.html` has no destination in the architecture above, and #12's
+acceptance criterion ("reproduces `pipeline/test/fixtures/real-clip-*.json`
+within tolerance") is what proves the swap changed nothing measurable. Until
+then it remains the only working extractor, and the only oracle #12 can be
+graded against.
+
+**Known-fragile, which is why it is transitional:** headless-Chromium
+MediaPipe extraction opens a WebGL context internally even with
+`delegate: 'CPU'` - watch for `WebGL: CONTEXT_LOST_WEBGL`. The failure mode
+to fear is silence rather than a crash; the previous build hit a
+`PoseLandmarker` timestamp bug where every clip after the first returned zero
+detections with no error at all. Do not invest in Chromium GPU-flag tuning.
 
 ## Data model
 
@@ -346,16 +380,18 @@ function's signature changes.
   the schema for this but nothing populates or reads them yet. This is the
   main thing standing between today's local loop and the real production
   architecture - see `docs/decisions/0010-api-workers-interim-scope.md`.
-- **The Python/MediaPipe pose extractor** (ADR 0002) - `workers/`'s
-  `mocapWorker.ts` uses the same Node/Playwright/Chromium harness
-  `scripts/` already proved out, not the not-yet-built production service.
+- **Wiring `extractor/` into `workers/`** - `mocapWorker.ts` still drives the
+  Node/Playwright/Chromium harness `scripts/` proved out. The Python
+  extractor exists and is unit-tested but has never run on real footage, so
+  the swap waits on #12's metric-level comparison.
 - **pgmq/pgmq queues deployed anywhere but this Supabase project's own
   Postgres** and **real horizontal scaling of either worker** - both run as
   a single local process today.
 - **Realtime push to the phone** - the app polls `api/` instead; Realtime
   needs an RLS-scoped signed-in user to subscribe as, which doesn't exist
   without auth.
-- On-device pose extraction for a live phone camera feed - `docs/PIPELINE.md`
-  and `scripts/extract.html` are the relevant prior art (the same
-  browser-based harness is designed to also run inside a WebView) if that
-  phase starts later.
+- **On-device pose extraction.** Not a deferred feature - a decided-against
+  one. ADR 0001 makes the app a thin client that runs no pose model, and #38
+  requires reference clips and attempts to share one extractor so a tolerance
+  band is never calibrated to an instrument that does not measure the user.
+  ADR 0001's own revisit trigger is measured latency (#24), not preference.

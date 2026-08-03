@@ -9,6 +9,7 @@
     "audit-rls": "tsx auditRlsState.ts",
     "check-state": "tsx checkState.ts",
     "server": "tsx staticServer.ts",
+    "fetch-model": "tsx fetchModel.ts",
     "seed-references": "tsx seedReferenceClips.ts",
     "download-references": "tsx downloadReferenceClips.ts",
     "extract-references": "tsx extractReferencePoses.ts",

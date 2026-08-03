@@ -3,16 +3,78 @@
 **Purpose of this document:** a complete, standalone implementation guide for the
 pose-analysis pipeline (pose extraction → feature extraction → phase detection →
 multi-clip reference aggregation → alignment/diff → feedback generation →
-rendering) for the basketball free-throw skill. It is written so that an
-implementer can follow it directly and reach a correct, working pipeline without
-re-deriving anything that has already been worked out here. Every directive below
-exists because the naive/obvious approach was tried conceptually and found to
-fail in a specific, characteristic way — the failure mode is described alongside
-the correct approach so you can recognize it immediately if you drift toward it.
+rendering) for **any body-pose skill**. It is written so that an implementer can
+follow it directly and reach a correct, working pipeline without re-deriving
+anything that has already been worked out here. Every directive below exists
+because the naive/obvious approach was tried conceptually and found to fail in a
+specific, characteristic way — the failure mode is described alongside the
+correct approach so you can recognize it immediately if you drift toward it.
 
 No source code is included here. Everything below is architectural and
 procedural: what to do, what not to do, why, and what numbers to expect from a
 correctly working implementation so you can tell early if something is off.
+
+**How to read it.** §0 defines the small set of things that are genuinely
+per-skill. §1–§13 are the skill-agnostic mechanics; they refer to phases and
+metrics by the *role* a skill assigns them, never by a hardcoded name. Where a
+concrete number or failure mode was only ever observed on one skill, it is
+labelled as such — the mechanism generalizes, the calibration figure may not.
+
+**Worked example throughout: `basketball-free-throw`,** the only skill
+implemented today (`docs/ARCHITECTURE.md`). Its evidence is kept because it is
+real: every trap below was hit on real footage of that skill. Treat the free
+throw as the instantiation you can check your reasoning against, not as the
+subject of the document.
+
+---
+
+## 0. What is per-skill, and what is not
+
+A skill is a **declaration**, not a code path. To run this pipeline, a skill must
+supply exactly these five things, and nothing else in §1–§13 should need to know
+which skill it is running:
+
+| # | The skill declares | Consumed by |
+|---|---|---|
+| 1 | **Joint chains and derived signals** — which landmark triples form angles, which distances form ratios, which single series drive timing | §3, §5 |
+| 2 | **Phase set**, and for each phase a **detection strategy** plus the signal and anchor it runs against | §6 |
+| 3 | **Metric set** — each metric bound to exactly one phase, and to a visibility group (the joints it actually needs tracked) | §5, §7, §13 |
+| 4 | **Laterality model** — which limb(s) the metrics are measured on, and how that is decided per clip | §4 |
+| 5 | **Coaching assets** — cue instructions, and a drill catalog whose entries are keyed by metric name | §10 |
+
+### 0.1 The free throw, concretely
+
+| Generic role | `basketball-free-throw` |
+|---|---|
+| Anchor phase (most feature-distinctive instant) | `release` |
+| Loading phase (searched backward from the anchor) | `dip` |
+| Stance phase (searched backward from loading) | `setup` |
+| Derived phase (fixed offset, never independently detected) | `followThrough` |
+| Timing signal | wrist height (image-space y) |
+| Stance signal | knee angle |
+| Laterality model | dominant limb, arms |
+| Metrics | the six in §5.2 |
+
+### 0.2 Where these declarations live today — read this before trusting the table
+
+**They are not yet data.** Today the phase set and the metric set are hardcoded
+TypeScript unions (`Phase`, `ContractMetrics` in `pipeline/src/types.ts`), the
+laterality model is a single function (`pickShootingSide`,
+`pipeline/src/shootingSide.ts`), and only the coaching assets are real data
+(`content/skills.json`). A second skill cannot be added without editing
+TypeScript right now.
+
+Moving 1–4 into `skills/<id>.yaml` is **issue #11** (registry + phase-strategy
+library); ADR `docs/decisions/0003-laterality-model.md` already specifies the
+laterality half of it and is Accepted. Issue #22 is the proof: a non-basketball
+skill that works with **zero** TypeScript changes.
+
+Nothing in §1–§13 assumes the registry exists. The sections are written against
+the five declarations because that is the shape the mechanics actually have —
+which is also the fastest way to notice if the abstraction is wrong. **If a new
+skill needs a mechanism that is not one of the five above, that is a finding
+worth writing down, not a special case worth quietly adding** (issue #11's own
+stated risk).
 
 ---
 
@@ -39,6 +101,13 @@ correctly working implementation so you can tell early if something is off.
   case; "lite" and "heavy" variants exist at the same path pattern if you need
   to trade off differently. This is a one-time ~9MB download, not something to
   fetch per run.
+  - This bundle covers **whole-body skills** — the 33-point body topology, which
+    is what `estimator: "body"` in `content/skills.json` means. A skill whose
+    coaching depends on fingers or gaze (a grip, a stick handle, a throwing
+    release measured at the fingertips) needs a *different* estimator bundle,
+    and everything downstream of §3 would be reading a different landmark
+    topology. No such skill exists today and no non-body estimator is wired in;
+    treat `estimator` as the declared seam, not as working support.
 - Run the Pose Landmarker in **VIDEO** running mode (not IMAGE mode) when
   processing a clip frame-by-frame — VIDEO mode takes a monotonically
   increasing per-frame timestamp and gives temporally-consistent tracking;
@@ -46,20 +115,26 @@ correctly working implementation so you can tell early if something is off.
 - Supabase note: the private storage bucket holding reference clips is named
   generically (something like `reference-videos`); the skill identifier
   (e.g. `basketball-free-throw`) is a **path prefix inside that bucket**, not
-  the bucket's own name. Confirm the actual bucket name by listing buckets
-  rather than assuming the skill slug is the bucket name — this is an easy,
-  completely silent wrong assumption (you'll get a 404 "bucket not found," not
-  a permissions error, if you guess wrong). Buckets are private — you need a
-  service/secret key, not a public/anon key, to list or download.
+  the bucket's own name — that is what lets one bucket hold every skill. Confirm
+  the actual bucket name by listing buckets rather than assuming the skill slug
+  is the bucket name — this is an easy, completely silent wrong assumption
+  (you'll get a 404 "bucket not found," not a permissions error, if you guess
+  wrong). Buckets are private — you need a service/secret key, not a
+  public/anon key, to list or download. Path construction goes through
+  `supabase-client/src/paths.ts`, never an inline template string.
 
 ---
 
 ## 2. Pose extraction (detector + landmark model)
 
+Nothing in this stage is skill-aware: it produces the full landmark set for
+every frame, and later stages select from it.
+
 - For every frame, request **both** coordinate spaces the Pose Landmarker
   provides:
   - Image-space landmarks (normalized 0–1 relative to the frame) — use these
-    **only** for placing rendered overlays on top of the original video pixels.
+    **only** for placing rendered overlays on top of the original video pixels,
+    and for timing-only signals (§5.1).
   - World-space landmarks (metric, in meters, roughly relative to the hip
     center) — use these for **every** angle or distance computation. Never
     compute a joint angle from image-space coordinates: image-space is
@@ -78,6 +153,10 @@ correctly working implementation so you can tell early if something is off.
   expect detection on essentially every frame (visually, ~100%). If you see a
   meaningfully lower detection rate, suspect framing/lighting/occlusion in the
   source clip before suspecting the model or your integration code.
+  - This expectation is set by *curated* footage. Skills filmed on the ground
+    (floor work), in water, or with heavy equipment occlusion will not reach it,
+    and that is a property of the skill, not a bug — but it does mean the
+    per-metric visibility gating in §13 carries more weight for those skills.
 
 ---
 
@@ -89,24 +168,30 @@ correctly working implementation so you can tell early if something is off.
   not larger. This is not the "y increases upward" convention many 3D graphics
   contexts default to. Any formula that needs an "up" reference vector must
   use the direction of decreasing y, not increasing y. Do not assume either
-  direction — verify empirically against one known frame where an arm is
-  clearly raised overhead (the wrist's y value should be the smallest/most
-  negative of the arm's joints in that frame) before trusting any angle
-  formula that depends on "up." Getting this backwards does not crash
-  anything — it silently produces a plausible-looking but wrong number (e.g.
-  a "flare from vertical" angle that is off by roughly 180° minus the true
-  value), which is much harder to catch later than a crash would be.
-- **Landmark indices needed for this skill** (standard MediaPipe Pose
-  33-point topology; left/right pairs given as `(left, right)`):
-  shoulder `(11, 12)`, elbow `(13, 14)`, wrist `(15, 16)`, hip `(23, 24)`,
-  knee `(25, 26)`, ankle `(27, 28)`. These are fixed, standard, publicly
-  documented indices — do not re-derive them, and do not assume a different
-  ordering.
+  direction — verify empirically against one known frame where a limb is
+  clearly raised overhead (that limb's distal joint should have the smallest/most
+  negative y of the chain in that frame) before trusting any angle formula that
+  depends on "up." Getting this backwards does not crash anything — it silently
+  produces a plausible-looking but wrong number (e.g. an angle-from-vertical
+  that is off by roughly 180° minus the true value), which is much harder to
+  catch later than a crash would be.
+- **Landmark indices** (standard MediaPipe Pose 33-point topology; left/right
+  pairs given as `(left, right)`): shoulder `(11, 12)`, elbow `(13, 14)`,
+  wrist `(15, 16)`, hip `(23, 24)`, knee `(25, 26)`, ankle `(27, 28)`. These are
+  fixed, standard, publicly documented indices — do not re-derive them, and do
+  not assume a different ordering. The topology is a property of the estimator
+  (§1), not of the skill.
+- **Which of them a given skill uses is a per-skill declaration** (§0, item 1),
+  expressed as joint chains. The six pairs above are the chains the free throw
+  needs; a lower-body skill would declare hip–knee–ankle chains and never touch
+  the elbow indices. Do not hardcode a skill's subset into shared code — the
+  index constants are shared, the selection is not.
 - Generic three-point joint-angle formula (e.g. elbow angle from
   shoulder–elbow–wrist, knee angle from hip–knee–ankle): the angle at the
   middle point formed by the two rays to the outer points, computed via the
   standard vector dot-product/arccosine relationship, using world-space
-  coordinates for all three points.
+  coordinates for all three points. One function, any chain — nothing about it
+  is skill-specific.
 
 ---
 
@@ -278,52 +363,105 @@ measurement, per candidate signal, instead of making you guess.
 
 ---
 
-## 5. Feature extraction (per-frame, world-space only)
+## 5. Feature extraction (per-frame)
 
-Compute these per frame, all from world-space landmarks except where noted:
+### 5.1 Rules that hold for every skill
 
-- **Elbow angle** — shoulder–elbow–wrist angle, shooting side.
-- **Knee angle** — hip–knee–ankle angle, shooting side.
+- **Every reported measurement comes from world-space landmarks.** No exceptions
+  — a number a user sees, or that enters a tolerance band, is world-space.
+- **Image-space is permitted only for timing-only signals** — a series used to
+  locate *when* something happened (§6) and never reported, never compared
+  across clips, never entered into a band. Its camera-dependence is acceptable
+  there because a phase index is not a measurement.
+- **Prefer ratios for anything with units of length.** A distance divided by
+  another distance on the same body is scale-invariant twice over (camera
+  distance *and* athlete size), which is what makes it comparable across
+  clips and across people. Raw metric distances are only comparable between
+  people of the same size.
+- **Each metric binds to exactly one phase.** A metric that "is about the whole
+  motion" either has no defined frame to be measured at, or is secretly a
+  timing metric (see `followThroughHold` below for the shape those take).
+- **Each metric declares a visibility group** — the specific joints it needs
+  tracked, so §13 can substitute a nearby frame when those joints are not
+  confidently tracked at the exact phase frame.
+
+### 5.2 The free throw's features and metrics, as a worked example
+
+Per-frame features, all world-space except where noted:
+
+- **Elbow angle** — shoulder–elbow–wrist angle, working side.
+- **Knee angle** — hip–knee–ankle angle, working side.
 - **Elbow flare (from vertical)** — angle between the upper-arm vector
   (shoulder→elbow) and the world "up" direction (see §3's sign-convention
   note — this is the single easiest place to introduce a silent, hard-to-spot
   bug in this whole pipeline).
-- **Wrist height** — image-space y of the shooting wrist. This one is
-  deliberately kept in image-space rather than world-space: it is used only
-  for phase *timing* (§6), never for any metric that gets compared across
-  clips or reported as a measurement, so its camera-dependence is acceptable
-  there and not elsewhere.
+- **Wrist height** — image-space y of the working wrist. This one is
+  deliberately kept in image-space per the timing-only exception above: it is
+  used only for phase *timing* (§6), never for any metric that gets compared
+  across clips or reported as a measurement.
 
 The six contract-level metrics (each tied to a specific phase) are built from
 these per-frame features:
 
 | Metric | Phase | Definition |
 |---|---|---|
-| `elbow_angle` | setup | elbow angle at the setup frame |
-| `stance_width_ratio` | setup | ankle-to-ankle world distance ÷ shoulder-to-shoulder world distance, at the setup frame (a distance ratio, so it's doubly scale-invariant) |
-| `knee_bend` | dip | knee angle at the dip frame |
-| `elbow_flare` | release | elbow flare at the release frame |
-| `release_elbow_extension` | release | elbow angle at the release frame |
-| `follow_through_hold` | follow_through | approximate duration (seconds) the wrist stays within a small margin of its release-frame height before dropping below that threshold — a timing metric, not a single-frame angle |
+| `elbowAngle` | setup | elbow angle at the setup frame |
+| `stanceWidthRatio` | setup | ankle-to-ankle world distance ÷ shoulder-to-shoulder world distance, at the setup frame (a distance ratio, so it's doubly scale-invariant) |
+| `kneeBend` | dip | knee angle at the dip frame |
+| `elbowFlare` | release | elbow flare at the release frame |
+| `releaseElbowExtension` | release | elbow angle at the release frame |
+| `followThroughHold` | followThrough | approximate duration (seconds) the wrist stays within a small margin of its release-frame height before dropping below that threshold — a timing metric, not a single-frame angle |
+
+Note the shape of the set, which is what generalizes: **four single-frame joint
+angles, one scale-invariant ratio, one duration.** Those three kinds — angle at
+a phase, ratio at a phase, hold duration after a phase — have so far been enough
+to express everything worth coaching. A skill needing a fourth kind (a velocity,
+a path curvature) is a real finding for issue #11.
 
 ---
 
 ## 6. Key event / phase detection — the highest-risk part of the pipeline
 
-The four phases are `setup`, `dip`, `release`, `follow_through`. Get this
-stage right before trusting anything downstream — bad phase detection on even
-one contributing clip silently poisons every later stage (aggregation, diff,
-feedback) without producing any error or crash.
+Get this stage right before trusting anything downstream — bad phase detection
+on even one contributing clip silently poisons every later stage (aggregation,
+diff, feedback) without producing any error or crash.
+
+**The generic structure of a phase set.** Every skill's phases decompose into
+three kinds, and the kind determines the strategy:
+
+1. **One anchor phase** — the single most feature-distinctive instant of the
+   motion, found as a **global** extremum over the whole clip. Everything else
+   is located relative to it. The free throw's anchor is `release`.
+2. **Anchored phases** — found by walking backward (or forward) from an
+   already-resolved phase to the *nearest* local extremum of a declared signal.
+   The free throw's `dip` and `setup` are these.
+3. **Derived phases** — not independently detected at all; a fixed offset from
+   another phase. The free throw's `followThrough` is this.
+
+Issue #11 names the strategy library these become: `extremum_of_signal`,
+`threshold_crossing`, `onset_of_motion`, `hold_after_extremum`. The free throw's
+four phases decompose entirely into the first and last of those. A skill needing
+a fifth strategy is fine; a skill needing bespoke TypeScript is the signal that
+the abstraction is wrong.
+
+**Every anchored phase declares three things: a signal, an anchor, and a
+direction.** They are not all the same signal — in the free throw, `dip` walks
+backward from `release` on *wrist height*, while `setup` walks backward from
+`dip` on *knee angle* (straightest legs = the stable stance right before
+dipping). Assuming one signal for the whole skill is a real and easy mistake.
 
 ### 6.1 Two approaches that look reasonable and are both wrong
 
+These fail on any skill whose clips contain repetitive pre-motion — dribbling
+before a shot, practice swings before a swing, a run-up before a jump.
+
 - **Wrong approach A — global extremum within a fixed window before the next
-  known event** (e.g. "dip = the frame with the lowest wrist height within
-  the last N frames before release"): fails whenever the source clip contains
-  pre-shot dribbling. A dribble bounce can be a more extreme wrist-height
-  excursion than the true shot-preparation dip, and if it falls inside the
-  fixed window, this approach picks it instead of the real phase — silently,
-  with no signal that anything went wrong.
+  known event** (e.g. "the loading phase = the frame with the lowest wrist
+  height within the last N frames before release"): fails whenever the source
+  clip contains that pre-motion. A dribble bounce can be a more extreme
+  wrist-height excursion than the true shot-preparation dip, and if it falls
+  inside the fixed window, this approach picks it instead of the real phase —
+  silently, with no signal that anything went wrong.
 - **Wrong approach B — walk backward from the known point, tracking a
   running best value, and stop once the current value falls more than some
   fixed "prominence" threshold below that running best:** this looks like a
@@ -333,41 +471,51 @@ feedback) without producing any error or crash.
   distant, unrelated peak — because the check only ever triggers a *break*,
   it can never "commit" to a peak once descent from it has begun. In
   practice this can walk straight past the correct, nearby phase turnaround
-  and land on an earlier, unrelated dribble bounce that happens to be more
-  extreme.
+  and land on an earlier, unrelated pre-motion excursion that happens to be
+  more extreme.
 
-### 6.2 The correct approach
+### 6.2 The correct approach for anchored phases
 
 1. Lightly smooth the relevant series first (a small moving average, on the
    order of a 5-frame window, is enough) — this removes single-frame jitter
    without erasing the real multi-frame shape of the motion.
-2. Walk backward from the known reference point and stop at the **first**
-   frame where the smoothed trend reverses direction — i.e., the *nearest*
-   local extremum. Never allow the walk to re-extend past a confirmed
-   reversal, even if a more extreme value exists further back. This is the
-   key difference from approach B: commit to the first reversal, full stop.
-3. Apply this same "nearest local extremum, strict first-reversal stop"
-   procedure for both dip (walking backward from release) and setup (walking
-   backward from dip).
+2. Walk from the anchor in the declared direction and stop at the **first**
+   frame where the smoothed trend reverses — i.e., the *nearest* local
+   extremum. Never allow the walk to re-extend past a confirmed reversal, even
+   if a more extreme value exists further along. This is the key difference
+   from approach B: commit to the first reversal, full stop.
+3. Apply this identical procedure for every anchored phase, varying only the
+   declared (signal, anchor, direction) triple. In the free throw that is `dip`
+   (wrist height, from `release`, backward) and `setup` (knee angle, from `dip`,
+   backward) — one implementation, two configurations.
 
-### 6.3 Detecting `release` and `follow_through` specifically
+### 6.3 Anchor and derived phases
 
-- `release` should be found as the single **global** extremum of wrist height
-  across the *entire* clip (highest physical wrist point = smallest
-  image-space y), not a local search. This is reliable even in clips
-  containing an earlier, lower-magnitude false peak (a pump-fake, an early
-  partial raise, a dribble) — the true release consistently reaches a higher
-  point than any such false peak precedes it with.
-- `follow_through` should not be independently detected at all — compute it
-  as a small fixed time offset (on the order of 0.3 seconds) after the
-  release frame, capped at the clip's last available frame.
+- **The anchor phase** should be found as the single **global** extremum of its
+  declared signal across the *entire* clip — not a local search. For the free
+  throw that is the highest physical wrist point (smallest image-space y). This
+  is reliable even in clips containing an earlier, lower-magnitude false peak
+  (a pump-fake, an early partial raise, a dribble) — the true anchor
+  consistently reaches a more extreme value than any such false peak.
+  - The property that makes an anchor an anchor is that its extremum is
+    **unambiguous and global**. A skill with two structurally identical peaks
+    (a double-jump, a two-rep clip) does not have a global-extremum anchor, and
+    needs segmentation into single-repetition clips before this stage — that is
+    an input problem, not a detector problem.
+- **A derived phase should not be independently detected at all** — compute it
+  as a small fixed time offset from its parent phase (the free throw uses ~0.3
+  seconds after `release`), capped at the clip's last available frame. Trying to
+  detect a hold as its own event costs accuracy and buys nothing.
 
-### 6.4 A real form-variance case you will encounter, and how to handle it
+### 6.4 Real form variance you will encounter, and how to handle it
 
-Some legitimate shooting forms have **no distinct static dip** separate from
-the preceding dribble — the shooter dribbles continuously straight into the
-jump/shot motion with no held "ball at hip, elbow bent" pause. When this
-happens:
+A phase model asserts that every athlete's motion contains every phase. Real
+motion does not always cooperate, and this is not a bug in the detector.
+
+The observed free-throw case: some legitimate shooting forms have **no distinct
+static dip** separate from the preceding dribble — the shooter dribbles
+continuously straight into the jump/shot motion with no held "ball at hip, elbow
+bent" pause. When this happens:
 
 - `setup` and `dip` may correctly resolve to the same, or nearly the same,
   frame. This is not a bug — there is no separate event to find.
@@ -376,23 +524,27 @@ happens:
   it is an accurate report of where the wrist's lowest point actually
   occurred for that shooter's real motion.
 - **Do not** try to further tune the heuristic to force a hip-height dip to
-  appear where the shooter's real motion doesn't have one. This is a genuine
-  product-level open question (does the system's phase model assume every
-  shooter has a static hold-then-dip? should continuous-motion shooters be
-  detected and handled as a distinct case?) — treat it as a design decision
-  to flag upward, not a bug to silently paper over with more heuristic
-  tuning.
+  appear where the shooter's real motion doesn't have one.
+
+**The generic version:** when two adjacent phases collapse onto one frame across
+several clips, the skill's declared phase set is describing a motion that
+athlete doesn't perform — a design question about the declaration, not a bug to
+paper over with more heuristic tuning. Flag it upward. The fix, if there is one,
+is in the skill's phase declaration (fewer phases, or a declared variant), never
+in the shared detector.
 
 ### 6.5 What to expect from a correctly working detector
 
-- Phase ordering should always come out `setup ≤ dip < release < follow_through`
-  (setup and dip can coincide per §6.4, but never invert).
-- `release` is consistently the most reliable, sharpest phase to detect —
-  expect it to look visually unambiguous (full/near-full elbow extension,
-  ball at or leaving the highest point) essentially every time. If `release`
-  ever looks wrong on visual inspection, suspect a fundamental issue (bad
-  landmark tracking, wrong shooting side selected) rather than the phase
-  logic itself, since this specific phase is otherwise very robust.
+- Phase ordering should always come out in declared order — for the free throw,
+  `setup ≤ dip < release < followThrough` (setup and dip can coincide per §6.4,
+  but never invert). Adjacent phases may coincide; they may never swap.
+- **The anchor phase is consistently the most reliable, sharpest phase to
+  detect** — expect it to look visually unambiguous essentially every time (for
+  the free throw: full/near-full elbow extension, ball at or leaving the highest
+  point). If the anchor ever looks wrong on visual inspection, suspect a
+  fundamental issue (bad landmark tracking, wrong laterality resolved) rather
+  than the phase logic itself, since this specific phase is otherwise very
+  robust. That robustness is exactly why everything else is anchored to it.
 
 ---
 
@@ -403,7 +555,9 @@ happens:
   `pipeline/src/diff.ts`; see docs/ARCHITECTURE.md's "Data model" for the
   `reference_bands` table this feeds). Aggregate every metric across all
   contributing clips into a mean and a `[min, max]` range, rather than
-  treating any single clip's numbers as ground truth.
+  treating any single clip's numbers as ground truth. The aggregation math is
+  fully skill-agnostic: it operates on named metric values and never needs to
+  know what they measure.
 - **Degenerate single-clip case:** a band backed by only one clip
   necessarily produces a zero-width band (`min == max == mean`). Handle this
   without dividing by zero or erroring, but be aware of the consequence: a
@@ -413,33 +567,39 @@ happens:
   attempt — do not over-interpret it.
 - **The dominant source of a bad tolerance band is phase-detection error on
   one of the contributing clips, not real biomechanical variation between
-  clips.** As a calibration expectation: once phase detection is working
-  correctly, tolerance-band widths for angle metrics computed across a
-  couple of clips should typically land in roughly a 5–15° range. A band
-  that comes out dramatically wider than that (multiple times wider, e.g.
-  approaching or exceeding 40–50°) is a strong signal to go back and
-  visually check phase detection on each contributing clip individually —
-  it is very unlikely to reflect genuine shooting-form diversity at that
-  magnitude, and much more likely to mean one clip's phase detection landed
-  on the wrong frame entirely. Always resolve this by inspecting the
-  individual clips' detected phases before touching the aggregation math
-  itself, which is very unlikely to be the actual problem.
+  clips.** As a calibration expectation *observed on free-throw footage*: once
+  phase detection is working correctly, tolerance-band widths for angle metrics
+  computed across a couple of clips should typically land in roughly a 5–15°
+  range. A band that comes out dramatically wider than that (multiple times
+  wider, e.g. approaching or exceeding 40–50°) is a strong signal to go back and
+  visually check phase detection on each contributing clip individually — it is
+  very unlikely to reflect genuine technique diversity at that magnitude, and
+  much more likely to mean one clip's phase detection landed on the wrong frame
+  entirely. Always resolve this by inspecting the individual clips' detected
+  phases before touching the aggregation math itself, which is very unlikely to
+  be the actual problem.
+  - **Re-derive this expectation per skill rather than importing it.** A tightly
+    coached, low-variance skill will band narrower; a skill with legitimately
+    diverse styles will band wider. What generalizes is the *method* — establish
+    the healthy width empirically on clips whose phases you have visually
+    verified, then treat departures from it as a phase-detection alarm.
 - **Pooling clips from every camera angle into one band inherits the
-  back-view shooting-side ambiguity from §4** - a back/front-view clip whose
-  shooting side was misdetected injects wrong-arm metrics into the shared
+  back-view laterality ambiguity from §4** — a back/front-view clip whose
+  working side was misdetected injects wrong-limb metrics into the shared
   band with no isolation from side-view clips. See docs/ARCHITECTURE.md's
   "Known limitation" note. There is currently no automatic filtering or
   correction for this; it's an open risk to weigh when adding new reference
-  clips from back/front angles specifically.
+  clips from back/front angles specifically. It applies to any asymmetric
+  skill, not only to the free throw.
 
 ---
 
 ## 8. Alignment & diff
 
-- **Required baseline approach:** match phases by label — the `release`
-  frame in a new attempt corresponds to the `release` frame in the
-  skill's reference band, and likewise for the other three phases. Since
-  both sequences use the same phase-detection procedure, this is already a
+- **Required baseline approach:** match phases by label — the anchor frame in a
+  new attempt corresponds to the anchor frame in the skill's reference band, and
+  likewise for every other declared phase. Since both sequences use the same
+  phase-detection procedure driven by the same declaration, this is already a
   valid, sufficient way to produce a per-phase metric diff (the attempt's
   value vs. the reference tolerance band: delta from the band's mean, and
   an in/out-of-band flag). Implement and rely on this first; it does not
@@ -459,14 +619,15 @@ usable enhancement for two specific purposes: (a) cross-checking or refining
 the phase-label matching in §8, and (b) enabling meaningful comparison across
 different camera angles. It also has real, specific limits. The guidance
 below is detailed enough to implement this correctly on the first pass and
-avoid the failure modes described.
+avoid the failure modes described. Everything in it is skill-agnostic — DTW sees
+a normalized feature series, not a sport.
 
 ### 9.1 What to feed it
 
-- Use a small multivariate feature vector per frame built from the
-  **world-space** angle features in §5 (elbow angle, knee angle, elbow
-  flare) — not image-space positions. This is the single choice that
-  determines whether cross-camera-angle alignment is even possible at all:
+- Use a small multivariate feature vector per frame built from the skill's
+  **world-space** angle features (§5) — not image-space positions. For the free
+  throw that is elbow angle, knee angle, elbow flare. This is the single choice
+  that determines whether cross-camera-angle alignment is even possible at all:
   image-space measurements mean fundamentally different things from
   different camera angles, so aligning on them cross-angle is not
   meaningful. World-space angles carry enough view-invariant signal that
@@ -486,10 +647,11 @@ avoid the failure modes described.
 ### 9.2 Where it's reliable
 
 DTW-derived frame correspondence is highly reliable specifically at the most
-feature-distinctive moment of the motion — the release point (near-full
-elbow extension, minimal elbow flare). Expect this to hold consistently,
-including when aligning across completely different camera angles (see
-§9.3) — the release-point correspondence should come out essentially exact
+feature-distinctive moment of the motion — which is, by construction, the
+skill's anchor phase (§6). For the free throw that is the release point
+(near-full elbow extension, minimal elbow flare). Expect this to hold
+consistently, including when aligning across completely different camera angles
+(see §9.3) — the anchor-point correspondence should come out essentially exact
 regardless of viewing angle, since it's the single most feature-distinctive
 moment in the whole motion.
 
@@ -497,44 +659,44 @@ moment in the whole motion.
 
 Aligning a side-view clip against a back-view clip, using only the
 world-space angle features above, produces a meaningfully correct
-correspondence at the release point despite the two clips sharing nothing
+correspondence at the anchor point despite the two clips sharing nothing
 in image-space. This is a real, positive validation of using world-space
 metrics as the backbone of the whole design — it's not just a theoretical
 nicety, it materially enables cross-angle comparison.
 
-**Caveat:** this does *not* extend to resolving the back-view shooting-side
+**Caveat:** this does *not* extend to resolving the back-view laterality
 ambiguity from §4. Running the same alignment against a back-view clip under
-each of the two possible shooting-side assumptions will produce normalized
+each of the two possible working-side assumptions will produce normalized
 alignment costs within roughly 2% of each other — too close to be
 statistically distinguishable. Do not use DTW's aggregate cost as a way to
-decide which arm is the shooting arm; it is not sensitive enough to answer
+decide which limb is the working limb; it is not sensitive enough to answer
 that question.
 
 ### 9.4 Where it's unreliable, and why
 
-- **Long, low-variance stretches** (repeated dribbling, standing still): many
-  consecutive frames in these stretches look nearly identical in feature
-  space, so the "correct" frame-to-frame correspondence there is genuinely
-  underdetermined — there may be many equally-low-cost alignments through
-  such a stretch, and DTW's particular answer should not be treated as more
-  authoritative than an independent phase detector's own pick for the same
-  region. Do not be alarmed if DTW's correspondence for `setup`/`dip`
-  disagrees substantially (tens of frames) with the phase-label match in
-  this kind of stretch — this reflects genuine ambiguity in the source
-  motion, not an error in either method. This is specifically *not* true of
-  `release`, which is reliable throughout (§9.2).
+- **Long, low-variance stretches** (repeated dribbling, waiting, standing
+  still): many consecutive frames in these stretches look nearly identical in
+  feature space, so the "correct" frame-to-frame correspondence there is
+  genuinely underdetermined — there may be many equally-low-cost alignments
+  through such a stretch, and DTW's particular answer should not be treated as
+  more authoritative than an independent phase detector's own pick for the same
+  region. Do not be alarmed if DTW's correspondence for pre-anchor phases
+  (`setup`/`dip` in the free throw) disagrees substantially (tens of frames)
+  with the phase-label match in this kind of stretch — this reflects genuine
+  ambiguity in the source motion, not an error in either method. This is
+  specifically *not* true of the anchor phase, which is reliable throughout
+  (§9.2).
 - **Structurally mismatched content is the real failure mode to design
   around.** Classic DTW has no mechanism to represent "this stretch of frames
   in one sequence simply has no counterpart in the other" — it can only
   stretch or compress existing correspondences, never skip content outright.
   If one clip contains an entire extra sub-motion the other lacks (an extra
-  dribble the other clip doesn't have, or a much longer post-shot tail),
-  every frame must still be mapped to *something*, which produces a
-  **many-to-one degenerate collapse**: several genuinely distinct frames in
-  the longer/extra-content sequence all end up mapped onto essentially one
-  single frame in the other sequence. This is a real, reproducible failure
-  mode you should expect to see whenever the two aligned clips differ in
-  motion content, not just tempo.
+  dribble, a practice swing, a much longer post-motion tail), every frame must
+  still be mapped to *something*, which produces a **many-to-one degenerate
+  collapse**: several genuinely distinct frames in the longer/extra-content
+  sequence all end up mapped onto essentially one single frame in the other
+  sequence. This is a real, reproducible failure mode you should expect to see
+  whenever the two aligned clips differ in motion content, not just tempo.
 
 ### 9.5 Use the aggregate alignment cost as a trust gate
 
@@ -544,7 +706,10 @@ expectation: a well-matched pair of sequences (same or different camera
 angles, but the same underlying kind of motion) should land with a
 normalized cost in the neighborhood of 1.0. A structurally mismatched pair
 (§9.4) can push this up to roughly 1.4 or higher — a clearly elevated value
-relative to the well-matched baseline.
+relative to the well-matched baseline. Because the features are z-scored
+against the pair itself, these figures are about as skill-portable as any
+number in this document — but re-check the well-matched baseline on the first
+clips of a new skill rather than assuming it.
 
 **Recommended use:** treat this normalized cost as a cheap, automatic trust
 gate rather than trying to fix the underlying alignment. Below a threshold
@@ -553,16 +718,16 @@ be used to cross-check or supplement the phase-label match from §8. Above
 it, discard the DTW correspondence for that pair and fall back to plain
 phase-label matching only — and treat the elevated cost itself as a signal
 worth surfacing (it likely means the two motions differ in kind, e.g.
-different shooting styles, not just in speed).
+different techniques, not just in speed).
 
 ### 9.6 Bottom line
 
 Build DTW, if at all, as a bounded enhancement: world-space features,
 z-score normalized, full DP (no banding needed at this scale), trusted near
-`release` and in the aggregate-cost-gated case, and explicitly not trusted
-during long low-variance stretches or whenever the aggregate cost signals a
-structural mismatch. Never let anything critical depend on it — phase-label
-matching (§8) must always work standalone.
+the anchor phase and in the aggregate-cost-gated case, and explicitly not
+trusted during long low-variance stretches or whenever the aggregate cost
+signals a structural mismatch. Never let anything critical depend on it —
+phase-label matching (§8) must always work standalone.
 
 ---
 
@@ -575,8 +740,16 @@ matching (§8) must always work standalone.
   computed, sending pixels back into a vision-capable model adds latency and
   cost while introducing a real risk that the model re-derives (and
   potentially states a number that contradicts) a value that's already known
-  precisely — strictly worse on every axis for a skill where the metrics
-  fully describe what matters.
+  precisely — strictly worse on every axis for any skill whose declared metrics
+  fully describe what matters. **That last clause is the condition to check per
+  skill:** if a skill's coaching depends on something the metrics genuinely do
+  not capture, the answer is to declare the missing metric, not to reach for
+  pixels.
+- The skill's declared coaching assets are what make this call
+  skill-specific — the cue instructions, and the drill catalog whose entries are
+  keyed by metric name (`fixes: ["elbowFlare", ...]` in `content/skills.json`).
+  The call itself takes diffs plus assets and is otherwise identical for every
+  skill.
 - The model's structured output should include a single **priority joint**
   per phase — the one joint its coaching text for that phase is actually
   about (or an explicit "no flaw" value when the phase is within the
@@ -597,7 +770,9 @@ matching (§8) must always work standalone.
 
 - Skeleton drawing and flaw-callout drawing are both pure, deterministic
   coordinate math against already-known landmark positions — this is not a
-  model task and should not be architected as one.
+  model task and should not be architected as one. The skeleton topology comes
+  from the estimator (§3), so the base overlay is identical for every body
+  skill.
 - **Sequencing matters:** the priority-joint pick (§10) is only available
   *after* feedback generation completes, which itself depends on the diffs
   from §8, which depend on phase detection (§6) and reference aggregation
@@ -608,10 +783,11 @@ matching (§8) must always work standalone.
   priority-joint picks. Do not try to render flaw callouts earlier — the
   information they depend on doesn't exist yet at that point in the pipeline.
 - When drawing a callout for a named joint (e.g. "elbow"), select the
-  correct left/right landmark using the same shooting-side determination
-  established for that clip in §4 — do not hardcode a side here, or it will
-  be wrong for any clip whose shooting side differs from whatever was
-  assumed.
+  correct left/right landmark using the same laterality resolved for that clip
+  in §4 — do not hardcode a side here, or it will be wrong for any clip whose
+  working side differs from whatever was assumed. For a `bilateral_symmetric`
+  skill the callout marks *both* sides, since the asymmetry between them is the
+  finding.
 
 ---
 
@@ -631,33 +807,44 @@ matching (§8) must always work standalone.
   silently produces a plausible, wrong number, which is far more expensive
   to catch later than a crash would be.
 - **Deliberately validate against at least one awkward/mismatched clip, not
-  only clips expected to behave well** — a shooting style with no static
-  dip (§6.4), a back-view clip for the side-ambiguity check (§4), a
+  only clips expected to behave well** — a technique variant that lacks one of
+  the declared phases (§6.4), a back-view clip for the laterality check (§4), a
   deliberately-mismatched pair for the DTW trust gate (§9.4/§9.5). The
   easy, already-working cases will not surface the failure modes described
   throughout this guide; only an adversarial case will. Build this kind of
   check into your own validation before considering any stage above "done."
+- **When adding a new skill, distrust the first clean run.** The failure modes
+  above are silent by nature, and a new skill exercises the parts of §4 and §6
+  that no existing test covers. Visually verify the detected phases on every
+  reference clip of a new skill before its band is allowed to exist — a wrong
+  band is indistinguishable from a right one by inspection of the numbers alone.
 
 ## 13. Robustness for unpredictable user video
 
 Everything above was validated against curated reference clips: full body in
-frame, good lighting, one clean shot. A live user attempt has none of those
+frame, good lighting, one clean attempt. A live user attempt has none of those
 guarantees. `analyzeAttempt` (`pipeline/src/analyzeAttempt.ts`) wires in two
-robustness layers, in the order they run:
+robustness layers, in the order they run. Both are generic in structure; their
+current thresholds and signals are free-throw-specific and would be declared
+per-skill under issue #11.
 
 1. **Attempt-validity gate — `checkAttemptValidity(frames, side)`, run
    BEFORE phase detection.** Rejects degenerate input (empty clip, no person,
-   person only intermittently detected, no shot-shaped wrist motion) with an
-   actionable, user-safe message instead of letting `detectPhases` /
-   `computePhaseMetrics` return confident nonsense. The wrist-travel check is
-   measured as a fraction of the shooter's own image-space body height
-   (shoulder→ankle), so it's scale/framing-invariant — near and far shooters
-   produce comparable numbers. Thresholds are deliberately loose: the goal is
-   to reject clearly-not-a-shot input, NOT to judge shot quality (that's the
-   metrics' job). A follow-up check, `checkReleaseIsRaise(features, setup,
-   release)`, runs AFTER phase detection to confirm the detected release is
-   actually higher than setup (catches wrist travel that came from bending
-   down rather than shooting up).
+   person only intermittently detected, no motion of the shape the skill
+   expects) with an actionable, user-safe message instead of letting
+   `detectPhases` / `computePhaseMetrics` return confident nonsense. For the
+   free throw the motion check is wrist travel, measured as a fraction of the
+   athlete's own image-space body height (shoulder→ankle), so it's
+   scale/framing-invariant — near and far athletes produce comparable numbers.
+   **That normalization is the part that generalizes**: express any motion
+   threshold as a fraction of the athlete's own body, never in pixels. Thresholds
+   are deliberately loose: the goal is to reject clearly-not-this-skill input,
+   NOT to judge quality (that's the metrics' job). A follow-up check,
+   `checkReleaseIsRaise(features, setup, release)`, runs AFTER phase detection to
+   confirm the detected anchor is actually higher than setup (catches wrist
+   travel that came from bending down rather than shooting up) — the generic
+   form is "confirm the anchor moved in the direction the skill's motion
+   requires," which every skill needs and each expresses differently.
 
 2. **Per-metric visibility gating — in `computePhaseMetrics`.** `detected`
    only means the model found *a* pose in a frame; it says nothing about
@@ -669,9 +856,11 @@ robustness layers, in the order they run:
    well-tracked frame — falling back to the best-available frame rather than
    failing. Independent metrics at the same nominal phase can resolve to
    different source frames (e.g. elbow angle substitutes forward past a
-   motion-blurred release while stance width keeps the original frame).
+   motion-blurred anchor frame while stance width keeps the original frame).
    Reference clips rarely trip this; user footage (occlusion, motion blur at
-   release, poor lighting) trips it constantly.
+   the fastest point of the motion, poor lighting) trips it constantly. The
+   groups are per-skill (they follow the declared joint chains); the
+   search-and-substitute logic is not.
 
 Two further tools exist and are fully tested, but are **not** wired into
 `analyzeAttempt`'s main path today - they're available for whoever needs
@@ -680,25 +869,26 @@ itself:
 
 - **`computeCameraOrientation(frames)` / `orientationToYawDegrees(...)`**
   (`pipeline/src/cameraAngle.ts`) - infers the viewing angle from the
-  shooter's own world-space shoulder line projected onto the horizontal
+  athlete's own world-space shoulder line projected onto the horizontal
   (x-z) plane: a frontal/back view spreads the shoulders along x, a side
-  view spreads them in depth (z). Verified on real data: `back` and `right`
-  reference clips come out ~perpendicular (cosine similarity ≈ -0.04).
-  Persisted per extraction as descriptive metadata (`canonical_yaw_degrees`
-  in `pose_extractions`) - see docs/ARCHITECTURE.md's "Known limitation" for
-  why this does NOT resolve back-view shooting-side ambiguity (§4), and is
-  no longer used to route an attempt to a specific subset of reference data
-  (there's one tolerance profile per skill now, not one per camera angle).
+  view spreads them in depth (z). Skill-agnostic — it reads only the torso.
+  Verified on real data: `back` and `right` free-throw reference clips come out
+  ~perpendicular (cosine similarity ≈ -0.04). Persisted per extraction as
+  descriptive metadata (`canonical_yaw_degrees` in `pose_extractions`) - see
+  docs/ARCHITECTURE.md's "Known limitation" for why this does NOT resolve
+  back-view laterality ambiguity (§4), and is no longer used to route an attempt
+  to a specific subset of reference data (there's one tolerance profile per
+  skill now, not one per camera angle).
 
 - **DTW alignment — `dtwAlign`, `isDtwAlignmentTrustworthy`,
   `DTW_TRUST_THRESHOLD`** (`pipeline/src/dtw.ts`). Matters more for user
   video than reference clips specifically because a live attempt can
-  contain a different amount of pre/post-shot motion (extra dribbling,
-  hesitation, walking into frame) than whatever it's compared against -
-  exactly the structural-mismatch case DTW handles worst (§9.4). Available
-  as a standalone cross-check a caller can run against any two feature
-  series; phase-label matching (§8, what `analyzeAttempt` actually uses)
-  never depends on it succeeding.
+  contain a different amount of pre/post-motion (extra dribbling, hesitation,
+  walking into frame) than whatever it's compared against - exactly the
+  structural-mismatch case DTW handles worst (§9.4). Available as a standalone
+  cross-check a caller can run against any two feature series; phase-label
+  matching (§8, what `analyzeAttempt` actually uses) never depends on it
+  succeeding.
 
 **Both wired-in layers are unit-tested** (`npm test --workspace pipeline`),
 including real-captured-landmark regression anchors so an accuracy
@@ -706,4 +896,6 @@ regression in phase detection or the validity gate fails a test rather than
 silently shipping. When adding a new robustness heuristic, add both a
 synthetic test (fast, isolates the logic) and, where possible, a
 real-clip assertion (catches the gap between "works on made-up numbers" and
-"works on real MediaPipe output").
+"works on real MediaPipe output"). **A new skill needs its own real-clip
+fixture** — the existing free-throw fixtures cannot catch a regression in a
+motion they do not contain.
