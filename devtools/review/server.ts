@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import type { Page } from 'playwright';
-import { alignAndDiff, type Phase, type LateralityConfig, type FrameLandmarks } from 'pipeline';
+import type { Phase, LateralityConfig, FrameLandmarks } from 'pipeline';
 import { generateFeedback, type DrillSpec, type SkillConfig } from 'coach';
 import {
   SupabaseStore,
@@ -34,12 +34,14 @@ import { runStages, type StageResult } from './stages';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(HERE, 'public');
 const STILLS_WORK_DIR = path.join(HERE, 'output', 'rendered_frames');
+const REPO_ROOT = path.join(HERE, '..', '..');
 // Lives under scripts/downloads/ (already entirely gitignored) rather than
 // devtools/review/output/ - it needs to be reachable from the repo-root
 // static server started below, which serves from repo root same as
-// mocapWorker.ts's own _worker_tmp convention.
-const LIVE_UPLOADS_DIR = path.join(HERE, '..', '..', 'scripts', 'downloads', '_devtool_live');
-const LIVE_UPLOADS_URL_PREFIX = 'scripts/downloads/_devtool_live';
+// mocapWorker.ts's own _worker_tmp convention. The URL prefix is DERIVED
+// from the directory, not a second literal, so the two can't drift apart.
+const LIVE_UPLOADS_DIR = path.join(REPO_ROOT, 'scripts', 'downloads', '_devtool_live');
+const LIVE_UPLOADS_URL_PREFIX = path.relative(REPO_ROOT, LIVE_UPLOADS_DIR).split(path.sep).join('/');
 
 // Reuses scripts/.env rather than requiring a second copy of the same
 // SUPABASE_URL/SUPABASE_SECRET_KEY - one place to rotate credentials.
@@ -96,7 +98,15 @@ function derivePriorFlaws(previous: AttemptEvaluationRow | null): string[] | nul
   return flaws.length > 0 ? flaws : null;
 }
 
+// Same three extensions as api/src/routes/attempts.ts's own
+// ALLOWED_VIDEO_EXTENSIONS - the allowlist is derived from this map's own
+// keys rather than a second literal Set, so the two can't drift apart.
 const UPLOAD_MIME: Record<string, string> = { mov: 'video/quicktime', mp4: 'video/mp4', m4v: 'video/x-m4v' };
+const ALLOWED_UPLOAD_EXTENSIONS = new Set(Object.keys(UPLOAD_MIME));
+// A live upload is read fully into memory before it touches disk/Storage -
+// fine for a local, single-user devtool handling phone-shot clips, but not
+// unbounded. 500MB comfortably covers a multi-minute 4K clip.
+const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
 
 // One shared browser/page for the process lifetime, opened lazily on the
 // first live-run rather than at server startup (most `npm start` sessions
@@ -263,7 +273,7 @@ async function getReferenceClipStages(skill: SkillId, clipId: string) {
   if (!extraction) return null;
   const clip = await store.getVideoClipById(clipId);
   const videoUrl = clip ? await trySignedUrl(VIDEO_CLIPS_BUCKET, clip.storage_path) : null;
-  const stages = runStages(extraction.landmarks, { lateralityConfig: lateralityConfigFor(skill), referenceBand: null, isReference: true });
+  const { stages } = runStages(extraction.landmarks, { lateralityConfig: lateralityConfigFor(skill), referenceBand: null, isReference: true });
   return { stages, videoUrl };
 }
 
@@ -274,7 +284,7 @@ async function getAttemptStages(skill: SkillId, evaluationId: string) {
   if (!extraction) return null;
   const band = await store.getReferenceBand(skill);
 
-  const stages = runStages(extraction.landmarks, {
+  const { stages } = runStages(extraction.landmarks, {
     lateralityConfig: lateralityConfigFor(skill),
     referenceBand: band ? { metrics: band.metrics } : null,
     isReference: false,
@@ -312,6 +322,11 @@ async function getAttemptStages(skill: SkillId, evaluationId: string) {
  * gap to fill - render once, after the priority-joint pick is already known.
  */
 async function handleLiveRun(req: http.IncomingMessage, res: http.ServerResponse, skill: SkillId, filename: string): Promise<void> {
+  const extension = (filename.split('.').pop() || '').toLowerCase();
+  if (!ALLOWED_UPLOAD_EXTENSIONS.has(extension)) {
+    return sendJson(res, 400, { error: `unsupported extension "${extension}" - expected one of ${[...ALLOWED_UPLOAD_EXTENSIONS].join(', ')}` });
+  }
+
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache',
@@ -319,16 +334,26 @@ async function handleLiveRun(req: http.IncomingMessage, res: http.ServerResponse
   });
   const emit = (event: unknown) => res.write(`data: ${JSON.stringify(event)}\n\n`);
 
-  const extension = (filename.split('.').pop() || 'mov').toLowerCase();
-  fs.mkdirSync(LIVE_UPLOADS_DIR, { recursive: true });
   const tempFilename = `live_${Date.now()}.${extension}`;
   const tempPath = path.join(LIVE_UPLOADS_DIR, tempFilename);
 
   let clipId: string | null = null;
   try {
+    // Fail fast: extraction + persistence below is real work (15-30s+ a
+    // Claude call) - no point starting any of it if there's nothing to diff
+    // or coach against.
+    const band = await store.getReferenceBand(skill);
+    if (!band) throw new Error(`no reference_bands row for skill "${skill}" - run "npm run extract-references" first`);
+
     const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(chunk as Buffer);
+    let receivedBytes = 0;
+    for await (const chunk of req as AsyncIterable<Buffer>) {
+      receivedBytes += chunk.length;
+      if (receivedBytes > MAX_UPLOAD_BYTES) throw new Error(`upload exceeds ${MAX_UPLOAD_BYTES / (1024 * 1024)}MB limit`);
+      chunks.push(chunk);
+    }
     const videoBytes = Buffer.concat(chunks);
+    fs.mkdirSync(LIVE_UPLOADS_DIR, { recursive: true });
     fs.writeFileSync(tempPath, videoBytes);
 
     const storagePath = videoClipPath(skill, 'attempt', `devtool-live-${Date.now()}.${extension}`);
@@ -350,41 +375,40 @@ async function handleLiveRun(req: http.IncomingMessage, res: http.ServerResponse
       world: r.world as FrameLandmarks['world'],
     }));
 
-    const band = await store.getReferenceBand(skill);
-    const stages = runStages(
+    const run = runStages(
       frames,
-      { lateralityConfig: lateralityConfigFor(skill), referenceBand: band ? { metrics: band.metrics } : null, isReference: false },
+      { lateralityConfig: lateralityConfigFor(skill), referenceBand: { metrics: band.metrics }, isReference: false },
       emit,
     );
 
-    const metricsStage = stages.find((s) => s.name === 'metrics');
-    if (!metricsStage) {
-      const failed = stages[stages.length - 1];
-      await store.updateProcessingStatus(clipId, 'invalid', failed.data as object);
+    // stages.ts sets side/fps/canonicalYawDegrees/phases strictly BEFORE
+    // metrics in every code path that reaches metrics at all (see its own
+    // sequential structure) - `metrics` alone is therefore a valid sentinel
+    // for "every earlier field is also populated," matching the same
+    // `reachedMetrics` sentinel getAttemptStages above already uses.
+    if (!run.metrics) {
+      const failed = run.stages[run.stages.length - 1];
+      await store.updateProcessingStatus(clipId, 'invalid', failed.data);
       emit({ event: 'done', ok: false, clipId, reason: failed.summary });
       res.end();
       return;
     }
-
-    const canonicalize = stages.find((s) => s.name === 'canonicalize')!.data as { yawDegrees: number };
-    const laterality = stages.find((s) => s.name === 'laterality')!.data as { side: 'left' | 'right' };
-    const featuresStage = stages.find((s) => s.name === 'features')!.data as { fps: number };
-    const phasesStage = stages.find((s) => s.name === 'phases')!.data as { phases: Record<Phase, number> };
-    const { metrics } = metricsStage.data as { metrics: Parameters<typeof alignAndDiff>[0] };
+    // `referenceBand` was passed non-null above, so the diff stage always
+    // runs immediately after metrics with no gate in between - `diffs` is
+    // therefore populated too, and reused here rather than recomputed.
+    const { metrics, side, fps, phases, canonicalYawDegrees, diffs } = run as Required<typeof run>;
 
     const extraction = await store.createPoseExtraction({
       clipId,
-      fps: featuresStage.fps,
-      canonicalYawDegrees: canonicalize.yawDegrees,
-      shootingSide: laterality.side,
-      keyFrames: phasesStage.phases,
+      fps,
+      canonicalYawDegrees,
+      shootingSide: side,
+      keyFrames: phases,
       features: metrics,
       landmarks: frames,
     });
     await store.updateProcessingStatus(clipId, 'analyzing');
 
-    if (!band) throw new Error(`no reference_bands row for skill "${skill}" - run "npm run extract-references" first`);
-    const diffs = alignAndDiff(metrics, band.metrics);
     const previous = await store.getLatestAttemptEvaluationForSkill(skill);
     const feedback = await generateFeedback({ diff: diffs, skill: skillConfigFor(skill), priorFlaws: derivePriorFlaws(previous) });
     emit(feedbackStage(feedback));
@@ -403,10 +427,10 @@ async function handleLiveRun(req: http.IncomingMessage, res: http.ServerResponse
       skill,
       extractionId: extraction.id,
       videoPath: tempPath,
-      fps: featuresStage.fps,
+      fps,
       landmarks: frames,
-      phases: phasesStage.phases,
-      side: laterality.side,
+      phases,
+      side,
       priorityJointFor: (phase) => feedback.perPhaseFeedback[phase]?.priorityJoint ?? null,
       workDir: STILLS_WORK_DIR,
     });

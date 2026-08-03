@@ -117,6 +117,24 @@ pipeline runs, persisting the result as a real attempt.
   `state.selectedAttemptId` before refreshing the list, which made the list's own "auto-select if
   nothing's selected" guard silently skip selecting the just-created attempt — fixed by explicitly
   calling `selectAttempt` after the list refresh instead of relying on that default.
+- **Follow-up code-review pass, right after the first commit+push, on explicit instruction to keep
+  this codebase production-quality as it grows.** Found and fixed real issues, not cosmetic ones:
+  `runStages` used to return only `StageResult[]` (`data: unknown`), so `handleLiveRun` re-extracted
+  typed values back out via `stages.find(...).data as {...}` four separate times — a rename inside
+  `stages.ts` could silently desync from these casts with no type error. `runStages` now also
+  returns a typed `RunStagesResult` (`side`/`fps`/`phases`/`metrics`/`diffs`, each populated exactly
+  when the corresponding stage succeeded) that `handleLiveRun` reads directly, casts gone. Also:
+  the live-run route accepted any extension (production's own `POST /v1/attempts` allowlists
+  `mov`/`mp4`/`m4v` - this didn't); a missing reference band was only discovered AFTER a full
+  15-30s extraction had already run and a `pose_extractions` row was already persisted, instead of
+  failing fast; the raw upload body had no size cap; and a rejected-before-SSE-even-started
+  response (the new extension check) would have been silently misread as an empty SSE stream by
+  the frontend's own reader loop, since it never checked `res.ok` first - all fixed. On the
+  frontend: every `getJson`-calling loader (both list tabs, live-run's own fetch+stream loop, even
+  `loadSkills` itself) was unguarded - a network blip left "Loading…" on screen forever with the
+  Live-run button stuck disabled and no way to tell anything had failed; all now show a real error
+  and recover. Also fixed a `URL.createObjectURL` leak (never revoked across repeated live-runs in
+  one session) and deduplicated the live-run-button-enabled check that existed in two places.
 
 **What this means for you**
 

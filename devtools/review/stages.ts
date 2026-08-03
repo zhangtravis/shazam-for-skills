@@ -29,6 +29,10 @@ import {
   type FrameLandmarks,
   type LateralityConfig,
   type ToleranceProfile,
+  type Side,
+  type Phases,
+  type ContractMetrics,
+  type DiffResult,
 } from 'pipeline';
 
 // 'running' is a live-only pseudo-status (server.ts's SSE route emits it
@@ -57,6 +61,26 @@ export interface RunStagesOptions {
 }
 
 /**
+ * The same intermediate values as `StageResult[]`'s `data` fields, but typed
+ * and addressed by name instead of `unknown` behind a `stages.find(...)`
+ * lookup - a caller that needs to actually USE a value (not just display it,
+ * e.g. `server.ts`'s `handleLiveRun` persisting `createPoseExtraction`)
+ * should read it from here, not re-derive it from `StageResult.data` via an
+ * `as` cast. Every field is optional because a run can stop early (a gate
+ * failure) before some or all of these are ever computed - present exactly
+ * when the corresponding stage in `stages` reached 'ok'/'warn'.
+ */
+export interface RunStagesResult {
+  stages: StageResult[];
+  side?: Side;
+  fps?: number;
+  canonicalYawDegrees?: number;
+  phases?: Phases;
+  metrics?: ContractMetrics;
+  diffs?: DiffResult;
+}
+
+/**
  * Runs every pipeline stage in order, pushing a `StageResult` after each one
  * both into the returned array and (if given) into `onStage` - the latter is
  * what lets a caller stream progress live. Stops early (returning whatever
@@ -65,8 +89,9 @@ export interface RunStagesOptions {
  * why it stopped" is more useful than forcing every later stage to run on
  * data that's already known-invalid.
  */
-export function runStages(frames: FrameLandmarks[], opts: RunStagesOptions, onStage?: (stage: StageResult) => void): StageResult[] {
+export function runStages(frames: FrameLandmarks[], opts: RunStagesOptions, onStage?: (stage: StageResult) => void): RunStagesResult {
   const stages: StageResult[] = [];
+  const result: RunStagesResult = { stages };
   const push = (stage: StageResult): StageResult => {
     stages.push(stage);
     onStage?.(stage);
@@ -86,9 +111,10 @@ export function runStages(frames: FrameLandmarks[], opts: RunStagesOptions, onSt
     // endpoint's payload-size-conscious contract.
     data: { frameCount: frames.length, detectedCount, detectionRate, landmarks: frames },
   });
-  if (frames.length === 0) return stages;
+  if (frames.length === 0) return result;
 
   const { frames: canonicalFrames, yawDegrees } = canonicalizeFrames(frames);
+  result.canonicalYawDegrees = yawDegrees;
   push({
     name: 'canonicalize',
     label: 'Canonicalization',
@@ -98,6 +124,7 @@ export function runStages(frames: FrameLandmarks[], opts: RunStagesOptions, onSt
   });
 
   const laterality = resolveLaterality(canonicalFrames, opts.lateralityConfig);
+  result.side = laterality.side;
   push({
     name: 'laterality',
     label: 'Laterality resolution',
@@ -117,7 +144,7 @@ export function runStages(frames: FrameLandmarks[], opts: RunStagesOptions, onSt
       summary: validity.valid ? 'passed' : (validity.message ?? validity.failure ?? 'invalid'),
       data: validity,
     });
-    if (!validity.valid) return stages;
+    if (!validity.valid) return result;
 
     const lateralityCheck = checkLateralityConfidence(laterality);
     push({
@@ -127,10 +154,11 @@ export function runStages(frames: FrameLandmarks[], opts: RunStagesOptions, onSt
       summary: lateralityCheck.valid ? 'passed' : (lateralityCheck.message ?? 'ambiguous'),
       data: lateralityCheck,
     });
-    if (!lateralityCheck.valid) return stages;
+    if (!lateralityCheck.valid) return result;
   }
 
   const fps = inferFpsFromFrames(canonicalFrames);
+  result.fps = fps;
   const features = extractFeatureSeries(canonicalFrames, laterality.side);
   const featuredCount = features.filter((f) => f !== null).length;
   push({
@@ -142,6 +170,7 @@ export function runStages(frames: FrameLandmarks[], opts: RunStagesOptions, onSt
   });
 
   const phases = detectPhases(features, fps);
+  result.phases = phases;
   push({
     name: 'phases',
     label: 'Phase detection',
@@ -159,10 +188,11 @@ export function runStages(frames: FrameLandmarks[], opts: RunStagesOptions, onSt
       summary: releaseCheck.valid ? 'passed' : (releaseCheck.message ?? 'failed'),
       data: releaseCheck,
     });
-    if (!releaseCheck.valid) return stages;
+    if (!releaseCheck.valid) return result;
   }
 
   const metrics = computePhaseMetrics(features, phases, fps);
+  result.metrics = metrics;
   push({
     name: 'metrics',
     label: 'Phase metrics',
@@ -173,6 +203,7 @@ export function runStages(frames: FrameLandmarks[], opts: RunStagesOptions, onSt
 
   if (opts.referenceBand) {
     const diffs = alignAndDiff(metrics, opts.referenceBand.metrics);
+    result.diffs = diffs;
     const values = Object.values(diffs);
     const inBand = values.filter((d) => d.inBand).length;
     push({
@@ -184,5 +215,5 @@ export function runStages(frames: FrameLandmarks[], opts: RunStagesOptions, onSt
     });
   }
 
-  return stages;
+  return result;
 }

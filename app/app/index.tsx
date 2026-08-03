@@ -28,6 +28,7 @@ const SKILL_ID = 'basketball-free-throw'; // only skill with real data today - s
 const RECORD_ERROR = 'Couldn\'t record. Try again.';
 const CAMERA_DENIED_ERROR = "Camera's off. Allow camera access in Settings to film your shot.";
 const LIBRARY_DENIED_ERROR = "Can't reach your library. Allow photo access in Settings to pick a clip.";
+const LIBRARY_ERROR = "Couldn't open your library. Try again.";
 const UPLOAD_ERROR = "Couldn't upload your attempt. Check your connection and try again.";
 
 function formatTimecode(ms: number): string {
@@ -173,19 +174,24 @@ export default function RecordScreen() {
 
   async function pickFromLibrary() {
     if (isRecording) return;
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      setErrorMessage(LIBRARY_DENIED_ERROR);
-      return;
-    }
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['videos'],
-      videoMaxDuration: MAX_DURATION_SECONDS,
-    });
-    if (result.canceled || !result.assets?.[0]?.uri) return;
     setErrorMessage(null);
-    setVideoUri(result.assets[0].uri);
-    setStage('preview');
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        setErrorMessage(LIBRARY_DENIED_ERROR);
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['videos'],
+        videoMaxDuration: MAX_DURATION_SECONDS,
+      });
+      if (result.canceled || !result.assets?.[0]?.uri) return;
+      setVideoUri(result.assets[0].uri);
+      setStage('preview');
+    } catch (err) {
+      console.error(err);
+      setErrorMessage(LIBRARY_ERROR);
+    }
   }
 
   function retake() {

@@ -28,6 +28,15 @@ function fmt(n, digits = 1) {
   return typeof n === 'number' ? n.toFixed(digits) : '—';
 }
 
+/** Every list/detail loader below is async and was previously unguarded -
+ * a network blip or a 500 left "Loading…" on screen forever with no way to
+ * tell anything had gone wrong. Used consistently so a failure always shows
+ * something actionable instead of a silent hang. */
+function showError(container, err) {
+  container.textContent = '';
+  container.appendChild(el('p', 'empty-state error-state', [`Failed to load: ${err instanceof Error ? err.message : String(err)}`]));
+}
+
 function el(tag, className, children) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -239,7 +248,7 @@ function featureChart(features, phases) {
     return wrap;
   }
 
-  let allValues = [];
+  const allValues = [];
   for (const s of series) {
     for (const f of features) {
       if (f && typeof f[s.key] === 'number') allValues.push(f[s.key] * (s.scale ?? 1));
@@ -436,7 +445,13 @@ function createLiveFlowchart(container, videoUrl) {
 async function renderReferencesList() {
   const container = document.getElementById('references-list');
   container.textContent = 'Loading…';
-  const clips = await getJson(`/api/reference-clips?skill=${encodeURIComponent(state.skill)}`);
+  let clips;
+  try {
+    clips = await getJson(`/api/reference-clips?skill=${encodeURIComponent(state.skill)}`);
+  } catch (err) {
+    showError(container, err);
+    return;
+  }
   container.textContent = '';
   if (clips.length === 0) {
     container.textContent = 'No reference clips for this skill yet.';
@@ -460,9 +475,15 @@ async function selectReferenceClip(clipId) {
 
   const detail = document.getElementById('references-detail');
   detail.textContent = 'Loading…';
-  const { stages, videoUrl } = await getJson(`/api/reference-clips/${clipId}/stages?skill=${encodeURIComponent(state.skill)}`);
+  let data;
+  try {
+    data = await getJson(`/api/reference-clips/${clipId}/stages?skill=${encodeURIComponent(state.skill)}`);
+  } catch (err) {
+    showError(detail, err);
+    return;
+  }
   detail.textContent = '';
-  renderFlowchart(detail, stages, videoUrl);
+  renderFlowchart(detail, data.stages, data.videoUrl);
 }
 
 // ---------------------------------------------------------------- attempts tab
@@ -483,7 +504,12 @@ function attemptRow(a) {
 async function renderAttemptsList() {
   const container = document.getElementById('attempts-list');
   container.textContent = 'Loading…';
-  state.attempts = await getJson(`/api/attempts?skill=${encodeURIComponent(state.skill)}`);
+  try {
+    state.attempts = await getJson(`/api/attempts?skill=${encodeURIComponent(state.skill)}`);
+  } catch (err) {
+    showError(container, err);
+    return;
+  }
   container.textContent = '';
   if (state.attempts.length === 0) {
     container.textContent = 'No attempts for this skill yet.';
@@ -499,22 +525,38 @@ async function selectAttempt(evaluationId) {
 
   const detail = document.getElementById('attempts-detail');
   detail.textContent = 'Loading…';
-  const { stages, videoUrl } = await getJson(`/api/attempts/${evaluationId}/stages?skill=${encodeURIComponent(state.skill)}`);
+  let data;
+  try {
+    data = await getJson(`/api/attempts/${evaluationId}/stages?skill=${encodeURIComponent(state.skill)}`);
+  } catch (err) {
+    showError(detail, err);
+    return;
+  }
   detail.textContent = '';
-  renderFlowchart(detail, stages, videoUrl);
+  renderFlowchart(detail, data.stages, data.videoUrl);
 }
 
 // ---------------------------------------------------------------- live run tab
+
+/** Shared by the file input's own 'change' handler and the skill-select's
+ * 'change' handler (loadSkills, below) - previously duplicated in both
+ * places. */
+function updateLiveRunButtonState() {
+  const fileInput = document.getElementById('live-file');
+  document.getElementById('live-run-btn').disabled = !fileInput.files?.length || !state.skill;
+}
 
 function setupLiveRun() {
   const fileInput = document.getElementById('live-file');
   const runBtn = document.getElementById('live-run-btn');
   const statusEl = document.getElementById('live-run-status');
   const detail = document.getElementById('live-run-detail');
+  // The previous run's blob URL (if any) - revoked when a new run starts,
+  // since URL.createObjectURL is otherwise never released and leaks for the
+  // life of the page across repeated live-runs in one session.
+  let currentBlobUrl = null;
 
-  fileInput.addEventListener('change', () => {
-    runBtn.disabled = !fileInput.files?.length || !state.skill;
-  });
+  fileInput.addEventListener('change', updateLiveRunButtonState);
 
   runBtn.addEventListener('click', async () => {
     const file = fileInput.files?.[0];
@@ -523,55 +565,62 @@ function setupLiveRun() {
     statusEl.textContent = 'Uploading and running…';
     detail.textContent = '';
 
-    const localVideoUrl = URL.createObjectURL(file);
-    const flowchart = createLiveFlowchart(detail, localVideoUrl);
+    if (currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
+    currentBlobUrl = URL.createObjectURL(file);
+    const flowchart = createLiveFlowchart(detail, currentBlobUrl);
 
-    const url = `/api/live-run?skill=${encodeURIComponent(state.skill)}&filename=${encodeURIComponent(file.name)}`;
-    const res = await fetch(url, { method: 'POST', body: file });
-    if (!res.body) {
-      statusEl.textContent = 'Streaming not supported in this browser.';
-      runBtn.disabled = false;
-      return;
-    }
+    try {
+      const url = `/api/live-run?skill=${encodeURIComponent(state.skill)}&filename=${encodeURIComponent(file.name)}`;
+      const res = await fetch(url, { method: 'POST', body: file });
+      if (!res.ok) {
+        // Rejected before the SSE stream ever started (e.g. the extension
+        // allowlist) - a plain JSON error body, not an SSE one.
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || `request failed: ${res.status}`);
+      }
+      if (!res.body) throw new Error('streaming not supported in this browser');
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const parts = buffer.split('\n\n');
-      buffer = parts.pop() ?? '';
-      for (const part of parts) {
-        const line = part.split('\n').find((l) => l.startsWith('data: '));
-        if (!line) continue;
-        const event = JSON.parse(line.slice('data: '.length));
-        if (event.event === 'started') {
-          statusEl.textContent = `Running (clip ${event.clipId})…`;
-        } else if (event.event === 'done') {
-          statusEl.textContent = event.ok ? 'Done - saved as a real attempt.' : `Stopped: ${event.reason}`;
-          if (event.ok && event.evaluationId) {
-            const link = el('button', 'link-button', ['View in Attempts tab']);
-            link.addEventListener('click', async () => {
-              document.querySelector('.tab-btn[data-tab="attempts"]').click();
-              // renderAttemptsList() only auto-selects when nothing is
-              // selected yet, so explicitly select this one afterward
-              // rather than relying on that default (it would otherwise
-              // just re-select whatever's first in the refreshed list).
-              await renderAttemptsList();
-              await selectAttempt(event.evaluationId);
-            });
-            detail.appendChild(link);
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() ?? '';
+        for (const part of parts) {
+          const line = part.split('\n').find((l) => l.startsWith('data: '));
+          if (!line) continue;
+          const event = JSON.parse(line.slice('data: '.length));
+          if (event.event === 'started') {
+            statusEl.textContent = `Running (clip ${event.clipId})…`;
+          } else if (event.event === 'done') {
+            statusEl.textContent = event.ok ? 'Done - saved as a real attempt.' : `Stopped: ${event.reason}`;
+            if (event.ok && event.evaluationId) {
+              const link = el('button', 'link-button', ['View in Attempts tab']);
+              link.addEventListener('click', async () => {
+                document.querySelector('.tab-btn[data-tab="attempts"]').click();
+                // renderAttemptsList() only auto-selects when nothing is
+                // selected yet, so explicitly select this one afterward
+                // rather than relying on that default (it would otherwise
+                // just re-select whatever's first in the refreshed list).
+                await renderAttemptsList();
+                await selectAttempt(event.evaluationId);
+              });
+              detail.appendChild(link);
+            }
+          } else if (event.event === 'error') {
+            statusEl.textContent = `Error: ${event.message}`;
+          } else if (event.name) {
+            flowchart.upsertStage(event);
           }
-          runBtn.disabled = false;
-        } else if (event.event === 'error') {
-          statusEl.textContent = `Error: ${event.message}`;
-          runBtn.disabled = false;
-        } else if (event.name) {
-          flowchart.upsertStage(event);
         }
       }
+    } catch (err) {
+      statusEl.textContent = `Error: ${err instanceof Error ? err.message : String(err)}`;
+    } finally {
+      runBtn.disabled = false;
     }
   });
 }
@@ -593,7 +642,7 @@ async function loadSkills() {
     state.skill = select.value;
     state.selectedAttemptId = null;
     state.selectedReferenceId = null;
-    document.getElementById('live-run-btn').disabled = !document.getElementById('live-file').files?.length || !state.skill;
+    updateLiveRunButtonState();
     refreshActiveTab();
   });
 }
@@ -620,6 +669,14 @@ function setupTabs() {
 (async function init() {
   setupTabs();
   setupLiveRun();
-  await loadSkills();
+  try {
+    await loadSkills();
+  } catch (err) {
+    // The entry point's own failure (e.g. the server is down, or Supabase
+    // is unreachable) - without this, a failed loadSkills() left the whole
+    // page silently inert: no skills in the dropdown, nothing else ever ran.
+    showError(document.querySelector('main'), err);
+    return;
+  }
   refreshActiveTab();
 })();

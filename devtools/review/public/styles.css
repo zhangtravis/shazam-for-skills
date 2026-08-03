@@ -83,6 +83,7 @@ main { padding: 1.5rem; max-width: 1500px; margin: 0 auto; }
 
 .item-detail { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 1.25rem; min-height: 200px; }
 .empty-state { color: var(--muted); }
+.error-state { color: var(--bad); }
 
 /* ---------------------------------------------------------------- shared bits reused inside stage cards */
 
