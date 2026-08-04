@@ -113,14 +113,17 @@ function metricsTable(metrics) {
   return table;
 }
 
-function diffTable(diffs) {
+function diffTable(diffs, bands) {
   const table = document.createElement('table');
   table.className = 'metrics';
-  table.innerHTML = '<thead><tr><th>metric</th><th>phase</th><th class="num">user</th><th class="num">ref mean</th><th class="num">ref range</th><th class="num">Δ</th></tr></thead>';
+  table.innerHTML = '<thead><tr><th>metric</th><th>phase</th><th class="num">user</th><th class="num">ref mean</th><th class="num">ref range</th><th class="num">Δ</th><th>conf</th></tr></thead>';
   const tbody = document.createElement('tbody');
   for (const [name, d] of Object.entries(diffs ?? {})) {
     const tr = document.createElement('tr');
     const range = d.referenceRange ? `[${fmt(d.referenceRange[0], 1)}, ${fmt(d.referenceRange[1], 1)}]` : '—';
+    // 'low' means the reference clips disagree past this metric's ceiling, or
+    // there are too few of them. Informational: the metric is still coached.
+    const confidence = bands?.[name]?.confidence ?? '—';
     tr.innerHTML = `
       <td class="${d.inBand ? 'in-band' : 'out-of-band'}">${name}</td>
       <td>${d.phase}</td>
@@ -128,6 +131,7 @@ function diffTable(diffs) {
       <td class="num">${fmt(d.referenceMean, 2)}</td>
       <td class="num">${range}</td>
       <td class="num ${d.inBand ? 'in-band' : 'out-of-band'}">${d.deltaFromMean > 0 ? '+' : ''}${fmt(d.deltaFromMean, 2)}</td>
+      <td class="${confidence === 'low' ? 'out-of-band' : 'in-band'}">${confidence}</td>
     `;
     tbody.appendChild(tr);
   }
@@ -676,7 +680,7 @@ async function stageDetail(stage, ctx) {
     }
     case 'diff': {
       const stills = ctx.phases ? await grabPhaseStills(ctx, ctx.phases) : null;
-      return el('div', null, [diffTable(stage.data.diffs), stills ? phaseStillsRow(stills) : null]);
+      return el('div', null, [diffTable(stage.data.diffs, stage.data.bands), stills ? phaseStillsRow(stills) : null]);
     }
     case 'feedback': {
       const d = stage.data;

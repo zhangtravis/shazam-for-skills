@@ -211,7 +211,7 @@ export function runStages(frames: FrameLandmarks[], opts: RunStagesOptions, onSt
       label: 'Diff vs. reference band',
       status: inBand === values.length ? 'ok' : inBand > 0 ? 'warn' : 'fail',
       summary: `${inBand}/${values.length} metrics in band`,
-      data: { diffs },
+      data: { diffs, bands: opts.referenceBand.metrics },
     });
   }
 
