@@ -30,4 +30,11 @@ describe('band confidence on real clips', () => {
     // 'ok' - change the expectation then, do not delete the test.
     expect(profile.elbowAngle.confidence).toBe('low');
   });
+
+  it('rates the remaining four metrics confident - all agree comfortably within their ceilings', () => {
+    expect(profile.kneeBend.confidence).toBe('ok');
+    expect(profile.stanceWidthRatio.confidence).toBe('ok');
+    expect(profile.releaseElbowExtension.confidence).toBe('ok');
+    expect(profile.followThroughHold.confidence).toBe('ok');
+  });
 });
