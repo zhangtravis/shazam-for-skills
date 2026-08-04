@@ -15,6 +15,15 @@ function metricsAt(value: number): ContractMetrics {
   };
 }
 
+const TOLERANCES = {
+  elbowAngle: { tolerance: 10, ceiling: 25, min: 0, max: 180 },
+  stanceWidthRatio: { tolerance: 0.15, ceiling: 0.35, min: 0 },
+  kneeBend: { tolerance: 10, ceiling: 25, min: 0, max: 180 },
+  elbowFlare: { tolerance: 5, ceiling: 12, min: 0, max: 180 },
+  releaseElbowExtension: { tolerance: 8, ceiling: 20, min: 0, max: 180 },
+  followThroughHold: { tolerance: 0.15, ceiling: 0.35, min: 0 },
+} as const;
+
 interface FakeClip {
   id: string;
   source: string | null;
@@ -50,11 +59,16 @@ describe('rebuildReferenceBand', () => {
       { id: 'b', source: 'synthetic', value: 100 },
     ]);
 
-    const result = await rebuildReferenceBand(store as any, 'basketball-free-throw');
+    const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
+      tolerances: TOLERANCES,
+    });
 
     expect(result.nClips).toBe(2);
     expect(store.upserts).toHaveLength(1);
-    expect(store.upserts[0].metrics.elbowAngle.range).toEqual([80, 100]);
+    // mean 90, sample SD of [80,100] is 14.14, inside [10, 25], so it drives
+    // the width - not the raw [80,100] extrema.
+    expect(store.upserts[0].metrics.elbowAngle.range[0]).toBeCloseTo(75.86, 2);
+    expect(store.upserts[0].metrics.elbowAngle.range[1]).toBeCloseTo(104.14, 2);
     expect(store.upserts[0].metrics.elbowAngle.mean).toBe(90);
   });
 
@@ -70,12 +84,16 @@ describe('rebuildReferenceBand', () => {
 
     const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
       source: 'synthetic',
+      tolerances: TOLERANCES,
     });
 
     expect(result.nClips).toBe(2);
     expect(result.sourceExtractionIds).toEqual(['extraction-gen-a', 'extraction-gen-b']);
-    // 10 would have become the low endpoint of every band had it leaked in.
-    expect(store.upserts[0].metrics.elbowAngle.range).toEqual([80, 100]);
+    // 10 would have pulled the mean and widened the sample SD had it leaked
+    // in - it does not, so the band is the same [80,100]-derived range as
+    // the two-clip case above.
+    expect(store.upserts[0].metrics.elbowAngle.range[0]).toBeCloseTo(75.86, 2);
+    expect(store.upserts[0].metrics.elbowAngle.range[1]).toBeCloseTo(104.14, 2);
   });
 
   it('reports belowFloor rather than printing or throwing', async () => {
@@ -83,6 +101,7 @@ describe('rebuildReferenceBand', () => {
 
     const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
       minClips: 5,
+      tolerances: TOLERANCES,
     });
 
     expect(result.belowFloor).toBe(true);
@@ -99,6 +118,7 @@ describe('rebuildReferenceBand', () => {
 
     const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
       minClips: 5,
+      tolerances: TOLERANCES,
     });
 
     expect(result.belowFloor).toBe(false);
@@ -111,7 +131,7 @@ describe('rebuildReferenceBand', () => {
     const store = fakeStore([{ id: 'seeded', source: null, value: 10 }]);
 
     await expect(
-      rebuildReferenceBand(store as any, 'basketball-free-throw', { source: 'synthetic' }),
+      rebuildReferenceBand(store as any, 'basketball-free-throw', { source: 'synthetic', tolerances: TOLERANCES }),
     ).rejects.toThrow(/no pose extractions/i);
   });
 });

@@ -25,7 +25,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Page } from 'playwright';
-import { analyzeReferenceClip, buildToleranceProfile, type FrameLandmarks, type LateralityConfig } from 'pipeline';
+import {
+  analyzeReferenceClip, buildToleranceProfile, type FrameLandmarks, type LateralityConfig, type MetricToleranceProfile,
+} from 'pipeline';
 import { SupabaseStore } from 'supabase-client';
 import { probeVideo } from './probeVideo';
 import { openExtractionSession, extractClipLandmarks as extractRaw } from './browserExtraction';
@@ -39,6 +41,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const skillEntry = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'content', 'skills.json'), 'utf8')) as {
   id: string;
   laterality: LateralityConfig;
+  metricTolerances: MetricToleranceProfile;
 };
 
 async function extractClipLandmarks(page: Page, label: string, fps: number, frameCount: number): Promise<FrameLandmarks[]> {
@@ -127,7 +130,7 @@ async function main() {
     console.warn(`\n${skipped} of ${extractionIds.length} clip(s) excluded from the reference band on laterality confidence - see SKIPPING lines above.`);
   }
 
-  const profile = buildToleranceProfile(allMetrics);
+  const profile = buildToleranceProfile(allMetrics, skillEntry.metricTolerances);
   const band = await store.upsertReferenceBand({ skill: SKILL_ID, metrics: profile, sourceExtractionIds: confidentExtractionIds });
   console.log(`\nwrote reference_bands.id=${band.id} from ${confidentExtractionIds.length} clip(s) (of ${extractionIds.length} extracted)`);
 

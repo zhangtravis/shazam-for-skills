@@ -1,29 +1,80 @@
-import type { ContractMetrics, MetricName, ToleranceBand, ToleranceProfile, DiffResult, Phase } from './types';
+import type {
+  ContractMetrics, MetricName, MetricTolerance, MetricToleranceProfile,
+  ToleranceBand, ToleranceProfile, DiffResult, Phase, BandConfidence,
+} from './types';
 
-/** Aggregates a metric's values across every reference clip for a skill
- * into a tolerance band: mean + [min,max] range, NOT a single clip as
- * ground truth. A skill backed by one clip degrades to a zero-width band
- * (min===max===mean) - handle that gracefully; it will flag essentially any
- * deviation as out-of-band, which is an expected degenerate case, not
- * evidence of a uniformly bad attempt. See docs/PIPELINE.md §7. */
-export function aggregateToleranceBand(phase: Phase, values: number[]): ToleranceBand {
-  if (values.length === 0) throw new Error('aggregateToleranceBand: no values to aggregate');
-  const mean = values.reduce((a, b) => a + b, 0) / values.length;
-  const range: [number, number] = [Math.min(...values), Math.max(...values)];
-  return { phase, mean, range, nClips: values.length };
+/** How many standard deviations of reference-clip disagreement the band
+ * spans. 1.0 covers ~68% of a normal population - chosen because at n=3 the
+ * old raw min/max landed near +/-1 SD, so this keeps existing bands roughly
+ * where they were rather than silently widening every one. Conventional, not
+ * derived: fitting it needs coach-labelled clips (see the design doc's
+ * calibration experiment). */
+const SD_MULTIPLIER = 1.0;
+
+/** Below this, spread carries no information: one clip has none at all, and
+ * two give a single degree of freedom. Distinct from `RebuildResult.belowFloor`
+ * (default 5), which describes a whole REBUILD rather than one band. */
+const MIN_CLIPS_FOR_CONFIDENCE = 3;
+
+/** Sample standard deviation (n-1 denominator). Short-circuits below two
+ * values because n-1 would be 0 there: the division is 0/0, which is NaN, not
+ * 0 - and a NaN would sail through `clamp` and poison the band silently. */
+function sampleStandardDeviation(values: number[], mean: number): number {
+  if (values.length < 2) return 0;
+  const sumSquares = values.reduce((acc, v) => acc + (v - mean) ** 2, 0);
+  return Math.sqrt(sumSquares / (values.length - 1));
 }
 
-/** Builds a full tolerance profile (one band per contract metric) from
- * every reference clip's ContractMetrics for a skill - see
- * `reference_bands` in docs/ARCHITECTURE.md: one row per skill, not one
- * per camera angle. */
-export function buildToleranceProfile(clipsMetrics: ContractMetrics[]): ToleranceProfile {
+/** Aggregates a metric's values across every reference clip into a band:
+ * `mean +/- clamp(K * sampleSD, tolerance, ceiling)`, then clamped to the
+ * metric's physically possible range.
+ *
+ * Replaces a raw [min, max] range. Min/max is an extremum statistic -
+ * monotonically non-decreasing in sample size - so it collapsed to zero width
+ * at one clip (flagging everything) and widened without limit as clips were
+ * added (flagging nothing). There was no n at which it was calibrated. See
+ * docs/PIPELINE.md section 7. */
+export function aggregateToleranceBand(
+  phase: Phase,
+  values: number[],
+  tolerance: MetricTolerance,
+): ToleranceBand {
+  if (values.length === 0) throw new Error('aggregateToleranceBand: no values to aggregate');
+  if (tolerance.tolerance > tolerance.ceiling) {
+    throw new Error(
+      `aggregateToleranceBand: tolerance (${tolerance.tolerance}) exceeds ceiling ` +
+        `(${tolerance.ceiling}) - clamp would return the wrong bound. Fix content/skills.json.`,
+    );
+  }
+
+  const mean = values.reduce((a, b) => a + b, 0) / values.length;
+  const scaledSpread = SD_MULTIPLIER * sampleStandardDeviation(values, mean);
+  const halfWidth = Math.min(Math.max(scaledSpread, tolerance.tolerance), tolerance.ceiling);
+
+  let low = mean - halfWidth;
+  let high = mean + halfWidth;
+  if (tolerance.min !== undefined) low = Math.max(low, tolerance.min);
+  if (tolerance.max !== undefined) high = Math.min(high, tolerance.max);
+
+  const confidence: BandConfidence =
+    scaledSpread > tolerance.ceiling || values.length < MIN_CLIPS_FOR_CONFIDENCE ? 'low' : 'ok';
+
+  return { phase, mean, range: [low, high], nClips: values.length, confidence };
+}
+
+/** Builds a full tolerance profile (one band per contract metric) from every
+ * reference clip's ContractMetrics for a skill - see `reference_bands` in
+ * docs/ARCHITECTURE.md: one row per skill, not one per camera angle. */
+export function buildToleranceProfile(
+  clipsMetrics: ContractMetrics[],
+  tolerances: MetricToleranceProfile,
+): ToleranceProfile {
   const names = Object.keys(clipsMetrics[0]) as MetricName[];
   const profile = {} as ToleranceProfile;
   for (const name of names) {
     const phase = clipsMetrics[0][name].phase;
     const values = clipsMetrics.map((m) => m[name].value);
-    profile[name] = aggregateToleranceBand(phase, values);
+    profile[name] = aggregateToleranceBand(phase, values, tolerances[name]);
   }
   return profile;
 }

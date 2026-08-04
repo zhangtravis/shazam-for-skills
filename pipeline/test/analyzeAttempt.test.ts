@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { analyzeAttempt } from '../src/analyzeAttempt';
 import { analyzeReferenceClip } from '../src/analyzeReferenceClip';
 import { buildToleranceProfile } from '../src/diff';
-import { BASKETBALL_LATERALITY_CONFIG } from './fixtures';
+import { BASKETBALL_LATERALITY_CONFIG, TEST_TOLERANCES } from './fixtures';
 import type { FrameLandmarks } from '../src/types';
 import realRight from './fixtures/real-clip-free-throw-right.json';
 import realBack from './fixtures/real-clip-free-throw-back.json';
@@ -20,12 +20,12 @@ function referenceMetrics(frames: FrameLandmarks[]) {
 
 describe('analyzeAttempt - regression anchors on real captured data', () => {
   it('diffing a clip against a single-clip profile built from itself produces an exact, zero-delta in-band match for every metric', () => {
-    // A single-clip reference band is a documented degenerate case
-    // (zero-width range = the clip's own value) - self-comparison against
-    // it is a precise, deterministic anchor: since analyzeAttempt and
+    // A single-clip reference band is centred on the clip's own value with
+    // the declared tolerance as its half-width - self-comparison against it
+    // is a precise, deterministic anchor: since analyzeAttempt and
     // analyzeReferenceClip share the same extraction/metric code, the
     // user value must exactly equal the band mean.
-    const profile = buildToleranceProfile([referenceMetrics(rightFrames)]);
+    const profile = buildToleranceProfile([referenceMetrics(rightFrames)], TEST_TOLERANCES);
     const result = analyzeAttempt(rightFrames, profile, BASKETBALL_LATERALITY_CONFIG);
     expect(result.valid).toBe(true);
     if (!result.valid) return;
@@ -35,13 +35,22 @@ describe('analyzeAttempt - regression anchors on real captured data', () => {
     }
   });
 
-  it('a clip that contributed to a multi-clip band always falls in-band against that band, by construction', () => {
-    const profile = buildToleranceProfile([referenceMetrics(rightFrames), referenceMetrics(backFrames)]);
+  it('a contributing clip falls in-band except where the ceiling capped that metric', () => {
+    // Was "always in-band, by construction" - true only while the band was a
+    // raw [min,max] range. A capped half-width means a contributing outlier
+    // can now sit outside the band it helped build, which is what the cap is
+    // FOR. elbowFlare is exactly that case: right=59.3 vs back=9.6 (a
+    // cross-view pool - see #40) leaves the clip 24.9 from the mean against a
+    // ceiling of 12.
+    const profile = buildToleranceProfile(
+      [referenceMetrics(rightFrames), referenceMetrics(backFrames)],
+      TEST_TOLERANCES,
+    );
     const result = analyzeAttempt(rightFrames, profile, BASKETBALL_LATERALITY_CONFIG);
     expect(result.valid).toBe(true);
     if (!result.valid) return;
     for (const [name, d] of Object.entries(result.diffs)) {
-      expect(d.inBand, name).toBe(true);
+      expect(d.inBand, name).toBe(name !== 'elbowFlare');
     }
   });
 
@@ -51,7 +60,7 @@ describe('analyzeAttempt - regression anchors on real captured data', () => {
     // checkAttemptValidity's 50% threshold. If pose extraction, the
     // validity gate, or its threshold ever regress, this must fail loudly
     // here rather than silently starting to "diff" garbage.
-    const profile = buildToleranceProfile([referenceMetrics(rightFrames)]);
+    const profile = buildToleranceProfile([referenceMetrics(rightFrames)], TEST_TOLERANCES);
     const result = analyzeAttempt(right2Frames, profile, BASKETBALL_LATERALITY_CONFIG);
     expect(result.valid).toBe(false);
     if (result.valid) return;
@@ -59,7 +68,7 @@ describe('analyzeAttempt - regression anchors on real captured data', () => {
   });
 
   it('rejects empty input without crashing', () => {
-    const profile = buildToleranceProfile([referenceMetrics(rightFrames)]);
+    const profile = buildToleranceProfile([referenceMetrics(rightFrames)], TEST_TOLERANCES);
     const result = analyzeAttempt([], profile, BASKETBALL_LATERALITY_CONFIG);
     expect(result.valid).toBe(false);
     if (result.valid) return;
@@ -67,7 +76,7 @@ describe('analyzeAttempt - regression anchors on real captured data', () => {
   });
 
   it('reports a finite canonical yaw, computed the same way analyzeReferenceClip does', () => {
-    const profile = buildToleranceProfile([referenceMetrics(rightFrames)]);
+    const profile = buildToleranceProfile([referenceMetrics(rightFrames)], TEST_TOLERANCES);
     const result = analyzeAttempt(rightFrames, profile, BASKETBALL_LATERALITY_CONFIG);
     expect(result.valid).toBe(true);
     if (!result.valid) return;
@@ -79,7 +88,7 @@ describe('analyzeAttempt - regression anchors on real captured data', () => {
     // free-throw-woman-right has a decisive excursion margin (~1.1%), so
     // this exercises the diff/out-of-band mechanism without also exercising
     // the laterality-confidence gate.
-    const profile = buildToleranceProfile([referenceMetrics(rightFrames)]);
+    const profile = buildToleranceProfile([referenceMetrics(rightFrames)], TEST_TOLERANCES);
     const result = analyzeAttempt(womanRightFrames, profile, BASKETBALL_LATERALITY_CONFIG);
     expect(result.valid).toBe(true);
     if (!result.valid) return;
@@ -94,7 +103,7 @@ describe('analyzeAttempt - regression anchors on real captured data', () => {
     // as a regression anchor, not just a laterality.ts unit test, so a
     // future change to analyzeAttempt's gate ordering can't silently start
     // diffing this clip against a side it isn't actually confident about.
-    const profile = buildToleranceProfile([referenceMetrics(rightFrames)]);
+    const profile = buildToleranceProfile([referenceMetrics(rightFrames)], TEST_TOLERANCES);
     const result = analyzeAttempt(backFrames, profile, BASKETBALL_LATERALITY_CONFIG);
     expect(result.valid).toBe(false);
     if (result.valid) return;

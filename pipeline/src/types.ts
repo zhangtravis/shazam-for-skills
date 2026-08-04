@@ -59,11 +59,35 @@ export interface ContractMetrics {
 
 export type MetricName = keyof ContractMetrics;
 
+/** Per-metric band-width bounds, declared per skill in
+ * content/skills.json's `metricTolerances` and passed in as a parameter -
+ * pipeline/ never reads it from disk. `tolerance` is the MINIMUM band
+ * half-width ("a difference smaller than this is not worth coaching"), which
+ * is also what a single-clip band falls back to. `ceiling` is the maximum,
+ * which bounds how far disagreeing clips can widen the band. `min`/`max` clamp
+ * the resulting RANGE to physically possible values (a follow-through hold
+ * cannot be negative), producing an asymmetric band near a boundary. */
+export interface MetricTolerance {
+  tolerance: number;
+  ceiling: number;
+  min?: number;
+  max?: number;
+}
+
+export type MetricToleranceProfile = Record<MetricName, MetricTolerance>;
+
+/** 'low' means the band is not to be trusted - either the reference clips
+ * disagree past `ceiling`, or there are too few of them to estimate a spread.
+ * Informational only: it is stored and displayed, and deliberately does NOT
+ * gate coaching (MVP decision, see the design doc). */
+export type BandConfidence = 'ok' | 'low';
+
 export interface ToleranceBand {
   phase: Phase;
   mean: number;
   range: [number, number];
   nClips: number;
+  confidence: BandConfidence;
 }
 
 export type ToleranceProfile = Record<MetricName, ToleranceBand>;

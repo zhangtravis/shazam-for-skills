@@ -15,6 +15,14 @@
     ],
     "worstMarginRatio": 0.004854488971701219
   },
+  "metricTolerances": {
+    "elbowAngle": { "tolerance": 10, "ceiling": 25, "min": 0, "max": 180 },
+    "stanceWidthRatio": { "tolerance": 0.15, "ceiling": 0.35, "min": 0 },
+    "kneeBend": { "tolerance": 10, "ceiling": 25, "min": 0, "max": 180 },
+    "elbowFlare": { "tolerance": 5, "ceiling": 12, "min": 0, "max": 180 },
+    "releaseElbowExtension": { "tolerance": 8, "ceiling": 20, "min": 0, "max": 180 },
+    "followThroughHold": { "tolerance": 0.15, "ceiling": 0.35, "min": 0 }
+  },
   "instructions": [
     "Feet shoulder-width, shooting foot slightly ahead",
     "Ball in the shot pocket, shooting elbow under the ball",

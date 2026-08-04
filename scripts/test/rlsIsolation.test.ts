@@ -62,6 +62,7 @@ const toleranceBand = (phase: Phase, mean: number): ToleranceBand => ({
   mean,
   range: [mean - 5, mean + 5],
   nClips: 2,
+  confidence: 'ok',
 });
 
 const profile: ToleranceProfile = {

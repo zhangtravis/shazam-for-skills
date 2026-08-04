@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { analyzeReferenceClip, type FrameLandmarks, type LateralityConfig } from 'pipeline';
+import { analyzeReferenceClip, type FrameLandmarks, type LateralityConfig, type MetricToleranceProfile } from 'pipeline';
 import { rebuildReferenceBand } from 'reference-bands';
 import { SupabaseStore, VIDEO_CLIPS_BUCKET, videoClipPath, type GenerationMetadata } from 'supabase-client';
 
@@ -127,6 +127,8 @@ async function main() {
   const skill = (Array.isArray(skillsRaw) ? skillsRaw : [skillsRaw]).find((s: any) => s.id === SKILL_ID);
   if (!skill) throw new Error(`skills.json has no entry for "${SKILL_ID}"`);
   const laterality: LateralityConfig = skill.laterality;
+  const tolerances: MetricToleranceProfile = skill.metricTolerances;
+  if (!tolerances) throw new Error(`skills.json entry "${SKILL_ID}" has no metricTolerances block`);
 
   const store = new SupabaseStore('service');
   await store.ensureBucket(VIDEO_CLIPS_BUCKET);
@@ -216,7 +218,7 @@ async function main() {
     console.error();
   }
 
-  const result = await rebuildReferenceBand(store, SKILL_ID, { source: 'synthetic', minClips: MIN_CLIPS });
+  const result = await rebuildReferenceBand(store, SKILL_ID, { source: 'synthetic', minClips: MIN_CLIPS, tolerances });
   console.log(`reference_bands.id=${result.bandId} rebuilt from ${result.nClips} synthetic clip(s)`);
   console.log(`  ${result.labels.join('\n  ')}`);
 

@@ -1,4 +1,6 @@
-import type { WorldLandmark, Landmark, ContractMetrics, Phase, ToleranceBand } from '../src/types';
+import type {
+  WorldLandmark, Landmark, ContractMetrics, Phase, ToleranceBand, MetricToleranceProfile, BandConfidence,
+} from '../src/types';
 import type { LateralityConfig } from '../src/laterality';
 import * as L from '../src/landmarks';
 
@@ -28,9 +30,26 @@ export function makeImageLandmarks(overrides: Partial<Record<number, Landmark>> 
   return arr;
 }
 
-export function makeToleranceBand(phase: Phase, mean: number, range: [number, number], nClips = 2): ToleranceBand {
-  return { phase, mean, range, nClips };
+export function makeToleranceBand(
+  phase: Phase,
+  mean: number,
+  range: [number, number],
+  nClips = 2,
+  confidence: BandConfidence = 'ok',
+): ToleranceBand {
+  return { phase, mean, range, nClips, confidence };
 }
+
+/** Mirrors content/skills.json's `metricTolerances` exactly. Duplicated
+ * rather than read from disk so pipeline's tests stay filesystem-free. */
+export const TEST_TOLERANCES: MetricToleranceProfile = {
+  elbowAngle: { tolerance: 10, ceiling: 25, min: 0, max: 180 },
+  stanceWidthRatio: { tolerance: 0.15, ceiling: 0.35, min: 0 },
+  kneeBend: { tolerance: 10, ceiling: 25, min: 0, max: 180 },
+  elbowFlare: { tolerance: 5, ceiling: 12, min: 0, max: 180 },
+  releaseElbowExtension: { tolerance: 8, ceiling: 20, min: 0, max: 180 },
+  followThroughHold: { tolerance: 0.15, ceiling: 0.35, min: 0 },
+};
 
 export function makeContractMetrics(overrides: Partial<Record<keyof ContractMetrics, number>> = {}): ContractMetrics {
   return {

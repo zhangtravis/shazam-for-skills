@@ -1,4 +1,4 @@
-import { buildToleranceProfile, type ContractMetrics } from 'pipeline';
+import { buildToleranceProfile, type ContractMetrics, type MetricToleranceProfile } from 'pipeline';
 import type { ClipSource, SkillId, SupabaseStore } from 'supabase-client';
 
 export interface RebuildOptions {
@@ -12,6 +12,10 @@ export interface RebuildOptions {
   source?: ClipSource;
   /** Below this many clips the result is flagged, never blocked. Default 5. */
   minClips?: number;
+  /** Per-metric band-width bounds, from content/skills.json's
+   * `metricTolerances`. Required: this package composes pipeline, and
+   * pipeline never reads config from disk. */
+  tolerances: MetricToleranceProfile;
 }
 
 export interface RebuildResult {
@@ -50,7 +54,7 @@ export interface RebuildResult {
 export async function rebuildReferenceBand(
   store: SupabaseStore,
   skill: SkillId,
-  options: RebuildOptions = {},
+  options: RebuildOptions,
 ): Promise<RebuildResult> {
   const minClips = options.minClips ?? 5;
 
@@ -68,7 +72,10 @@ export async function rebuildReferenceBand(
     );
   }
 
-  const profile = buildToleranceProfile(contributing.map((e) => e.features as ContractMetrics));
+  const profile = buildToleranceProfile(
+    contributing.map((e) => e.features as ContractMetrics),
+    options.tolerances,
+  );
   const sourceExtractionIds = contributing.map((e) => e.id);
 
   const band = await store.upsertReferenceBand({ skill, metrics: profile, sourceExtractionIds });
