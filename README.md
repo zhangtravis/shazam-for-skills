@@ -24,6 +24,10 @@ real vs. a named interim stand-in.
    reference clips in Google Flow, where to put them, and the accept/reject
    checklist. Read it before generating anything, because with ADR 0011's
    gates dropped your own eyes are the only quality check that exists.
+5. `content/skills.json` - per-skill declarations, including each metric's
+   tolerance-band width (`metricTolerances`: `tolerance`/`ceiling`/`min`/`max`
+   per metric) - see `docs/PIPELINE.md` §7 for how those feed the aggregation
+   math.
 
 ## Setup
 

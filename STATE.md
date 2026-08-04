@@ -28,6 +28,10 @@
 - `npm run fetch-model --workspace scripts` fetches the 9MB pose model (fresh clones can extract).
 - **RLS live on all four tables**, storage owner-scoped — `npm test --workspace scripts` → 12
   passing, verified 2026-07-30 on Travis's machine only.
+- **Tolerance bands now use declared width, not clip extrema** — `mean ± clamp(K×SD, tolerance,
+  ceiling)` per metric, `K = 1.0`, widths declared in `content/skills.json`'s `metricTolerances`.
+  Informational `confidence` (`'ok'`/`'low'`) surfaced in `devtools/review`; on the three real
+  side-view fixtures, 1 of 6 metrics (`elbowAngle`) reads `'low'`, pending #41.
 
 ## Not built yet
 
@@ -43,10 +47,6 @@ the app's scrubbable overlay player (no endpoint exposes raw `pose_extractions.l
 - **`extractor/` is not wired into `workers/`.** `mocapWorker.ts` still uses the browser harness;
   the swap waits on #12's metric-level comparison (ContractMetrics delta vs. band width).
 - **One extraction runtime (#38)** — `extract.html`/`staticServer.ts` are transitional.
-- **Tolerance-band width — spec + plan approved, NO CODE YET.** Bands become
-  `mean ± clamp(K×SD, tolerance, ceiling)`, widths declared per metric in `content/skills.json`;
-  changes `buildToleranceProfile`/`rebuildReferenceBand` signatures. Plan:
-  `docs/superpowers/plans/2026-08-04-tolerance-band-width.md`.
 - `0004_storage_access_scoping.sql` is not idempotent for its own policies; a `drop policy if
   exists` follow-up would let `db push` replay without `migration repair`.
 

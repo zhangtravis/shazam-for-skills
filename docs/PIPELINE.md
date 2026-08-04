@@ -566,21 +566,30 @@ in the shared detector.
 
 ## 7. Multi-clip reference aggregation (tolerance bands)
 
-- **One tolerance band per skill**, aggregated across every reference clip
-  for that skill regardless of camera angle (`buildToleranceProfile` in
-  `pipeline/src/diff.ts`; see docs/ARCHITECTURE.md's "Data model" for the
-  `reference_bands` table this feeds). Aggregate every metric across all
-  contributing clips into a mean and a `[min, max]` range, rather than
-  treating any single clip's numbers as ground truth. The aggregation math is
-  fully skill-agnostic: it operates on named metric values and never needs to
-  know what they measure.
-- **Degenerate single-clip case:** a band backed by only one clip
-  necessarily produces a zero-width band (`min == max == mean`). Handle this
-  without dividing by zero or erroring, but be aware of the consequence: a
-  zero-width band will flag essentially *any* deviation as "out of band."
-  Seeing every metric flagged for an attempt compared against a single-clip
-  band is an expected degenerate outcome, not evidence of a uniformly bad
-  attempt — do not over-interpret it.
+- **One tolerance band per skill**, aggregated across every reference clip for
+  that skill regardless of camera angle (`buildToleranceProfile` in
+  `pipeline/src/diff.ts`). Each metric's band is
+  `mean ± clamp(K × sampleSD, tolerance, ceiling)`, then clamped to the
+  metric's physically possible range. `K = 1.0`. The aggregation math stays
+  skill-agnostic: it operates on named metric values and never needs to know
+  what they measure.
+- **`tolerance` and `ceiling` are declared per skill**, in
+  `content/skills.json`'s `metricTolerances`, and passed into `pipeline` as a
+  parameter — `pipeline/` never reads config from disk. `tolerance` is the
+  minimum half-width ("a difference smaller than this is not worth
+  coaching"), which is also what a one-clip band falls back to instead of
+  collapsing to zero. `ceiling` is the maximum, which stops disagreeing clips
+  widening the band without limit. Physical bounds (`min`/`max`) clamp the
+  resulting range, so a band can be asymmetric near a boundary — a
+  follow-through hold cannot be negative.
+- **`confidence` is informational.** A band reads `'low'` when the clips
+  disagree past `ceiling`, or when there are fewer than 3 of them. It is
+  stored and displayed in `devtools/review`, and deliberately does NOT gate
+  coaching. A capped band also means a contributing clip can fall outside the
+  band it helped build — that is the cap working, not a bug.
+
+Why not raw `[min, max]`, and how to tune the declared widths as the reference
+set grows: `docs/superpowers/specs/2026-08-03-tolerance-band-design.md`.
 - **The dominant source of a bad tolerance band is phase-detection error on
   one of the contributing clips, not real biomechanical variation between
   clips.** As a calibration expectation *observed on free-throw footage*: once

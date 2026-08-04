@@ -14,11 +14,12 @@ For "what is true right now" rather than "what changed", read `STATE.md` instead
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
 ## 2026-08-03/04 — Travis (debugger overlay fix; two pipeline bugs found and filed; band-width
-spec + plan, no code yet)
+fix implemented and merged)
 
 **TL;DR:** The debugger was hiding half the skeleton — fixed. Chasing *why* turned up two real
 pipeline bugs (#40, #41) and a third, structural one in how the reference band is built. The band
-fix has an approved spec and implementation plan but **no code yet**.
+fix is now implemented and merged (commits `9d48c50`, `0b2dfb0`, `d6fee7a`, `ee85800`) — see
+"Band width" below, updated from this entry's original "specced, not built."
 
 **The overlay bug.** `devtools/review`'s skeleton overlay only ever drew one arm on side-view
 clips. The root cause was not the pose model: the renderer skipped any landmark with
@@ -44,11 +45,19 @@ and dimmed, plus a checkbox to reproduce the old gated view.
   by different shooters, so the issue proposes one Flow clip pair (same prompt, two angles) to
   settle it before any code.
 
-**Band width — specced, not built.** `aggregateToleranceBand` uses raw `[min, max]`, an extremum
-statistic: it collapses to zero width at one clip and widens without limit as clips are added, so
-there is no n at which it is calibrated. Design and plan approved:
-`docs/superpowers/specs/2026-08-03-tolerance-band-design.md` and
-`docs/superpowers/plans/2026-08-04-tolerance-band-width.md`.
+**Band width — implemented.** The old `aggregateToleranceBand` used raw `[min, max]`, an extremum
+statistic: it collapsed to zero width at one clip and widened without limit as clips were added,
+so there was no n at which it was calibrated. Now each metric's band is
+`mean ± clamp(K × sampleSD, tolerance, ceiling)` (`K = 1.0`), clamped to a physical range, with
+`tolerance`/`ceiling` declared per metric in `content/skills.json`'s new `metricTolerances` block
+(`pipeline/` still never reads config from disk — it's a required parameter). Bands now also carry
+an informational `'ok'`/`'low'` `confidence` (low when clips disagree past `ceiling`, or fewer
+than 3 contribute), surfaced in `devtools/review`'s diff card. `buildToleranceProfile` and
+`rebuildReferenceBand` both gained the required tolerances parameter as part of this — see "What
+this means for you" below. On the three real side-view fixtures, 1 of 6 metrics (`elbowAngle`)
+reads `'low'`, entirely because of #41 below (still open, not fixed by this). Design, plan, and
+full docs: `docs/superpowers/specs/2026-08-03-tolerance-band-design.md`,
+`docs/superpowers/plans/2026-08-04-tolerance-band-width.md`, `docs/PIPELINE.md` §7.
 
 **Also:** `docs/PIPELINE.md` §0.2 was stale — it pointed at `pipeline/src/shootingSide.ts`, a file
 that no longer exists, and claimed only coaching assets were data. Laterality has lived in
@@ -64,9 +73,9 @@ declarations are data and which are still TypeScript.
   I'll gate it to the scrub player.
 - **#41 is in shared pipeline code and is not cosmetic.** If you go near `keyEvents.ts`, that's
   the bug, and it has a fixture that reproduces it without a network.
-- **A signature change is coming.** When the band plan runs, `buildToleranceProfile` and
-  `rebuildReferenceBand` both gain a required tolerances parameter. Anything of yours calling
-  them will stop compiling. Not done yet — this is warning, not a surprise.
+- **The signature change happened.** `buildToleranceProfile` and `rebuildReferenceBand` both now
+  take a required tolerances parameter (`9d48c50`). If anything of yours calls either, it will not
+  compile until you pass one — `content/skills.json`'s `metricTolerances` is where it comes from.
 - A `git stash pop` left conflict markers in `STATE.md` and `app.js`; both resolved by merging
   rather than picking a side. **Warning:** a second pop also duplicated a constant block in
   `app.js` with *no* conflict marker — a syntax error `checkState` cannot see, since it only
