@@ -49,6 +49,7 @@ the app's scrubbable overlay player (no endpoint exposes raw `pose_extractions.l
 - **One extraction runtime (#38)** — `extract.html`/`staticServer.ts` are transitional.
 - `0004_storage_access_scoping.sql` is not idempotent for its own policies; a `drop policy if
   exists` follow-up would let `db push` replay without `migration repair`.
+- **Live `reference_bands` row still reflects the old min/max ingest (no `confidence`)** — rerun `npm run ingest-references --workspace scripts basketball-free-throw` to re-derive it.
 
 ## Blocked / needs a human
 

@@ -123,7 +123,12 @@ function diffTable(diffs, bands) {
     const range = d.referenceRange ? `[${fmt(d.referenceRange[0], 1)}, ${fmt(d.referenceRange[1], 1)}]` : '—';
     // 'low' means the reference clips disagree past this metric's ceiling, or
     // there are too few of them. Informational: the metric is still coached.
+    // Missing/'—' happens for any `reference_bands` row written before this
+    // field existed (the old min/max ingest never wrote it) - it means
+    // "unknown", not "confident", so it must not read as the green in-band
+    // class or a stale row looks trustworthy when it's just unmeasured.
     const confidence = bands?.[name]?.confidence ?? '—';
+    const confidenceClass = confidence === 'low' ? 'out-of-band' : confidence === 'ok' ? 'in-band' : 'meta';
     tr.innerHTML = `
       <td class="${d.inBand ? 'in-band' : 'out-of-band'}">${name}</td>
       <td>${d.phase}</td>
@@ -131,7 +136,7 @@ function diffTable(diffs, bands) {
       <td class="num">${fmt(d.referenceMean, 2)}</td>
       <td class="num">${range}</td>
       <td class="num ${d.inBand ? 'in-band' : 'out-of-band'}">${d.deltaFromMean > 0 ? '+' : ''}${fmt(d.deltaFromMean, 2)}</td>
-      <td class="${confidence === 'low' ? 'out-of-band' : 'in-band'}">${confidence}</td>
+      <td class="${confidenceClass}">${confidence}</td>
     `;
     tbody.appendChild(tr);
   }
