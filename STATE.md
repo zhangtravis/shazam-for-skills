@@ -6,58 +6,65 @@
      3. Nothing enters "Works today" without the command that verified it.
      4. Never commit a conflict marker. -->
 
-**Last updated:** 2026-08-02 · merge of Richard's session (app/api/workers, verified live;
-same-day follow-up: gallery-pick + devtools/review rebuilt) and Travis's session (extractor/, RLS)
+**Last updated:** 2026-08-04 · Richard's app/devtools + Travis's extractor + debugger/band session
 
 ## Works today
 
 - **The full record→upload→process loop, verified live end-to-end against the real (shared)
-  Supabase project, not a mock.** Real clip uploaded via a signed URL, `mocapWorker.ts` extracted
-  it, `coachWorker.ts` made a real Claude call, `GET /v1/attempts/:id` returned `status:
-  "complete"` with real diffs/coachOutput/stillUrls, and the app rendered it correctly in-browser.
-  Gallery-pick (`expo-image-picker`) now built on the Record screen too.
-- **All 6 migrations (`0001`-`0006`) are applied on the shared project and tracked by the Supabase
-  CLI** (`supabase migration list --db-url ...`) - supersedes any earlier note about `0005`/`0006`
-  needing manual application.
-- **`devtools/review` is now a stage-by-stage pipeline debugger**, not a read-only viewer: every
-  stage (extraction through diff/feedback/rendering) is its own card, with a scrubbable
-  frame-by-frame skeleton-overlay player, a feature time-series chart, and a real per-stage
-  visual (yaw compass / skeleton-overlaid stills via client-side `grabStill`) for both Reference
-  clips and Attempts, plus a fresh live upload (`POST /api/live-run`, SSE-streamed, persists like
-  a real attempt). Verified live end-to-end, then given a real code-review pass (type-safe
-  `runStages` return value, extension allowlist, fail-fast on a missing reference band, guarded
-  upload size, every frontend loader shows real errors instead of hanging). See SESSION-NOTES.md.
-- **`extractor/` exists (Python, ADR 0002, MediaPipe native)** — emits `extract.html`'s exact
-  `FrameLandmarks` JSON shape, `.venv/bin/pytest` → 9 passing. **Not yet wired into `workers/`**
-  (still uses the Playwright/browser harness). **Never run it on footage with a person in it** -
-  see `extractor/README.md` for why. `npm run fetch-model --workspace scripts` downloads the 9MB
-  pose model, clearing "nothing can extract poses on a fresh clone."
-- **RLS live on all four tables, storage owner-scoped in both buckets** - verified 2026-07-30 on
-  Travis's machine only, not independently re-verified since.
-- `api`/`workers`/`app` typecheck clean, 187+ tests across workspaces incl. regression coverage
-  for 3 real bugs found by exercising the code (`652cbcc`/`63ab4dd`). `devtools-review` typechecks
-  clean, no test suite of its own (hand-verified in-browser). `pipeline` → 121; `coach` → 18;
-  `supabase-client` → 7.
+  project.** Signed-URL upload → `mocapWorker.ts` 144/144 → real Claude call → `GET
+  /v1/attempts/:id` = `complete`, rendered in-browser. Gallery-pick built too.
+- **`devtools/review` is a stage-by-stage pipeline debugger**: per-stage cards, scrubbable
+  skeleton-overlay player, feature chart, per-stage visuals (yaw compass / `grabStill` stills),
+  stored clips + live SSE upload. Overlay draws ALL landmarks, dashing those under 0.5
+  visibility — verified in-browser against the far arm it used to hide.
+- All migrations `0001`–`0007` applied and tracked by the Supabase CLI. `0004` needed
+  `migration repair` (not idempotent for its own policies — worked around, not fixed).
+- 187 tests across 6 workspaces (`pipeline` 121, `coach` 18, `supabase-client` 7), incl. 3 real-bug
+  regressions. `api`/`workers`/`app`/`devtools-review` typecheck clean (devtools has no suite).
+- `extractor/` (Python, ADR 0002): MediaPipe native, `extract.html`'s JSON shape —
+  `.venv/bin/pytest` → 9 passing, **240/240 frames on both first Flow clips** (7.6s/10s clip).
+  Not yet diffed against the browser extractor — that is #12.
+- `0007` live: all 8 pre-existing reference clips are `source=null`, excluded from the band.
+- `npm run fetch-model --workspace scripts` fetches the 9MB pose model (fresh clones can extract).
+- **RLS live on all four tables**, storage owner-scoped — `npm test --workspace scripts` → 12
+  passing, verified 2026-07-30 on Travis's machine only.
 
 ## Not built yet
 
-Auth · real Realtime push (app polls) · horizontal worker scaling · wiring `extractor/` into
-`workers/` (exists, not connected - swap waits on #12) · reference generation (#18, designed, no
-code) · `bilateral_symmetric`/`stance_handedness` · multi-sport · the live scrubbable
-skeleton-overlay video player (needs raw `pose_extractions.landmarks` exposed via a new endpoint +
-a new RN overlay - `devtools/review`'s new scrub player is a vanilla-JS proof of concept).
+Auth · real Realtime push (app polls) · horizontal worker scaling · reference generation ·
+`bilateral_symmetric`/`stance_handedness` · multi-sport metric/phase system (basketball-only) ·
+the app's scrubbable overlay player (no endpoint exposes raw `pose_extractions.landmarks` yet)
 
-## In flight / needs a human
+## In flight
 
-- Whether the 8 already-seeded reference clips are permitted as reference data is **unresolved**
-  (2026-07-30 decision: reference data starts from scratch, prior user-uploaded footage isn't
-  reference-grade) - the live tolerance band is currently built from those clips anyway.
-- `0004_storage_access_scoping.sql`'s own policies aren't idempotent for themselves - worked
-  around via `migration repair`, not fixed; a small follow-up migration would let `db push` replay
-  cleanly.
-- Travis's machine has no reference clips / `scripts/.env` - `extractor/` unverified there against
-  real footage, and `rlsIsolation.test.ts` can't run there (needs `SUPABASE_PUBLISHABLE_KEY`).
-- Multi-sport generalization not started. Real migrations-in-CI (#5) still doesn't exist.
+- **Reference generation (#18)** — ingesting now. Flow clips land in `scripts/reference-inbox/
+  <skill>/` with a `.txt` prompt each; ingest re-derives the band. Both validation gates dropped
+  from v1 (ADR 0011; #19, #20 → v2).
+- **`extractor/` is not wired into `workers/`.** `mocapWorker.ts` still uses the browser harness;
+  the swap waits on #12's metric-level comparison (ContractMetrics delta vs. band width).
+- **One extraction runtime (#38)** — `extract.html`/`staticServer.ts` are transitional.
+- **Tolerance-band width — spec + plan approved, NO CODE YET.** Bands become
+  `mean ± clamp(K×SD, tolerance, ceiling)`, widths declared per metric in `content/skills.json`;
+  changes `buildToleranceProfile`/`rebuildReferenceBand` signatures. Plan:
+  `docs/superpowers/plans/2026-08-04-tolerance-band-width.md`.
+- `0004_storage_access_scoping.sql` is not idempotent for its own policies; a `drop policy if
+  exists` follow-up would let `db push` replay without `migration repair`.
+
+## Blocked / needs a human
+
+- **The band is not trustworthy and attempts are self-graded (#39).** `free-throw-woman-left2` is
+  both a seeded reference clip and the attempt used to verify the loop. Plumbing proven; coaching
+  quality is not independent evidence.
+- **Phase detection is wrong on `real-clip-free-throw-right2` (#41).** Returns `setup === dip`,
+  reads setup elbow at 158.6° (true ~85°). Dominant cause of the band's `elbowAngle` width (SD 33
+  vs ~10 without it). Reproduces offline from the fixture.
+- **Camera angle is computed, stored, ignored (#40).** `canonical_yaw_degrees` gates nothing; the
+  back-view fixture scores `elbowFlare` 9.4× band width out. Shooter-confounded — settle with one
+  Flow clip pair (same prompt, two angles) before writing a gate.
+- **Generate more Flow clips** into `scripts/reference-inbox/` — 2 of 6. See
+  `docs/GENERATING-REFERENCE-CLIPS.md`; portrait 9:16 only (landscape crops the raised arm).
+- `rlsIsolation.test.ts` needs `SUPABASE_PUBLISHABLE_KEY` in `scripts/.env`; not set.
+- **Apple Developer account is available, Google OAuth is not** — bears on #4 and #8.
 
 ## Process
 
@@ -66,12 +73,6 @@ Work lands on `main` directly (ADR 0008). CI is disabled — `npm test --workspa
 
 ## Where truth lives
 
-| Question | File |
-|---|---|
-| What is the architecture? | `docs/ARCHITECTURE.md` |
-| How does the pose math work? | `docs/PIPELINE.md` |
-| Why was X decided? | `docs/decisions/NNNN-*.md` |
-| What is the DB schema? | `supabase/migrations/` |
-| What changed recently, and why? | `SESSION-NOTES.md` |
-| What is assigned and open? | GitHub Issues (`gh issue list --milestone v1`) |
-| How do I work in this repo? | `CLAUDE.md` |
+See `CLAUDE.md` § Where truth lives — this file used to carry a second copy of that table, which
+is exactly the duplication CLAUDE.md forbids ("Never duplicate content between these. Link
+instead"), and it cost the line budget this file is capped by.

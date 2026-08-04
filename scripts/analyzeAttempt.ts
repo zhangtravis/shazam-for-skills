@@ -59,8 +59,12 @@ function fmt(n: unknown, d = 1): string {
   return typeof n === 'number' ? n.toFixed(d) : String(n);
 }
 
-async function extractFrames(page: Page, label: string, probe: { fps: number; frameCount: number }): Promise<FrameLandmarks[]> {
-  const results = await extractClipLandmarks(page, `${BASE_URL}/scripts/downloads/${label}.mp4`, probe.fps, probe.frameCount);
+async function extractFrames(page: Page, filePath: string, probe: { fps: number; frameCount: number }): Promise<FrameLandmarks[]> {
+  // Serve the file the caller actually resolved, extension included - a real
+  // iPhone attempt is ".MOV", and hardcoding ".mp4" here made the browser
+  // request a URL that 404s while the local existsSync check had passed.
+  const url = `${BASE_URL}/scripts/${filePath.split(path.sep).join('/')}`;
+  const results = await extractClipLandmarks(page, url, probe.fps, probe.frameCount);
   return results.map((r) => ({
     frameIdx: r.frameIdx,
     timestampMs: r.timestampMs,
@@ -113,15 +117,21 @@ async function main() {
 
   for (const label of targets) {
     console.log(`\n${'='.repeat(70)}\n${label}\n${'='.repeat(70)}`);
-    const filePath = path.join('downloads', `${label}.mp4`);
-    if (!fs.existsSync(filePath)) {
-      console.warn(`  skip: ${filePath} not found`);
+    // Real attempts come off an iPhone as ".MOV" - staticServer.ts already
+    // carries a '.mov' MIME entry for exactly this reason, but resolving only
+    // ".mp4" here meant a real phone clip was reported as "not found" rather
+    // than analyzed. Try each extension the harness can actually serve.
+    const filePath = ['.mp4', '.mov', '.MOV', '.MP4']
+      .map((ext) => path.join('downloads', `${label}${ext}`))
+      .find((candidate) => fs.existsSync(candidate));
+    if (!filePath) {
+      console.warn(`  skip: downloads/${label}.{mp4,mov} not found`);
       continue;
     }
 
     const probe = await probeVideo(filePath);
     const t0 = Date.now();
-    const frames = await extractFrames(page, label, probe);
+    const frames = await extractFrames(page, filePath, probe);
     const detected = frames.filter((f) => f.detected).length;
     console.log(`  landmarks: ${detected}/${frames.length} detected (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
 

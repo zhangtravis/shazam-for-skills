@@ -1,0 +1,21 @@
+{
+  "name": "reference-bands",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Re-derives a skill's tolerance band from the pose_extractions already in the database. Deliberately free of filesystem, browser, and CLI concerns so the identical function runs as a laptop command today and behind an HTTP route once extraction stops being laptop-bound (#12/#13). Returns its findings rather than printing them.",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "pipeline": "0.1.0",
+    "supabase-client": "0.1.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.5",
+    "vitest": "^3.2.0"
+  }
+}

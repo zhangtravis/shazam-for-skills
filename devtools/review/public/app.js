@@ -25,6 +25,24 @@ const MUTED = '#8a8a94';
 // leg-based skill exists to motivate passing it through.
 const SIDE_CHAINS = { left: [11, 13, 15, 17, 19, 21], right: [12, 14, 16, 18, 20, 22] };
 
+// Visibility >= this is what the PIPELINE requires before it will trust a
+// landmark's coordinates numerically (mirrors pipeline/src/metrics.ts's
+// MIN_VISIBILITY). It is NOT a "did the model track this joint" bar, and the
+// debugger must not treat it as one: MediaPipe's `visibility` scores
+// "unoccluded in the image", so on a side-view clip the far arm sits far
+// below it for the whole clip (measured on the real-clip fixtures: left elbow
+// averages 0.16 on free-throw-right and never once clears 0.5) while the
+// model still emits stable, anatomically plausible coordinates for it -
+// left/right upper-arm lengths agree within ~7% and both wobble by the same
+// ~10% frame to frame. Skipping those landmarks made the whole far arm
+// invisible here, which reads as "the pose model lost the arm" when it did
+// not. A debugger's job is to show what the model actually produced, so
+// low-confidence joints are drawn dimmed + dashed rather than dropped.
+const CONFIDENT_VISIBILITY = 0.5;
+const TELESTRATOR_DIM = 'rgba(255, 212, 71, 0.5)';
+const CHALK_DIM = 'rgba(242, 244, 246, 0.5)';
+const MUTED_DIM = 'rgba(138, 138, 148, 0.5)';
+
 const state = { skill: null, tab: 'references', attempts: [], selectedAttemptId: null, selectedReferenceId: null };
 
 async function getJson(url) {
@@ -143,31 +161,57 @@ function kvTable(obj, skipKeys = []) {
  * video frame underneath would be erased). `opts.emphasizeSide`
  * ('left'|'right') draws that side's arm chain at full brightness and
  * everything else muted, to show visually which side a laterality pick
- * landed on; omitted, everything draws at normal weight. */
+ * landed on; omitted, everything draws at normal weight.
+ *
+ * Two independent dimensions are encoded at once, deliberately not collapsed
+ * into one: EMPHASIS (telestrator vs muted colour) says which side the
+ * laterality pick chose, CONFIDENCE (solid vs dashed + dimmed) says whether
+ * the model was confident the joint was unoccluded. A joint can be any
+ * combination of the two - the chosen arm is routinely the low-confidence one
+ * on a side view, which is exactly the case worth being able to see.
+ *
+ * `opts.confidentOnly` drops the low-confidence pass entirely, reproducing
+ * the subset the pipeline's metrics stage actually gets to work with. */
 function drawSkeleton(ctx2d, frameLandmarks, width, height, opts = {}) {
   if (!frameLandmarks?.detected || !frameLandmarks.image) return;
   const points = frameLandmarks.image.map(([x, y]) => [x * width, y * height]);
-  const visible = frameLandmarks.image.map(([, , , v]) => v >= 0.5);
+  const confident = frameLandmarks.image.map(([, , , v]) => v >= CONFIDENT_VISIBILITY);
   const emphasized = opts.emphasizeSide ? new Set(SIDE_CHAINS[opts.emphasizeSide]) : null;
 
-  for (const [a, b] of POSE_CONNECTIONS) {
-    if (!visible[a] || !visible[b]) continue;
-    const isEmphasized = !emphasized || emphasized.has(a) || emphasized.has(b);
-    ctx2d.strokeStyle = isEmphasized ? TELESTRATOR : MUTED;
-    ctx2d.lineWidth = isEmphasized ? 2 : 1;
-    ctx2d.beginPath();
-    ctx2d.moveTo(points[a][0], points[a][1]);
-    ctx2d.lineTo(points[b][0], points[b][1]);
-    ctx2d.stroke();
+  // Low-confidence pass first so the confident skeleton draws over it wherever
+  // the two overlap, rather than being dimmed by it.
+  for (const confidentPass of [false, true]) {
+    if (!confidentPass && opts.confidentOnly) continue;
+    ctx2d.setLineDash(confidentPass ? [] : [4, 3]);
+
+    // An edge is only confident when BOTH endpoints are - one uncertain
+    // endpoint is enough to make the whole segment uncertain.
+    for (const [a, b] of POSE_CONNECTIONS) {
+      if ((confident[a] && confident[b]) !== confidentPass) continue;
+      const isEmphasized = !emphasized || emphasized.has(a) || emphasized.has(b);
+      ctx2d.strokeStyle = confidentPass
+        ? (isEmphasized ? TELESTRATOR : MUTED)
+        : (isEmphasized ? TELESTRATOR_DIM : MUTED_DIM);
+      ctx2d.lineWidth = isEmphasized ? 2 : 1;
+      ctx2d.beginPath();
+      ctx2d.moveTo(points[a][0], points[a][1]);
+      ctx2d.lineTo(points[b][0], points[b][1]);
+      ctx2d.stroke();
+    }
+    points.forEach(([x, y], i) => {
+      if (confident[i] !== confidentPass) return;
+      const isEmphasized = !emphasized || emphasized.has(i);
+      ctx2d.fillStyle = confidentPass
+        ? (isEmphasized ? CHALK : MUTED)
+        : (isEmphasized ? CHALK_DIM : MUTED_DIM);
+      ctx2d.beginPath();
+      ctx2d.arc(x, y, isEmphasized ? 3 : 2, 0, 2 * Math.PI);
+      ctx2d.fill();
+    });
   }
-  points.forEach(([x, y], i) => {
-    if (!visible[i]) return;
-    const isEmphasized = !emphasized || emphasized.has(i);
-    ctx2d.fillStyle = isEmphasized ? CHALK : MUTED;
-    ctx2d.beginPath();
-    ctx2d.arc(x, y, isEmphasized ? 3 : 2, 0, 2 * Math.PI);
-    ctx2d.fill();
-  });
+  // Never leave a dash pattern on a context callers keep drawing into -
+  // grabStill draws its caption text with this same context afterwards.
+  ctx2d.setLineDash([]);
 }
 
 // ---------------------------------------------------------------- frame-by-frame scrub player
@@ -209,6 +253,16 @@ function scrubPlayer(videoUrl, landmarks, fps) {
   const label = el('div', 'meta scrub-label', ['frame 0']);
   wrap.appendChild(label);
 
+  // Off by default so the overlay shows the model's complete output; ticking
+  // it reproduces the confidence-gated view, which is what the pipeline's
+  // metrics stage actually gets to work with. Flipping between the two is the
+  // fastest way to tell "the model lost this joint" apart from "the model
+  // tracked this joint but isn't confident it's unoccluded".
+  const confidentOnlyBox = document.createElement('input');
+  confidentOnlyBox.type = 'checkbox';
+  const confidentOnly = el('label', 'scrub-toggle', [confidentOnlyBox, `hide landmarks below ${CONFIDENT_VISIBILITY} visibility`]);
+  wrap.appendChild(confidentOnly);
+
   const ctx = canvas.getContext('2d');
 
   function draw(frameIdx) {
@@ -219,15 +273,23 @@ function scrubPlayer(videoUrl, landmarks, fps) {
       canvas.height = height;
     }
     ctx.clearRect(0, 0, width, height);
-    drawSkeleton(ctx, landmarks[frameIdx], width, height);
+    drawSkeleton(ctx, landmarks[frameIdx], width, height, { confidentOnly: confidentOnlyBox.checked });
   }
 
   function seekAndDraw(frameIdx) {
     const fl = landmarks[frameIdx];
-    label.textContent = `frame ${frameIdx}${fl ? ` (${(fl.timestampMs / 1000).toFixed(2)}s)` : ''}${fl && !fl.detected ? ' - not detected' : ''}`;
+    const lowConfidence = fl?.detected && fl.image
+      ? fl.image.filter(([, , , v]) => v < CONFIDENT_VISIBILITY).length
+      : 0;
+    label.textContent = `frame ${frameIdx}`
+      + (fl ? ` (${(fl.timestampMs / 1000).toFixed(2)}s)` : '')
+      + (fl && !fl.detected ? ' - not detected' : '')
+      + (lowConfidence ? ` - ${lowConfidence}/${fl.image.length} landmarks below ${CONFIDENT_VISIBILITY} visibility (dashed)` : '');
     if (fps && video.readyState >= 1) video.currentTime = frameIdx / fps;
     draw(frameIdx);
   }
+
+  confidentOnlyBox.addEventListener('change', () => draw(Number(slider.value)));
 
   video.addEventListener('loadedmetadata', () => seekAndDraw(Number(slider.value)));
   video.addEventListener('seeked', () => draw(Number(slider.value)));

@@ -37,6 +37,18 @@ const MIME: Record<string, string> = {
  * than depending on that one already being up. Called unconditionally at
  * the bottom of this file too, so `npm run server` behaves exactly as
  * before. */
+/** A read error after the headers are sent cannot become a response code, but
+ * it must not become an uncaught exception either - this server outlives many
+ * requests (workers/mocapWorker.ts runs its own instance for the length of a
+ * job). Log and destroy the one response instead of exiting the process. */
+function pipeOrFail(stream: fs.ReadStream, res: http.ServerResponse) {
+  stream.on('error', (err) => {
+    console.error(`staticServer: read failed - ${(err as Error).message}`);
+    res.destroy();
+  });
+  stream.pipe(res);
+}
+
 export function startStaticServer(port: number): http.Server {
   const server = http.createServer((req, res) => {
     const filePath = path.join(ROOT, decodeURIComponent((req.url ?? '/').split('?')[0]));
@@ -44,6 +56,15 @@ export function startStaticServer(port: number): http.Server {
       if (statErr) {
         res.writeHead(404);
         res.end(`not found: ${filePath}`);
+        return;
+      }
+      // fs.stat SUCCEEDS on a directory, so without this the code below
+      // streams one - createReadStream then emits EISDIR asynchronously, and
+      // an unhandled 'error' on a stream takes the whole process down. A
+      // single stray request for a folder killed the dev server mid-run.
+      if (stat.isDirectory()) {
+        res.writeHead(404);
+        res.end(`not a file: ${filePath}`);
         return;
       }
       const contentType = MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
@@ -59,10 +80,10 @@ export function startStaticServer(port: number): http.Server {
           'Content-Range': `bytes ${start}-${end}/${stat.size}`,
           'Accept-Ranges': 'bytes',
         });
-        fs.createReadStream(filePath, { start, end }).pipe(res);
+        pipeOrFail(fs.createReadStream(filePath, { start, end }), res);
       } else {
         res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': stat.size, 'Accept-Ranges': 'bytes' });
-        fs.createReadStream(filePath).pipe(res);
+        pipeOrFail(fs.createReadStream(filePath), res);
       }
     });
   });

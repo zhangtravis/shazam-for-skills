@@ -9,7 +9,8 @@ Three tabs, all sharing one stage-flowchart view:
 
 - **Reference clips** / **Attempts** - pick one from the list, see every
   pipeline stage it went through as its own card: pose extraction (with a
-  scrubbable frame-by-frame skeleton-overlay player), canonicalization,
+  scrubbable frame-by-frame skeleton-overlay player - see "Reading the
+  skeleton overlay" below), canonicalization,
   laterality resolution, the validity gates, feature extraction (with a
   time-series chart of the whole clip, phase markers included), phase
   detection, phase metrics, diff vs. the reference band, and - for
@@ -25,6 +26,33 @@ Three tabs, all sharing one stage-flowchart view:
   same browser-based MediaPipe extraction and the same real Claude coaching
   call every other path in this repo uses, and persists the result exactly
   like a real attempt - it'll show up in the Attempts tab afterward too.
+
+## Reading the skeleton overlay
+
+The overlay draws **all 33 landmarks the model emitted**, split into two
+styles:
+
+- **solid** - visibility >= 0.5, the bar `pipeline/src/metrics.ts` requires
+  before it will trust a landmark's coordinates in a metric.
+- **dashed + dimmed** - below that bar. Still tracked, just not trusted
+  numerically.
+
+MediaPipe's `visibility` scores "is this joint unoccluded in the image",
+**not** "is this estimate any good". On a side-view clip the far arm is
+occluded by the torso for the whole clip, so it sits under 0.5 throughout
+(measured on `pipeline/test/fixtures/real-clip-free-throw-right.json`: the
+left elbow averages 0.16 and never once clears 0.5) while the model keeps
+emitting stable coordinates for it - left/right upper-arm lengths agree
+within ~7%, and both wobble by the same ~10% frame to frame. Dropping those
+landmarks made the entire far arm disappear, which reads as "the pose model
+lost the arm" when it hadn't.
+
+The **"hide landmarks below 0.5 visibility"** checkbox reproduces the gated
+view - i.e. the subset the metrics stage actually gets to work with.
+Toggling it is the quickest way to separate *"the model lost this joint"*
+from *"the model tracked it but can't see it"*: a joint that vanishes when
+ticked is merely occluded; one that's missing in **both** views is genuinely
+undetected and a real extraction problem.
 
 ## Running it
 

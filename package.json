@@ -5,6 +5,7 @@
     "pipeline",
     "coach",
     "supabase-client",
+    "reference-bands",
     "scripts",
     "devtools/*",
     "api",

@@ -15,7 +15,9 @@
     "extract-references": "tsx extractReferencePoses.ts",
     "render-frames": "tsx renderExtractionStills.ts",
     "analyze-attempt": "tsx analyzeAttempt.ts",
-    "laterality-report": "tsx lateralitySignalReport.ts"
+    "laterality-report": "tsx lateralitySignalReport.ts",
+    "ingest-references": "tsx ingestReferences.ts",
+    "inspect": "tsx inspectSupabase.ts"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^0.10.35",
@@ -25,7 +27,8 @@
     "pipeline": "0.1.0",
     "coach": "0.1.0",
     "supabase-client": "0.1.0",
-    "playwright": "^1.61.1"
+    "playwright": "^1.61.1",
+    "reference-bands": "0.1.0"
   },
   "devDependencies": {
     "tsx": "^4.19.2",

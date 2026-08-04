@@ -30,7 +30,26 @@ export interface VideoClipRow {
    * ValidityResult) or 'error' (a caught exception's message) - null
    * otherwise, including for reference clips. */
   processing_error: unknown | null;
+  /** Where a reference clip came from (migration 0007). Null means
+   * unclassified - notably the 8 clips seeded from scripts/downloads/, which
+   * ADR 0011 says cannot define correct form. The band rebuild filters on
+   * this, so null is what keeps them out without a backfill. */
+  source: ClipSource | null;
+  /** Prompt + model + date for a synthetic clip. With ADR 0011's validation
+   * gates dropped, prompt iteration is the only quality loop that exists, so
+   * "which prompt produced the clips in this band" has to stay answerable. */
+  generation: GenerationMetadata | null;
   created_at: string;
+}
+
+export type ClipSource = 'synthetic' | 'real';
+
+export interface GenerationMetadata {
+  prompt?: string;
+  cohort?: string;
+  model?: string;
+  generatedAt?: string;
+  [key: string]: unknown;
 }
 
 export interface DtwConfidence {

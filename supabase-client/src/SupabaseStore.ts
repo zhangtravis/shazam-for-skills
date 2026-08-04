@@ -1,7 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { FrameLandmarks, Phases, Side, ToleranceProfile, ContractMetrics, DiffResult } from 'pipeline';
 import type { CoachOutput } from 'coach';
-import type { AttemptEvaluationRow, ClipRole, DtwConfidence, PoseExtractionRow, ProcessingStatus, ReferenceBandRow, SkillId, VideoClipRow } from './types';
+import type { AttemptEvaluationRow, ClipRole, ClipSource, DtwConfidence, GenerationMetadata, PoseExtractionRow, ProcessingStatus, ReferenceBandRow, SkillId, VideoClipRow } from './types';
 
 export type SupabaseRole = 'anon' | 'service';
 
@@ -69,6 +69,12 @@ export class SupabaseStore {
      * GET /v1/attempts/:id has a real status to report even before submit
      * enqueues anything. Leave unset for reference clips. */
     processingStatus?: ProcessingStatus;
+    /** role='reference' only (migration 0007). 'synthetic' is what the band
+     * rebuild filters on, so an ingested generated clip MUST set it - left
+     * null it silently never reaches a band. */
+    source?: ClipSource | null;
+    /** The prompt/cohort/model that produced a synthetic clip. */
+    generation?: GenerationMetadata | null;
   }): Promise<VideoClipRow> {
     const { data, error } = await this.client
       .from('video_clips')
@@ -80,6 +86,8 @@ export class SupabaseStore {
         user_id: input.userId ?? null,
         session_id: input.sessionId ?? null,
         processing_status: input.processingStatus ?? null,
+        source: input.source ?? null,
+        generation: input.generation ?? null,
       })
       .select()
       .single();

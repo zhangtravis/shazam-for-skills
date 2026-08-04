@@ -20,6 +20,10 @@ real vs. a named interim stand-in.
    `basketball-free-throw` (the only skill implemented today) is the worked
    example throughout.
 3. `pipeline/src/index.ts` - start reading code here.
+4. `docs/GENERATING-REFERENCE-CLIPS.md` - the human loop: how to generate
+   reference clips in Google Flow, where to put them, and the accept/reject
+   checklist. Read it before generating anything, because with ADR 0011's
+   gates dropped your own eyes are the only quality check that exists.
 
 ## Setup
 

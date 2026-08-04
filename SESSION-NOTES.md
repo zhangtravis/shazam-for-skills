@@ -13,6 +13,66 @@ For "what is true right now" rather than "what changed", read `STATE.md` instead
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-03/04 — Travis (debugger overlay fix; two pipeline bugs found and filed; band-width
+spec + plan, no code yet)
+
+**TL;DR:** The debugger was hiding half the skeleton — fixed. Chasing *why* turned up two real
+pipeline bugs (#40, #41) and a third, structural one in how the reference band is built. The band
+fix has an approved spec and implementation plan but **no code yet**.
+
+**The overlay bug.** `devtools/review`'s skeleton overlay only ever drew one arm on side-view
+clips. The root cause was not the pose model: the renderer skipped any landmark with
+`visibility < 0.5`, having copied that threshold from `pipeline/src/metrics.ts`. But MediaPipe's
+`visibility` scores "is this joint unoccluded in the image", not "is this estimate any good". On
+a side view the far arm is occluded for the whole clip — on `real-clip-free-throw-right` the left
+elbow averages **0.16 and never once clears 0.5** — while the model keeps emitting stable
+coordinates for it (left/right upper-arm lengths agree within ~7%). Both far-arm edges need
+landmark 13, so the entire arm vanished. Now everything draws, with low-confidence joints dashed
+and dimmed, plus a checkbox to reproduce the old gated view.
+
+**Two bugs found while measuring, both filed:**
+
+- **#41 — phase detection.** `real-clip-free-throw-right2` returns `setup === dip` (both frame
+  25), which is structurally impossible, and reads the setup elbow at **158.6°** — a nearly
+  straight arm. Its real setup is around frames 39-45 at ~74-88°. This single clip is the
+  dominant cause of the band's `elbowAngle` width: SD 33 across three side-view clips, ~10
+  without it. Deterministic, reproduces offline from the fixture already in the repo.
+- **#40 — camera angle is measured, stored, then ignored.** `canonical_yaw_degrees` is computed
+  on every extraction and consulted by nothing. Canonicalization rotates clips into a shared
+  frame but cannot fix per-view depth noise — its own docstring says so. Scoring the back-view
+  fixture against a side-view band puts `elbowFlare` out by **9.4× the band width**. Confounded
+  by different shooters, so the issue proposes one Flow clip pair (same prompt, two angles) to
+  settle it before any code.
+
+**Band width — specced, not built.** `aggregateToleranceBand` uses raw `[min, max]`, an extremum
+statistic: it collapses to zero width at one clip and widens without limit as clips are added, so
+there is no n at which it is calibrated. Design and plan approved:
+`docs/superpowers/specs/2026-08-03-tolerance-band-design.md` and
+`docs/superpowers/plans/2026-08-04-tolerance-band-width.md`.
+
+**Also:** `docs/PIPELINE.md` §0.2 was stale — it pointed at `pipeline/src/shootingSide.ts`, a file
+that no longer exists, and claimed only coaching assets were data. Laterality has lived in
+`content/skills.json` since `pickShootingSide` was retired. Replaced with a table of which
+declarations are data and which are still TypeScript.
+
+**What this means for you**
+
+- **`drawSkeleton` is now both of ours.** I moved the confidence rendering *into* the shared
+  function you extracted rather than leaving it inline in the scrub player. Your `emphasizeSide`
+  muting is preserved and the two compose (colour = chosen side, dashed = low confidence). Side
+  effect you may not want: your static stills now get dashed low-confidence limbs too. Say so and
+  I'll gate it to the scrub player.
+- **#41 is in shared pipeline code and is not cosmetic.** If you go near `keyEvents.ts`, that's
+  the bug, and it has a fixture that reproduces it without a network.
+- **A signature change is coming.** When the band plan runs, `buildToleranceProfile` and
+  `rebuildReferenceBand` both gain a required tolerances parameter. Anything of yours calling
+  them will stop compiling. Not done yet — this is warning, not a surprise.
+- A `git stash pop` left conflict markers in `STATE.md` and `app.js`; both resolved by merging
+  rather than picking a side. **Warning:** a second pop also duplicated a constant block in
+  `app.js` with *no* conflict marker — a syntax error `checkState` cannot see, since it only
+  greps for `<<<<<<<`. `node --check devtools/review/public/app.js` catches it; worth running
+  after any merge that touches `devtools/review/public/`.
+
 ## 2026-08-02 — Richard (fifth session, frontend app + api/workers, verified live; same-day
 follow-up: gallery-pick + devtools/review rebuilt into a stage-by-stage debugger)
 

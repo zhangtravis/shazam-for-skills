@@ -57,12 +57,28 @@ which skill it is running:
 
 ### 0.2 Where these declarations live today — read this before trusting the table
 
-**They are not yet data.** Today the phase set and the metric set are hardcoded
-TypeScript unions (`Phase`, `ContractMetrics` in `pipeline/src/types.ts`), the
-laterality model is a single function (`pickShootingSide`,
-`pipeline/src/shootingSide.ts`), and only the coaching assets are real data
-(`content/skills.json`). A second skill cannot be added without editing
-TypeScript right now.
+**Two of the five are data; three are still TypeScript.**
+
+| # | Declaration | Lives in | Data? |
+|---|---|---|---|
+| 1 | Joint chains and derived signals | `pipeline/src/angles.ts`, `landmarks.ts`, `features.ts` | no |
+| 2 | Phase set + detection strategy | `Phase` union in `pipeline/src/types.ts`, `keyEvents.ts` | no |
+| 3 | Metric set | `ContractMetrics` in `pipeline/src/types.ts`, `metrics.ts` | no |
+| 4 | Laterality model | `content/skills.json`'s `laterality` block, typed as `LateralityConfig` (`pipeline/src/laterality.ts:15`) | **yes** |
+| 5 | Coaching assets | `content/skills.json`'s `instructions` + `drillCatalog` | **yes** |
+
+Declaration 4 became data when `resolveLaterality` replaced the old
+visibility-based `pickShootingSide` — see §4.2 and ADR 0003. It is declared
+per-skill, but only `model: 'dominant_limb'` is implemented, since it is the only
+model any skill currently declares.
+
+`content/skills.json` is read at runtime by `workers/src/mocapWorker.ts`,
+`workers/src/coachWorker.ts`, `api/src/routes/skills.ts` and
+`scripts/ingestReferences.ts` — it is production configuration, not a fixture.
+
+**A second skill still cannot be added without editing TypeScript**, for two
+reasons: declarations 1–3 above, and the file itself is a single JSON object
+rather than a list of skills.
 
 Moving 1–4 into `skills/<id>.yaml` is **issue #11** (registry + phase-strategy
 library); ADR `docs/decisions/0003-laterality-model.md` already specifies the

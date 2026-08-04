@@ -181,6 +181,14 @@ table.metrics th { color: var(--muted); font-weight: 500; }
 .scrub-canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
 .scrub-slider { width: 100%; max-width: 320px; margin-top: 0.5rem; }
 .scrub-label { margin-top: 0.2rem; }
+.scrub-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
 
 /* ---------------------------------------------------------------- feature time-series chart */
 
