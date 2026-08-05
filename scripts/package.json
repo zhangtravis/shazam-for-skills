@@ -17,6 +17,7 @@
     "analyze-attempt": "tsx analyzeAttempt.ts",
     "laterality-report": "tsx lateralitySignalReport.ts",
     "ingest-references": "tsx ingestReferences.ts",
+    "rebuild-band": "tsx rebuildBand.ts",
     "inspect": "tsx inspectSupabase.ts"
   },
   "dependencies": {
