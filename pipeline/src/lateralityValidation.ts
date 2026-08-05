@@ -1,5 +1,5 @@
 import type { FrameLandmarks, Side } from './types';
-import type { LateralityConfig, LateralitySignal, LimbSet, PositionLandmark } from './laterality';
+import type { LateralityConfig, LateralityMargin, LateralitySignal, LimbSet, PositionLandmark } from './laterality';
 import { resolveLaterality } from './laterality';
 import { mirrorFrames } from './mirror';
 
@@ -60,7 +60,7 @@ export interface SignalMiss {
   clipLabel: string;
   expectedSide: Side;
   gotSide: Side;
-  marginRatio: number;
+  margin: LateralityMargin;
 }
 
 export interface SignalReport {
@@ -99,9 +99,13 @@ export function scoreSkillSignals(
       const resolved = resolveLaterality(clip.frames, fullConfig);
       if (resolved.side === clip.knownSide) {
         correctCount++;
-        worstMarginRatio = Math.min(worstMarginRatio, resolved.marginRatio);
+        // Only a both-limbs clip contributes a ratio. A single-limb clip is
+        // maximally confident and has no ratio to fold in - skipping it
+        // preserves the old behaviour, where its `Infinity` was a no-op for
+        // Math.min - and a no-evidence clip could never be scored correct.
+        if (resolved.basis === 'both_limbs') worstMarginRatio = Math.min(worstMarginRatio, resolved.marginRatio);
       } else {
-        misses.push({ clipLabel: clip.label, expectedSide: clip.knownSide, gotSide: resolved.side, marginRatio: resolved.marginRatio });
+        misses.push({ clipLabel: clip.label, expectedSide: clip.knownSide, gotSide: resolved.side, margin: resolved.basis === 'both_limbs' ? { basis: 'both_limbs', marginRatio: resolved.marginRatio } : { basis: resolved.basis } });
       }
     }
     result[signal] = { signal, correctCount, totalCount: clips.length, worstMarginRatio: correctCount === 0 ? 0 : worstMarginRatio, misses };

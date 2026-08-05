@@ -32,7 +32,10 @@ describe('resolveLaterality - dominant_limb / peak_height', () => {
     ];
     const result = resolveLaterality(frames, config);
     expect(result.side).toBe('right');
-    expect(result.rightSignal).toBeGreaterThan(result.leftSignal);
+    // Both limbs are tracked in this synthetic clip, so both signals are
+    // real numbers and the basis says so - assert that rather than assuming.
+    expect(result.basis).toBe('both_limbs');
+    expect(result.rightSignal!).toBeGreaterThan(result.leftSignal!);
   });
 
   it('picks left symmetrically', () => {

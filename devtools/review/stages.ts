@@ -18,6 +18,7 @@
 import {
   canonicalizeFrames,
   resolveLaterality,
+  describeMargin,
   checkAttemptValidity,
   checkLateralityConfidence,
   checkReleaseIsRaise,
@@ -130,8 +131,8 @@ export function runStages(frames: FrameLandmarks[], opts: RunStagesOptions, onSt
     label: 'Laterality resolution',
     status: laterality.confident ? 'ok' : 'fail',
     summary: laterality.confident
-      ? `${laterality.side} (margin ${(laterality.marginRatio * 100).toFixed(2)}%)`
-      : `${laterality.side} - NOT CONFIDENT (margin ${(laterality.marginRatio * 100).toFixed(2)}%)`,
+      ? `${laterality.side} (${describeMargin(laterality)})`
+      : `${laterality.side} - NOT CONFIDENT (${describeMargin(laterality)})`,
     data: laterality,
   });
 

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ALL_SIGNALS, MIN_VALIDATION_MARGIN_RATIO, scoreSkillSignals, withMirrors } from '../src/lateralityValidation';
+import { describeMargin } from '../src/laterality';
 import type { FrameLandmarks, LateralitySignal, LimbSet, PositionLandmark, Side } from '../src/types';
 import groundTruth from './fixtures/laterality-ground-truth.json';
 
@@ -99,7 +100,7 @@ describe('per-skill laterality signal declarations (GitHub issue #37)', () => {
           const declared = declaredSkill.laterality;
           const report = reports[declared.signal];
           if (report.misses.length > 0) {
-            const detail = report.misses.map((m) => `${m.clipLabel}: expected ${m.expectedSide}, got ${m.gotSide} (margin ${(m.marginRatio * 100).toFixed(2)}%)`).join('; ');
+            const detail = report.misses.map((m) => `${m.clipLabel}: expected ${m.expectedSide}, got ${m.gotSide} (${describeMargin(m.margin)})`).join('; ');
             expect.fail(`declared signal "${declared.signal}" is wrong on ${report.misses.length}/${report.totalCount} ground-truth clips: ${detail}`);
           }
           expect(report.worstMarginRatio).toBeGreaterThanOrEqual(MIN_VALIDATION_MARGIN_RATIO);

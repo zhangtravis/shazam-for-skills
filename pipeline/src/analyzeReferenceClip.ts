@@ -1,7 +1,7 @@
 import type { FrameLandmarks, ContractMetrics, Side, Phases, FrameFeatures } from './types';
 import { deriveRenderableClip } from './renderable';
 import { computePhaseMetrics } from './metrics';
-import type { LateralityConfig } from './laterality';
+import type { LateralityConfig, LateralityMargin } from './laterality';
 
 /**
  * Everything derived from ONE curated reference clip. Every reference clip
@@ -24,7 +24,7 @@ export interface ReferenceClipAnalysis {
   metrics: ContractMetrics;
   canonicalYawDegrees: number;
   lateralityConfident: boolean;
-  lateralityMarginRatio: number;
+  lateralityMargin: LateralityMargin;
 }
 
 /**
@@ -40,10 +40,10 @@ export interface ReferenceClipAnalysis {
  *    metrics, one value per phase.
  */
 export function analyzeReferenceClip(frames: FrameLandmarks[], lateralityConfig: LateralityConfig): ReferenceClipAnalysis {
-  const { side, fps, phases, features, canonicalYawDegrees, lateralityConfident, lateralityMarginRatio } = deriveRenderableClip(
+  const { side, fps, phases, features, canonicalYawDegrees, lateralityConfident, lateralityMargin } = deriveRenderableClip(
     frames,
     lateralityConfig,
   );
   const metrics = computePhaseMetrics(features, phases, fps);
-  return { side, fps, phases, features, metrics, canonicalYawDegrees, lateralityConfident, lateralityMarginRatio };
+  return { side, fps, phases, features, metrics, canonicalYawDegrees, lateralityConfident, lateralityMargin };
 }

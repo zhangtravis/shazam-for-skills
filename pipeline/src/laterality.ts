@@ -24,10 +24,43 @@ export interface LateralityConfig {
   landmark: PositionLandmark;
 }
 
-export interface LateralityResult {
+/**
+ * How the side was decided, and the margin - but ONLY in the one case where a
+ * margin is a meaningful quantity.
+ *
+ * A discriminated union rather than a number with sentinel values, because
+ * the sentinels this replaced could not survive JSON. `marginRatio` used to be
+ * `Infinity` for the single-limb case ("maximally confident") and `0` for the
+ * no-evidence case. `JSON.stringify(Infinity)` is `null`, silently - so the
+ * value the pipeline computed and the value any API/SSE consumer read back
+ * were different, and `null > CONFIDENCE_MARGIN_RATIO` is `false`, inverting
+ * "maximally confident" into "not confident at all". See issue #42.
+ *
+ * Encoding the not-applicable cases as the ABSENCE of the field rather than as
+ * a magic value means there is nothing to misread: reaching for `marginRatio`
+ * without first narrowing on `basis` is a compile error, not a runtime
+ * surprise. Every field here round-trips through JSON unchanged.
+ */
+export type LateralityMargin =
+  /** Both limbs were confidently tracked, so the two signals are genuinely
+   * comparable: `|leftSignal - rightSignal| / max(|leftSignal|, |rightSignal|)`. */
+  | { basis: 'both_limbs'; marginRatio: number }
+  /** Exactly one limb was ever confidently tracked - the ordinary
+   * occluded-limb case (e.g. a side-view free throw where the far arm is never
+   * visible). There is no competing candidate to be unsure against, so the
+   * pick is maximally confident and no ratio exists to report. */
+  | { basis: 'single_limb' }
+  /** Neither limb was ever confidently tracked. A genuine absence of evidence,
+   * not a thin margin - and not something to trust. */
+  | { basis: 'no_evidence' };
+
+interface LateralityResultBase {
   side: Side;
-  leftSignal: number;
-  rightSignal: number;
+  /** `null` when that side was never confidently tracked in any frame. Was
+   * `-Infinity`, which JSON also turns into `null` - now the absence is
+   * explicit rather than an artifact of serialization. */
+  leftSignal: number | null;
+  rightSignal: number | null;
   /** False when the two candidate signals are too close to trust the pick -
    * see `CONFIDENCE_MARGIN_RATIO`'s doc comment. Every arm-specific metric
    * downstream depends on having picked the correct side, so an
@@ -37,13 +70,21 @@ export interface LateralityResult {
    * `buildToleranceProfile` rather than silently pooled in - see
    * docs/PIPELINE.md §4.2's "honest caveat"). */
   confident: boolean;
-  /** `|leftSignal - rightSignal| / max(|leftSignal|, |rightSignal|)` when
-   * both sides are finite. `Infinity` when exactly one side is non-finite
-   * (the ordinary occluded-limb case - only one real candidate exists, so
-   * the pick is maximally confident). 0 when BOTH sides are non-finite
-   * (neither arm was ever confidently tracked - no evidence either way).
-   * Exposed for logging/diagnostics; `confident` is the field to branch on. */
-  marginRatio: number;
+}
+
+export type LateralityResult = LateralityResultBase & LateralityMargin;
+
+/** Human-readable margin for logs and the devtool. Returns a self-contained
+ * phrase (including the word "margin" where one exists) rather than a bare
+ * number, so a caller cannot produce "margin only one limb tracked" by
+ * prefixing it. Exists so the display call-sites don't each re-derive what an
+ * absent `marginRatio` means. */
+export function describeMargin(margin: LateralityMargin): string {
+  switch (margin.basis) {
+    case 'both_limbs': return `margin ${(margin.marginRatio * 100).toFixed(2)}%`;
+    case 'single_limb': return 'only one limb tracked, no margin to compare';
+    case 'no_evidence': return 'neither limb tracked';
+  }
 }
 
 const POSITION_LANDMARK_INDEX: Record<PositionLandmark, Record<Side, number>> = {
@@ -206,21 +247,33 @@ function computeSignal(frames: FrameLandmarks[], config: LateralityConfig, side:
  */
 export const CONFIDENCE_MARGIN_RATIO = 0.01;
 
-/** `Infinity` when exactly one side is non-finite (typically -Infinity from
- * `peakHeightSignal`/`excursionSignal`/`angularVelocitySignal` never seeing a
- * confidently-tracked frame on that side) - this is the ordinary occluded-limb
- * case (e.g. a side-view free throw where the far arm is never visible) and
- * is maximally confident: there is no real competing candidate to be unsure
- * against. 0 when BOTH sides are non-finite (neither arm was ever
- * confidently tracked - a genuine absence of evidence, not a thin margin,
- * and not something to trust) or both signals are exactly zero. */
-function marginRatio(a: number, b: number): number {
-  const aFinite = Number.isFinite(a);
-  const bFinite = Number.isFinite(b);
-  if (aFinite !== bFinite) return Infinity;
-  if (!aFinite) return 0;
-  const denom = Math.max(Math.abs(a), Math.abs(b));
-  return denom === 0 ? 0 : Math.abs(a - b) / denom;
+/** Classifies the two raw signals into a `LateralityMargin`. The signal
+ * functions (`peakHeightSignal`/`excursionSignal`/`angularVelocitySignal`)
+ * return `-Infinity` when they never saw a confidently-tracked frame on that
+ * side, so "non-finite" is precisely "this limb was never a real candidate".
+ *
+ * Two signals that are both finite but exactly zero produce a `marginRatio` of
+ * 0 rather than a divide-by-zero: they ARE comparable, they just happen to be
+ * indistinguishable, which is a thin margin rather than an absence of data. */
+function classifyMargin(left: number, right: number): LateralityMargin {
+  const leftFinite = Number.isFinite(left);
+  const rightFinite = Number.isFinite(right);
+  if (leftFinite !== rightFinite) return { basis: 'single_limb' };
+  if (!leftFinite) return { basis: 'no_evidence' };
+  const denom = Math.max(Math.abs(left), Math.abs(right));
+  return { basis: 'both_limbs', marginRatio: denom === 0 ? 0 : Math.abs(left - right) / denom };
+}
+
+/** The only place that decides whether a margin clears the bar. Kept beside
+ * `classifyMargin` so the mapping from basis to confidence is visible in one
+ * place: a single tracked limb is confident by construction (no competing
+ * candidate), no evidence never is, and two limbs are judged on the ratio. */
+function isConfident(margin: LateralityMargin): boolean {
+  switch (margin.basis) {
+    case 'single_limb': return true;
+    case 'no_evidence': return false;
+    case 'both_limbs': return margin.marginRatio >= CONFIDENCE_MARGIN_RATIO;
+  }
 }
 
 /**
@@ -249,12 +302,15 @@ export function resolveLaterality(frames: FrameLandmarks[], config: LateralityCo
   }
   const leftSignal = computeSignal(frames, config, 'left');
   const rightSignal = computeSignal(frames, config, 'right');
-  const margin = marginRatio(leftSignal, rightSignal);
+  const margin = classifyMargin(leftSignal, rightSignal);
   return {
+    // Compared on the RAW signals, before the -Infinity -> null conversion
+    // below: -Infinity orders correctly against a real signal, null does not.
+    // Both -Infinity ties to 'right', matching the retired pickShootingSide.
     side: rightSignal >= leftSignal ? 'right' : 'left',
-    leftSignal,
-    rightSignal,
-    confident: margin >= CONFIDENCE_MARGIN_RATIO,
-    marginRatio: margin,
+    leftSignal: Number.isFinite(leftSignal) ? leftSignal : null,
+    rightSignal: Number.isFinite(rightSignal) ? rightSignal : null,
+    confident: isConfident(margin),
+    ...margin,
   };
 }

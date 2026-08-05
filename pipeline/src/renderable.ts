@@ -1,6 +1,6 @@
 import type { FrameLandmarks, FrameFeatures, Side, Phases } from './types';
 import { canonicalizeFrames } from './canonicalize';
-import { resolveLaterality, type LateralityConfig } from './laterality';
+import { resolveLaterality, type LateralityConfig, type LateralityMargin } from './laterality';
 import { extractFeatureSeries } from './features';
 import { detectPhases } from './keyEvents';
 
@@ -42,7 +42,9 @@ export interface RenderableClip {
    * than silently pooling a possibly-wrong-arm clip in. See
    * docs/PIPELINE.md §4.2 and `extractReferencePoses.ts`. */
   lateralityConfident: boolean;
-  lateralityMarginRatio: number;
+  /** Carries its own `basis` discriminant - narrow on it before reading a
+   * ratio. See `LateralityMargin` in laterality.ts. */
+  lateralityMargin: LateralityMargin;
 }
 
 /**
@@ -78,6 +80,8 @@ export function deriveRenderableClip(frames: FrameLandmarks[], lateralityConfig:
     features,
     canonicalYawDegrees: yawDegrees,
     lateralityConfident: laterality.confident,
-    lateralityMarginRatio: laterality.marginRatio,
+    lateralityMargin: laterality.basis === 'both_limbs'
+      ? { basis: 'both_limbs', marginRatio: laterality.marginRatio }
+      : { basis: laterality.basis },
   };
 }
