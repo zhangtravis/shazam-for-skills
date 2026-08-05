@@ -2,51 +2,74 @@ import { describe, expect, it, vi } from 'vitest';
 import type { QueueStore } from 'supabase-client';
 import { runQueueLoop } from '../src/queueLoop';
 
-/** runQueueLoop never returns (Promise<never>) - every test here races it
- * against a controlled number of read() calls, then stops by having read()
- * reject once its call budget is exhausted (loop's catch-free `for(;;)`
- * would otherwise spin forever in a test). */
-function makeQueueThatStopsAfter(messages: Array<{ msgId: number; message: unknown; readCount: number; enqueuedAt: string } | null>) {
-  let i = 0;
-  const read = vi.fn(async () => {
-    if (i >= messages.length) throw new Error('__test_stop__');
-    return messages[i++];
-  });
-  const archive = vi.fn(async () => {});
-  return { store: { read, archive } as unknown as QueueStore, read, archive };
+/** runQueueLoop never returns (Promise<never>), and - now that a read()
+ * failure retries instead of propagating, see queueLoop.ts's own comment -
+ * it never rejects either. Every test here starts it unawaited (awaiting it
+ * would hang the test forever) and polls with `vi.waitFor` for the
+ * assertion to become true, rather than waiting on the loop's own promise
+ * to settle. `.catch(() => {})` just silences an unhandled-rejection
+ * warning for the rare path that still can reject (a handler-less crash);
+ * it isn't asserted on. A tiny `emptyQueueSleepMs` (1) keeps the empty-queue
+ * and retry backoff from slowing these down. */
+
+function queueMessage(msgId: number, message: unknown) {
+  return { msgId, message, readCount: 1, enqueuedAt: '2026-08-02T00:00:00Z' };
 }
 
 describe('runQueueLoop', () => {
   it('calls the handler with the message payload and archives on success', async () => {
-    const { store, archive } = makeQueueThatStopsAfter([
-      { msgId: 7, message: { hello: 'world' }, readCount: 1, enqueuedAt: '2026-08-02T00:00:00Z' },
-    ]);
+    const read = vi.fn().mockResolvedValueOnce(queueMessage(7, { hello: 'world' })).mockResolvedValue(null);
+    const archive = vi.fn(async () => {});
+    const store = { read, archive } as unknown as QueueStore;
     const handler = vi.fn(async () => {});
 
-    await expect(runQueueLoop(store, 'q', 30, handler)).rejects.toThrow('__test_stop__');
+    runQueueLoop(store, 'q', 30, handler, 1).catch(() => {});
 
+    await vi.waitFor(() => expect(archive).toHaveBeenCalledWith('q', 7));
     expect(handler).toHaveBeenCalledWith({ hello: 'world' });
-    expect(archive).toHaveBeenCalledWith('q', 7);
   });
 
   it('still archives when the handler throws - a failed message must not block the queue', async () => {
-    const { store, archive } = makeQueueThatStopsAfter([{ msgId: 3, message: {}, readCount: 1, enqueuedAt: '2026-08-02T00:00:00Z' }]);
+    const read = vi.fn().mockResolvedValueOnce(queueMessage(3, {})).mockResolvedValue(null);
+    const archive = vi.fn(async () => {});
+    const store = { read, archive } as unknown as QueueStore;
     const handler = vi.fn(async () => {
       throw new Error('handler blew up');
     });
 
-    await expect(runQueueLoop(store, 'q', 30, handler)).rejects.toThrow('__test_stop__');
+    runQueueLoop(store, 'q', 30, handler, 1).catch(() => {});
 
-    expect(archive).toHaveBeenCalledWith('q', 3);
+    await vi.waitFor(() => expect(archive).toHaveBeenCalledWith('q', 3));
   });
 
   it('does not call the handler or archive on an empty read', async () => {
-    const { store, archive } = makeQueueThatStopsAfter([null]);
+    const read = vi.fn().mockResolvedValue(null);
+    const archive = vi.fn(async () => {});
+    const store = { read, archive } as unknown as QueueStore;
     const handler = vi.fn(async () => {});
 
-    await expect(runQueueLoop(store, 'q', 30, handler, 1)).rejects.toThrow('__test_stop__');
+    runQueueLoop(store, 'q', 30, handler, 1).catch(() => {});
 
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    await vi.waitFor(() => expect(read.mock.calls.length).toBeGreaterThanOrEqual(3));
     expect(handler).not.toHaveBeenCalled();
     expect(archive).not.toHaveBeenCalled();
+  });
+
+  it('retries after a transient read failure instead of dying - confirmed live: a fetch blip during Supabase polling used to kill the whole worker process', async () => {
+    const read = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('fetch failed'))
+      .mockRejectedValueOnce(new Error('fetch failed'))
+      .mockResolvedValueOnce(queueMessage(9, { ok: true }))
+      .mockResolvedValue(null);
+    const archive = vi.fn(async () => {});
+    const store = { read, archive } as unknown as QueueStore;
+    const handler = vi.fn(async () => {});
+
+    runQueueLoop(store, 'q', 30, handler, 1).catch(() => {});
+
+    await vi.waitFor(() => expect(archive).toHaveBeenCalledWith('q', 9));
+    expect(handler).toHaveBeenCalledWith({ ok: true });
   });
 });

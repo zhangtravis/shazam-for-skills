@@ -15,6 +15,15 @@ const EMPTY_QUEUE_SLEEP_MS = 2000;
  * responsible for recording that failure somewhere queryable (each
  * worker's own doc comment covers where) before it throws; the loop's job
  * is only to keep the queue moving, not to interpret failures.
+ *
+ * `queue.read` itself is also guarded, separately from the handler -
+ * confirmed directly, twice in one sitting: a transient `fetch failed`
+ * talking to Supabase (a network blip, not a code bug) used to propagate
+ * straight out of this function and kill the whole worker process, which
+ * needed a manual restart and silently stopped the queue moving until then.
+ * A read failure isn't a message failure - there's no message yet - so it
+ * gets the same backoff-and-retry treatment as an empty queue, not the
+ * archive-and-move-on treatment a handler failure gets.
  */
 export async function runQueueLoop<T>(
   queue: QueueStore,
@@ -25,7 +34,14 @@ export async function runQueueLoop<T>(
 ): Promise<never> {
   console.log(`[${queueName}] polling...`);
   for (;;) {
-    const message = await queue.read<T>(queueName, visibilityTimeoutSeconds);
+    let message;
+    try {
+      message = await queue.read<T>(queueName, visibilityTimeoutSeconds);
+    } catch (err) {
+      console.error(`[${queueName}] read failed, retrying:`, err);
+      await new Promise((resolve) => setTimeout(resolve, emptyQueueSleepMs));
+      continue;
+    }
     if (!message) {
       await new Promise((resolve) => setTimeout(resolve, emptyQueueSleepMs));
       continue;
