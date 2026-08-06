@@ -30,3 +30,8 @@ __pycache__/
 
 # editor local history
 .history/
+
+# TypeScript build output (pipeline/package.json's `build` script emits here).
+# Never committed historically; ignored explicitly so a local `npm run build`
+# does not show up as untracked noise or get swept into a commit.
+dist/

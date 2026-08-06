@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 import type { Page } from 'playwright';
 import {
   analyzeReferenceClip, buildToleranceProfile, type FrameLandmarks, type LateralityConfig, type MetricToleranceProfile,
+  describeMargin,
 } from 'pipeline';
 import { SupabaseStore } from 'supabase-client';
 import { probeVideo } from './probeVideo';
@@ -89,7 +90,7 @@ async function main() {
     const analysis = analyzeReferenceClip(frames, skillEntry.laterality);
     console.log(`  side=${analysis.side} phases=${JSON.stringify(analysis.phases)} yaw=${analysis.canonicalYawDegrees.toFixed(1)}deg`);
     console.log(`  metrics=${JSON.stringify(analysis.metrics)}`);
-    console.log(`  lateralityConfident=${analysis.lateralityConfident} marginRatio=${analysis.lateralityMarginRatio.toFixed(4)}`);
+    console.log(`  lateralityConfident=${analysis.lateralityConfident} ${describeMargin(analysis.lateralityMargin)}`);
 
     // Every clip still gets its own pose_extractions row - that's raw
     // per-clip history, useful regardless of confidence. But only a
@@ -99,7 +100,7 @@ async function main() {
     // corrupt) the band for every future attempt diffed against it. See
     // `analyzeReferenceClip.ts`'s doc comment and docs/PIPELINE.md §4.2.
     if (!analysis.lateralityConfident) {
-      console.warn(`  SKIPPING from reference band: laterality margin (${(analysis.lateralityMarginRatio * 100).toFixed(2)}%) too thin to trust "${analysis.side}" as the shooting arm.`);
+      console.warn(`  SKIPPING from reference band: laterality ${describeMargin(analysis.lateralityMargin)} - too thin to trust "${analysis.side}" as the shooting arm.`);
     }
 
     const extraction = await store.createPoseExtraction({

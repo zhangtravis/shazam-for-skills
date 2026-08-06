@@ -15,6 +15,7 @@
     <nav>
       <button class="tab-btn active" data-tab="references">Reference clips</button>
       <button class="tab-btn" data-tab="attempts">Attempts</button>
+      <button class="tab-btn" data-tab="compare">Compare</button>
       <button class="tab-btn" data-tab="live">Live run</button>
     </nav>
   </header>
@@ -34,6 +35,18 @@
         <div id="attempts-list" class="item-list"></div>
         <div id="attempts-detail" class="item-detail">
           <p class="empty-state">Select an attempt on the left.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-compare" class="tab-panel">
+      <div class="compare-panel">
+        <div class="compare-controls">
+          <label>Attempt <select id="compare-attempt"><option>loading…</option></select></label>
+          <label>Reference <select id="compare-reference"><option>loading…</option></select></label>
+        </div>
+        <div id="compare-detail" class="item-detail">
+          <p class="empty-state">Pick an attempt and a reference clip to compare them frame by frame.</p>
         </div>
       </div>
     </section>

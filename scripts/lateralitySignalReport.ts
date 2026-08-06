@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ALL_SIGNALS, scoreSkillSignals, withMirrors, type FrameLandmarks, type LimbSet, type PositionLandmark, type Side } from 'pipeline';
+import { ALL_SIGNALS, describeMargin, scoreSkillSignals, withMirrors, type FrameLandmarks, type LimbSet, type PositionLandmark, type Side } from 'pipeline';
 
 interface GroundTruthEntry {
   skillId: string;
@@ -44,7 +44,7 @@ for (const entry of groundTruth) {
     const margin = r.correctCount === r.totalCount ? `worst margin ${(r.worstMarginRatio * 100).toFixed(2)}%` : `${r.misses.length} miss(es)`;
     console.log(`\n  ${signal.padEnd(18)} ${r.correctCount}/${r.totalCount} correct  [${verdict}]  ${margin}`);
     for (const miss of r.misses) {
-      console.log(`      MISS  ${miss.clipLabel}: expected ${miss.expectedSide}, got ${miss.gotSide} (margin ${(miss.marginRatio * 100).toFixed(2)}%)`);
+      console.log(`      MISS  ${miss.clipLabel}: expected ${miss.expectedSide}, got ${miss.gotSide} (${describeMargin(miss.margin)})`);
     }
   }
 

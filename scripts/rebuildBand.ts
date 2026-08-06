@@ -1,0 +1,86 @@
+// Re-derives a skill's tolerance band from the pose_extractions already in
+// the database. Ingests nothing.
+//
+//   npm run rebuild-band [skillId] [--source <source>]
+//
+// Exists because `ingest-references` cannot do this on its own: it returns
+// early when the inbox is empty (ingestReferences.ts's "Nothing to ingest"
+// path), which is exactly the situation you are in whenever you want to
+// rebuild WITHOUT adding clips - after changing the band formula, after
+// editing `metricTolerances` in content/skills.json, or after deleting a bad
+// extraction. Before this script that combination had no entry point at all,
+// and the live band silently kept whatever shape the code had when it was
+// last written.
+//
+// Re-derivation, never accumulation: the band is a pure function of the
+// stored extractions (see reference-bands/src/rebuildBand.ts), so this is
+// idempotent and safe to re-run. Deleting a bad clip's extraction row and
+// re-running is the complete fix.
+import 'dotenv/config';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { MetricToleranceProfile } from 'pipeline';
+import { rebuildReferenceBand } from 'reference-bands';
+import { SupabaseStore, type ClipSource } from 'supabase-client';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.join(HERE, '..');
+
+const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+const SKILL_ID = args[0] || 'basketball-free-throw';
+const MIN_CLIPS = 5;
+
+// Defaults to 'synthetic', matching ingest-references. That default is the
+// one ADR 0011 wants: the 8 clips seeded from scripts/downloads/ carry
+// source=null, and ADR 0011 says that footage "cannot define correct form".
+// Pass `--source all` deliberately if you want to pool everything anyway.
+const sourceFlagIndex = process.argv.indexOf('--source');
+const sourceArg = sourceFlagIndex === -1 ? 'synthetic' : process.argv[sourceFlagIndex + 1];
+const source: ClipSource | undefined = sourceArg === 'all' ? undefined : (sourceArg as ClipSource);
+
+async function main() {
+  const skillsRaw = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'content', 'skills.json'), 'utf8'));
+  const skill = (Array.isArray(skillsRaw) ? skillsRaw : [skillsRaw]).find((s: { id: string }) => s.id === SKILL_ID);
+  if (!skill) throw new Error(`skills.json has no entry for "${SKILL_ID}"`);
+
+  const tolerances: MetricToleranceProfile = skill.metricTolerances;
+  if (!tolerances) {
+    throw new Error(
+      `skills.json entry "${SKILL_ID}" has no metricTolerances block - the band's per-metric ` +
+        `widths are declared there, and there is no default to fall back on.`,
+    );
+  }
+
+  const store = new SupabaseStore('service');
+  const result = await rebuildReferenceBand(store, SKILL_ID, { source, minClips: MIN_CLIPS, tolerances });
+
+  console.log(
+    `reference_bands.id=${result.bandId} rebuilt from ${result.nClips} ` +
+      `${source ?? 'any-source'} clip(s):`,
+  );
+  console.log(`  ${result.labels.join('\n  ')}`);
+
+  // The whole reason to run this is usually to see confidence appear, so
+  // print it rather than making the caller go query the row.
+  const band = await store.getReferenceBand(SKILL_ID);
+  for (const [name, entry] of Object.entries(band?.metrics ?? {})) {
+    const b = entry as { range: [number, number]; confidence?: string };
+    const width = (b.range[1] - b.range[0]).toFixed(2);
+    console.log(`  ${name.padEnd(24)} [${b.range[0].toFixed(2)}, ${b.range[1].toFixed(2)}] width=${width} confidence=${b.confidence ?? 'MISSING'}`);
+  }
+
+  if (result.belowFloor) {
+    console.warn(
+      `\n!! WARNING: band built from ${result.nClips} clip(s), below the floor of ${result.minClips}.\n` +
+        `!! Below 3 clips every metric reads confidence='low' by construction - there is not\n` +
+        `!! enough spread to estimate one. This band is a smoke-test artifact, NOT a reference.\n` +
+        `!! Do not show it to anyone outside the team (ADR 0011).`,
+    );
+  }
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

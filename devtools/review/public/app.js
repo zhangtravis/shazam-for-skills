@@ -967,6 +967,262 @@ function setupLiveRun() {
   });
 }
 
+// ---------------------------------------------------------------- side-by-side compare
+
+/** Where each phase sits on the shared 0..1 scrub track. Even spacing, NOT
+ * proportional to real elapsed time: the point of this view is that both
+ * clips show the same MOMENT OF THE MOTION at the same slider position, and
+ * two shooters spend wildly different amounts of wall-clock time between
+ * setup and dip. Locking to phase is what makes the comparison meaningful -
+ * a raw frame-index scrub would drift apart immediately, since the clips
+ * differ in length, fps and tempo. */
+const PHASE_ANCHORS = PHASES.map((phase, i) => ({ phase, at: i / (PHASES.length - 1) }));
+
+/** Maps shared progress (0..1) to one clip's own frame index, interpolating
+ * linearly between that clip's phase frames. Falls back to a plain linear
+ * sweep when phase detection didn't run or a phase frame is missing, so the
+ * view still works on a clip the pipeline bailed on. */
+function frameForProgress(progress, phases, frameCount) {
+  if (!phases) return Math.round(progress * Math.max(0, frameCount - 1));
+  const segments = PHASE_ANCHORS.length - 1;
+  const scaled = Math.min(Math.max(progress, 0), 1) * segments;
+  const index = Math.min(Math.floor(scaled), segments - 1);
+  const t = scaled - index;
+  const from = phases[PHASE_ANCHORS[index].phase];
+  const to = phases[PHASE_ANCHORS[index + 1].phase];
+  if (typeof from !== 'number' || typeof to !== 'number') {
+    return Math.round(progress * Math.max(0, frameCount - 1));
+  }
+  const frame = Math.round(from + t * (to - from));
+  return Math.min(Math.max(frame, 0), Math.max(0, frameCount - 1));
+}
+
+/** Nearest phase label for a progress value - what the readout names. */
+function phaseAtProgress(progress) {
+  let best = PHASE_ANCHORS[0];
+  for (const anchor of PHASE_ANCHORS) {
+    if (Math.abs(anchor.at - progress) < Math.abs(best.at - progress)) best = anchor;
+  }
+  return best.phase;
+}
+
+/** Collapses a stage array into the handful of things this view needs.
+ * Reuses `updateCtxFromStage` rather than re-deriving, so compare and the
+ * per-stage cards can never disagree about which landmarks a clip has. */
+function sideFromStages(label, stages, videoUrl) {
+  const ctx = { videoUrl };
+  for (const stage of stages) updateCtxFromStage(ctx, stage);
+  const metricsStage = stages.find((s) => s.name === 'metrics' && s.status !== 'running');
+  return {
+    label,
+    videoUrl,
+    landmarks: ctx.landmarks ?? [],
+    fps: ctx.fps,
+    phases: ctx.phases ?? null,
+    metrics: metricsStage?.data?.metrics ?? null,
+  };
+}
+
+/** One video + skeleton overlay, driven externally by progress rather than
+ * owning its own slider - the whole point is that both sides move together. */
+function compareSide(side) {
+  const wrap = el('div', 'compare-side', [el('div', 'compare-side-label', [side.label])]);
+  const stage = el('div', 'scrub-stage');
+  const video = document.createElement('video');
+  video.className = 'scrub-video';
+  video.src = side.videoUrl;
+  video.muted = true;
+  video.playsInline = true;
+  const canvas = document.createElement('canvas');
+  canvas.className = 'scrub-canvas';
+  stage.appendChild(video);
+  stage.appendChild(canvas);
+  wrap.appendChild(stage);
+  const caption = el('div', 'meta compare-side-caption', ['—']);
+  wrap.appendChild(caption);
+
+  const ctx2d = canvas.getContext('2d');
+
+  function draw(frameIdx) {
+    const width = video.videoWidth || 360;
+    const height = video.videoHeight || 640;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    ctx2d.clearRect(0, 0, width, height);
+    drawSkeleton(ctx2d, side.landmarks[frameIdx], width, height);
+  }
+
+  function show(progress) {
+    const frameIdx = frameForProgress(progress, side.phases, side.landmarks.length);
+    const fl = side.landmarks[frameIdx];
+    caption.textContent = `frame ${frameIdx}`
+      + (fl && typeof fl.timestampMs === 'number' ? ` (${(fl.timestampMs / 1000).toFixed(2)}s)` : '')
+      + (fl && !fl.detected ? ' — not detected' : '');
+    if (side.fps && video.readyState >= 1) video.currentTime = frameIdx / side.fps;
+    draw(frameIdx);
+  }
+
+  video.addEventListener('loadedmetadata', () => show(wrap.dataset.progress ? Number(wrap.dataset.progress) : 0));
+  video.addEventListener('seeked', () => draw(frameForProgress(Number(wrap.dataset.progress ?? 0), side.phases, side.landmarks.length)));
+
+  return { node: wrap, show, setProgress: (p) => { wrap.dataset.progress = String(p); } };
+}
+
+/** Attempt metrics beside the reference band, so the numbers behind the two
+ * pictures are visible without leaving the view. Only the metrics measured
+ * at the currently-scrubbed phase are highlighted. */
+function compareMetricsTable(attemptMetrics, referenceMetrics, band, activePhase) {
+  const table = document.createElement('table');
+  table.className = 'metrics';
+  table.innerHTML = '<thead><tr><th>metric</th><th>phase</th><th class="num">attempt</th><th class="num">reference</th><th class="num">band</th><th>conf</th><th class="num">clips</th></tr></thead>';
+  const tbody = document.createElement('tbody');
+  for (const [name, m] of Object.entries(attemptMetrics ?? {})) {
+    const refValue = referenceMetrics?.[name]?.value;
+    const bandEntry = band?.metrics?.[name];
+    const range = bandEntry ? `[${fmt(bandEntry.range[0], 1)}, ${fmt(bandEntry.range[1], 1)}]` : '—';
+    const inBand = bandEntry ? m.value >= bandEntry.range[0] && m.value <= bandEntry.range[1] : null;
+    const confidence = bandEntry?.confidence ?? '—';
+    // How many reference clips this band was aggregated from. Sits next to
+    // confidence because it is usually the REASON for it: under 3 clips every
+    // metric reads 'low' by construction, since a sample that small carries
+    // no usable spread. Without this number "low" looks like a property of
+    // the metric rather than of how little data defines it.
+    const nClips = typeof bandEntry?.nClips === 'number' ? bandEntry.nClips : '—';
+    const tr = document.createElement('tr');
+    if (m.phase === activePhase) tr.className = 'compare-active-phase';
+    tr.innerHTML = `
+      <td>${name}</td>
+      <td>${m.phase}</td>
+      <td class="num ${inBand === null ? '' : inBand ? 'in-band' : 'out-of-band'}">${fmt(m.value, 2)}</td>
+      <td class="num">${fmt(refValue, 2)}</td>
+      <td class="num">${range}</td>
+      <td class="${confidence === 'low' ? 'out-of-band' : confidence === 'ok' ? 'in-band' : 'meta'}">${confidence}</td>
+      <td class="num ${typeof nClips === 'number' && nClips < 3 ? 'out-of-band' : ''}">${nClips}</td>
+    `;
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  return table;
+}
+
+function comparePlayer(attempt, reference, band) {
+  const wrap = el('div', 'compare-player');
+  const left = compareSide(attempt);
+  const right = compareSide(reference);
+  wrap.appendChild(el('div', 'compare-stages', [left.node, right.node]));
+
+  const slider = document.createElement('input');
+  slider.type = 'range';
+  slider.min = '0';
+  slider.max = '1000'; // fine-grained; the real resolution is each clip's own frame count
+  slider.value = '0';
+  slider.className = 'compare-slider';
+  wrap.appendChild(slider);
+
+  const ticks = el('div', 'compare-ticks', PHASE_ANCHORS.map((a) => {
+    const button = el('button', 'compare-tick', [a.phase]);
+    button.addEventListener('click', () => {
+      slider.value = String(Math.round(a.at * 1000));
+      update();
+    });
+    return button;
+  }));
+  wrap.appendChild(ticks);
+
+  const label = el('div', 'meta compare-label', ['setup']);
+  wrap.appendChild(label);
+  const tableHost = el('div', 'compare-metrics-host');
+  wrap.appendChild(tableHost);
+
+  function update() {
+    const progress = Number(slider.value) / 1000;
+    const phase = phaseAtProgress(progress);
+    label.textContent = `phase: ${phase}`;
+    left.setProgress(progress);
+    right.setProgress(progress);
+    left.show(progress);
+    right.show(progress);
+    tableHost.textContent = '';
+    tableHost.appendChild(compareMetricsTable(attempt.metrics, reference.metrics, band, phase));
+  }
+
+  slider.addEventListener('input', update);
+  update();
+  return wrap;
+}
+
+async function renderCompare() {
+  const detail = document.getElementById('compare-detail');
+  const attemptId = document.getElementById('compare-attempt').value;
+  const referenceId = document.getElementById('compare-reference').value;
+  if (!attemptId || !referenceId) return;
+  detail.textContent = 'Loading…';
+  try {
+    const skill = encodeURIComponent(state.skill);
+    const [attemptRes, referenceRes, band] = await Promise.all([
+      getJson(`/api/attempts/${attemptId}/stages?skill=${skill}`),
+      getJson(`/api/reference-clips/${referenceId}/stages?skill=${skill}`),
+      getJson(`/api/reference-band?skill=${skill}`).catch(() => null),
+    ]);
+    const attempt = sideFromStages('Your attempt', attemptRes.stages, attemptRes.videoUrl);
+    const reference = sideFromStages('Reference clip', referenceRes.stages, referenceRes.videoUrl);
+    detail.textContent = '';
+    if (!attempt.landmarks.length || !reference.landmarks.length) {
+      detail.appendChild(el('p', 'empty-state', ['One of these clips has no extracted landmarks — nothing to compare.']));
+      return;
+    }
+    detail.appendChild(comparePlayer(attempt, reference, band));
+  } catch (err) {
+    showError(detail, err);
+  }
+}
+
+async function setupCompareTab() {
+  const attemptSelect = document.getElementById('compare-attempt');
+  const referenceSelect = document.getElementById('compare-reference');
+  attemptSelect.addEventListener('change', renderCompare);
+  referenceSelect.addEventListener('change', renderCompare);
+}
+
+async function refreshCompareLists() {
+  const attemptSelect = document.getElementById('compare-attempt');
+  const referenceSelect = document.getElementById('compare-reference');
+  const detail = document.getElementById('compare-detail');
+  try {
+    const skill = encodeURIComponent(state.skill);
+    const [attempts, clips] = await Promise.all([
+      getJson(`/api/attempts?skill=${skill}`),
+      getJson(`/api/reference-clips?skill=${skill}`),
+    ]);
+    attemptSelect.innerHTML = '';
+    for (const a of attempts) {
+      const opt = document.createElement('option');
+      opt.value = a.evaluationId;
+      opt.textContent = `${new Date(a.createdAt).toLocaleString()} (${a.inBand}/${a.total} in band)`;
+      attemptSelect.appendChild(opt);
+    }
+    referenceSelect.innerHTML = '';
+    for (const c of clips) {
+      const opt = document.createElement('option');
+      opt.value = c.clipId;
+      opt.textContent = c.label ?? c.clipId;
+      referenceSelect.appendChild(opt);
+    }
+    if (!attempts.length || !clips.length) {
+      detail.textContent = '';
+      detail.appendChild(el('p', 'empty-state', [
+        `Need at least one attempt and one reference clip for this skill (have ${attempts.length} and ${clips.length}).`,
+      ]));
+      return;
+    }
+    await renderCompare();
+  } catch (err) {
+    showError(detail, err);
+  }
+}
+
 // ---------------------------------------------------------------- shell
 
 async function loadSkills() {
@@ -993,6 +1249,11 @@ function refreshActiveTab() {
   if (!state.skill) return;
   if (state.tab === 'references') renderReferencesList();
   else if (state.tab === 'attempts') renderAttemptsList();
+  // Compare rebuilds both dropdowns from scratch on every entry rather than
+  // caching: the Live run tab can persist a brand-new attempt at any time,
+  // and a stale attempt list is the one thing that makes this view look
+  // broken (you pick the run you just did and it isn't there).
+  else if (state.tab === 'compare') refreshCompareLists();
 }
 
 function setupTabs() {
@@ -1011,6 +1272,7 @@ function setupTabs() {
 (async function init() {
   setupTabs();
   setupLiveRun();
+  setupCompareTab();
   try {
     await loadSkills();
   } catch (err) {
