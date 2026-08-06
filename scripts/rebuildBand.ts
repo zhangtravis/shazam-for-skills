@@ -20,7 +20,7 @@ import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { MetricToleranceProfile } from 'pipeline';
+import type { LateralityConfig, MetricToleranceProfile } from 'pipeline';
 import { rebuildReferenceBand } from 'reference-bands';
 import { SupabaseStore, type ClipSource } from 'supabase-client';
 
@@ -51,9 +51,17 @@ async function main() {
         `widths are declared there, and there is no default to fall back on.`,
     );
   }
+  const laterality: LateralityConfig = skill.laterality;
 
   const store = new SupabaseStore('service');
-  const result = await rebuildReferenceBand(store, SKILL_ID, { source, minClips: MIN_CLIPS, tolerances });
+  const result = await rebuildReferenceBand(store, SKILL_ID, { source, minClips: MIN_CLIPS, tolerances, laterality });
+
+  if (result.excludedForAmbiguousLaterality.length > 0) {
+    console.warn(
+      `\n!! ${result.excludedForAmbiguousLaterality.length} clip(s) matched source but excluded on ambiguous ` +
+        `laterality (see #9): ${result.excludedForAmbiguousLaterality.join(', ')}.`,
+    );
+  }
 
   console.log(
     `reference_bands.id=${result.bandId} rebuilt from ${result.nClips} ` +

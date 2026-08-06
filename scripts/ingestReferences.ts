@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { analyzeReferenceClip, type FrameLandmarks, type LateralityConfig, type MetricToleranceProfile } from 'pipeline';
+import { analyzeReferenceClip, describeMargin, type FrameLandmarks, type LateralityConfig, type MetricToleranceProfile } from 'pipeline';
 import { rebuildReferenceBand } from 'reference-bands';
 import { SupabaseStore, VIDEO_CLIPS_BUCKET, videoClipPath, type GenerationMetadata } from 'supabase-client';
 
@@ -184,7 +184,7 @@ async function main() {
         `    ${width}x${height} side=${analysis.side} yaw=${analysis.canonicalYawDegrees.toFixed(1)}deg ` +
           `phases=${JSON.stringify(analysis.phases)}`,
       );
-      console.log(`    lateralityConfident=${analysis.lateralityConfident} marginRatio=${analysis.lateralityMarginRatio.toFixed(4)}`);
+      console.log(`    lateralityConfident=${analysis.lateralityConfident} (${describeMargin(analysis.lateralityMargin)})`);
       // Not filtered here - this row is still written either way (raw
       // history, same as every other ingested clip). rebuildReferenceBand
       // re-derives confidence itself from the stored landmarks and excludes
