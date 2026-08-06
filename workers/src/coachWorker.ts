@@ -82,8 +82,16 @@ function derivePriorFlaws(previous: AttemptEvaluationRow | null): string[] | nul
  * the app would poll a non-terminal status indefinitely with no error ever
  * surfaced. Caught in testing: this file originally only wrapped the pass-2
  * render step, not the whole handler.
+ *
+ * `mkdirSync(TMP_DIR)` here, not only in `main()` below - see mocapWorker.ts's
+ * identical comment on `processExtractJob` for why: this function, not
+ * `main()`, is the tested, reusable surface, and nothing guarantees `main()`
+ * ran first (a fresh clone) or that `TMP_DIR` still exists even if it did
+ * (cleaned mid-run). `recursive: true` makes this a cheap no-op otherwise.
  */
 export async function processEvaluateJob(store: SupabaseStore, { extractionId, clipId, skill }: EvaluateJob): Promise<void> {
+  fs.mkdirSync(TMP_DIR, { recursive: true });
+
   const extraction = await store.getPoseExtractionById(extractionId);
   if (!extraction) {
     console.error(`coachWorker: pose_extractions ${extractionId} not found - skipping`);
@@ -147,7 +155,8 @@ export async function processEvaluateJob(store: SupabaseStore, { extractionId, c
 }
 
 async function main() {
-  fs.mkdirSync(TMP_DIR, { recursive: true });
+  // Not mkdirSync(TMP_DIR) here - processEvaluateJob does it itself now, on
+  // every call, for the reason its own doc comment gives.
   const store = new SupabaseStore('service');
   const queue = new QueueStore();
   await runQueueLoop<EvaluateJob>(queue, EVALUATE_JOBS_QUEUE, VISIBILITY_TIMEOUT_SECONDS, (job) => processEvaluateJob(store, job));

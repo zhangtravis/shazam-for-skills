@@ -184,6 +184,16 @@ async function main() {
         `    ${width}x${height} side=${analysis.side} yaw=${analysis.canonicalYawDegrees.toFixed(1)}deg ` +
           `phases=${JSON.stringify(analysis.phases)}`,
       );
+      console.log(`    lateralityConfident=${analysis.lateralityConfident} marginRatio=${analysis.lateralityMarginRatio.toFixed(4)}`);
+      // Not filtered here - this row is still written either way (raw
+      // history, same as every other ingested clip). rebuildReferenceBand
+      // re-derives confidence itself from the stored landmarks and excludes
+      // this extraction from the band if it isn't confident (see #9). This
+      // log line exists so a human watching ingest output notices a
+      // borderline clip immediately, not only if they later go looking.
+      if (!analysis.lateralityConfident) {
+        console.warn(`    NOTE: ambiguous laterality pick - will be excluded from the band when it's rebuilt below.`);
+      }
 
       const extraction = await store.createPoseExtraction({
         clipId: clipId!,
@@ -218,9 +228,17 @@ async function main() {
     console.error();
   }
 
-  const result = await rebuildReferenceBand(store, SKILL_ID, { source: 'synthetic', minClips: MIN_CLIPS, tolerances });
+  const result = await rebuildReferenceBand(store, SKILL_ID, { source: 'synthetic', minClips: MIN_CLIPS, tolerances, laterality });
   console.log(`reference_bands.id=${result.bandId} rebuilt from ${result.nClips} synthetic clip(s)`);
   console.log(`  ${result.labels.join('\n  ')}`);
+
+  if (result.excludedForAmbiguousLaterality.length > 0) {
+    console.warn(
+      `\n!! ${result.excludedForAmbiguousLaterality.length} synthetic clip(s) excluded from the band on ambiguous ` +
+        `laterality (see #9): ${result.excludedForAmbiguousLaterality.join(', ')}.\n` +
+        `!! Their pose_extractions rows are still written; they just don't count toward the band.`,
+    );
+  }
 
   if (result.belowFloor) {
     console.warn(

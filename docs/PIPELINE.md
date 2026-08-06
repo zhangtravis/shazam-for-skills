@@ -346,10 +346,16 @@ checks in `checkAttemptValidity` so a genuinely empty/no-person clip still
 reports the more specific `no_frames`/`low_detection_rate`/`no_person`
 reason - see `analyzeAttempt.ts`'s stage doc comment). For a curated
 reference clip there's no live user to re-prompt, so
-`extractReferencePoses.ts` instead excludes an unconfident clip's metrics
-from the pooled tolerance profile (still writes its `pose_extractions` row
-- that's raw history, useful regardless of confidence - just doesn't let it
-define the band). Treat a resolved side on a back/front-view clip as
+`reference-bands`' `rebuildReferenceBand` instead excludes an unconfident
+clip's metrics from the pooled tolerance profile (still writes its
+`pose_extractions` row - that's raw history, useful regardless of
+confidence - just doesn't let it define the band). This check lives in
+`rebuildReferenceBand` specifically, not in whichever script happens to be
+ingesting a clip that day, so every current and future ingestion path
+(`scripts/ingestReferences.ts` today, a future HTTP route per #12/#13)
+inherits it automatically rather than each one needing to remember to check
+`analyzeReferenceClip`'s `lateralityConfident` field itself. Treat a
+resolved side on a back/front-view clip as
 lower-confidence than on a side-view clip on principle, but check
 `confident`/`marginRatio` directly rather than eyeballing camera angle -
 some back-view clips still clear the bar (see `laterality.ts` test fixtures
@@ -610,12 +616,17 @@ set grows: `docs/superpowers/specs/2026-08-03-tolerance-band-design.md`.
     verified, then treat departures from it as a phase-detection alarm.
 - **Pooling clips from every camera angle into one band inherits the
   back-view laterality ambiguity from §4** — a back/front-view clip whose
-  working side was misdetected injects wrong-limb metrics into the shared
-  band with no isolation from side-view clips. See docs/ARCHITECTURE.md's
-  "Known limitation" note. There is currently no automatic filtering or
-  correction for this; it's an open risk to weigh when adding new reference
-  clips from back/front angles specifically. It applies to any asymmetric
-  skill, not only to the free throw.
+  working side was misdetected could inject wrong-limb metrics into the
+  shared band with no isolation from side-view clips. See
+  docs/ARCHITECTURE.md's "Known limitation" note. `rebuildReferenceBand`
+  (`reference-bands/src/rebuildBand.ts`) guards this automatically: it
+  re-derives each candidate clip's `resolveLaterality` confidence from its
+  own stored landmarks and excludes an unconfident one from the band, the
+  same way it excludes a clip by `source`. What's still open is
+  `CONFIDENCE_MARGIN_RATIO` itself being an uncalibrated starting point
+  (§4.2) — a real ambiguous clip is excluded correctly, but the exact
+  margin that counts as "ambiguous" hasn't been validated against a large
+  clip set. It applies to any asymmetric skill, not only to the free throw.
 
 ---
 

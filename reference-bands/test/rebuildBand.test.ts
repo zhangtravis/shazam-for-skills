@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { ContractMetrics } from 'pipeline';
+import {
+  LEFT_WRIST, RIGHT_WRIST, type ContractMetrics, type FrameLandmarks, type LateralityConfig,
+} from 'pipeline';
 import { rebuildReferenceBand } from '../src/rebuildBand';
 
 /** A ContractMetrics where every metric carries the same value, so a test can
@@ -24,15 +26,52 @@ const TOLERANCES = {
   followThroughHold: { tolerance: 0.15, ceiling: 0.35, min: 0 },
 } as const;
 
+const LATERALITY: LateralityConfig = { model: 'dominant_limb', limbSet: 'arms', signal: 'excursion', landmark: 'wrist' };
+
+/** Builds a minimal clip's worth of frames, fully visible on every landmark
+ * (so both sides are "confidently tracked" per laterality.ts's own gate),
+ * varying only the two wrists' world-x so `excursionSignal`'s margin is
+ * controllable and easy to reason about (y/z fixed at 0, so excursion
+ * reduces to each side's own x-range). */
+function landmarksClip(rightWristXs: number[], leftWristXs: number[]): FrameLandmarks[] {
+  return rightWristXs.map((rx, i) => {
+    const image = Array.from({ length: 33 }, () => [0, 0, 0, 1] as [number, number, number, number]);
+    const world = Array.from({ length: 33 }, () => [0, 0, 0] as [number, number, number]);
+    world[RIGHT_WRIST] = [rx, 0, 0];
+    world[LEFT_WRIST] = [leftWristXs[i], 0, 0];
+    return { frameIdx: i, timestampMs: i * 33, detected: true, image, world };
+  });
+}
+
+// Clearly right-dominant: right wrist ranges across 1 full unit, left barely
+// moves - excursion margin is ~98%, comfortably confident.
+const CONFIDENT_LANDMARKS = landmarksClip(
+  [0, 0.25, 0.5, 0.75, 1, 0.9, 0.8],
+  [0, 0.01, 0.02, 0.01, 0, 0.01, 0],
+);
+
+// Ambiguous: both wrists travel almost identically (0.7500 vs 0.7505) - a
+// ~0.07% margin, below CONFIDENCE_MARGIN_RATIO's 1% floor. This is the
+// back-view-clip shape #9 found: not noise, a genuinely close-to-symmetric
+// motion where nothing should be trusted to pick a side.
+const AMBIGUOUS_LANDMARKS = landmarksClip(
+  [0, 0.25, 0.5, 0.75, 0.5],
+  [0, 0.25, 0.5, 0.7505, 0.5],
+);
+
 interface FakeClip {
   id: string;
   source: string | null;
   value: number;
+  landmarks?: FrameLandmarks[];
 }
 
 /** Stands in for SupabaseStore. Not a mock of behaviour we then assert on -
  * the assertions are all about the band this produces, which is real
- * `buildToleranceProfile` output over real ContractMetrics. */
+ * `buildToleranceProfile`/`resolveLaterality` output over real data.
+ * `landmarks` defaults to `CONFIDENT_LANDMARKS` so existing tests, which
+ * only care about `source` filtering, don't also have to reason about
+ * laterality confidence. */
 function fakeStore(clips: FakeClip[]) {
   const upserts: Array<{ skill: string; metrics: any; sourceExtractionIds: string[] }> = [];
   return {
@@ -42,6 +81,7 @@ function fakeStore(clips: FakeClip[]) {
         id: `extraction-${c.id}`,
         clip_id: c.id,
         features: metricsAt(c.value),
+        landmarks: c.landmarks ?? CONFIDENT_LANDMARKS,
         clip: { id: c.id, source: c.source, label: c.id },
       }));
     },
@@ -61,9 +101,11 @@ describe('rebuildReferenceBand', () => {
 
     const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
       tolerances: TOLERANCES,
+      laterality: LATERALITY,
     });
 
     expect(result.nClips).toBe(2);
+    expect(result.excludedForAmbiguousLaterality).toEqual([]);
     expect(store.upserts).toHaveLength(1);
     // mean 90, sample SD of [80,100] is 14.14, inside [10, 25], so it drives
     // the width - not the raw [80,100] extrema.
@@ -85,6 +127,7 @@ describe('rebuildReferenceBand', () => {
     const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
       source: 'synthetic',
       tolerances: TOLERANCES,
+      laterality: LATERALITY,
     });
 
     expect(result.nClips).toBe(2);
@@ -96,12 +139,51 @@ describe('rebuildReferenceBand', () => {
     expect(store.upserts[0].metrics.elbowAngle.range[1]).toBeCloseTo(104.14, 2);
   });
 
+  it('excludes a source-matching clip whose laterality pick is ambiguous', async () => {
+    // The gap this test guards: a clip can pass the `source` filter (it IS
+    // synthetic, ADR 0011-legitimate provenance) and still not belong in the
+    // band, because resolveLaterality couldn't confidently tell which arm is
+    // dominant on it - see GitHub issue #9's abstention mechanism. Without
+    // this check, an ambiguous clip's (possibly wrong-limb) metrics would
+    // silently widen or corrupt the only band this skill has.
+    const store = fakeStore([
+      { id: 'good-a', source: 'synthetic', value: 80, landmarks: CONFIDENT_LANDMARKS },
+      { id: 'good-b', source: 'synthetic', value: 100, landmarks: CONFIDENT_LANDMARKS },
+      { id: 'ambiguous', source: 'synthetic', value: 10, landmarks: AMBIGUOUS_LANDMARKS },
+    ]);
+
+    const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
+      source: 'synthetic',
+      tolerances: TOLERANCES,
+      laterality: LATERALITY,
+    });
+
+    expect(result.nClips).toBe(2);
+    expect(result.sourceExtractionIds).toEqual(['extraction-good-a', 'extraction-good-b']);
+    expect(result.excludedForAmbiguousLaterality).toEqual(['ambiguous']);
+    // The value 10 would have pulled the mean sharply and widened the SD had
+    // it leaked in - confirms exclusion, not just that the count is right.
+    expect(store.upserts[0].metrics.elbowAngle.mean).toBe(90);
+  });
+
+  it('throws with an actionable message when every source-matching clip is ambiguous', async () => {
+    const store = fakeStore([
+      { id: 'seeded', source: null, value: 10 },
+      { id: 'ambiguous', source: 'synthetic', value: 50, landmarks: AMBIGUOUS_LANDMARKS },
+    ]);
+
+    await expect(
+      rebuildReferenceBand(store as any, 'basketball-free-throw', { source: 'synthetic', tolerances: TOLERANCES, laterality: LATERALITY }),
+    ).rejects.toThrow(/ambiguous laterality pick/i);
+  });
+
   it('reports belowFloor rather than printing or throwing', async () => {
     const store = fakeStore([{ id: 'a', source: 'synthetic', value: 90 }]);
 
     const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
       minClips: 5,
       tolerances: TOLERANCES,
+      laterality: LATERALITY,
     });
 
     expect(result.belowFloor).toBe(true);
@@ -119,6 +201,7 @@ describe('rebuildReferenceBand', () => {
     const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
       minClips: 5,
       tolerances: TOLERANCES,
+      laterality: LATERALITY,
     });
 
     expect(result.belowFloor).toBe(false);
@@ -131,7 +214,7 @@ describe('rebuildReferenceBand', () => {
     const store = fakeStore([{ id: 'seeded', source: null, value: 10 }]);
 
     await expect(
-      rebuildReferenceBand(store as any, 'basketball-free-throw', { source: 'synthetic', tolerances: TOLERANCES }),
+      rebuildReferenceBand(store as any, 'basketball-free-throw', { source: 'synthetic', tolerances: TOLERANCES, laterality: LATERALITY }),
     ).rejects.toThrow(/no pose extractions/i);
   });
 });

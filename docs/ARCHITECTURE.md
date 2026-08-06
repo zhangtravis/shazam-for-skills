@@ -226,19 +226,27 @@ resolve - and cannot, since it's physical rather than a bug - the case
 where the motion itself is genuinely close to symmetric (a back-view clip
 whose release doesn't favor one arm kinematically either): that clip's
 `confident` comes back `false`, and BOTH `analyzeAttempt` (hard-fails with
-`ambiguous_laterality`, see `validity.ts`) and `extractReferencePoses.ts`
-(excludes the clip's metrics from the pooled `reference_bands` row, while
-still writing its `pose_extractions` row) now handle that explicitly rather
-than silently trusting a coin-flip-adjacent pick. What remains open: the
-`CONFIDENCE_MARGIN_RATIO` threshold (`laterality.ts`) is a starting point
-calibrated against a small number of real clips, not a value derived from
-theory or validated against a large clip set - revisit if a wider set of
-reference clips shows it wrong in either direction. `reference_bands` still
-pools every CONFIDENT reference clip for a skill into one band regardless
-of camera angle (that part of the design is unchanged and is a separate
-concern from laterality confidence). `pose_extractions.side_corrected`
-exists as a placeholder for a future manual correction but is always
-`false` today - no such correction is implemented.
+`ambiguous_laterality`, see `validity.ts`) and `reference-bands`'
+`rebuildReferenceBand` (excludes the clip's metrics from the pooled
+`reference_bands` row, while its `pose_extractions` row is still written)
+handle that explicitly rather than silently trusting a coin-flip-adjacent
+pick. `rebuildReferenceBand` re-derives each candidate extraction's
+confidence from its own stored `landmarks` rather than trusting a value
+computed at ingest time - nothing persists `lateralityConfident`/
+`marginRatio` as its own column, so this is the one place, shared by every
+caller (`scripts/ingestReferences.ts` today, a future HTTP route per #12/#13
+later), where that check actually happens; an ingest script skipping it
+itself would not be a second layer of safety, it would be the only one.
+What remains open: the `CONFIDENCE_MARGIN_RATIO` threshold (`laterality.ts`)
+is a starting point calibrated against a small number of real clips, not a
+value derived from theory or validated against a large clip set - revisit
+if a wider set of reference clips shows it wrong in either direction.
+`reference_bands` still pools every CONFIDENT reference clip for a skill
+into one band regardless of camera angle (that part of the design is
+unchanged and is a separate concern from laterality confidence).
+`pose_extractions.side_corrected` exists as a placeholder for a future
+manual correction but is always `false` today - no such correction is
+implemented.
 
 ## API, workers, and the app
 

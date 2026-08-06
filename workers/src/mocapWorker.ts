@@ -66,8 +66,18 @@ export interface ExtractJobDeps {
  * processing_status='error' on failure - see coachWorker.ts's own doc
  * comment for the bug this shape exists to prevent, which this file did
  * NOT have (this one was correct from the start).
+ *
+ * `mkdirSync(TMP_DIR)` here, not only in `main()` below: this function is
+ * the actual, tested, reusable surface (that's the whole point of the
+ * dependency-injection above), and `main()` running it first is not a
+ * guarantee this function can rely on - a fresh clone with no prior worker
+ * run, or `TMP_DIR` getting cleaned while the worker is up, both reach this
+ * function without `main()` having run again first. `recursive: true`
+ * makes this idempotent and cheap enough to call on every job.
  */
 export async function processExtractJob({ store, queue, page, baseUrl }: ExtractJobDeps, { clipId, skill }: ExtractJob): Promise<void> {
+  fs.mkdirSync(TMP_DIR, { recursive: true });
+
   const clip = await store.getVideoClipById(clipId);
   if (!clip) {
     console.error(`mocapWorker: video_clips ${clipId} not found - skipping`);
@@ -144,7 +154,8 @@ export async function processExtractJob({ store, queue, page, baseUrl }: Extract
 }
 
 async function main() {
-  fs.mkdirSync(TMP_DIR, { recursive: true });
+  // Not mkdirSync(TMP_DIR) here - processExtractJob does it itself now, on
+  // every call, for the reason its own doc comment gives.
   const server = startStaticServer(EXTRACT_PORT);
   const baseUrl = `http://localhost:${EXTRACT_PORT}`;
   const { browser, page } = await openExtractionSession(baseUrl);
