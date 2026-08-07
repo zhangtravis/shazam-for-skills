@@ -15,8 +15,7 @@
     "pipeline": "0.1.0",
     "coach": "0.1.0",
     "supabase-client": "0.1.0",
-    "scripts": "0.1.0",
-    "playwright": "^1.61.1"
+    "scripts": "0.1.0"
   },
   "devDependencies": {
     "tsx": "^4.19.2",

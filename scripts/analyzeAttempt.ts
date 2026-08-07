@@ -15,25 +15,21 @@
 //   npx tsx analyzeAttempt.ts free-throw-right     # one clip
 //   npx tsx analyzeAttempt.ts --dry-run            # no DB/storage writes
 //
-// Requires the static server running (`npm run server`) and
-// SUPABASE_URL/SUPABASE_SECRET_KEY in scripts/.env. ANTHROPIC_API_KEY is
-// optional - without it every attempt uses the deterministic fallback.
+// Requires SUPABASE_URL/SUPABASE_SECRET_KEY in scripts/.env and the Python
+// extractor set up (extractor/README.md's Setup section). ANTHROPIC_API_KEY
+// is optional - without it every attempt uses the deterministic fallback.
 import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Page } from 'playwright';
-import { analyzeAttempt as runAnalyzeAttempt, type FrameLandmarks, type LateralityConfig, type Phase } from 'pipeline';
+import { analyzeAttempt as runAnalyzeAttempt, type LateralityConfig, type Phase } from 'pipeline';
 import { generateFeedback, type DrillSpec, type SkillConfig } from 'coach';
 import { SupabaseStore, VIDEO_CLIPS_BUCKET, videoClipPath, type AttemptEvaluationRow } from 'supabase-client';
-import { probeVideo } from './probeVideo';
 import { renderKeyFrameStills } from './renderKeyFrameStills';
-import { openExtractionSession, extractClipLandmarks } from './browserExtraction';
+import { extractLandmarksPython } from './pythonExtraction';
 
 const STILLS_WORK_DIR = path.join('output', 'rendered_frames');
 
-const PORT = process.env.EXTRACT_SERVER_PORT || 8934;
-const BASE_URL = `http://localhost:${PORT}`;
 const SKILL_ID = 'basketball-free-throw';
 const DRY_RUN = process.argv.includes('--dry-run');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -57,21 +53,6 @@ const skillConfig: SkillConfig = {
 
 function fmt(n: unknown, d = 1): string {
   return typeof n === 'number' ? n.toFixed(d) : String(n);
-}
-
-async function extractFrames(page: Page, filePath: string, probe: { fps: number; frameCount: number }): Promise<FrameLandmarks[]> {
-  // Serve the file the caller actually resolved, extension included - a real
-  // iPhone attempt is ".MOV", and hardcoding ".mp4" here made the browser
-  // request a URL that 404s while the local existsSync check had passed.
-  const url = `${BASE_URL}/scripts/${filePath.split(path.sep).join('/')}`;
-  const results = await extractClipLandmarks(page, url, probe.fps, probe.frameCount);
-  return results.map((r) => ({
-    frameIdx: r.frameIdx,
-    timestampMs: r.timestampMs,
-    detected: !!r.detected,
-    image: r.image as FrameLandmarks['image'],
-    world: r.world as FrameLandmarks['world'],
-  }));
 }
 
 /** Resolves the coach's drillNames back to full catalog objects. */
@@ -111,16 +92,14 @@ async function main() {
 
   fs.mkdirSync(ARTIFACT_DIR, { recursive: true });
 
-  const { browser, page } = await openExtractionSession(BASE_URL);
-
   const summaries: Array<Record<string, unknown>> = [];
 
   for (const label of targets) {
     console.log(`\n${'='.repeat(70)}\n${label}\n${'='.repeat(70)}`);
-    // Real attempts come off an iPhone as ".MOV" - staticServer.ts already
-    // carries a '.mov' MIME entry for exactly this reason, but resolving only
-    // ".mp4" here meant a real phone clip was reported as "not found" rather
-    // than analyzed. Try each extension the harness can actually serve.
+    // Real attempts come off an iPhone as ".MOV" - extract_poses.py demuxes
+    // by real content regardless of extension, but resolving only ".mp4"
+    // here meant a real phone clip was reported as "not found" rather than
+    // analyzed. Try each extension a real upload can actually arrive as.
     const filePath = ['.mp4', '.mov', '.MOV', '.MP4']
       .map((ext) => path.join('downloads', `${label}${ext}`))
       .find((candidate) => fs.existsSync(candidate));
@@ -129,9 +108,11 @@ async function main() {
       continue;
     }
 
-    const probe = await probeVideo(filePath);
     const t0 = Date.now();
-    const frames = await extractFrames(page, filePath, probe);
+    const landmarksOutPath = path.join(HERE, 'output', `${label}.landmarks.json`);
+    const { frames, width, height, fps: probeFps } = extractLandmarksPython(filePath, landmarksOutPath);
+    fs.rmSync(landmarksOutPath, { force: true });
+    const probe = { width, height, fps: probeFps, frameCount: frames.length };
     const detected = frames.filter((f) => f.detected).length;
     console.log(`  landmarks: ${detected}/${frames.length} detected (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
 
@@ -243,8 +224,6 @@ async function main() {
 
     summaries.push({ label, status: 'ok', evaluationId, coachSource: feedback.source });
   }
-
-  await browser.close();
 
   console.log(`\n${'='.repeat(70)}\nSUMMARY\n${'='.repeat(70)}`);
   for (const s of summaries) {

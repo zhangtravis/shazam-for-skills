@@ -100,6 +100,34 @@ export async function processEvaluateJob(store: SupabaseStore, { extractionId, c
 
   let tempPath: string | null = null;
   try {
+    // Pass 2's re-download (see this file's own top comment for why not
+    // reused from mocapWorker) needs nothing the Claude call below
+    // produces - only clipId, already in hand. Started here, awaited only
+    // once rendering actually needs it, so a multi-second Claude call and a
+    // multi-second video download overlap instead of adding together. This
+    // is a plain Promise, not a `.catch`-swallowed one: a download failure
+    // still needs to reach the outer catch below, same as before.
+    const downloadPromise = (async () => {
+      const clip = await store.getVideoClipById(clipId);
+      if (!clip) throw new Error(`coachWorker: video_clips ${clipId} not found`);
+      // Extension must match the clip's real container format - see
+      // mocapWorker.ts's identical comment for why this can't be assumed.
+      const downloadTempPath = path.join(TMP_DIR, `${clipId}.${clip.storage_path.split('.').pop() ?? 'mov'}`);
+      const videoBytes = await store.downloadObject(VIDEO_CLIPS_BUCKET, clip.storage_path);
+      fs.writeFileSync(downloadTempPath, Buffer.from(videoBytes));
+      return downloadTempPath;
+    })();
+    // Tracks tempPath as soon as the download finishes, independent of
+    // whether the main flow below ever reaches `await downloadPromise` - if
+    // generateFeedback throws first, the download can still finish in the
+    // background, and without this the `finally` below wouldn't know to
+    // clean up the file it wrote. The rejection handler is a deliberate
+    // no-op, not a swallow: a real download failure still surfaces through
+    // `await downloadPromise` later (or, if that line is never reached
+    // because something else already threw, there's nothing to clean up
+    // and nothing further to report).
+    downloadPromise.then((p) => { tempPath = p; }, () => {});
+
     const band = await store.getReferenceBand(skill);
     if (!band) throw new Error(`coachWorker: no reference_bands row for skill "${skill}"`);
 
@@ -122,15 +150,7 @@ export async function processEvaluateJob(store: SupabaseStore, { extractionId, c
     });
     console.log(`  attempt_evaluations.id=${evaluation.id}`);
 
-    // Pass 2: re-download (see this file's own top comment for why not
-    // reused from mocapWorker), re-render with the real priority-joint pick.
-    const clip = await store.getVideoClipById(clipId);
-    if (!clip) throw new Error(`coachWorker: video_clips ${clipId} not found`);
-    // Extension must match the clip's real container format - see
-    // mocapWorker.ts's identical comment for why this can't be assumed.
-    tempPath = path.join(TMP_DIR, `${clipId}.${clip.storage_path.split('.').pop() ?? 'mov'}`);
-    const videoBytes = await store.downloadObject(VIDEO_CLIPS_BUCKET, clip.storage_path);
-    fs.writeFileSync(tempPath, Buffer.from(videoBytes));
+    tempPath = await downloadPromise;
 
     await renderKeyFrameStills({
       store,

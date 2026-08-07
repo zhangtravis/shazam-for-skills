@@ -155,36 +155,43 @@ and no WASM.
 
 | Job | Runs where | Notes |
 |---|---|---|
-| Reference clip extraction | the extractor ([#12](https://github.com/zhangtravis/shazam-for-skills/issues/12)) | Offline, batch, no latency pressure. Driven by `scripts/ingestReferences.ts`. |
-| User attempt extraction | **the same extractor, the same code path** | Asynchronous, not real-time; the target is p50 < 30s ([#24](https://github.com/zhangtravis/shazam-for-skills/issues/24)). The app uploads a clip and never runs a pose model ([#17](https://github.com/zhangtravis/shazam-for-skills/issues/17)): no MediaPipe, no WebView, no `pipeline` in the bundle. |
+| Reference clip extraction (current, `ingestReferences.ts`) | the extractor | Offline, batch, no latency pressure. |
+| User attempt extraction (`mocapWorker.ts`) | **the same extractor, the same code path**, as of [ADR 0012](decisions/0012-attempt-extraction-uses-python.md) | Asynchronous, not real-time. Measured ~6.7x faster than the browser harness it replaced (real clips, real project - see the ADR); a full attempt (extract → analyze → coach → complete) now runs ~23-25s end to end, Claude call included. The app uploads a clip and never runs a pose model ([#17](https://github.com/zhangtravis/shazam-for-skills/issues/17)): no MediaPipe, no WebView, no `pipeline` in the bundle. |
 | Angle / key-event / DTW / diff math | `pipeline/` (shared, platform-agnostic) | Identical math regardless of which job produced the landmarks - see `docs/PIPELINE.md` for the full implementation guide, including the failure modes that shaped this design. |
 
 **Sharing one runtime is a correctness requirement, not just deduplication.**
 A tolerance band is a measurement comparison: `diffMetric` asks whether a
 user's value falls inside a range built from reference clips. That is only
 meaningful if both numbers came from the same instrument. Extract references
-with MediaPipe's native binding and attempts with the WASM build under a CPU
-delegate, and any systematic difference between those two implementations
-lands in the user's diff *as if it were a form error* - a constant offset on
-every user, invisible in testing because both paths "work", and
-indistinguishable from real coaching signal. Two extraction runtimes means
-every band is calibrated to an instrument that does not measure the user.
+with one implementation and attempts with another, and any systematic
+difference between them lands in the user's diff *as if it were a form
+error* - a constant offset on every user, invisible in testing because both
+paths "work", and indistinguishable from real coaching signal. **This was
+true in production, not just a theoretical risk**: before ADR 0012,
+`ingestReferences.ts` extracted references with the Python extractor while
+`mocapWorker.ts` extracted attempts with the browser harness - measured
+divergence between the two on real clips exceeded a full tolerance-band
+width on several metrics, and flipped `side` outright on one clip. Closed
+for the two paths that matter most (production attempts, and
+`scripts/analyzeAttempt.ts`, the dev-loop CLI that rehearses them locally).
 
-**What runs today is transitional.** `scripts/extractReferencePoses.ts`
-still drives a headless browser over `scripts/extract.html`'s
-`@mediapipe/tasks-vision` harness. That path is being replaced, not extended:
-`extract.html` has no destination in the architecture above, and #12's
-acceptance criterion ("reproduces `pipeline/test/fixtures/real-clip-*.json`
-within tolerance") is what proves the swap changed nothing measurable. Until
-then it remains the only working extractor, and the only oracle #12 can be
-graded against.
+**Not fully closed everywhere yet.** `scripts/extractReferencePoses.ts`
+(superseded by `ingestReferences.ts`, legacy, on its way out regardless) and
+`devtools/review`'s live-run SSE path still drive a headless browser over
+`scripts/extract.html`'s `@mediapipe/tasks-vision` harness - flagged in
+`STATE.md` as an open follow-up, not silently inconsistent. Neither builds
+or grades a live `reference_bands` row used by the production diff path
+today, so the correctness risk above doesn't apply to them the way it did
+to `mocapWorker.ts` - but they're still worth finishing off `extract.html`,
+which has no destination in the architecture above.
 
-**Known-fragile, which is why it is transitional:** headless-Chromium
-MediaPipe extraction opens a WebGL context internally even with
-`delegate: 'CPU'` - watch for `WebGL: CONTEXT_LOST_WEBGL`. The failure mode
-to fear is silence rather than a crash; the previous build hit a
-`PoseLandmarker` timestamp bug where every clip after the first returned zero
-detections with no error at all. Do not invest in Chromium GPU-flag tuning.
+**Known-fragile, if you do touch the remaining browser path:**
+headless-Chromium MediaPipe extraction opens a WebGL context internally
+even with `delegate: 'CPU'` - watch for `WebGL: CONTEXT_LOST_WEBGL`. The
+failure mode to fear is silence rather than a crash; the previous build hit
+a `PoseLandmarker` timestamp bug where every clip after the first returned
+zero detections with no error at all. Do not invest in Chromium GPU-flag
+tuning.
 
 ## Data model
 
@@ -260,16 +267,19 @@ stand-in vs. the eventual production shape from `docs/design/README.md`):
 2. App     PUT video bytes directly to Storage via uploadUrl
 3. App     POST /v1/attempts/:id/submit
    api/    marks processing_status='processing', enqueues extract_jobs
-4. mocapWorker.ts   extract_jobs -> download clip -> extract (Playwright/
-                    Chromium harness, same as scripts/analyzeAttempt.ts) ->
+4. mocapWorker.ts   extract_jobs -> download clip -> extract (the Python
+                    extractor, scripts/pythonExtraction.ts, same as
+                    scripts/analyzeAttempt.ts - ADR 0012) ->
                     analyzeAttempt() -> invalid: mark 'invalid', done. valid:
-                    createPoseExtraction, render BASE stills, mark
-                    'analyzing', enqueue evaluate_jobs
+                    createPoseExtraction, render BASE stills (all four
+                    phases concurrently), mark 'analyzing', enqueue
+                    evaluate_jobs
 5. coachWorker.ts   evaluate_jobs -> re-derive the diff (alignAndDiff, cheap
-                    and pure - not persisted twice) -> generateFeedback() ->
-                    createAttemptEvaluation -> render the flaw-callout pass
-                    onto the stills (two-pass rendering, docs/PIPELINE.md
-                    §11) -> mark 'complete'
+                    and pure - not persisted twice) -> re-download the clip
+                    concurrently with generateFeedback() (independent of
+                    each other - ADR 0012) -> createAttemptEvaluation ->
+                    render the flaw-callout pass onto the stills (two-pass
+                    rendering, docs/PIPELINE.md §11) -> mark 'complete'
 6. App     polls GET /v1/attempts/:id every ~2s until status is terminal
 ```
 
@@ -297,11 +307,15 @@ stand-in vs. the eventual production shape from `docs/design/README.md`):
   never needed direct database access in the first place, `api/` (holding
   the service key server-side) was always meant to be the only thing with
   real access once auth exists too.
-- **Browser-based extraction** (`scripts/browserExtraction.ts`) is shared by
-  `scripts/analyzeAttempt.ts`, `scripts/extractReferencePoses.ts`, and
-  `workers/src/mocapWorker.ts` - factored out from what used to be duplicated
-  between the first two, so the worker became a third clean caller instead
-  of a third copy.
+- **Python extraction** (`scripts/pythonExtraction.ts`, wrapping
+  `extractor/extract_poses.py`) is shared by `scripts/ingestReferences.ts`,
+  `scripts/analyzeAttempt.ts`, and `workers/src/mocapWorker.ts` - factored
+  out the same way `browserExtraction.ts` originally was (ADR 0012), so a
+  second/third caller is a clean import instead of a copy.
+  **Browser-based extraction** (`scripts/browserExtraction.ts`) still
+  exists and is still shared by `scripts/extractReferencePoses.ts` (legacy)
+  and `devtools/review`'s live-run path - see "One extraction runtime"
+  above for why these two haven't moved yet.
 
 ## Storage buckets
 

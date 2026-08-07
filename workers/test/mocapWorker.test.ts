@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SupabaseStore, QueueStore } from 'supabase-client';
 import { analyzeAttempt } from 'pipeline';
-import { extractClipLandmarks } from 'scripts/browserExtraction.ts';
-import { probeVideo } from 'scripts/probeVideo.ts';
+import { extractLandmarksPython } from 'scripts/pythonExtraction.ts';
 import { renderKeyFrameStills } from 'scripts/renderKeyFrameStills.ts';
 import { processExtractJob } from '../src/mocapWorker';
 
@@ -11,8 +10,7 @@ import { processExtractJob } from '../src/mocapWorker';
 // 'invalid' rather than 'error') - the pipeline math and rendering already
 // have their own test suites.
 vi.mock('pipeline', async (importOriginal) => ({ ...(await importOriginal<object>()), analyzeAttempt: vi.fn() }));
-vi.mock('scripts/browserExtraction.ts', () => ({ extractClipLandmarks: vi.fn().mockResolvedValue([]) }));
-vi.mock('scripts/probeVideo.ts', () => ({ probeVideo: vi.fn().mockResolvedValue({ fps: 24, frameCount: 1, width: 720, height: 1280, durationSeconds: 1 }) }));
+vi.mock('scripts/pythonExtraction.ts', () => ({ extractLandmarksPython: vi.fn().mockReturnValue({ frames: [], width: 720, height: 1280, fps: 24 }) }));
 vi.mock('scripts/renderKeyFrameStills.ts', () => ({ renderKeyFrameStills: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
@@ -39,7 +37,7 @@ function makeQueue(overrides: Partial<Record<keyof QueueStore, unknown>> = {}): 
 }
 
 const job = { clipId: 'clip-1', skill: 'basketball-free-throw' };
-const deps = (store: SupabaseStore, queue: QueueStore) => ({ store, queue, page: {} as never, baseUrl: 'http://localhost:8936' });
+const deps = (store: SupabaseStore, queue: QueueStore) => ({ store, queue });
 
 describe('processExtractJob', () => {
   it('on a valid attempt: persists the extraction, renders base stills, marks analyzing, and hands off to evaluate_jobs', async () => {
@@ -87,14 +85,16 @@ describe('processExtractJob', () => {
     expect(queue.send).not.toHaveBeenCalled();
   });
 
-  it('marks the attempt errored when extraction (the browser harness) throws', async () => {
-    vi.mocked(extractClipLandmarks).mockRejectedValueOnce(new Error('WebGL: CONTEXT_LOST_WEBGL'));
+  it('marks the attempt errored when extraction (the Python extractor) throws', async () => {
+    vi.mocked(extractLandmarksPython).mockImplementationOnce(() => {
+      throw new Error('extract_poses.py failed (exit 1): pose model not found');
+    });
     const store = makeStore();
     const queue = makeQueue();
 
     await processExtractJob(deps(store, queue), job);
 
-    expect(store.updateProcessingStatus).toHaveBeenCalledWith('clip-1', 'error', 'WebGL: CONTEXT_LOST_WEBGL');
+    expect(store.updateProcessingStatus).toHaveBeenCalledWith('clip-1', 'error', 'extract_poses.py failed (exit 1): pose model not found');
   });
 
   it('does nothing when the clip itself is missing - not this job\'s attempt to fail', async () => {
@@ -106,7 +106,7 @@ describe('processExtractJob', () => {
     expect(store.updateProcessingStatus).not.toHaveBeenCalled();
   });
 
-  it('uses the clip storage_path\'s real extension, not an assumed .mp4, for the temp file and extraction URL', async () => {
+  it('uses the clip storage_path\'s real extension, not an assumed .mp4, for the temp file passed to extraction', async () => {
     vi.mocked(analyzeAttempt).mockReturnValue({
       valid: true, side: 'right', fps: 24, phases: { setup: 0, dip: 1, release: 2, followThrough: 3 },
       features: [], metrics: {} as never, canonicalYawDegrees: 0, diffs: {} as never,
@@ -122,7 +122,6 @@ describe('processExtractJob', () => {
 
     await processExtractJob(deps(store, queue), job);
 
-    expect(vi.mocked(extractClipLandmarks).mock.calls[0][1]).toContain('clip-1.mov');
-    expect(vi.mocked(probeVideo).mock.calls[0][0]).toContain('clip-1.mov');
+    expect(vi.mocked(extractLandmarksPython).mock.calls[0][0]).toContain('clip-1.mov');
   });
 });
