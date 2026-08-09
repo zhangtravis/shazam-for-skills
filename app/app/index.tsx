@@ -8,6 +8,7 @@ import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createAttempt, submitAttempt } from '../lib/api';
 import { extensionOf, mimeTypeFor } from '../lib/attemptPaths';
+import { persistRecordingLocally } from '../lib/localVideoStorage';
 import { uploadVideo } from '../lib/upload';
 import { colors, layout, radii, spacing, type } from '../theme';
 
@@ -157,7 +158,11 @@ export default function RecordScreen() {
         setErrorMessage(RECORD_ERROR);
         return;
       }
-      setVideoUri(result.uri);
+      // Not needed for pickFromLibrary below - a library-picked clip's
+      // permanent home is already the user's Photos library, independent of
+      // this app entirely. A fresh recording has no such home yet (expo-
+      // camera writes it to a cache/tmp location) until this moves it there.
+      setVideoUri(persistRecordingLocally(result.uri));
       setStage('preview');
     } catch (err) {
       console.error(err);
@@ -184,6 +189,18 @@ export default function RecordScreen() {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['videos'],
         videoMaxDuration: MAX_DURATION_SECONDS,
+        // Confirmed live: without this, a library-picked video comes back
+        // at its ORIGINAL resolution/bitrate (videoExportPreset defaults to
+        // Passthrough - "no compression at all"), unlike a fresh recording,
+        // which CameraView already caps to 720p below. A full-quality
+        // 30s clip from the Photos library can be several times the size of
+        // an equivalent 720p recording - large enough to blow past the
+        // native networking layer's own upload timeout regardless of real
+        // connection speed, surfacing as "Network request timed out" with
+        // no server-side cause (verified: the same signed URL accepted a
+        // same-sized upload from a wired connection in ~10s). Matches the
+        // camera path's own cap exactly (H.264 at 1280x720).
+        videoExportPreset: ImagePicker.VideoExportPreset.H264_1280x720,
       });
       if (result.canceled || !result.assets?.[0]?.uri) return;
       setVideoUri(result.assets[0].uri);
@@ -336,7 +353,10 @@ const styles = StyleSheet.create({
   retakeButton: { flex: 1, height: layout.buttonHeight, borderRadius: radii.button, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
   retakeButtonText: { ...type.headline, fontSize: 16, color: colors.chalk },
   uploadButton: { flex: 2, height: layout.buttonHeight, borderRadius: radii.button, backgroundColor: colors.telestrator, alignItems: 'center', justifyContent: 'center' },
-  uploadButtonText: { ...type.headline, fontSize: 16, color: colors.court },
+  // colors.chalk, not court - see theme.ts's own comment on the light-theme
+  // pivot: court used to be dark (worked as on-accent text by coincidence),
+  // chalk is the token that's actually dark now.
+  uploadButtonText: { ...type.headline, fontSize: 16, color: colors.chalk },
   uploadingRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center', justifyContent: 'center' },
   uploadingText: { ...type.body, color: colors.chalk },
 });

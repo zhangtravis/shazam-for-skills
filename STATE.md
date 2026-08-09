@@ -6,38 +6,37 @@
      3. Nothing enters "Works today" without the command that verified it.
      4. Never commit a conflict marker. -->
 
-**Last updated:** 2026-08-08 · Richard's session (upload actually works now; a duplicate-rows
-crash traced to worker redelivery; validity gate redesigned around the shot, not the whole clip)
+**Last updated:** 2026-08-08 · Richard's session (attempt detail renders progressively instead of
+one all-or-nothing wait; attempt videos now delete from Storage after processing + persist locally)
 
 ## Works today
 
-- **Video upload from the phone actually works** - `expo-file-system`'s `File` object and
-  `new Blob([arrayBuffer])` both looked plausible and both silently failed on this RN version
-  (0 bytes sent, then a hard throw). What works: `fetch()` a local `file://` URI and take
-  `.blob()` off the Response - RN's own native-blob-bridge pattern. `app/lib/upload.ts`.
-- **Validity gate judges the shot, not the whole clip** (`pipeline/src/validity.ts`) - finds the
-  longest contiguous run of detected frames (gap-tolerant) and checks wrist travel against THAT,
-  not overall clip detection rate. Fixes a real false rejection (a long clip with dead time around
-  a real shot). Side effect: this un-masks #41 for `free-throw-right2` - now correctly passes
-  validity, but all 6 contract metrics come back out-of-band once phase detection mishandles it.
-- **Duplicate `attempt_evaluations` rows fixed** - pgmq redelivers if a worker dies mid-processing
-  before archiving (confirmed: 7/14 clips had 2 rows each), crashing the app's history list on a
-  React key collision. `listAttemptEvaluationsForSkill` now dedupes to the latest row per clip.
-- **Upload-to-feedback latency fixed** - `mocapWorker.ts`/`analyzeAttempt.ts` extract via the
-  Python extractor now, not a per-frame-seeking browser harness (ADR 0012, **6.7x faster**,
-  ~23-25s end to end). Closes a live bug: references/attempts were graded by different instruments.
-- **App verified on a physical iPhone via Expo Go, full loop working end to end on-device**
-  (SDK 54, down from 57 - the App Store ceiling; always `cd app` before `expo start`, never
-  `npm run start --workspace app` from root). Light theme on direct feedback (off the dark "Film
-  Room" palette, now stale by design); history collapsed (`AttemptSummaryRow` → modal). Detail on
-  all app/upload/validity work above: SESSION-NOTES.md.
+- **Attempt detail renders progressively (ADR 0013)** - stills/phase blocks show as soon as
+  `extraction` lands (`'analyzing'`), an inline spinner covers whichever half (a phase's
+  comparison, coaching text) hasn't landed yet, rather than one blank wait until `'complete'`.
+  Zero API changes needed - the data was already there, only the render gate was.
+- **Attempt videos no longer live in the cloud forever (ADR 0014)** - `coachWorker.ts`
+  best-effort-deletes an attempt's video from Storage once `'complete'`; `localVideoStorage.ts`
+  moves a fresh recording into the device's Documents dir first, so the user's own copy is the
+  durable one. Verified live (upload→process→confirmed-404). Known cost, not an oversight:
+  `devtools/review`'s scrub player loses attempt-video playback post-completion.
+- **Video upload from the phone actually works** (RN's Blob polyfill can't build one from raw
+  data - `fetch()` a local `file://` URI and take `.blob()` off the Response instead,
+  `app/lib/upload.ts`). **Validity gate judges the shot, not the whole clip** now
+  (`pipeline/src/validity.ts`, longest contiguous detected run, gap-tolerant) - un-masked #41 as
+  a side effect (see "Blocked" below). **Duplicate `attempt_evaluations` rows fixed** (pgmq
+  redelivery on a worker dying mid-job; `listAttemptEvaluationsForSkill` dedupes to latest/clip).
+- **Upload-to-feedback latency fixed** - Python extraction, not per-frame browser seeking (ADR
+  0012, **6.7x faster**, ~23-25s end to end); closes a live references-vs-attempts instrument
+  mismatch bug too. **App verified end to end on a physical iPhone** via Expo Go (SDK 54, always
+  `cd app` before `expo start`). Light theme, on feedback. Detail: SESSION-NOTES.md.
 - **`devtools/review`**: stage-by-stage debugger, scrubbable overlay, feature chart, live SSE
   upload, **Compare tab** (attempt vs reference, phase-locked scrub track).
 - All migrations `0001`–`0007` applied via the Supabase CLI. RLS live on all four tables. Bands
   use declared width, not clip extrema (`mean ± clamp(K×SD, tolerance, ceiling)`, `confidence`
   shown in `devtools/review`).
-- `pipeline` 137, `coach` 18, `api` 13, `supabase-client` 7, `reference-bands` 7, `workers` 15 -
-  all passing, typecheck clean except `api` (see "In flight"). `extractor/` (Python): 9 passing.
+- `pipeline` 137, `coach` 18, `api` 13, `supabase-client` 7, `reference-bands` 7, `workers` 17,
+  `app` 16 - all passing, typecheck clean except `api` (see "In flight").
 
 ## Not built yet
 

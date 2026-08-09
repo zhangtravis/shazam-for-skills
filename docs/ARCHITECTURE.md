@@ -279,7 +279,8 @@ stand-in vs. the eventual production shape from `docs/design/README.md`):
                     concurrently with generateFeedback() (independent of
                     each other - ADR 0012) -> createAttemptEvaluation ->
                     render the flaw-callout pass onto the stills (two-pass
-                    rendering, docs/PIPELINE.md §11) -> mark 'complete'
+                    rendering, docs/PIPELINE.md §11) -> mark 'complete' ->
+                    delete the uploaded video (best-effort, ADR 0014)
 6. App     polls GET /v1/attempts/:id every ~2s until status is terminal
 ```
 
@@ -306,7 +307,11 @@ stand-in vs. the eventual production shape from `docs/design/README.md`):
   key. This is what makes skipping auth clean rather than a hack: the app
   never needed direct database access in the first place, `api/` (holding
   the service key server-side) was always meant to be the only thing with
-  real access once auth exists too.
+  real access once auth exists too. It also renders progressively (ADR
+  0013) - `AttemptView`'s `extraction`/`stillUrls` populate at
+  `'analyzing'`, `diffs`/`coachOutput` only at `'complete'`, and the app
+  shows each half as soon as its own data exists rather than waiting for
+  both.
 - **Python extraction** (`scripts/pythonExtraction.ts`, wrapping
   `extractor/extract_poses.py`) is shared by `scripts/ingestReferences.ts`,
   `scripts/analyzeAttempt.ts`, and `workers/src/mocapWorker.ts` - factored
@@ -325,8 +330,8 @@ supersedes every policy in `0002_storage_policies.sql`):
 
 | Bucket | Path convention |
 |---|---|
-| `video-clips` | `<skill>/<role>/<filename>` - e.g. `basketball-free-throw/reference/free-throw-back.mp4`. Neither bucket is client-writable: every upload uses the service-role key or a signed upload URL minted with it. Reads are scoped to the owning user, with reference clips readable by any signed-in user. |
-| `rendered-frames` | `<skill>/<pose_extraction_id>/<phase>.png` - cached skeleton-overlay stills, regenerable from a `pose_extractions` row at any time via `scripts/renderExtractionStills.ts`. |
+| `video-clips` | `<skill>/<role>/<filename>` - e.g. `basketball-free-throw/reference/free-throw-back.mp4`. Neither bucket is client-writable: every upload uses the service-role key or a signed upload URL minted with it. Reads are scoped to the owning user, with reference clips readable by any signed-in user. **Reference clips are permanent. An `attempt` clip's video is deleted once `coachWorker.ts` marks it `'complete'`** (ADR 0014) - nothing server-side needs it again after that (landmarks/stills/coaching text all persist separately), and the user's own recording is the durable copy going forward (`app/lib/localVideoStorage.ts` moves it into the device's Documents directory before upload, independent of what happens to the cloud copy). An `'invalid'`/`'error'` attempt's video is NOT deleted (scoped out of ADR 0014 deliberately, not an oversight). |
+| `rendered-frames` | `<skill>/<pose_extraction_id>/<phase>.png` - cached skeleton-overlay stills, regenerable from a `pose_extractions` row at any time via `scripts/renderExtractionStills.ts`. Unaffected by the attempt-video deletion above - these persist regardless. |
 
 All path construction goes through `supabase-client/src/paths.ts` - never
 an inline template string - so a writer and a reader can never drift apart

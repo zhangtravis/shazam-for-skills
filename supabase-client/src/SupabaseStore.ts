@@ -403,7 +403,7 @@ export class SupabaseStore {
   }
 
   /** Used by coachWorker.ts to drop an attempt's uploaded video once
-   * processing finishes (ADR 0013) - nothing server-side reads
+   * processing finishes (ADR 0014) - nothing server-side reads
    * `video-clips/<attempt path>` again after that (landmarks/stills/
    * coaching text all persist separately). Never call this on a REFERENCE
    * clip's video - those are the permanent gold-standard asset, not

@@ -115,7 +115,7 @@ export async function processEvaluateJob(store: SupabaseStore, { extractionId, c
       const downloadTempPath = path.join(TMP_DIR, `${clipId}.${clip.storage_path.split('.').pop() ?? 'mov'}`);
       const videoBytes = await store.downloadObject(VIDEO_CLIPS_BUCKET, clip.storage_path);
       fs.writeFileSync(downloadTempPath, Buffer.from(videoBytes));
-      return downloadTempPath;
+      return { tempPath: downloadTempPath, storagePath: clip.storage_path };
     })();
     // Tracks tempPath as soon as the download finishes, independent of
     // whether the main flow below ever reaches `await downloadPromise` - if
@@ -126,7 +126,7 @@ export async function processEvaluateJob(store: SupabaseStore, { extractionId, c
     // `await downloadPromise` later (or, if that line is never reached
     // because something else already threw, there's nothing to clean up
     // and nothing further to report).
-    downloadPromise.then((p) => { tempPath = p; }, () => {});
+    downloadPromise.then((r) => { tempPath = r.tempPath; }, () => {});
 
     const band = await store.getReferenceBand(skill);
     if (!band) throw new Error(`coachWorker: no reference_bands row for skill "${skill}"`);
@@ -150,7 +150,8 @@ export async function processEvaluateJob(store: SupabaseStore, { extractionId, c
     });
     console.log(`  attempt_evaluations.id=${evaluation.id}`);
 
-    tempPath = await downloadPromise;
+    const downloaded = await downloadPromise;
+    tempPath = downloaded.tempPath;
 
     await renderKeyFrameStills({
       store,
@@ -166,6 +167,21 @@ export async function processEvaluateJob(store: SupabaseStore, { extractionId, c
     });
 
     await store.updateProcessingStatus(clipId, 'complete');
+
+    // ADR 0014: nothing server-side reads this object again once an attempt
+    // is complete - landmarks/stills/coaching text all persisted separately
+    // above. The user's own recording lives on-device now (app/lib/
+    // localVideoStorage.ts), not permanently mirrored here too. Best-effort
+    // and deliberately AFTER marking 'complete', not before: a delete
+    // failure must not turn an otherwise-successful attempt into an error,
+    // and must not block on retrying something that costs nothing to leave
+    // for a future sweep if it fails here.
+    try {
+      await store.deleteObject(VIDEO_CLIPS_BUCKET, downloaded.storagePath);
+      console.log(`  deleted ${VIDEO_CLIPS_BUCKET}/${downloaded.storagePath}`);
+    } catch (err) {
+      console.warn(`  could not delete ${VIDEO_CLIPS_BUCKET}/${downloaded.storagePath} (non-fatal):`, err);
+    }
   } catch (err) {
     console.error(`coachWorker: extraction ${extractionId} failed:`, err);
     await store.updateProcessingStatus(clipId, 'error', err instanceof Error ? err.message : String(err));

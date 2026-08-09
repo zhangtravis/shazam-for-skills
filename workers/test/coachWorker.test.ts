@@ -45,6 +45,7 @@ function makeStore(overrides: Partial<Record<keyof SupabaseStore, unknown>> = {}
       processing_status: 'analyzing', processing_error: null, created_at: '',
     }),
     downloadObject: vi.fn().mockResolvedValue(new ArrayBuffer(0)),
+    deleteObject: vi.fn().mockResolvedValue(undefined),
     updateProcessingStatus: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   } as unknown as SupabaseStore;
@@ -63,6 +64,36 @@ describe('processEvaluateJob', () => {
 
     expect(store.createAttemptEvaluation).toHaveBeenCalled();
     expect(store.updateProcessingStatus).toHaveBeenCalledWith('clip-1', 'complete');
+  });
+
+  // ADR 0013: the uploaded video is scratch once an attempt completes - the
+  // user's own recording is the durable copy (app/lib/localVideoStorage.ts).
+  it('deletes the uploaded video from Storage after marking the attempt complete', async () => {
+    vi.mocked(generateFeedback).mockResolvedValue({
+      source: 'claude', perPhaseFeedback: {}, overallFeedback: 'good', drillNames: [], progressNote: null,
+    });
+    const store = makeStore();
+
+    await processEvaluateJob(store, job);
+
+    expect(store.deleteObject).toHaveBeenCalledWith('video-clips', 'basketball-free-throw/attempt/1.mov');
+    // Order matters: a delete must never precede (and so never risk racing)
+    // the status update that tells the app the attempt is actually done.
+    const completedAt = vi.mocked(store.updateProcessingStatus).mock.invocationCallOrder[0];
+    const deletedAt = vi.mocked(store.deleteObject).mock.invocationCallOrder[0];
+    expect(deletedAt).toBeGreaterThan(completedAt);
+  });
+
+  it('still marks the attempt complete even when deleting the video fails - cleanup is best-effort, not load-bearing', async () => {
+    vi.mocked(generateFeedback).mockResolvedValue({
+      source: 'claude', perPhaseFeedback: {}, overallFeedback: 'good', drillNames: [], progressNote: null,
+    });
+    const store = makeStore({ deleteObject: vi.fn().mockRejectedValue(new Error('storage hiccup')) });
+
+    await processEvaluateJob(store, job);
+
+    expect(store.updateProcessingStatus).toHaveBeenCalledWith('clip-1', 'complete');
+    expect(store.updateProcessingStatus).not.toHaveBeenCalledWith('clip-1', 'error', expect.anything());
   });
 
   // The actual regression: this file originally only wrapped the pass-2
