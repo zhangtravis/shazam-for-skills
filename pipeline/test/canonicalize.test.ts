@@ -116,7 +116,7 @@ describe('canonicalization vs. single-joint / fixed-axis metrics on real capture
     // unchanged from before canonicalization/laterality existed.
     const right = deriveRenderableClip(realRight as unknown as FrameLandmarks[], BASKETBALL_LATERALITY_CONFIG);
     expect(right.side).toBe('right');
-    expect(right.phases).toEqual({ setup: 79, dip: 95, release: 116, followThrough: 123 });
+    expect(right.phases).toEqual({ setup: 75, dip: 94, release: 116, followThrough: 123 });
   });
 
   it('reports the same six contract metrics through analyzeReferenceClip as computed directly pre-canonicalization, confirming the wiring is a measured no-op end to end, not just at the angle-formula level', () => {

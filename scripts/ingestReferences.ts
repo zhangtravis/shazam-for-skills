@@ -19,11 +19,11 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { analyzeReferenceClip, describeMargin, type FrameLandmarks, type LateralityConfig, type MetricToleranceProfile } from 'pipeline';
+import { analyzeReferenceClip, describeMargin, type LateralityConfig, type MetricToleranceProfile } from 'pipeline';
 import { rebuildReferenceBand } from 'reference-bands';
 import { SupabaseStore, VIDEO_CLIPS_BUCKET, videoClipPath, type GenerationMetadata } from 'supabase-client';
+import { extractClipLandmarks } from './pythonExtraction';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.join(HERE, '..');
@@ -33,8 +33,6 @@ const MIN_CLIPS = 5;
 
 const INBOX = path.join(HERE, 'reference-inbox', SKILL_ID);
 const ARCHIVE = path.join(HERE, 'reference-archive', SKILL_ID);
-const EXTRACTOR = path.join(REPO_ROOT, 'extractor', '.venv', 'bin', 'python');
-const EXTRACT_SCRIPT = path.join(REPO_ROOT, 'extractor', 'extract_poses.py');
 
 /** Content hash, not a hash of the prompt. Flow is non-deterministic: the
  * same prompt run twice yields two genuinely different clips, and both are
@@ -74,39 +72,6 @@ function parseGeneration(text: string | null): GenerationMetadata | null {
   meta.model = 'google-flow';
   meta.generatedAt = new Date().toISOString().slice(0, 10);
   return meta;
-}
-
-function extractLandmarks(mp4Path: string): { frames: FrameLandmarks[]; width: number; height: number; fps: number } {
-  if (!fs.existsSync(EXTRACTOR)) {
-    throw new Error(
-      `Python extractor venv missing at ${EXTRACTOR}.\n` +
-        `  cd extractor && uv venv --python 3.12 && uv pip install -e ".[dev]"`,
-    );
-  }
-  const outPath = path.join(REPO_ROOT, 'scripts', 'output', `${path.basename(mp4Path)}.landmarks.json`);
-  fs.mkdirSync(path.dirname(outPath), { recursive: true });
-
-  const proc = spawnSync(EXTRACTOR, [EXTRACT_SCRIPT, mp4Path, '--out', outPath], {
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  if (proc.status !== 0) {
-    throw new Error(`extract_poses.py failed (exit ${proc.status}):\n${proc.stderr?.slice(-1200)}`);
-  }
-  // Diagnostics go to stderr by design; surface the detection count, which is
-  // the single most useful signal about whether a clip is usable at all.
-  const summary = (proc.stderr ?? '').trim().split('\n').filter((l) => /frames detected/.test(l)).pop();
-  if (summary) console.log(`    ${summary}`);
-
-  const raw = JSON.parse(fs.readFileSync(outPath, 'utf8'));
-  const frames: FrameLandmarks[] = raw.results.map((r: any) => ({
-    frameIdx: r.frameIdx,
-    timestampMs: r.timestampMs,
-    detected: !!r.detected,
-    image: r.image,
-    world: r.world,
-  }));
-  return { frames, width: raw.width, height: raw.height, fps: raw.fps };
 }
 
 async function main() {
@@ -178,7 +143,9 @@ async function main() {
         console.log(`    uploaded + video_clips.id=${row.id} (source=synthetic)`);
       }
 
-      const { frames, width, height, fps } = extractLandmarks(mp4Path);
+      const { frames, width, height, fps } = await extractClipLandmarks(mp4Path, {
+        onDiagnostic: (line) => console.log(`    ${line}`),
+      });
       const analysis = analyzeReferenceClip(frames, laterality);
       console.log(
         `    ${width}x${height} side=${analysis.side} yaw=${analysis.canonicalYawDegrees.toFixed(1)}deg ` +

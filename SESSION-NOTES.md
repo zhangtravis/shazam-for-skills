@@ -12,6 +12,218 @@ reconstructed from `git log`. That part cannot.
 For "what is true right now" rather than "what changed", read `STATE.md` instead.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
+## 2026-08-08 — Travis (#3 reopened: storage RLS was open to anon the whole time)
+
+**TL;DR:** The 3 red tests in `rlsIsolation.test.ts` were not a flaky test or a missing
+migration. Anyone holding the publishable key could list `video-clips` and download every
+attempt video in the project. Fixed by `0008`, applied, suite is 12/12. The cause is a trap
+that will catch us again if nobody knows about it, so read the next section.
+
+**Do not replay `0002_storage_policies.sql`. It re-opens the hole.**
+
+`0004` closed #3 by *dropping* `0002`'s three blanket `to anon, authenticated` policies and
+adding two scoped ones. But RLS policies are PERMISSIVE, which means they OR together —
+access is granted if ANY policy allows it. So `0004` never restricted anything by adding its
+policy. It restricted only by dropping `0002`'s.
+
+`0002` is written to be re-runnable (`drop policy if exists` + `create`). Replaying it
+faithfully recreates all three anon grants, and it has no idea `0004`'s policies exist, so it
+leaves them alone. Measured on the live database today: all nine policies present at once.
+Every sign said `0004` was applied. It was. It just wasn't doing anything.
+
+I don't know which of us replayed `0002` or when, and I'm not trying to find out — the
+lesson is structural. Two migrations can each be individually correct and idempotent, and
+still be mutually destructive when replayed out of order.
+
+**What I actually changed**
+
+- `supabase/migrations/0008_reassert_storage_access_scoping.sql`, applied by hand via the
+  dashboard. Drops `0002`'s three policies, drops four dead policies for hackathon-era buckets
+  (`user-attempts`, `pipeline-outputs`, `reference-videos` — none of those buckets exist),
+  and recreates `0004`'s two verbatim. Every `create` is now preceded by its own
+  `drop policy if exists`, so `0008` can be replayed safely. That also settles the `0004`
+  idempotency item STATE.md was carrying.
+- `docs/session-notes-archive.md` is new. This file hit the 15-entry cap, so the 2026-07-29
+  entry moved there. `check-state` told me to; nothing was deleted.
+
+**What this means for you**
+
+- **If you have applied migrations by hand, `git pull` and apply `0008`.** Until you do, your
+  view of the database is the broken one. Verify with `npm test --workspace scripts --
+  test/rlsIsolation.test.ts` — it needs `SUPABASE_PUBLISHABLE_KEY` in `scripts/.env`.
+- **A gotcha that cost me 20 minutes:** run that suite through npm, not
+  `npx vitest --root scripts`. `dotenv/config` resolves `.env` from the cwd, not from the test
+  file, so the vitest form fails with a bogus `SUPABASE_URL is not set`.
+- **Nothing you built is affected.** No behaviour changed for any working code path. Uploads
+  are authorized by signed-URL signature rather than RLS, every server path uses the service
+  key (`BYPASSRLS`), and `app/` holds no Supabase client at all. I checked before dropping.
+- **Worth knowing even though it changes nothing today:** `video_clips.user_id` is NULL on all
+  24 attempt rows, because nothing populates it until auth (#4) lands. `can_read_clip` tests
+  `user_id = auth.uid()`, and `NULL = <anything>` is NULL, not true, so every real attempt is
+  currently readable by the service key only. That fails closed, which is fine. But it means
+  the ownership scoping is vacuous right now — the isolation suite passes only because it
+  seeds `user_id` itself. Don't read 12/12 as "ownership works in production". It works in
+  the test, on data the test manufactured.
+
+## 2026-08-08 — Travis (#41: phase detection stalled on `real-clip-free-throw-right2`)
+
+**TL;DR:** One number changed — the phase detector's smoothing window, 5 frames to 9. That
+fixed #41 and took the `elbowAngle` band from 61° wide to 22.3°. The interesting part is what
+it was NOT: I tried three plausible fixes first and all three were wrong, and the reason they
+were wrong is worth knowing before anyone touches `keyEvents.ts` again.
+
+**What was actually broken**
+
+`right2`'s shooter holds a stance for ~20 frames before dipping, so `kneeAngle` there is a flat
+noisy plateau (165–172°) rather than a clean ramp. The backward walk that finds `setup` starts
+at `dip` and stops at the first reversal. A **1.0° jitter** at frame 25 survived the 5-frame
+smoothing and read as a genuine local max, so the walk stopped on its very first comparison and
+`setup` collapsed onto `dip`. `elbowAngle` then got read at 158.6° — an arm hanging straight
+down — against 97.5 and 99.7 on the other two side-view clips.
+
+The `dip: 25` everyone assumed was wrong is actually **correct**. I checked: the nearest smoothed
+wristY local max before release really is frame 25, and the next one back is frame 8. Only the
+`setup` walk misbehaved.
+
+**Three fixes that don't work** (please don't re-try these)
+
+1. *Edge-clamp the smoothing window instead of truncating it at `startFrame`.* Changes nothing
+   on any of the four fixtures. The comment in `keyEvents.ts` about window asymmetry is real but
+   it is not this bug.
+2. *Require the descent to persist k frames before committing to a reversal.* Fixes `right2`
+   but sends `free-throw-right`'s `setup` from 79 to 65 — `elbowAngle` 97.6° → **173.3°**. It
+   re-extends onto an earlier peak, which is exactly the failure `docs/PIPELINE.md` §6.1 calls
+   "wrong approach B."
+3. *Redefine `dip` as the nearest knee-angle minimum (deepest leg load) instead of the wrist's
+   lowest point.* Looks great on paper and fixes `right2`, but on `woman-right` it lands on
+   frame 87 — one frame before release — because the knee plateau near release wiggles too.
+
+**Why no threshold can work, which is the part worth remembering**
+
+On `free-throw-right` the **correct** setup is a 1.6° bump on its plateau. On `right2` the
+**wrong** setup was a 1.0° bump on its plateau. Nothing that filters by magnitude, prominence,
+or persistence can separate 1.6° from 1.0°. The plateau has to be smoothed flat *before* the
+reversal search runs. That is why the fix is the window width and not a smarter stop condition.
+
+Window sweep, `elbowAngle` SD across the three side-view fixtures:
+5 → 33.1 (broken), 7 → 11.0, **9 → 11.2**, 11 → 12.1, 15 → 31.4 (real motion smoothed away).
+I took 9 over 7's marginally better number because 9 sits mid-plateau and 7 is one step from
+the cliff at 5.
+
+**What changed**
+
+- `pipeline/src/keyEvents.ts`: new `SMOOTHING_WINDOW = 9` constant, with the sweep and the
+  "no threshold can work" reasoning written into the comment so it doesn't get re-litigated.
+- `docs/PIPELINE.md` §6.2: the guide said "on the order of a 5-frame window" and that advice
+  caused this bug — now 9, with the two-timescales sizing rule. §6.4 gained a caveat: `setup
+  === dip` is legitimate for a no-dip shooter, but it is *also* what a stalled walk looks like,
+  and here is how to tell them apart.
+- `pipeline/test/keyEvents.test.ts`: new real-clip regression on `right2`. Also rebuilt the
+  synthetic dribble-bounce series — its "real dip" was a one-frame spike, which is precisely
+  what a moving average is meant to erase, so pinning an index on it measured the smoothing
+  width rather than the property under test. It is a multi-frame bump now.
+- `pipeline/test/keyEventsSmoothingBoundary.test.ts`: its series was 14 frames, which a 9-frame
+  window nearly spans, making every smoothed value an average of most of the clip. Lengthened
+  to 34 frames, same V-at-release shape.
+- `pipeline/test/bandConfidence.test.ts`: the tripwire the previous session left ("this
+  assertion INVERTS when #41 is fixed") duly inverted. `elbowAngle` is `'ok'` now, and I added
+  an assertion on the band's actual half-width so the test still has teeth beyond the label.
+- Four regression anchors moved with the fix: `free-throw-right` is now
+  `{setup: 75, dip: 94, release: 116, followThrough: 123}`, was `{79, 95, 116, 123}`.
+  `elbowAngle` 97.6° → 97.5°, `kneeBend` 148.0° → 149.0°.
+
+**Verified:** `npm test --workspace pipeline` = 136 passed. `coach` 18, `supabase-client` 7,
+`api` 13, `workers` 16 all still pass. `npm run check-state --workspace scripts` = ok.
+
+**What this means for you**
+
+1. **Any stored `reference_bands` row is now stale** — phase indices moved, so the metrics read
+   at them moved. `npm run rebuild-band --workspace scripts [skill]` re-derives without a
+   re-ingest. Nothing breaks if you forget; the band is just wrong in a way nothing warns about.
+2. **If you have phase indices written down anywhere from before today, they moved.** Only
+   `setup` and `dip` — `release` is a global extremum and `followThrough` a fixed offset, so
+   both are unchanged on every fixture.
+3. **This bears on #12.** #12's open question is why the native and WASM engines disagree, and
+   STATE.md records the cause as "phase detection landing on different frames (`setup` off by 10
+   on flow-left)." `setup` off by 10 on a noisy plateau is the same signature as this bug. Worth
+   re-measuring that drift against the wider window before hunting ffmpeg normalization — the
+   answer may have partly changed underneath you.
+
+**Left undone, deliberately:** `right2`'s `dip` (frame 25) still has near-straight legs, so its
+`kneeBend` reads 165.9° against 149.0 and 134.2. The band still rates `ok` (SD 15.9, ceiling 25)
+so it is not urgent. It is a genuinely different problem from #41: this shooter's wrist has no
+reversal at all between the shot pocket and release, so "lowest wrist before release" lands on
+the bottom of the arm swing. Fixing it means changing what `dip` *means*, which per
+`docs/PIPELINE.md` §6.4 is a phase-declaration decision and not a detector tweak. Not filed as
+an issue — your call whether it deserves one.
+## 2026-08-08 — Travis (#38: one extractor for reference clips and attempts)
+
+**TL;DR:** Every extraction path in the repo now runs the Python extractor. The WASM/Chromium
+harness is no longer called by anything. That closes #38's code half — but it also surfaced
+the thing #38 was worried about: the two engines measurably disagree, by up to 2.6x a metric's
+tolerance. That divergence was previously landing in real users' coaching as if it were a form
+error, because the band was already built natively while attempts ran under WASM.
+
+**What changed**
+
+- New `scripts/pythonExtraction.ts` — the single entrypoint, `video path -> FrameLandmarks[]`.
+  Lifted out of the private helper inside `ingestReferences.ts`, same way `browserExtraction.ts`
+  was once lifted out of `analyzeAttempt.ts`. 13 tests.
+- Five callers swapped: `workers/mocapWorker.ts`, `scripts/analyzeAttempt.ts`,
+  `scripts/ingestReferences.ts`, `scripts/extractReferencePoses.ts`, `devtools/review/server.ts`.
+  No branching on job type anywhere between decode and `FrameLandmarks[]`.
+- `mocapWorker.ts` lost its static file server, its Chromium session, its `WORKER_EXTRACT_PORT`
+  and its SIGINT teardown. `ExtractJobDeps` is now just `{store, queue}` — no `page`, no
+  `baseUrl`. It fails fast at startup with setup instructions if the venv is missing, rather
+  than erroring every job.
+- `devtools/review` likewise dropped `DEVTOOL_EXTRACT_PORT` and its session. The cross-origin
+  canvas-tainting hazard its comment described is gone with it — nothing reads pixels out of a
+  `<video>` element any more.
+- **ffprobe is still the frame-rate authority.** `probeVideo`'s fps is passed to the extractor
+  as `--fps` rather than letting it fall back to OpenCV's `CAP_PROP_FPS`. Deliberate: it makes
+  the pose engine the only variable that changed, so the numbers below are attributable.
+
+**The numbers, because "it works" would be the wrong claim**
+
+Same clip through both engines, metric delta as a fraction of that metric's
+`content/skills.json` tolerance — the unit `extractor/README.md` asks for, since landmark
+deltas can't tell you whether a difference moves `diffMetric`'s verdict:
+
+| Clip | Detection | Phases | Worst drift |
+|---|---|---|---|
+| `flow-2026-08-02-right.mp4` 720p CFR | 240/240 both | within 2 frames | 50% |
+| `flow-2026-08-02-left.mp4` 720p CFR | 240/240 both | `setup` off by **10 frames** | **262%** |
+| `IMG_0073.MOV` 4K iPhone | 159/159 both | within 1 frame | 44% |
+
+Both engines see every frame. They disagree about *which frame* a phase starts on, and phase
+detection amplifies a small landmark difference into a large metric one. Also: 5-9x faster
+(76s → 10s; 52s → 8.8s).
+
+**What this means for you**
+
+- **You need the extractor venv now, or nothing extracts.** `cd extractor && uv venv --python
+  3.12 && uv pip install -e ".[dev]"` then `npm run fetch-model --workspace scripts`. Previously
+  only `ingest-references` needed it; now every path does, including `mocap-worker`. README
+  updated.
+- **Stop running `npm run server` before extraction commands.** It isn't needed by any of them.
+  It still exists solely so the browser extractor can be run as #12's oracle.
+- **`browserExtraction.ts`, `extract.html` and `staticServer.ts` are orphaned but I did NOT
+  delete them**, even though #38's last acceptance box says to. They are the only oracle #12
+  can grade the native extractor against, and that grading isn't finished — deleting them now
+  would throw away the measuring stick before taking the measurement. Delete when #12 closes.
+- **If you have a `mocapWorker` invocation or test that passes `page`/`baseUrl`, it won't
+  typecheck.** `ExtractJobDeps` shrank.
+- **Any `pose_extractions` row for an attempt written before today was measured on the other
+  instrument.** Re-extract before comparing anything old against a current band.
+
+**Found while running the suites, not fixed, unrelated to this work**
+
+- `rlsIsolation.test.ts` now runs (the publishable key is set) and is **3/12 red**: B can sign
+  A's attempt clip, B can reach a frame from A's extraction, and a client INSERT policy exists
+  on `storage.objects`. These are assertion failures, not env errors. Worth someone's attention.
+- `api/test/attempts.test.ts` still fails `tsc` on a stale `VideoClipRow` mock (already in
+  STATE.md).
+
 
 ## 2026-08-05 — Richard (fifth session, fixed 2 bugs from Travis's review)
 
@@ -884,112 +1096,3 @@ you next run anything in `scripts/`.
 - Next up is **#9, kinematic laterality**, which is your area. It is unblocked and testable
   against the `real-clip-free-throw-back` fixture that the current heuristic gets wrong.
 
-## 2026-07-29 — Travis
-
-**TL;DR:** No code changes. Planned the v2 production architecture, reviewed everything
-in this repo, and set up the docs we use to stay in sync. Four things in the current code
-need attention before the app can exist, one of them is in your area.
-
-**What changed**
-
-- This repo is now the home for all new code. The old hackathon repo (`projects/shazam`)
-  is archived and read-only. We still read it for prior art, nothing else.
-- Added `CLAUDE.md`, `STATE.md`, this file, `docs/decisions/`, and `scripts/checkState.ts`.
-  No source code touched.
-- Locked the v2 architecture. Full detail in `docs/decisions/`, short version below.
-
-**The architecture, short version**
-
-- Pose extraction moves to the server. The app never runs MediaPipe. That kills the v1
-  setup where the phone needed a laptop on the same wifi to analyze anything.
-- Because of that, the app becomes a thin client: record, upload, subscribe, render.
-- Two job queues (Postgres-backed, pgmq) and two workers. One does mocap, one does the
-  Claude call. They have very different runtimes, so they scale separately.
-- Results reach the phone through Supabase Realtime, not through a queue return path.
-- One new Python service, and only one: the pose extractor. Everything else stays
-  TypeScript, including the API, so it can reuse your `supabase-client`.
-- Real accounts from day 1 (Supabase Auth), RLS enforced.
-- Reference videos are AI-generated for the MVP, gated by validation before they can
-  become a tolerance band.
-
-**What this means for you**
-
-1. **Your schema is being kept as-is.** `video_clips` / `pose_extractions` /
-   `reference_bands` / `attempt_evaluations` is the design we are building on. Append-only
-   `pose_extractions` and `previous_evaluation_id` are doing real work in the plan.
-2. **`pickShootingSide` is going to change, and it touches the band pooling you just
-   simplified.** Detail below. Worth talking through before I open a PR, since retiring
-   angle groups was a deliberate call on your side.
-3. **The extraction path moves off headless Chromium.** `scripts/extract.html` and the
-   Playwright driver stay for local tooling. Production extraction becomes MediaPipe's
-   Python binding, in its own small service. Nothing you wrote gets deleted.
-4. **Storage policies need a rewrite before the app ships.** Detail below.
-5. **The API service will be TypeScript, not FastAPI.** Only so it can import
-   `supabase-client` directly instead of us maintaining a second data layer for the same
-   four tables.
-
-**The `pickShootingSide` issue, since it is yours**
-
-- It picks the working arm by average wrist visibility. Your own `PIPELINE.md` §4 says
-  this is roughly a coin flip on back-view clips.
-- Four of the six metrics are arm metrics. A wrong pick measures the guide arm, which
-  does not extend and does not follow through. It is not noisy data, it is a different
-  motion.
-- This existed in v1 too. The difference is that v1 bucketed reference clips by camera
-  angle, so a bad back-view clip only polluted the `back` band. Now that all clips pool
-  into one band per skill, one mis-sided clip corrupts the only band there is.
-- Proposed fix is to stop using visibility and use motion instead: the working limb is
-  the one whose wrist travels highest, or whose elbow extends most at release. That works
-  from any camera angle.
-- It also has to generalize past basketball. Soccer's working limb is a leg. A squat has
-  no dominant limb at all, and there the left/right asymmetry is the thing you want to
-  measure. So it becomes a per-skill declared "laterality model" rather than a
-  shooting-side function.
-- **Your pooling decision stays.** The goal is to make it correct rather than just
-  simpler. If you would rather fix `pickShootingSide` in place and keep it narrow, say so.
-
-**Heads-up**
-
-- **RLS is on for all four tables, and there are no table policies yet.** Postgres denies
-  everything by default once RLS is on. Nothing is broken today only because every current
-  caller is `scripts/` using the service-role key, which bypasses RLS. The moment the app
-  uses the anon key, every query returns zero rows and it will look like a data bug rather
-  than a permissions one.
-- **`0002_storage_policies.sql` grants read on the entire `video-clips` bucket to anyone
-  logged in.** Once we have real accounts that means any user can read any other user's
-  attempt videos. This is people's bodies on camera. It is the first thing I want to fix.
-- **Expo Go is not usable and is not in the plan.** Expo Go for SDK 55 sat unapproved in
-  Apple's App Store review from around January to at least May 2026. We use EAS development
-  builds instead. Day-to-day iteration is the same (JS still hot-reloads from Metro), we
-  just each need one build per device up front.
-- **Migrations still get pasted into Studio by hand.** In v1 that left 3 of 8 migrations
-  written but never applied, and the resulting bugs looked like logic bugs. Moving this to
-  CI is in Phase 0b.
-
-**Verified this session**
-
-- `npm install` clean at repo root, 0 vulnerabilities.
-- `npm test --workspace pipeline` → **101 tests, 13 files, all passing**.
-- `npx tsc --noEmit` clean in all three workspaces.
-- Could not verify anything Supabase-side. There is no `scripts/.env` on my machine yet,
-  so the RLS and policy state above is from what you told me, not something I confirmed.
-
-**Still open**
-
-- **The whole backlog is now GitHub Issues — 32 of them.** 25 in the `v1` milestone, 1 in
-  `v1.5`, 6 in `v2`. Every one has context, scope, and acceptance criteria, and links to the
-  ADR behind it where there is one. Filter with `gh issue list --milestone v1` or by
-  `phase:0b-foundations` … `phase:5-ship` to see the sequence.
-- **Start here:** #2 (RLS table policies) and #3 (unscoped `video-clips` read policy). Both are
-  security, both block the app.
-- Issues labeled `needs-human` are blocked on something only a person can do — Apple account,
-  CI secrets, a dashboard click. Right now: #5 (migrations into CI), #8 (dev builds), #26
-  (TestFlight).
-- **Put `Closes #N` in every PR description.** That is the whole link between a PR and its task;
-  without it the issue stays open after the work merges.
-- Open question for you: TypeScript API and the laterality change (items 2 and 5 above).
-  #9 is blocked on your sign-off on ADR 0003.
-- `docs/design/README.md` has all three v2 diagrams as Mermaid, which GitHub renders inline.
-  **Decided: Mermaid is the source, no committed images.** A PNG is opaque to review and can
-  drift from reality without any diff saying so. If you want to edit one visually, paste it
-  into draw.io (`Arrange → Insert → Advanced → Mermaid`) and bring the change back as Mermaid.

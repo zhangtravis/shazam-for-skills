@@ -6,6 +6,7 @@ import { computePhaseMetrics } from '../src/metrics';
 import { BASKETBALL_LATERALITY_CONFIG } from './fixtures';
 import type { FrameFeatures, FrameLandmarks } from '../src/types';
 import realClip from './fixtures/real-clip-free-throw-right.json';
+import realClipRight2 from './fixtures/real-clip-free-throw-right2.json';
 
 const FPS = 24;
 
@@ -42,21 +43,24 @@ describe('detectPhases - synthetic motion shapes', () => {
 
   it('does NOT let an earlier, deeper dribble bounce steal the dip frame (regression: docs/PIPELINE.md §6.1)', () => {
     // A deep dribble bounce (frame 2, very high wristY) happens well before
-    // the real, shallower pre-release dip (frame 20) that immediately
-    // precedes the rise into release (frame 24). Kept well-separated
-    // (beyond the 5-frame smoothing window) so the expected result doesn't
-    // depend on exactly how the moving average blends nearby events - only
-    // on the qualitative property this test exists to lock in: the nearest
-    // turnaround to release wins, not the global-max dribble bounce.
+    // the real, shallower pre-release dip (peaking at frame 22) that precedes
+    // the rise into release. The real dip is a multi-frame BUMP rather than a
+    // one-frame spike, because a one-frame spike is exactly what a moving
+    // average is supposed to erase - pinning an index on one would be
+    // measuring the smoothing width, not the property under test. Kept well
+    // separated from the bounce so the expectation doesn't depend on how the
+    // average blends nearby events, only on the property this test exists to
+    // lock in: the nearest turnaround to release wins, not the global max.
     const wristY = [
-      0.5, 0.5, 0.9, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
-      0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
-      0.6, 0.5, 0.4, 0.3, 0.15, 0.25,
+      0.50, 0.50, 0.90, 0.50, 0.50, 0.50, 0.50, 0.50, 0.50, 0.50,
+      0.50, 0.50, 0.50, 0.50, 0.50, 0.50, 0.50, 0.50, 0.50, 0.52,
+      0.56, 0.60, 0.61, 0.60, 0.56, 0.50, 0.42, 0.33, 0.24, 0.16,
+      0.10, 0.06, 0.15, 0.28,
     ];
     const knee = new Array(wristY.length).fill(170);
     const phases = detectPhases(series(wristY, knee), FPS);
-    expect(phases.release).toBe(24);
-    expect(phases.dip).toBe(18); // near frame 20's turnaround, not pinned exactly - see comment above
+    expect(phases.release).toBe(31);
+    expect(phases.dip).toBe(21); // on the real bump, not pinned exactly - see comment above
     expect(phases.dip).not.toBe(2);
   });
 
@@ -107,10 +111,38 @@ describe('full chain on real captured data (regression anchor)', () => {
     // (update the expectation deliberately) or an accuracy regression
     // crept in (investigate before touching this number).
     expect(side).toBe('right');
-    expect(phases).toEqual({ setup: 79, dip: 95, release: 116, followThrough: 123 });
+    expect(phases).toEqual({ setup: 75, dip: 94, release: 116, followThrough: 123 });
 
     const metrics = computePhaseMetrics(features, phases, FPS);
-    expect(metrics.elbowAngle.value).toBeCloseTo(97.6, 0);
-    expect(metrics.kneeBend.value).toBeCloseTo(148.0, 0);
+    expect(metrics.elbowAngle.value).toBeCloseTo(97.5, 0);
+    expect(metrics.kneeBend.value).toBeCloseTo(149.0, 0);
+  });
+
+  it('does not stall the setup walk on plateau jitter (regression #41: free-throw-right2)', () => {
+    // This clip's shooter holds a near-constant stance for ~20 frames before
+    // dipping, so its kneeAngle is a flat, noisy plateau (~165-172 deg) rather
+    // than a clean ramp. With a 5-frame smoothing window a 1.0 deg jitter at
+    // frame 25 survived as a "local max", the backward walk committed to it on
+    // its very first comparison, and setup collapsed onto dip - reading
+    // elbowAngle at 158.6 deg (an almost straight, hanging arm) instead of a
+    // real shot-pocket value. See docs/PIPELINE.md 6.2.
+    const frames = realClipRight2 as unknown as FrameLandmarks[];
+    const { side } = resolveLaterality(frames, BASKETBALL_LATERALITY_CONFIG);
+    const features = extractFeatureSeries(frames, side);
+    const phases = detectPhases(features, FPS);
+
+    expect(side).toBe('right');
+    expect(phases).toEqual({ setup: 16, dip: 25, release: 54, followThrough: 61 });
+    // The structural invariant the old behaviour violated. Note setup === dip
+    // is legitimate in general (docs/PIPELINE.md 6.4) - it is wrong *here*,
+    // where the clip plainly contains a distinct straight-legged stance.
+    expect(phases.setup).not.toBe(phases.dip);
+
+    // The metric the misdetection actually corrupted. The two other side-view
+    // fixtures read 97.5 and ~99.7; a straight-arm reading near 158 is the
+    // regression this locks out, so the bound is deliberately loose.
+    const metrics = computePhaseMetrics(features, phases, FPS);
+    expect(metrics.elbowAngle.value).toBeCloseTo(117.9, 0);
+    expect(metrics.elbowAngle.value).toBeLessThan(130);
   });
 });

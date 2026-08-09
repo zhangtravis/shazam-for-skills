@@ -9,11 +9,9 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
-import type { Page } from 'playwright';
-import { analyzeAttempt, type LateralityConfig, type FrameLandmarks } from 'pipeline';
+import { analyzeAttempt, type LateralityConfig } from 'pipeline';
 import { SupabaseStore, QueueStore, VIDEO_CLIPS_BUCKET } from 'supabase-client';
-import { openExtractionSession, extractClipLandmarks } from 'scripts/browserExtraction.ts';
-import { startStaticServer } from 'scripts/staticServer.ts';
+import { extractClipLandmarks, isExtractorInstalled, MISSING_VENV_MESSAGE } from 'scripts/pythonExtraction.ts';
 import { probeVideo } from 'scripts/probeVideo.ts';
 import { renderKeyFrameStills } from 'scripts/renderKeyFrameStills.ts';
 import { runQueueLoop } from './queueLoop';
@@ -21,10 +19,6 @@ import { runQueueLoop } from './queueLoop';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(HERE, '..', '..', 'scripts', '.env') });
 
-// A distinct port from `npm run server`'s 8934 - this worker runs its own
-// static-file server instance so it never depends on a developer having
-// the dev one up (see staticServer.ts's `startStaticServer` doc comment).
-const EXTRACT_PORT = Number(process.env.WORKER_EXTRACT_PORT) || 8936;
 const EXTRACT_JOBS_QUEUE = 'extract_jobs';
 const EVALUATE_JOBS_QUEUE = 'evaluate_jobs';
 const VISIBILITY_TIMEOUT_SECONDS = 120; // must comfortably exceed one clip's real extraction time (~20-30s)
@@ -54,13 +48,11 @@ function lateralityConfigFor(skill: string): LateralityConfig {
 export interface ExtractJobDeps {
   store: SupabaseStore;
   queue: QueueStore;
-  page: Page;
-  baseUrl: string;
 }
 
 /**
  * Handles one extract_jobs message. Exported and dependency-injected so
- * this is unit-testable without a real browser/Supabase project - see
+ * this is unit-testable without a real Supabase project - see
  * test/mocapWorker.test.ts. Already wraps its whole body (download through
  * enqueueing evaluate_jobs) in one try/catch that records
  * processing_status='error' on failure - see coachWorker.ts's own doc
@@ -75,7 +67,7 @@ export interface ExtractJobDeps {
  * function without `main()` having run again first. `recursive: true`
  * makes this idempotent and cheap enough to call on every job.
  */
-export async function processExtractJob({ store, queue, page, baseUrl }: ExtractJobDeps, { clipId, skill }: ExtractJob): Promise<void> {
+export async function processExtractJob({ store, queue }: ExtractJobDeps, { clipId, skill }: ExtractJob): Promise<void> {
   fs.mkdirSync(TMP_DIR, { recursive: true });
 
   const clip = await store.getVideoClipById(clipId);
@@ -86,26 +78,24 @@ export async function processExtractJob({ store, queue, page, baseUrl }: Extract
 
   // Extension must match the clip's real container format (api/'s
   // POST /v1/attempts already validated it against an allowlist when
-  // building storage_path) - a .mov clip served as video/mp4 by the
-  // static server's extension-based MIME lookup can fail to decode.
+  // building storage_path) - ffprobe and OpenCV both dispatch on the
+  // container, and a .mov written as .mp4 can fail to decode.
   const extension = clip.storage_path.split('.').pop() ?? 'mov';
-  const tempFilename = `${clipId}.${extension}`;
-  const tempPath = path.join(TMP_DIR, tempFilename);
+  const tempPath = path.join(TMP_DIR, `${clipId}.${extension}`);
   try {
     const videoBytes = await store.downloadObject(VIDEO_CLIPS_BUCKET, clip.storage_path);
     fs.writeFileSync(tempPath, Buffer.from(videoBytes));
 
+    // ffprobe stays the frame-rate authority (probeVideo.ts's own comment
+    // calls it ground truth) and is passed to the extractor rather than
+    // letting it fall back to OpenCV's CAP_PROP_FPS - see
+    // pythonExtraction.ts's `fps` option for why the swap deliberately
+    // changes only the pose engine.
     const probe = await probeVideo(tempPath);
-    const rawResults = await extractClipLandmarks(page, `${baseUrl}/scripts/downloads/_worker_tmp/${tempFilename}`, probe.fps, probe.frameCount);
-    const frames: FrameLandmarks[] = rawResults.map((r) => ({
-      frameIdx: r.frameIdx,
-      timestampMs: r.timestampMs,
-      detected: !!r.detected,
-      image: r.image as FrameLandmarks['image'],
-      world: r.world as FrameLandmarks['world'],
-    }));
-    const detected = frames.filter((f) => f.detected).length;
-    console.log(`  ${detected}/${frames.length} frames detected`);
+    const { frames } = await extractClipLandmarks(tempPath, {
+      fps: probe.fps,
+      onDiagnostic: (line) => console.log(`  ${line}`),
+    });
 
     const band = await store.getReferenceBand(skill);
     if (!band) throw new Error(`mocapWorker: no reference_bands row for skill "${skill}"`);
@@ -156,27 +146,27 @@ export async function processExtractJob({ store, queue, page, baseUrl }: Extract
 async function main() {
   // Not mkdirSync(TMP_DIR) here - processExtractJob does it itself now, on
   // every call, for the reason its own doc comment gives.
-  const server = startStaticServer(EXTRACT_PORT);
-  const baseUrl = `http://localhost:${EXTRACT_PORT}`;
-  const { browser, page } = await openExtractionSession(baseUrl);
+  //
+  // No browser session and no static server any more: the extractor takes a
+  // filesystem path, so the whole "serve the temp video over HTTP so a
+  // <video> element can seek it same-origin" apparatus is gone, along with
+  // its port, its SIGINT teardown, and Chromium's CONTEXT_LOST_WEBGL
+  // failure mode.
+  if (!isExtractorInstalled()) {
+    console.error(MISSING_VENV_MESSAGE);
+    process.exit(1);
+  }
 
   const store = new SupabaseStore('service');
   const queue = new QueueStore();
 
-  process.on('SIGINT', async () => {
-    await browser.close();
-    server.close();
-    process.exit(0);
-  });
-
-  await runQueueLoop<ExtractJob>(queue, EXTRACT_JOBS_QUEUE, VISIBILITY_TIMEOUT_SECONDS, (job) => processExtractJob({ store, queue, page, baseUrl }, job));
+  await runQueueLoop<ExtractJob>(queue, EXTRACT_JOBS_QUEUE, VISIBILITY_TIMEOUT_SECONDS, (job) => processExtractJob({ store, queue }, job));
 }
 
 // Only runs when this file is executed directly (`npm run mocap-worker`) -
 // importing it (test/mocapWorker.test.ts does, for processExtractJob) must
-// NOT have the side effect of opening a real browser/Supabase connection
-// and possibly process.exit(1)-ing. Same guard as staticServer.ts's own
-// startStaticServer call, same reason.
+// NOT have the side effect of opening a real Supabase connection and
+// possibly process.exit(1)-ing.
 if (import.meta.url === `file://${process.argv[1]}`) {
   main().catch((err) => {
     console.error(err);

@@ -1030,7 +1030,14 @@ function compareSide(side) {
   const stage = el('div', 'scrub-stage');
   const video = document.createElement('video');
   video.className = 'scrub-video';
-  video.src = side.videoUrl;
+  // Only ever assign a real URL. `video.src = null` stringifies to "null",
+  // which the browser resolves against this origin and actually requests - a
+  // guaranteed 404 that renders as a dead player with nothing saying why.
+  // A clip whose Storage object is gone is a NORMAL state here (an
+  // interrupted upload, or a verification run that deleted its object but
+  // left its rows behind), which is why `scrubPlayer` already says so
+  // instead of showing a blank box; this view was the one that didn't.
+  if (side.videoUrl) video.src = side.videoUrl;
   video.muted = true;
   video.playsInline = true;
   const canvas = document.createElement('canvas');
@@ -1038,6 +1045,11 @@ function compareSide(side) {
   stage.appendChild(video);
   stage.appendChild(canvas);
   wrap.appendChild(stage);
+  // The skeleton still draws without the video: landmarks come from
+  // pose_extractions, and draw()'s `video.videoWidth || 360` fallback plus
+  // show()'s `readyState >= 1` guard already tolerate a video that never
+  // loads. So the phase-locked comparison keeps working on one side.
+  if (!side.videoUrl) wrap.appendChild(el('p', 'empty-state', ['No video for this clip — skeleton only.']));
   const caption = el('div', 'meta compare-side-caption', ['—']);
   wrap.appendChild(caption);
 

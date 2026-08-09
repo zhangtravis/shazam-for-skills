@@ -44,7 +44,7 @@ describe('deriveRenderableClip - reconciliation anchor on real captured data', (
     const clip = deriveRenderableClip(realRight as unknown as FrameLandmarks[], BASKETBALL_LATERALITY_CONFIG);
     expect(clip.fps).toBeCloseTo(24, 0);
     expect(clip.side).toBe('right');
-    expect(clip.phases).toEqual({ setup: 79, dip: 95, release: 116, followThrough: 123 });
+    expect(clip.phases).toEqual({ setup: 75, dip: 94, release: 116, followThrough: 123 });
   });
 
   it('reproduces the validated release/follow-through for free-throw-back purely from raw landmarks, keeping valid phase ordering throughout', () => {
