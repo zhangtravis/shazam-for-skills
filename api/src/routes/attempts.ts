@@ -1,9 +1,31 @@
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { SupabaseStore, QueueStore, VIDEO_CLIPS_BUCKET, videoClipPath, type AttemptEvaluationRow, type VideoClipRow } from 'supabase-client';
-import type { Phase } from 'pipeline';
+import { analyzeAttempt, type FrameLandmarks, type LateralityConfig, type Phase } from 'pipeline';
 import { stillUrlsFor, videoUrlFor } from '../media.js';
 
-const EXTRACT_JOBS_QUEUE = 'extract_jobs';
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+const EVALUATE_JOBS_QUEUE = 'evaluate_jobs';
+const RENDER_STILLS_JOBS_QUEUE = 'render_stills_jobs';
+
+// See docs/decisions/0015-on-device-ios-extraction.md. content/skills.json is
+// a single object today (one skill), not a list - same map-cached-by-first-
+// read pattern workers/src/mocapWorker.ts already uses, so the day a second
+// skill's file is added, only this function's read needs to change.
+const skillsPath = path.join(HERE, '..', '..', '..', 'content', 'skills.json');
+const lateralityConfigs = new Map<string, LateralityConfig>();
+function lateralityConfigFor(skill: string): LateralityConfig {
+  if (!lateralityConfigs.has(skill)) {
+    const all = JSON.parse(fs.readFileSync(skillsPath, 'utf8')) as { id: string; laterality: LateralityConfig };
+    lateralityConfigs.set(all.id, all.laterality);
+  }
+  const config = lateralityConfigs.get(skill);
+  if (!config) throw new Error(`no laterality config for skill "${skill}"`);
+  return config;
+}
 
 interface AttemptView {
   attemptId: string;
@@ -120,17 +142,73 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
     return reply.code(201).send({ attemptId: clip.id, uploadUrl });
   });
 
-  // The app calls this once its PUT to uploadUrl succeeds - enqueues the
-  // extract_jobs message the mocap worker is polling for.
+  // The app calls this once its PUT to uploadUrl succeeds. Repurposed under
+  // ADR 0015: extraction now happens on-device, before or independent of
+  // this upload finishing (see POST .../submit-extraction below) - this
+  // route's only remaining job is "the video is up, go render base stills
+  // from whatever's already extracted" - decoupled from coaching, which
+  // never waits on it. Renders nothing itself: enqueues render_stills_jobs
+  // for the (repurposed) mocapWorker.ts to pick up.
   app.post<{ Params: { id: string } }>('/v1/attempts/:id/submit', async (req, reply) => {
     const clip = await store.getVideoClipById(req.params.id);
     if (!clip || clip.role !== 'attempt') return reply.code(404).send({ error: 'no such attempt' });
 
-    await store.updateProcessingStatus(clip.id, 'processing');
-    await queue.send(EXTRACT_JOBS_QUEUE, { clipId: clip.id, skill: clip.skill });
+    await queue.send(RENDER_STILLS_JOBS_QUEUE, { clipId: clip.id, skill: clip.skill });
 
-    return reply.send({ status: 'processing' });
+    return reply.send({ status: 'video uploaded' });
   });
+
+  // NEW under ADR 0015: the app calls this with landmarks it already
+  // extracted on-device (app/modules/pose-extractor) - independent of, and
+  // not waiting on, the video upload above. Never trusts a client-computed
+  // diff: re-runs `analyzeAttempt` (the SAME `pipeline` package the app used
+  // locally) server-side before persisting anything, so the number that
+  // actually drives coaching was independently derived here, not accepted
+  // verbatim from the client - the one guarantee worth keeping given there's
+  // no auth yet. Marks `processing_status` itself (no worker in the loop for
+  // this step at all - the math is 2-5ms, measured, not worth a queue) and
+  // enqueues evaluate_jobs immediately, since coaching needs nothing the
+  // video upload produces.
+  app.post<{ Params: { id: string }; Body: { skill: string; landmarks: FrameLandmarks[] } }>(
+    '/v1/attempts/:id/submit-extraction',
+    async (req, reply) => {
+      const clip = await store.getVideoClipById(req.params.id);
+      if (!clip || clip.role !== 'attempt') return reply.code(404).send({ error: 'no such attempt' });
+
+      const { skill, landmarks } = req.body;
+      if (!skill || !Array.isArray(landmarks)) return reply.code(400).send({ error: 'missing skill or landmarks' });
+
+      await store.updateProcessingStatus(clip.id, 'processing');
+
+      const band = await store.getReferenceBand(skill);
+      if (!band) {
+        await store.updateProcessingStatus(clip.id, 'error', `no reference_bands row for skill "${skill}"`);
+        return reply.code(500).send({ error: 'no reference band for this skill' });
+      }
+
+      const result = analyzeAttempt(landmarks, band.metrics, lateralityConfigFor(skill));
+      if (!result.valid) {
+        await store.updateProcessingStatus(clip.id, 'invalid', result.validity);
+        return reply.send({ status: 'invalid', validity: result.validity });
+      }
+
+      const extraction = await store.createPoseExtraction({
+        clipId: clip.id,
+        fps: result.fps,
+        canonicalYawDegrees: result.canonicalYawDegrees,
+        shootingSide: result.side,
+        keyFrames: result.phases,
+        features: result.metrics,
+        landmarks,
+        extractionSource: 'ios_ondevice',
+      });
+
+      await store.updateProcessingStatus(clip.id, 'analyzing');
+      await queue.send(EVALUATE_JOBS_QUEUE, { extractionId: extraction.id, clipId: clip.id, skill });
+
+      return reply.send({ status: 'analyzing', extractionId: extraction.id });
+    },
+  );
 
   // What the app polls every ~2s until status is complete/invalid/error.
   app.get<{ Params: { id: string } }>('/v1/attempts/:id', async (req, reply) => {

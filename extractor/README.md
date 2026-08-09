@@ -1,5 +1,14 @@
 # extractor
 
+**Deprecated for production as of [ADR 0015](../docs/decisions/0015-on-device-ios-extraction.md)
+— kept for Travis / comparison experiments, not the production path.** Both extraction jobs
+(reference clips and user attempts) now run on-device via the official MediaPipe iOS SDK
+(`app/modules/pose-extractor/`, `mac-reference-harness/`) so the exact same implementation
+processes reference footage (Mac, iOS Simulator) and user attempts (iPhone) — this Python service
+can no longer make that claim once a second, iOS-native implementation exists alongside it. Fully
+functional, not removed: `scripts/analyzeAttempt.ts --dry-run` and friends still work against it
+for local experiments. Do not point new production code at this.
+
 Video in, pose landmarks out. The only Python in this repo — see
 [ADR 0002](../docs/decisions/0002-python-only-for-the-extractor.md).
 

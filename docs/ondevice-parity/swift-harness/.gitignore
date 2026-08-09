@@ -1,0 +1,11 @@
+# XcodeGen/CocoaPods generated artifacts - regenerate with `xcodegen generate`
+# && `pod install`, don't commit them.
+*.xcodeproj/
+*.xcworkspace/
+Pods/
+Podfile.lock
+
+# Test clips + model file, copied in per Resources/README.md - already
+# gitignored at the repo root, stay gitignored here.
+Resources/*.mp4
+Resources/*.task

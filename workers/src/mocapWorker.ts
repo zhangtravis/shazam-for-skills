@@ -1,76 +1,60 @@
-// Consumes extract_jobs: downloads an attempt's uploaded video, runs it
-// through the same extraction + analyzeAttempt path scripts/analyzeAttempt.ts
-// already proves out, persists the extraction, renders the BASE skeleton
-// stills (no flaw callout - that needs coach output, which doesn't exist
-// yet at this stage), and hands off to evaluate_jobs for coachWorker.ts.
+// Repurposed under docs/decisions/0015-on-device-ios-extraction.md: pose
+// extraction for attempts now happens ON-DEVICE (app/modules/pose-extractor)
+// and is submitted directly via POST /v1/attempts/:id/submit-extraction,
+// which persists pose_extractions and enqueues evaluate_jobs itself - there
+// is no extraction step left in this worker at all, no Python, no
+// analyzeAttempt call.
+//
+// This worker now consumes render_stills_jobs: once the attempt's video
+// finishes uploading (api/'s POST /v1/attempts/:id/submit enqueues this),
+// download it and render the BASE skeleton stills (no flaw callout - that
+// needs coach output, which coachWorker.ts adds in its own pass 2) from the
+// pose_extractions row that already exists by the time this runs. Fully
+// decoupled from coaching: evaluate_jobs/coachWorker.ts never wait on this,
+// since on-device extraction already gave them everything they need before
+// the video upload even necessarily finished. A stills-render failure here
+// is logged but does NOT flip the attempt's processing_status - coachWorker's
+// 'analyzing' -> 'complete' transition is the authoritative one now; a
+// missing still degrades to the app's existing "Not detected" fallback
+// (AttemptComparisonCard's `Still` component already handles this), not a
+// failed attempt.
 //
 // Run: npm run mocap-worker --workspace workers
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
-import { analyzeAttempt, type LateralityConfig } from 'pipeline';
 import { SupabaseStore, QueueStore, VIDEO_CLIPS_BUCKET } from 'supabase-client';
-import { extractClipLandmarks, isExtractorInstalled, MISSING_VENV_MESSAGE } from 'scripts/pythonExtraction.ts';
-import { probeVideo } from 'scripts/probeVideo.ts';
 import { renderKeyFrameStills } from 'scripts/renderKeyFrameStills.ts';
 import { runQueueLoop } from './queueLoop';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(HERE, '..', '..', 'scripts', '.env') });
 
-const EXTRACT_JOBS_QUEUE = 'extract_jobs';
-const EVALUATE_JOBS_QUEUE = 'evaluate_jobs';
-// One native decode pass (~5-10s worst case) plus still rendering sits well
-// under this. Was 120s when extraction ran in the browser harness; lowered
-// with Richard's ADR 0012 measurements, kept as the merge of #38 and 0012.
-const VISIBILITY_TIMEOUT_SECONDS = 60;
+const RENDER_STILLS_JOBS_QUEUE = 'render_stills_jobs';
+const VISIBILITY_TIMEOUT_SECONDS = 60; // a video download + 4 concurrent still renders, comfortably under this
 const TMP_DIR = path.join(HERE, '..', '..', 'scripts', 'downloads', '_worker_tmp');
 const STILLS_WORK_DIR = path.join(HERE, '..', 'output', 'rendered_frames');
 
-interface ExtractJob {
+interface RenderStillsJob {
   clipId: string;
   skill: string;
 }
 
-const skillsPath = path.join(HERE, '..', '..', 'content', 'skills.json');
-const skillConfigs = new Map<string, LateralityConfig>();
-function lateralityConfigFor(skill: string): LateralityConfig {
-  if (!skillConfigs.has(skill)) {
-    const all = JSON.parse(fs.readFileSync(skillsPath, 'utf8')) as { id: string; laterality: LateralityConfig };
-    // Single-skill file today (content/skills.json is one object, not an
-    // array) - this map exists so the day a second skill's file is added,
-    // only this function's read needs to change, not every caller.
-    skillConfigs.set(all.id, all.laterality);
-  }
-  const config = skillConfigs.get(skill);
-  if (!config) throw new Error(`mocapWorker: no laterality config for skill "${skill}"`);
-  return config;
-}
-
-export interface ExtractJobDeps {
+export interface RenderStillsJobDeps {
   store: SupabaseStore;
-  queue: QueueStore;
 }
 
 /**
- * Handles one extract_jobs message. Exported and dependency-injected so
- * this is unit-testable without a real Supabase project - see
- * test/mocapWorker.test.ts. Already wraps its whole body (download through
- * enqueueing evaluate_jobs) in one try/catch that records
- * processing_status='error' on failure - see coachWorker.ts's own doc
- * comment for the bug this shape exists to prevent, which this file did
- * NOT have (this one was correct from the start).
- *
- * `mkdirSync(TMP_DIR)` here, not only in `main()` below: this function is
- * the actual, tested, reusable surface (that's the whole point of the
- * dependency-injection above), and `main()` running it first is not a
- * guarantee this function can rely on - a fresh clone with no prior worker
- * run, or `TMP_DIR` getting cleaned while the worker is up, both reach this
- * function without `main()` having run again first. `recursive: true`
- * makes this idempotent and cheap enough to call on every job.
+ * Handles one render_stills_jobs message. Exported and dependency-injected
+ * so this is unit-testable without a real Supabase project - see
+ * test/mocapWorker.test.ts. `mkdirSync(TMP_DIR)` here, not only in `main()`
+ * below - same reasoning this file's previous version already documented:
+ * this function, not `main()`, is the tested, reusable surface, and nothing
+ * guarantees `main()` ran first or that `TMP_DIR` still exists even if it
+ * did. `recursive: true` makes this a cheap no-op otherwise.
  */
-export async function processExtractJob({ store, queue }: ExtractJobDeps, { clipId, skill }: ExtractJob): Promise<void> {
+export async function processRenderStillsJob({ store }: RenderStillsJobDeps, { clipId, skill }: RenderStillsJob): Promise<void> {
   fs.mkdirSync(TMP_DIR, { recursive: true });
 
   const clip = await store.getVideoClipById(clipId);
@@ -79,96 +63,56 @@ export async function processExtractJob({ store, queue }: ExtractJobDeps, { clip
     return;
   }
 
-  // Extension must match the clip's real container format (api/'s
-  // POST /v1/attempts already validated it against an allowlist when
-  // building storage_path) - ffprobe and OpenCV both dispatch on the
-  // container, and a .mov written as .mp4 can fail to decode.
+  const extraction = await store.getLatestPoseExtraction(clipId);
+  if (!extraction) {
+    // Should not normally happen - POST /v1/attempts/:id/submit-extraction
+    // persists this before the app ever calls the video-upload-complete
+    // /submit route that enqueues this job. Logged, not fatal: an attempt
+    // stuck without stills is a visible, recoverable gap (the app's own
+    // "Not detected" fallback), not a reason to touch processing_status,
+    // which coachWorker owns.
+    console.warn(`mocapWorker: no pose_extractions row yet for clip ${clipId} - skipping stills render (attempt may still be mid-submission)`);
+    return;
+  }
+
   const extension = clip.storage_path.split('.').pop() ?? 'mov';
   const tempPath = path.join(TMP_DIR, `${clipId}.${extension}`);
   try {
     const videoBytes = await store.downloadObject(VIDEO_CLIPS_BUCKET, clip.storage_path);
     fs.writeFileSync(tempPath, Buffer.from(videoBytes));
 
-    // ffprobe stays the frame-rate authority (probeVideo.ts's own comment
-    // calls it ground truth) and is passed to the extractor rather than
-    // letting it fall back to OpenCV's CAP_PROP_FPS - see
-    // pythonExtraction.ts's `fps` option for why the swap deliberately
-    // changes only the pose engine.
-    const probe = await probeVideo(tempPath);
-    const { frames } = await extractClipLandmarks(tempPath, {
-      fps: probe.fps,
-      onDiagnostic: (line) => console.log(`  ${line}`),
-    });
-
-    const band = await store.getReferenceBand(skill);
-    if (!band) throw new Error(`mocapWorker: no reference_bands row for skill "${skill}"`);
-
-    const result = analyzeAttempt(frames, band.metrics, lateralityConfigFor(skill));
-    if (!result.valid) {
-      console.warn(`  INVALID: ${result.validity.failure} - ${result.validity.message}`);
-      await store.updateProcessingStatus(clipId, 'invalid', result.validity);
-      return;
-    }
-
-    const extraction = await store.createPoseExtraction({
-      clipId,
-      fps: result.fps,
-      canonicalYawDegrees: result.canonicalYawDegrees,
-      shootingSide: result.side,
-      keyFrames: result.phases,
-      features: result.metrics,
-      landmarks: frames,
-    });
-    console.log(`  pose_extractions.id=${extraction.id}`);
-
     // Base pass only - no priorityJointFor, matching renderKeyFrameStills'
-    // own two-pass contract (docs/PIPELINE.md §11). coachWorker does pass 2.
+    // own two-pass contract (docs/PIPELINE.md §11). coachWorker does pass 2
+    // once coaching feedback exists, independently of this job.
     await renderKeyFrameStills({
       store,
       skill,
       extractionId: extraction.id,
       videoPath: tempPath,
-      fps: result.fps,
-      landmarks: frames,
-      phases: result.phases,
-      side: result.side,
+      fps: extraction.fps!,
+      landmarks: extraction.landmarks,
+      phases: extraction.key_frames,
+      side: extraction.shooting_side!,
       workDir: STILLS_WORK_DIR,
     });
-
-    await store.updateProcessingStatus(clipId, 'analyzing');
-    await queue.send(EVALUATE_JOBS_QUEUE, { extractionId: extraction.id, clipId, skill });
-    console.log(`  -> evaluate_jobs`);
+    console.log(`  base stills rendered for pose_extractions.id=${extraction.id}`);
   } catch (err) {
-    console.error(`mocapWorker: clip ${clipId} failed:`, err);
-    await store.updateProcessingStatus(clipId, 'error', err instanceof Error ? err.message : String(err));
+    console.error(`mocapWorker: stills render failed for clip ${clipId} (non-fatal - attempt's own status is unaffected):`, err);
   } finally {
     fs.rmSync(tempPath, { force: true });
   }
 }
 
 async function main() {
-  // Not mkdirSync(TMP_DIR) here - processExtractJob does it itself now, on
-  // every call, for the reason its own doc comment gives.
-  //
-  // No browser session and no static server any more: the extractor takes a
-  // filesystem path, so the whole "serve the temp video over HTTP so a
-  // <video> element can seek it same-origin" apparatus is gone, along with
-  // its port, its SIGINT teardown, and Chromium's CONTEXT_LOST_WEBGL
-  // failure mode.
-  if (!isExtractorInstalled()) {
-    console.error(MISSING_VENV_MESSAGE);
-    process.exit(1);
-  }
-
   const store = new SupabaseStore('service');
   const queue = new QueueStore();
 
-  await runQueueLoop<ExtractJob>(queue, EXTRACT_JOBS_QUEUE, VISIBILITY_TIMEOUT_SECONDS, (job) => processExtractJob({ store, queue }, job));
+  await runQueueLoop<RenderStillsJob>(queue, RENDER_STILLS_JOBS_QUEUE, VISIBILITY_TIMEOUT_SECONDS, (job) => processRenderStillsJob({ store }, job));
 }
 
 // Only runs when this file is executed directly (`npm run mocap-worker`) -
-// importing it (test/mocapWorker.test.ts does, for processExtractJob) must
-// NOT have the side effect of opening a real Supabase connection and
+// importing it (test/mocapWorker.test.ts does, for processRenderStillsJob)
+// must NOT have the side effect of opening a real Supabase connection and
 // possibly process.exit(1)-ing.
 if (import.meta.url === `file://${process.argv[1]}`) {
   main().catch((err) => {

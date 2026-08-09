@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android", "web"],
+  "apple": {
+    "modules": ["PoseParityModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.poseparitymodule.PoseParityModule"]
+  }
+}

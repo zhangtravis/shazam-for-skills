@@ -1,0 +1,48 @@
+# XcodeGen spec (https://github.com/yonaskolb/XcodeGen) - generates the
+# .xcodeproj without needing Xcode itself to author it (XcodeGen installs via
+# `brew install xcodegen`, no Xcode required for that step). Run
+# `xcodegen generate` in this directory, then `pod install` (needs the
+# generated .xcodeproj to exist first, per CocoaPods' own requirement), then
+# open PoseParityHarness.xcworkspace - NOT the .xcodeproj - in Xcode.
+#
+# Deliberately a plain iOS App target, not a Swift Package executable: an SPM
+# executable target builds for macOS/Linux, and MediaPipeTasksVision is an
+# iOS-only framework (built against the iOS SDK) - there is no way to link it
+# without an actual iOS app target and the iOS SDK, which only ships inside
+# Xcode.app (confirmed on this machine: only Command Line Tools are
+# installed, `xcodebuild`/`simctl` are unavailable - see ../README.md).
+name: PoseParityHarness
+options:
+  bundleIdPrefix: com.shazamforskills.ondeviceparity
+  deploymentTarget:
+    iOS: "15.0"
+targets:
+  PoseParityHarness:
+    type: application
+    platform: iOS
+    # XcodeGen has no separate top-level `resources:` target key (that was
+    # my own mistake writing this by hand without being able to validate it
+    # against the real tool - confirmed the hard way: the .task/.mp4 files
+    # never made it into the built .app at all). Non-code files just go
+    # under `sources:` alongside code - XcodeGen classifies each file's
+    # build-phase membership by extension (source -> Compile Sources,
+    # everything else -> Copy Bundle Resources).
+    sources:
+      - Sources/PoseParityHarness
+      - Resources
+    info:
+      path: Sources/PoseParityHarness/Info.plist
+      properties:
+        UILaunchScreen: {}
+        CFBundleDisplayName: PoseParityHarness
+        LSRequiresIPhoneOS: true
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+    settings:
+      base:
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1" # iPhone only - this harness has no iPad-specific need

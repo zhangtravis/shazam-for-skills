@@ -1,5 +1,10 @@
 """MediaPipe pose extraction: video in, landmarks out.
 
+DEPRECATED for production as of docs/decisions/0015-on-device-ios-extraction.md -
+kept for Travis / comparison experiments, not the production path. See that
+ADR and extractor/README.md's own updated header for why: both extraction
+jobs now run on-device via the official MediaPipe iOS SDK instead.
+
 The one Python service in an otherwise-TypeScript repo, per
 `docs/decisions/0002-python-only-for-the-extractor.md`. It replaces the
 headless-Chromium harness in `scripts/extract.html`, and serves both

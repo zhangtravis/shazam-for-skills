@@ -1,3 +1,9 @@
+// DEPRECATED for production as of docs/decisions/0015-on-device-ios-extraction.md
+// - kept for Travis / comparison experiments (e.g. scripts/analyzeAttempt.ts,
+// scripts/ingestReferences.ts), not the production path. Both extraction jobs
+// now run on-device via the official MediaPipe iOS SDK
+// (app/modules/pose-extractor/, mac-reference-harness/) instead.
+//
 // The ONE pose-extraction entrypoint: video path in, FrameLandmarks[] out.
 //
 // Wraps extractor/extract_poses.py (MediaPipe's native Python binding, ADR

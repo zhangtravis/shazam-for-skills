@@ -81,8 +81,14 @@ export interface PoseExtractionRow {
   features: ContractMetrics;
   landmarks: FrameLandmarks[];
   dtw_confidence: DtwConfidence | null;
+  /** Which extractor produced this row - see migration 0009 and
+   * docs/decisions/0015-on-device-ios-extraction.md. Null on every row
+   * written before that migration (all Python, not backfilled). */
+  extraction_source: ExtractionSource | null;
   created_at: string;
 }
+
+export type ExtractionSource = 'python' | 'ios_ondevice';
 
 /** One row per skill (not per camera angle) - the aggregate of every
  * reference clip's `features` for that skill. */

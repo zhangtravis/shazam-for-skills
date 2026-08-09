@@ -1,3 +1,10 @@
+// DEPRECATED extraction path for production as of
+// docs/decisions/0015-on-device-ios-extraction.md - this script still uses
+// the Python extractor (extractor/, via pythonExtraction.ts), kept for
+// Travis / comparison experiments since it remains a useful local
+// regression driver. Production attempts now extract on-device; see
+// app/modules/pose-extractor/.
+//
 // Full analyze-and-persist driver: runs one or more local clips through the
 // entire pipeline exactly as a live user attempt would flow, then writes
 // the results to Supabase and to organized local artifacts. Useful both as

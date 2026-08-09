@@ -6,66 +6,66 @@
      3. Nothing enters "Works today" without the command that verified it.
      4. Never commit a conflict marker. -->
 
-**Last updated:** 2026-08-08 · Merged: Travis (#3 storage RLS reassert, #38 unified extractor,
-#41 phase-detection fix) + Richard (ADR 0012 Python extraction, ADR 0013 progressive rendering,
-ADR 0014 video cleanup/local storage, phone-testing fixes, SDK 57 + EAS dev build for real upload)
+**Last updated:** 2026-08-09 · Richard: on-device MediaPipe extraction (ADR 0015) is now the
+production path for both reference clips (Mac, via Simulator) and attempts (iPhone) - Python
+extraction deprecated but kept for Travis. Laterality fix (#42) still open, next up.
 
 ## Works today
 
-- **Attempt detail renders progressively (ADR 0013)** - stills/phase blocks show as soon as
-  `extraction` lands, spinners cover whichever half hasn't landed, not one blank wait to `'complete'`.
-- **Attempt videos no longer live in the cloud forever (ADR 0014)** - `coachWorker.ts` deletes an
-  attempt's video from Storage once `'complete'`; recordings persist to device Documents first.
-  Verified live. Cost: `devtools/review`'s scrub player loses playback post-completion.
-- **One extractor for every job (#38 + ADR 0012)** - `scripts/pythonExtraction.ts` is the single
-  entrypoint for all extraction callers. No Chromium, no WASM. **5-9x faster**, ~23-25s end to end.
-- **RLS reasserted on tables AND storage (#3 reopened, now closed)** - `0002`'s anon grants were
-  OR-ing past `0004`; `0008` drops them, replay-safe. Ownership still vacuous until auth (#4).
-- **#41 phase detection fixed** - smoothing window widened 5→9; all six contract metrics now read
-  `'ok'` on `right2`. Small residual: `dip` kneeBend still off (165.9° vs 149/134.2°).
-- **App back on SDK 57 + an EAS development build** - `expo-file-system`'s native `File.upload()`
-  only exists past SDK 54; restored it instead of patching more JS-side workarounds (chase is in
-  SESSION-NOTES.md). `eas.json`/`app.config.js` EAS-linked, `expo-doctor` 20/20 - **needs a human**
-  to finish (below). **Validity gate judges the shot, not the whole clip. Duplicate
-  `attempt_evaluations` rows fixed** (pgmq redelivery; dedupes to latest/clip).
-- All migrations `0001`–`0008` applied. Bands use declared width from `content/skills.json`.
-  `devtools/review`: stage debugger, scrubbable overlay, feature chart, live upload, Compare tab.
-- `pipeline` 138, `coach` 18, `api` 13, `supabase-client` 7, `reference-bands` 7, `workers` 18,
-  `app` 16, `scripts` 13 - all passing, typecheck clean except `api` (see "In flight").
+- **Extraction runs on-device via the official MediaPipe iOS SDK, same binary on Mac and iPhone
+  (ADR 0015).** `app/modules/pose-extractor` is a real Expo Native Module (Swift, CPU delegate -
+  GPU crashes in the Simulator, untested on a physical device); `mac-reference-harness/` runs the
+  same Swift source (shared by file path, not copied) in the iOS Simulator for reference clips via
+  `scripts/ingestReferencesIOS.ts`. Verified live: `npm run ingest-references-ios
+  basketball-free-throw --reextract` produced a real `pose_extractions` row
+  (`extraction_source='ios_ondevice'`) and rebuilt the band. **Not verified: the actual `app/`
+  binary end-to-end** - this machine's Xcode 16.2 can't build SDK 57's Swift-tools-6.2 requirement;
+  everything short of that (native module in isolation, api/workers wiring, unit tests) is tested.
+  See ADR 0015 and `ondevice-parity-findings.md` for the full evidence trail.
+- Python extraction (`extractor/`, `scripts/pythonExtraction.ts`, `ingestReferences.ts`,
+  `analyzeAttempt.ts`) is **deprecated, not deleted** - headers point at ADR 0015, kept for Travis.
+- **Attempt flow re-derives server-side, never trusts the client** - app POSTs raw landmarks to
+  `/v1/attempts/:id/submit-extraction`, `api/` re-runs `analyzeAttempt` before persisting. Video
+  upload (`/submit`) now only feeds `render_stills_jobs`; `mocapWorker.ts` no longer extracts.
+- Also still true: progressive attempt rendering (ADR 0013), video cleanup post-`'complete'`
+  (ADR 0014), one Python extractor for remaining legacy callers (#38/ADR 0012), RLS reasserted
+  (#3), #41 phase detection fixed, App on SDK 57 + EAS dev build. Migrations `0001`-`0009` applied.
+- `pipeline` 143, `coach` 18, `supabase-client` 7, `reference-bands` 7, `api` 18, `workers` 16,
+  `app` 16 - all passing. `scripts` 13 passing / 12 skipped (`SUPABASE_PUBLISHABLE_KEY` unset,
+  pre-existing). `tsc` clean except `api/test/attempts.test.ts` (pre-existing stale mock, below).
 
 ## Not built yet
 
-Auth · real Realtime push (app polls) · horizontal worker scaling · reference generation ·
-`bilateral_symmetric`/`stance_handedness` · multi-sport metric/phase system (basketball-only) ·
-the app's scrubbable overlay player (no endpoint exposes raw `pose_extractions.landmarks` yet)
+Auth · real Realtime push (app polls) · horizontal worker scaling · on-device overlay rendering
+(video upload still needed for stills) · `bilateral_symmetric`/`stance_handedness` · multi-sport
+metric/phase system (basketball-only) · Android side of `pose-extractor` (stubbed, throws)
 
 ## In flight
 
-- **Reference generation (#18)** — ingesting now. Flow clips land in `scripts/reference-inbox/
-  <skill>/` with a `.txt` prompt each. Both validation gates dropped from v1 (ADR 0011; #19/#20).
+- **Laterality (#42) is next**: 2/8 real clips still flip sides. Root-caused to the pipeline's own
+  `CONFIDENCE_MARGIN_RATIO` being too thin, not a platform difference - not fixed yet. Plan: run
+  the validity segment-trim gate before laterality resolution for every clip, then recalibrate the
+  margin against all 8 real-clip fixtures. Discriminated union - narrow on `basis` before reading
+  `marginRatio`. `api/test/attempts.test.ts` fails `tsc` (stale mock, pre-existing, not fixed).
+- **GPU delegate default is unresolved** - CPU-only parity was proven; GPU crashes in Simulator
+  (real Metal/CVMetalTextureCache limitation) so it's untested on a physical device. Shipping CPU
+  as default until a real iPhone is available to check.
+- **Reference generation (#18)** — ingesting now, via the new iOS path. Flow clips land in
+  `scripts/reference-inbox/<skill>/`. Both validation gates dropped from v1 (ADR 0011; #19/#20).
 - **Never replay `0002_storage_policies.sql`** — recreates the anon grants `0008` removed.
-  Policies are PERMISSIVE; they OR together.
-- **#12, open half of #38: are the native numbers RIGHT?** Worst drift 36%/157%/61%; ~40% is
-  phase detection, rest is real landmark disagreement (median 1.1cm/joint). `browserExtraction.ts`
-  is callerless but KEPT as #12's only oracle.
-- Claude's own call (~13-15s) is now the biggest remaining latency chunk, deliberately untouched.
-  Redelivery-causes-duplicate-rows root cause isn't fixed, only its read-side symptom.
+- Claude's own call (~13-15s) is the biggest remaining latency chunk, deliberately untouched.
 - **`npm run rebuild-band --workspace scripts [skill]`** re-derives a band without ingesting.
-  Live `reference_bands` row predates the band formula AND #41's fix — rerun to pick up both.
-- Laterality margins are a discriminated union (#42) - narrow on `basis` before reading
-  `marginRatio`. Found, not fixed: `api/test/attempts.test.ts` fails `tsc` (stale mock).
 
 ## Blocked / needs a human
 
 - **`eas build --profile development --platform ios` must run once, interactively, in your own
-  terminal** — iOS credentials (cert + provisioning profile) never existed; EAS can't generate
-  them without your Apple ID auth (2FA). Then `npx expo start --dev-client`, not plain `expo start`.
+  terminal** — iOS credentials never existed; EAS can't generate them without your Apple ID (2FA).
+  Then `npx expo start --dev-client`, not plain `expo start`. **Also the only way to actually run
+  the new on-device pose-extractor module inside the real app** - unverified until then.
 - **The band is not trustworthy and attempts are self-graded (#39).** `free-throw-woman-left2` is
   both a seeded reference clip and the attempt used to verify the loop. Plumbing proven, not quality.
-- **Camera angle is computed, stored, ignored (#40)** — shooter-confounded, settle with one Flow
-  clip pair (same prompt, two angles) before gating.
-- **Generate more Flow clips** into `scripts/reference-inbox/` — 2 of 6. See
-  `docs/GENERATING-REFERENCE-CLIPS.md`; portrait 9:16 only (landscape crops the raised arm).
+- **Camera angle is computed, stored, ignored (#40)** — settle with one Flow clip pair first.
+- **Generate more Flow clips** into `scripts/reference-inbox/` — 2 of 6. Portrait 9:16 only.
   `rlsIsolation.test.ts` needs `SUPABASE_PUBLISHABLE_KEY` in `scripts/.env`; not set.
 - Apple Developer account is available, Google OAuth is not — bears on #4 and #8.
 

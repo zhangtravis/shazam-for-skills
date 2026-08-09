@@ -1,3 +1,8 @@
+// DEPRECATED for production as of docs/decisions/0015-on-device-ios-extraction.md
+// - kept for Travis / comparison experiments, not the production path.
+// scripts/ingestReferencesIOS.ts is the production replacement: same inbox/
+// upload/band-rebuild logic, on-device iOS extraction instead of Python.
+//
 // Ingests generated reference clips: inbox folder -> Supabase -> tolerance band.
 //
 //   npm run ingest-references [skillId]

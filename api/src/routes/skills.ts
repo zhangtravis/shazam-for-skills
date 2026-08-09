@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import type { SupabaseStore } from 'supabase-client';
+import type { LateralityConfig } from 'pipeline';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -11,6 +12,10 @@ interface SkillContent {
   name: string;
   instructions: string[];
   drillCatalog: Array<{ name: string; why: string; how: string; fixes: string[] }>;
+  /** ADR 0015: the app now runs `analyzeAttempt` on-device, which needs the
+   * skill's laterality config locally - previously this was server-only
+   * (mocapWorker.ts read it straight from content/skills.json). */
+  laterality: LateralityConfig;
 }
 
 /** content/skills.json is a single object today (one skill), not a list -

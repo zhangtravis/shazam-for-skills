@@ -6,9 +6,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { createAttempt, submitAttempt } from '../lib/api';
+import { createAttempt, getReferenceBand, getSkillContent, submitAttempt, submitOnDeviceExtraction } from '../lib/api';
 import { extensionOf, mimeTypeFor } from '../lib/attemptPaths';
 import { persistRecordingLocally } from '../lib/localVideoStorage';
+import { analyzeOnDevice } from '../lib/onDeviceExtraction';
 import { uploadVideo } from '../lib/upload';
 import { colors, layout, radii, spacing, type } from '../theme';
 
@@ -222,10 +223,33 @@ export default function RecordScreen() {
     setStage('uploading');
     setErrorMessage(null);
     try {
+      // ADR 0015: extract + analyze on-device FIRST, before anything ever
+      // touches the network. An invalid clip (no real shot detected) is
+      // now rejected instantly and locally - no attempt row, no upload, no
+      // round trip - instead of only being discovered after a full upload
+      // completed, the way the old server-only path worked.
+      const [referenceBand, skillContent] = await Promise.all([getReferenceBand(SKILL_ID), getSkillContent(SKILL_ID)]);
+      const { frames, analysis } = await analyzeOnDevice(videoUri, referenceBand, skillContent.laterality);
+
+      if (!analysis.valid) {
+        setStage('preview');
+        setErrorMessage(analysis.validity.message ?? UPLOAD_ERROR);
+        return;
+      }
+
       const extension = extensionOf(videoUri);
       const { attemptId, uploadUrl } = await createAttempt(SKILL_ID, extension);
-      await uploadVideo(videoUri, uploadUrl, mimeTypeFor(extension), setUploadPct);
-      await submitAttempt(attemptId);
+
+      // The video upload (still needed for stills - see ADR 0015's own
+      // "Decision" section) and submitting the already-computed landmarks
+      // are independent of each other now - run concurrently so coaching
+      // can start the moment the server confirms the landmarks, without
+      // waiting on upload speed at all.
+      await Promise.all([
+        uploadVideo(videoUri, uploadUrl, mimeTypeFor(extension), setUploadPct).then(() => submitAttempt(attemptId)),
+        submitOnDeviceExtraction(attemptId, SKILL_ID, frames),
+      ]);
+
       router.push({ pathname: '/session', params: { justSubmittedAttemptId: attemptId, skill: SKILL_ID } });
       // Reset for next time this screen is revisited.
       setStage('camera');

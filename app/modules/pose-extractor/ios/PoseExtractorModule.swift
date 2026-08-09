@@ -1,0 +1,87 @@
+import AVFoundation
+import ExpoModulesCore
+import Foundation
+
+/// Production Expo Native Module wrapping PoseExtractionHarness.swift (see
+/// that file's own doc comment - this is the canonical extraction
+/// implementation, shared unchanged with mac-reference-harness/ via
+/// project.yml `sources:`, not a copy). See
+/// docs/decisions/0015-on-device-ios-extraction.md for why this exists and
+/// /ondevice-parity-findings.md for the evidence behind it.
+///
+/// Deliberately returns a JSON STRING rather than a native array/dictionary
+/// the bridge would auto-convert - whatever the caller does with the result
+/// (feed it to `pipeline`'s `analyzeAttempt`, upload it) reads the exact
+/// same shape `extractor/extract_poses.py` and every other extraction path
+/// in this repo produces, via one `JSON.parse`, not a bridge-specific one.
+public class PoseExtractorModule: Module {
+  public func definition() -> ModuleDefinition {
+    Name("PoseExtractor")
+
+    // Real attempt videos (from expo-camera / the library picker) don't come
+    // with a known fps the way a downloaded reference clip does (ffprobe,
+    // via scripts/probeVideo.ts) - this reads the container's own declared
+    // rate so the app has a real value to pass into `extract`, matching
+    // PoseExtractionHarness.extract's own doc comment on why fps must be
+    // explicit, not re-guessed per call.
+    AsyncFunction("probeFps") { (videoPath: String) -> Double in
+      let asset = AVURLAsset(url: PoseExtractorModule.fileURL(from: videoPath))
+      guard let track = asset.tracks(withMediaType: .video).first else {
+        throw NSError(domain: "PoseExtractorModule", code: 1, userInfo: [NSLocalizedDescriptionKey: "no video track in \(videoPath)"])
+      }
+      return Double(track.nominalFrameRate)
+    }
+
+    // The bundled model's path, so JS doesn't need to know CocoaPods'
+    // resource-bundling layout (whether `s.resource` lands files directly
+    // in this pod's own bundle or in a nested `PoseExtractor.bundle` depends
+    // on the exact CocoaPods/static_framework combination - handled here,
+    // once, defensively, rather than in every JS call site). Returns nil if
+    // Resources/*.task wasn't staged before building - see
+    // Resources/README.md.
+    Function("bundledModelPath") { () -> String? in
+      PoseExtractorModule.bundledModelURL()?.path
+    }
+
+    AsyncFunction("extract") { (videoPath: String, modelPath: String, fps: Double, delegate: String) -> String in
+      let resolvedDelegate = ExtractionDelegate(rawValue: delegate) ?? .cpu
+      let videoURL = PoseExtractorModule.fileURL(from: videoPath)
+      let modelURL = PoseExtractorModule.fileURL(from: modelPath)
+      let result = try PoseExtractionHarness.extract(videoURL: videoURL, fps: fps, modelURL: modelURL, delegate: resolvedDelegate)
+      let data = try JSONEncoder().encode(result)
+      guard let json = String(data: data, encoding: .utf8) else {
+        throw NSError(domain: "PoseExtractorModule", code: 2, userInfo: [NSLocalizedDescriptionKey: "failed to encode result as UTF-8 JSON"])
+      }
+      return json
+    }
+  }
+
+  /// A local `file://` URI (what expo-camera/expo-image-picker/expo-asset
+  /// all hand back) parses directly via `URL(string:)`. Accepts a bare
+  /// filesystem path too, defensively.
+  private static func fileURL(from path: String) -> URL {
+    if let url = URL(string: path), url.scheme != nil {
+      return url
+    }
+    return URL(fileURLWithPath: path)
+  }
+
+  /// CocoaPods' `s.resource` on a `static_framework` pod can land files
+  /// either directly in this pod's own bundle or in a nested
+  /// `PoseExtractor.bundle` depending on the exact CocoaPods version/build
+  /// settings combination - checked both ways rather than assumed, since
+  /// this couldn't be verified without a real build when written (see
+  /// docs/decisions/0015-on-device-ios-extraction.md's testing notes for
+  /// which one this environment actually resolved to).
+  private static func bundledModelURL() -> URL? {
+    let podBundle = Bundle(for: PoseExtractorModule.self)
+    if let direct = podBundle.url(forResource: "pose_landmarker_full", withExtension: "task") {
+      return direct
+    }
+    if let resourceBundleURL = podBundle.url(forResource: "PoseExtractor", withExtension: "bundle"),
+       let resourceBundle = Bundle(url: resourceBundleURL) {
+      return resourceBundle.url(forResource: "pose_landmarker_full", withExtension: "task")
+    }
+    return nil
+  }
+}

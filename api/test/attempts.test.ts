@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SupabaseStore, QueueStore, VideoClipRow } from 'supabase-client';
+import { analyzeAttempt } from 'pipeline';
 import { buildServer } from '../src/server';
+
+// Mocked so submit-extraction tests exercise CONTROL FLOW only (does an
+// invalid attempt get marked 'invalid' without enqueueing evaluate_jobs,
+// does a valid one persist + enqueue) - pipeline math has its own suite.
+// Matches workers/test/mocapWorker.test.ts's identical reasoning/pattern.
+vi.mock('pipeline', async (importOriginal) => ({ ...(await importOriginal<object>()), analyzeAttempt: vi.fn() }));
 
 function makeClip(overrides: Partial<VideoClipRow> = {}): VideoClipRow {
   return {
@@ -50,6 +57,7 @@ function makeStore(overrides: Partial<Record<keyof SupabaseStore, unknown>> = {}
     listSkills: vi.fn().mockResolvedValue(['basketball-free-throw']),
     getReferenceBand: vi.fn().mockResolvedValue(null),
     getVideoClips: vi.fn().mockResolvedValue([]),
+    createPoseExtraction: vi.fn().mockResolvedValue({ id: 'extraction-1' }),
     ...overrides,
   } as unknown as SupabaseStore;
 }
@@ -117,7 +125,11 @@ describe('POST /v1/attempts/:id/submit', () => {
     expect(res.statusCode).toBe(404);
   });
 
-  it('marks processing and enqueues extract_jobs', async () => {
+  // Repurposed under ADR 0015: extraction now happens on-device and is
+  // submitted via POST .../submit-extraction (see below), independent of
+  // this route - this route's only remaining job is "the video is up, go
+  // render stills whenever you get to it."
+  it('enqueues render_stills_jobs once the video is uploaded - does not touch processing_status (coachWorker owns that now)', async () => {
     const store = makeStore({ getVideoClipById: vi.fn().mockResolvedValue(makeClip()) });
     const queue = makeQueue();
     const app = buildServer(store, queue);
@@ -125,8 +137,8 @@ describe('POST /v1/attempts/:id/submit', () => {
     const res = await app.inject({ method: 'POST', url: '/v1/attempts/clip-1/submit' });
 
     expect(res.statusCode).toBe(200);
-    expect(store.updateProcessingStatus).toHaveBeenCalledWith('clip-1', 'processing');
-    expect(queue.send).toHaveBeenCalledWith('extract_jobs', { clipId: 'clip-1', skill: 'basketball-free-throw' });
+    expect(queue.send).toHaveBeenCalledWith('render_stills_jobs', { clipId: 'clip-1', skill: 'basketball-free-throw' });
+    expect(store.updateProcessingStatus).not.toHaveBeenCalled();
   });
 
   it('will not enqueue a reference clip - only role=attempt rows are valid targets', async () => {
@@ -138,6 +150,77 @@ describe('POST /v1/attempts/:id/submit', () => {
 
     expect(res.statusCode).toBe(404);
     expect(queue.send).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /v1/attempts/:id/submit-extraction', () => {
+  const landmarksBody = { skill: 'basketball-free-throw', landmarks: [] as unknown[] };
+
+  it('404s for an attempt that does not exist', async () => {
+    const app = buildServer(makeStore({ getVideoClipById: vi.fn().mockResolvedValue(null) }), makeQueue());
+    const res = await app.inject({ method: 'POST', url: '/v1/attempts/missing/submit-extraction', payload: landmarksBody });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it('rejects a missing skill or malformed landmarks', async () => {
+    const app = buildServer(makeStore({ getVideoClipById: vi.fn().mockResolvedValue(makeClip()) }), makeQueue());
+    const res = await app.inject({ method: 'POST', url: '/v1/attempts/clip-1/submit-extraction', payload: { skill: 'basketball-free-throw' } });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('re-derives via pipeline server-side rather than trusting a client-computed diff - on valid input, persists and enqueues evaluate_jobs', async () => {
+    vi.mocked(analyzeAttempt).mockReturnValue({
+      valid: true, side: 'right', fps: 24, phases: { setup: 0, dip: 1, release: 2, followThrough: 3 },
+      features: [], metrics: {} as never, canonicalYawDegrees: 0, diffs: {} as never,
+    });
+    const store = makeStore({
+      getVideoClipById: vi.fn().mockResolvedValue(makeClip()),
+      getReferenceBand: vi.fn().mockResolvedValue({ id: 'band-1', skill: 'basketball-free-throw', metrics: {}, source_extraction_ids: [], updated_at: '' }),
+      createPoseExtraction: vi.fn().mockResolvedValue({ id: 'extraction-1' }),
+    });
+    const queue = makeQueue();
+    const app = buildServer(store, queue);
+
+    const res = await app.inject({ method: 'POST', url: '/v1/attempts/clip-1/submit-extraction', payload: landmarksBody });
+
+    expect(res.statusCode).toBe(200);
+    expect(store.createPoseExtraction).toHaveBeenCalledWith(expect.objectContaining({ extractionSource: 'ios_ondevice' }));
+    expect(store.updateProcessingStatus).toHaveBeenCalledWith('clip-1', 'analyzing');
+    expect(queue.send).toHaveBeenCalledWith('evaluate_jobs', { extractionId: 'extraction-1', clipId: 'clip-1', skill: 'basketball-free-throw' });
+  });
+
+  it('on an invalid attempt: marks invalid with the validity reason, does not persist or enqueue', async () => {
+    vi.mocked(analyzeAttempt).mockReturnValue({
+      valid: false,
+      validity: { valid: false, failure: 'insufficient_wrist_travel', message: 'no shot detected', detectionRate: 1, wristTravelBodyFractions: 0.1 },
+    });
+    const store = makeStore({
+      getVideoClipById: vi.fn().mockResolvedValue(makeClip()),
+      getReferenceBand: vi.fn().mockResolvedValue({ id: 'band-1', skill: 'basketball-free-throw', metrics: {}, source_extraction_ids: [], updated_at: '' }),
+    });
+    const queue = makeQueue();
+    const app = buildServer(store, queue);
+
+    const res = await app.inject({ method: 'POST', url: '/v1/attempts/clip-1/submit-extraction', payload: landmarksBody });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().status).toBe('invalid');
+    expect(store.createPoseExtraction).not.toHaveBeenCalled();
+    expect(queue.send).not.toHaveBeenCalled();
+    expect(store.updateProcessingStatus).toHaveBeenCalledWith('clip-1', 'invalid', expect.objectContaining({ failure: 'insufficient_wrist_travel' }));
+  });
+
+  it('errors, not stuck, when there is no reference band for the skill', async () => {
+    const store = makeStore({
+      getVideoClipById: vi.fn().mockResolvedValue(makeClip()),
+      getReferenceBand: vi.fn().mockResolvedValue(null),
+    });
+    const app = buildServer(store, makeQueue());
+
+    const res = await app.inject({ method: 'POST', url: '/v1/attempts/clip-1/submit-extraction', payload: landmarksBody });
+
+    expect(res.statusCode).toBe(500);
+    expect(store.updateProcessingStatus).toHaveBeenCalledWith('clip-1', 'error', expect.stringContaining('no reference_bands row'));
   });
 });
 

@@ -1,7 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { FrameLandmarks, Phases, Side, ToleranceProfile, ContractMetrics, DiffResult } from 'pipeline';
 import type { CoachOutput } from 'coach';
-import type { AttemptEvaluationRow, ClipRole, ClipSource, DtwConfidence, GenerationMetadata, PoseExtractionRow, ProcessingStatus, ReferenceBandRow, SkillId, VideoClipRow } from './types';
+import type { AttemptEvaluationRow, ClipRole, ClipSource, DtwConfidence, ExtractionSource, GenerationMetadata, PoseExtractionRow, ProcessingStatus, ReferenceBandRow, SkillId, VideoClipRow } from './types';
 
 export type SupabaseRole = 'anon' | 'service';
 
@@ -164,6 +164,10 @@ export class SupabaseStore {
     features: ContractMetrics;
     landmarks: FrameLandmarks[];
     dtwConfidence?: DtwConfidence;
+    /** See migration 0009 / ADR 0015. Optional (not every caller has
+     * migrated yet) - omit for the deprecated Python paths rather than
+     * guessing; null there is honest, not a bug. */
+    extractionSource?: ExtractionSource;
   }): Promise<PoseExtractionRow> {
     const { data, error } = await this.client
       .from('pose_extractions')
@@ -177,6 +181,7 @@ export class SupabaseStore {
         features: input.features,
         landmarks: input.landmarks,
         dtw_confidence: input.dtwConfidence ?? null,
+        extraction_source: input.extractionSource ?? null,
       })
       .select()
       .single();

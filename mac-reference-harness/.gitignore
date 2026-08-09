@@ -1,0 +1,6 @@
+*.xcodeproj/
+*.xcworkspace/
+Pods/
+Podfile.lock
+Resources/*.mp4
+Resources/*.task

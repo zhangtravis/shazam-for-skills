@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import type { FrameLandmarks, LateralityConfig, ToleranceProfile, ValidityResult } from 'pipeline';
 
 // The app never talks to Supabase directly - no anon key, no RLS to reason
 // about (auth doesn't exist yet - see docs/decisions/0010-*.md). api/ holds
@@ -108,6 +109,18 @@ export interface SkillContent {
   name: string;
   instructions: string[];
   drillCatalog: DrillContent[];
+  /** ADR 0015: the app runs `analyzeAttempt` on-device now, which needs
+   * this locally - see app/lib/onDeviceExtraction.ts. */
+  laterality: LateralityConfig;
+}
+
+/** The `metrics` field is `pipeline`'s own `ToleranceProfile` - same shape
+ * `analyzeAttempt` expects as its second argument, unchanged across the
+ * network boundary. */
+export interface ReferenceBand {
+  id: string;
+  skill: string;
+  metrics: ToleranceProfile;
 }
 
 export function listSkills(): Promise<string[]> {
@@ -116,6 +129,10 @@ export function listSkills(): Promise<string[]> {
 
 export function getSkillContent(skill: string): Promise<SkillContent> {
   return request(`/v1/skills/${encodeURIComponent(skill)}/content`);
+}
+
+export function getReferenceBand(skill: string): Promise<ReferenceBand> {
+  return request(`/v1/reference-band?skill=${encodeURIComponent(skill)}`);
 }
 
 /** `extension` (no dot, e.g. "mov") is what the storage path and the
@@ -127,6 +144,22 @@ export async function createAttempt(skill: string, extension: string): Promise<{
 
 export async function submitAttempt(attemptId: string): Promise<{ status: string }> {
   return request(`/v1/attempts/${attemptId}/submit`, { method: 'POST' });
+}
+
+/** ADR 0015: submits the landmarks the app already extracted on-device -
+ * independent of, and not waiting on, the video upload `submitAttempt`
+ * confirms. The server re-derives the diff itself from these raw
+ * landmarks rather than trusting anything the app computed locally - see
+ * api/src/routes/attempts.ts's own doc comment on that route. */
+export async function submitOnDeviceExtraction(
+  attemptId: string,
+  skill: string,
+  landmarks: FrameLandmarks[],
+): Promise<{ status: string; extractionId?: string; validity?: ValidityResult }> {
+  return request(`/v1/attempts/${attemptId}/submit-extraction`, {
+    method: 'POST',
+    body: JSON.stringify({ skill, landmarks }),
+  });
 }
 
 export function getAttempt(attemptId: string): Promise<AttemptView> {

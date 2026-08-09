@@ -1,0 +1,12 @@
+# Official MediaPipe Tasks iOS distribution is via CocoaPods (Google does not
+# publish a first-party Swift Package for MediaPipeTasksVision as of this
+# writing - verify against https://ai.google.dev/edge/mediapipe/solutions/setup_ios
+# before assuming otherwise, since this could not be confirmed by actually
+# running `pod install` in this environment - see ../README.md's "What I
+# could not verify" section).
+platform :ios, '15.0'
+
+target 'PoseParityHarness' do
+  use_frameworks!
+  pod 'MediaPipeTasksVision'
+end

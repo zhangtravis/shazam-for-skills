@@ -13,6 +13,53 @@ For "what is true right now" rather than "what changed", read `STATE.md` instead
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-09 — Richard (on-device MediaPipe extraction is now the production path — ADR 0015)
+
+**TL;DR:** Spent the prior session proving on-device MediaPipe (official iOS SDK, no third-party
+RN wrapper) is production-viable: 6/8 real clips match the Python server pipeline closely, the two
+that didn't were root-caused to a pipeline-level margin bug (not a platform difference - confirmed
+by re-testing on Python's own data alone), cross-device numbers are bit-identical, and a real Expo
+Native Module bridge adds zero measurable divergence. This session turned that into real
+production code: a native module, a Mac-side reference-ingestion tool sharing the exact same
+Swift source, and the full api/worker/app wiring - so reference clips (Mac) and attempts (iPhone)
+now run the identical extraction implementation, which was the whole point.
+
+**What changed**
+
+- `app/modules/pose-extractor/` — real Expo Native Module (Swift, official `MediaPipeTasksVision`
+  pod, CPU delegate default). `mac-reference-harness/` — a separate Xcode project whose
+  `project.yml` points straight at that module's Swift files (same file, two targets - no copy to
+  drift). `scripts/ingestReferencesIOS.ts` replaces `ingestReferences.ts` for new reference clips.
+- `api/`: new `POST /v1/attempts/:id/submit-extraction` takes raw on-device landmarks and
+  re-derives the diff server-side (never trusts the client's numbers) before persisting. `/submit`
+  now only triggers still-rendering, not extraction.
+- `workers/mocapWorker.ts`: no longer runs Python extraction for attempts - it's now a small
+  stills-only worker reading an already-persisted `pose_extractions` row.
+- `app/`: `uploadAndProcess` now extracts + validates on-device before ever hitting the network;
+  an invalid attempt (e.g. no shot detected) never leaves the phone.
+- `extractor/` (Python) and its callers are marked deprecated in header comments, not deleted or
+  behavior-changed - Travis's existing workflows still work exactly as before.
+- New migration `0009`: `pose_extractions.extraction_source` column, `render_stills_jobs` queue.
+- `docs/decisions/0015-on-device-ios-extraction.md` has the full decision + evidence; the raw
+  experiment log is `ondevice-parity-findings.md`.
+
+**What this means for you**
+
+1. **New reference clips should go through `npm run ingest-references-ios <skill>`, not the old
+   `ingest-references` script.** The old one still works and is fine for comparison experiments,
+   but nothing new should treat it as the source of truth going forward.
+2. **The actual `app/` binary was never built and run end-to-end this session** - this machine's
+   Xcode 16.2 can't satisfy Expo SDK 57's Swift-tools-6.2 requirement. Everything short of that
+   (the native module alone in the Simulator, the api/workers wiring, all unit tests) is verified;
+   the full JS+native app has not been. First real EAS dev build for this app should be treated as
+   the first real test of the whole path, not a formality.
+3. Laterality (#42) is still open - 2/8 clips still flip - and is what I'm picking up next. Not a
+   platform issue, a pipeline margin-calibration issue; see ADR 0015 and STATE.md's "In flight".
+4. GPU delegate is still CPU-only by default in production - it crashes hard in the iOS Simulator
+   (real Metal limitation), so nobody's actually run it on a physical device yet. Worth checking
+   once you have the app on a real phone; may just be a speedup with no accuracy change, but that's
+   still an inference, not a measurement.
+
 ## 2026-08-08 — Richard (upload chase resolved: it was never a fixable JS bug, moved to an EAS
 development build to restore the native upload API SDK 54 doesn't have)
 

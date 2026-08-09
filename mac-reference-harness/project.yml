@@ -1,0 +1,44 @@
+# XcodeGen spec for the Mac-side reference-clip ingestion tool - see
+# docs/decisions/0015-on-device-ios-extraction.md. Runs in the iOS Simulator
+# (MediaPipeTasksVision has no macOS/Catalyst target - confirmed via
+# `pod spec cat MediaPipeTasksVision`), so "the same implementation on Mac"
+# means the same iOS binary, hosted by Simulator, not a native macOS build.
+#
+# The two `sources:` entries pointing into ../app/modules/pose-extractor/ios
+# are NOT copies - this project.yml lists those exact files as members of
+# THIS target too, so there is structurally one copy of the extraction code
+# on disk shared by both the production app module and this tool. Only
+# those two files (no Expo/ExpoModulesCore dependency) are listed
+# individually, deliberately not the whole directory - PoseExtractorModule.swift
+# imports ExpoModulesCore, which this plain app target doesn't have and
+# doesn't need.
+name: MacReferenceHarness
+options:
+  bundleIdPrefix: com.shazamforskills.macreferenceharness
+  deploymentTarget:
+    iOS: "15.0"
+targets:
+  MacReferenceHarness:
+    type: application
+    platform: iOS
+    sources:
+      - path: ../app/modules/pose-extractor/ios/ExtractionOutput.swift
+      - path: ../app/modules/pose-extractor/ios/PoseExtractionHarness.swift
+      - path: Sources/MacReferenceHarness
+      - path: Resources
+    info:
+      path: Sources/MacReferenceHarness/Info.plist
+      properties:
+        UILaunchScreen: {}
+        CFBundleDisplayName: MacReferenceHarness
+        LSRequiresIPhoneOS: true
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+    settings:
+      base:
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
