@@ -22,13 +22,20 @@ describe('band confidence on real clips', () => {
     expect(profile.elbowFlare.confidence).toBe('ok');
   });
 
-  it('rates elbowAngle low confidence - the clips disagree past its ceiling', () => {
-    // TRIPWIRE: this assertion INVERTS when issue #41 is fixed. right2's
-    // phase detection returns setup === dip and reads the setup elbow at
-    // 158.6 degrees instead of ~85, which alone drives the SD to 33 against a
-    // ceiling of 25. When #41 lands the SD drops to ~10 and this becomes
-    // 'ok' - change the expectation then, do not delete the test.
-    expect(profile.elbowAngle.confidence).toBe('low');
+  it('rates elbowAngle confident now that #41 is fixed - the clips agree within its ceiling', () => {
+    // This assertion INVERTED when #41 landed, exactly as its previous
+    // incarnation predicted it would. Before the fix, right2's setup collapsed
+    // onto dip and read the setup elbow at 158.6 degrees, which alone drove the
+    // SD to 33.1 against a ceiling of 25 and forced this band to 'low'. Widening
+    // the phase-detection smoothing window (keyEvents.ts SMOOTHING_WINDOW) put
+    // right2's setup on a real stance frame and the SD fell to ~11.
+    expect(profile.elbowAngle.confidence).toBe('ok');
+    // Keep teeth on the number, not just the label: 'ok' means the half-width
+    // stayed inside elbowAngle's ceiling of 25 degrees. A future regression
+    // that re-widens the band would flip the label, but this catches one that
+    // merely creeps toward the edge.
+    const [low, high] = profile.elbowAngle.range;
+    expect((high - low) / 2).toBeLessThan(TEST_TOLERANCES.elbowAngle.ceiling);
   });
 
   it('rates the remaining four metrics confident - all agree comfortably within their ceilings', () => {

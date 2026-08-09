@@ -1,10 +1,193 @@
 # Session notes archive
 
-Oldest entries moved out of `SESSION-NOTES.md` once it exceeds 15 entries (see
-`scripts/checkState.ts`). Same format, same "newest first" ordering as the live file - these are
-just older. For "what changed and why" beyond what's here, `git log` is authoritative.
+Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
+`scripts/checkState.ts`. Newest first, same format. Nothing here is current — read
+`STATE.md` for what is true now, and `SESSION-NOTES.md` for what changed recently.
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
+
+## 2026-07-30 — Travis (fourth session)
+
+**TL;DR:** `docs/PIPELINE.md` rewritten to be skill-agnostic instead of free-throw-specific.
+Docs only — no code touched, no behaviour changed. Section numbers are unchanged on purpose.
+
+**What changed**
+
+- **New §0, "What is per-skill, and what is not."** Five declarations a skill supplies (joint
+  chains, phase set + detection strategy, metrics, laterality model, coaching assets), a table
+  mapping each to its `basketball-free-throw` value, and an honest note that none of it is data
+  yet — phases and metrics are still hardcoded unions in `pipeline/src/types.ts`, laterality is
+  still `pickShootingSide`. Points at issue #11 for the registry and #22 for the proof.
+- **§1-§13 keep their numbers and their meaning.** Ten source files and `0001_schema.sql` cite
+  this doc by section (`keyEvents.ts` → §6.1-6.2, `dtw.ts` → §9.5, `shootingSide.ts` → §4), so
+  the generic material went into a new §0 rather than renumbering anything. Every existing
+  cross-reference still lands where it did, including ADR 0003's citation of §4.
+- **§4 is now "Laterality" rather than "Shooting-side determination"**, written in ADR 0003's
+  vocabulary (`dominant_limb` / `bilateral_symmetric` / `stance_handedness`). The back-view
+  coin-flip failure mode is unchanged and still there; it is now framed as what happens when you
+  resolve laterality from a *visual* signal instead of a *kinematic* one. **§4.2 also now
+  records your `peak_height` finding from the third-session entry** — wrong limb on all three
+  fixtures — so the doc does not read as "kinematic signal, problem solved." The declared-model
+  structure stands; the signal inside it is written up as open, with a pointer toward a robust
+  statistic instead of a single-frame extremum.
+- **§6 now names the three kinds of phase** — one global-extremum anchor, anchored phases found
+  by first-reversal walk, derived phases at a fixed offset — and maps them onto issue #11's
+  strategy library. It also states explicitly that each anchored phase declares its own
+  (signal, anchor, direction) triple.
+- Metric names in §5's table switched from snake_case to the camelCase the code actually uses
+  (`elbowAngle`, not `elbow_angle`), matching `types.ts` and `skills.json`'s `fixes` keys.
+- README's "Start here" now says the doc is skill-agnostic with the free throw as worked example.
+
+**What this means for you**
+
+1. **Nothing breaks.** No code, no schema, no tests. `npm test --workspace pipeline` → 101
+   passing, `npm run check-state --workspace scripts` → ok, both after the rewrite.
+2. **One thing I found reading the source that the old doc got vague.** Old §6.2 said `setup`
+   and `dip` use "this same procedure", which reads as "same signal". They don't:
+   `keyEvents.ts` walks `dip` back from `release` on **wrist height** and `setup` back from
+   `dip` on **knee angle**. The new §6.2 says so. If you were carrying the old mental model,
+   fix it — it matters for anyone writing the second skill's declaration.
+3. **If you pick up #11 or #22, §0 is the spec surface.** If a new skill needs something that
+   is not one of the five declarations, the doc now says that is a finding to write down, not
+   a special case to add quietly. That is issue #11's own stated risk, so treat it as one.
+
+## 2026-07-30 — Travis (third session)
+
+**TL;DR:** Design session, no code. The database turned out to be completely empty, reference
+data now starts from scratch, and **both of ADR 0006's validation gates are dropped from v1**
+(ADR 0011). Two things below will bite you if you don't read them: extraction is broken for
+everyone right now, and ADR 0003 — the one you signed off — has a problem.
+
+**What changed**
+
+- `STATE.md` rewritten. It now records that the live database holds **zero rows in all four
+  tables and zero objects in both buckets**. Nothing was deleted; it was apparently never
+  populated. `npm run audit-rls` reports 0/0 everywhere.
+- **Decision: reference data starts from scratch.** The previous build's four clips are not
+  being imported. They are *user-uploaded* footage, not curated reference material, so they
+  cannot define correct form. (They do still exist, in `../shazam-planning/scripts/downloads/`.
+  Note `CLAUDE.md` § Scope calls that directory "pre-build design docs only" — it also holds
+  the only copy of that footage.)
+- **`docs/decisions/0011-ship-reference-generation-without-gates.md`** — new ADR, Accepted.
+  Partially supersedes 0006: generation stands, the two-gate requirement does not, for v1.
+  0006 is deliberately not edited.
+- **`docs/superpowers/specs/2026-07-30-generated-reference-pipeline-design.md`** — new spec for
+  issue #18. Prompt → clip → MediaPipe → band → Supabase, storing the mp4, `video_clips`,
+  `pose_extractions` and `reference_bands`.
+- Issues: **#19 and #20 moved to `v2`**, each with the design work recorded in a comment so it
+  is not re-derived. **#36** filed (harvest reference clips from YouTube). **#35** filed and
+  then closed by me as a duplicate of the existing **#30**; its context moved there.
+
+**What this means for you**
+
+1. **Pose extraction is broken for both of us right now.** `scripts/models/` does not exist, and
+   `extract.html` loads `/scripts/models/pose_landmarker_full.task` from it. The directory is
+   gitignored, so a fresh clone has the same problem. Nothing extracts until that file is
+   fetched. This is not new breakage from this session — it is pre-existing and nobody had
+   noticed, because nothing has run extraction in this repo yet.
+2. **If you were planning to pick up #19 or #20, they are v2 now.** Read the comments on them
+   first — the measurement work is in there and is the expensive part to redo.
+3. **ADR 0003 has a real problem, and you signed it off.** Its prescribed `dominant_limb`
+   signal, `peak_height`, picks the **wrong limb on all three real fixtures** — including the
+   two side-view clips where the shooter is unambiguously right-handed with a 97% visibility
+   margin. Cause: `peak_height` is an extremum over ~30 frames of *estimated* 3D positions, and
+   MediaPipe emits a confident-looking guess for occluded joints, so min-y measures whichever
+   arm it hallucinated hardest. Separately, the current heuristic passes its back-view
+   regression test on a **0.1% margin** (0.0011 absolute), which is a coin flip frozen into an
+   assertion at `pipeline/test/shootingSide.test.ts:60`. **Nothing has been changed or filed
+   about this** — I did not want to touch your signed-off ADR or issue #9 without asking. It is
+   yours to call.
+4. **No code changed.** No tests added, none modified, no migration applied yet. If you pull and
+   nothing behaves differently, that is correct.
+5. Minor: ADR 0011 does not add a back-link into 0006, because `CLAUDE.md` and the ADR template
+   disagree — the template says "link both ways", the repo rule says never edit an accepted
+   decision. I followed "never edit". Say if you would rather 0006 carried a pointer.
+
+**Worth knowing**
+
+Veo has **no free tier on the Gemini API** — Google's pricing docs are explicit that video
+models are paid-tier only. But Google Flow (~50 free credits/day) and AI Studio generate clips
+free through a browser, and the pipeline cannot tell a hand-downloaded mp4 from an API-fetched
+one. So v1 runs on `LocalDirectoryGenerator` with clips generated by hand, at zero cost, and
+`VeoReferenceGenerator` is optional until that becomes the bottleneck. Paid billing is not a
+prerequisite for this milestone.
+
+One recurring theme worth carrying into other work: **non-robust statistics over MediaPipe
+output are this codebase's structural weak point.** It surfaced three separate times in one
+session — `peak_height` picking the wrong limb, bone-length variance reading 28.3% instead of
+9.3%, and `buildToleranceProfile` using raw `min`/`max` so one bad clip defines a band endpoint.
+Prefer medians and percentiles to means and extrema anywhere pose data is involved.
+
+**Verified this session**
+
+- `npm test --workspace pipeline` → 101 passing, 13 files
+- `npm run check-state --workspace scripts` → ok
+- `npm run audit-rls --workspace scripts` → 0 rows for both keys across all four tables
+
+**Still open**
+
+Migration `0005` (`video_clips.source`) is written into the spec but **not yet created or
+applied**. The implementation plan for #18 is not written yet.
+
+## 2026-07-30 — Travis (second session)
+
+**TL;DR:** Storage is no longer the weak link. Attempt videos and their rendered frames are
+scoped to the owning user, and no client can write to either bucket at all. Issue #3 is closed.
+The first two items below change behaviour you may be relying on.
+
+**What changed**
+
+- `supabase/migrations/0004_storage_access_scoping.sql` is written and applied. It replaces all
+  three policies from `0002`. Reads resolve an object path back to its owning row and reuse
+  `0003`'s `can_read_clip`, so the reference-vs-owner rule is written in one place instead of
+  two. Scope grew past the issue as filed: `rendered-frames` had the identical hole, and the
+  `attempt/` INSERT policy let any signed-in client write anywhere under that prefix.
+- Client writes to storage are gone entirely — dropped, not scoped. Under RLS an absent policy
+  denies, which is the same call `0003` made for the four tables. Every write in the system,
+  row or object, now goes through the service key. One rule, no exceptions.
+- `scripts/test/rlsIsolation.test.ts` grew six storage assertions and now covers both buckets.
+  It uploads real objects and asserts on returned bytes, not just error codes.
+- `paths.ts` and `docs/ARCHITECTURE.md` both still claimed the `attempt/` prefix was
+  anon-writable. Corrected. If you had either of those in your head, that is the bit to drop.
+
+**What this means for you**
+
+1. **Anything reading storage on the publishable key now needs a signed-in user, and only sees
+   its own attempts.** Same shape as the row-level change last session: zero results is correct
+   behaviour, not a bug.
+2. **You cannot upload to either bucket from a client key any more.** Use the service key
+   (`scripts/` already does) or a signed upload URL minted with it. Nothing in `scripts/` needed
+   changing, because the service key carries BYPASSRLS.
+3. **`npm test --workspace scripts` is now 12 tests and uploads real objects.** The "don't run
+   it at the same time as me" warning from last session still stands, and now applies to bucket
+   contents too — the sweep deletes anything under a `rls-test-` folder in either bucket.
+4. **`0002_storage_policies.sql`'s header is now false**, the same way `0001`'s became false
+   last session. Read `0004`'s header instead. Applied migrations do not get edited.
+
+**Worth knowing**
+
+The tests were run **before** the migration and failed on exactly three assertions — B signed
+and downloaded A's attempt video, B reached the rendered frame from A's extraction, and A
+uploaded to an arbitrary `attempt/` path. That is issue #3 reproduced rather than assumed.
+
+One assumption turned out wrong in a useful direction: overwriting another user's existing
+object was *already* denied, because Supabase treats an upsert over an existing object as an
+UPDATE on `storage.objects` and `0002` defined no UPDATE policy. The reachable hole was
+creating new objects, not overwriting them. The assertion stays in place either way.
+
+**Verified this session**
+
+- `npm test --workspace scripts` → 12 passing, against the live database
+- `npm test --workspace pipeline` → 101 passing, 13 files
+- `npm test --workspace supabase-client` → 7 passing
+- `npx tsc --noEmit` clean in all three workspaces
+- `npm run check-state --workspace scripts` → ok
+
+**Still open**
+
+- Whether `0001` matches the live schema is still unverified. The three `storage.objects`
+  policies are now directly measured; the rest of `0001` is not.
+- Migrations are still pasted into Studio by hand (#5, deferred alongside CI).
 
 ## 2026-07-30 — Travis
 

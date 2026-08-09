@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SupabaseStore, QueueStore } from 'supabase-client';
 import { analyzeAttempt } from 'pipeline';
-import { extractLandmarksPython } from 'scripts/pythonExtraction.ts';
+import { extractClipLandmarks } from 'scripts/pythonExtraction.ts';
+import { probeVideo } from 'scripts/probeVideo.ts';
 import { renderKeyFrameStills } from 'scripts/renderKeyFrameStills.ts';
 import { processExtractJob } from '../src/mocapWorker';
 
@@ -10,7 +11,12 @@ import { processExtractJob } from '../src/mocapWorker';
 // 'invalid' rather than 'error') - the pipeline math and rendering already
 // have their own test suites.
 vi.mock('pipeline', async (importOriginal) => ({ ...(await importOriginal<object>()), analyzeAttempt: vi.fn() }));
-vi.mock('scripts/pythonExtraction.ts', () => ({ extractLandmarksPython: vi.fn().mockReturnValue({ frames: [], width: 720, height: 1280, fps: 24 }) }));
+vi.mock('scripts/pythonExtraction.ts', () => ({
+  extractClipLandmarks: vi.fn().mockResolvedValue({ frames: [], width: 720, height: 1280, fps: 24, frameCount: 0 }),
+  isExtractorInstalled: vi.fn().mockReturnValue(true),
+  MISSING_VENV_MESSAGE: 'venv missing',
+}));
+vi.mock('scripts/probeVideo.ts', () => ({ probeVideo: vi.fn().mockResolvedValue({ fps: 24, frameCount: 1, width: 720, height: 1280, durationSeconds: 1 }) }));
 vi.mock('scripts/renderKeyFrameStills.ts', () => ({ renderKeyFrameStills: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
@@ -85,16 +91,14 @@ describe('processExtractJob', () => {
     expect(queue.send).not.toHaveBeenCalled();
   });
 
-  it('marks the attempt errored when extraction (the Python extractor) throws', async () => {
-    vi.mocked(extractLandmarksPython).mockImplementationOnce(() => {
-      throw new Error('extract_poses.py failed (exit 1): pose model not found');
-    });
+  it('marks the attempt errored when the extractor throws', async () => {
+    vi.mocked(extractClipLandmarks).mockRejectedValueOnce(new Error('extract_poses.py failed:\nerror: cannot open video'));
     const store = makeStore();
     const queue = makeQueue();
 
     await processExtractJob(deps(store, queue), job);
 
-    expect(store.updateProcessingStatus).toHaveBeenCalledWith('clip-1', 'error', 'extract_poses.py failed (exit 1): pose model not found');
+    expect(store.updateProcessingStatus).toHaveBeenCalledWith('clip-1', 'error', expect.stringContaining('cannot open video'));
   });
 
   it('does nothing when the clip itself is missing - not this job\'s attempt to fail', async () => {
@@ -106,7 +110,7 @@ describe('processExtractJob', () => {
     expect(store.updateProcessingStatus).not.toHaveBeenCalled();
   });
 
-  it('uses the clip storage_path\'s real extension, not an assumed .mp4, for the temp file passed to extraction', async () => {
+  it('uses the clip storage_path\'s real extension, not an assumed .mp4, for the temp file it hands the extractor', async () => {
     vi.mocked(analyzeAttempt).mockReturnValue({
       valid: true, side: 'right', fps: 24, phases: { setup: 0, dip: 1, release: 2, followThrough: 3 },
       features: [], metrics: {} as never, canonicalYawDegrees: 0, diffs: {} as never,
@@ -122,6 +126,26 @@ describe('processExtractJob', () => {
 
     await processExtractJob(deps(store, queue), job);
 
-    expect(vi.mocked(extractLandmarksPython).mock.calls[0][0]).toContain('clip-1.mov');
+    expect(vi.mocked(extractClipLandmarks).mock.calls[0][0]).toContain('clip-1.mov');
+    expect(vi.mocked(probeVideo).mock.calls[0][0]).toContain('clip-1.mov');
+  });
+
+  it('hands the extractor ffprobe\'s fps rather than letting it fall back to OpenCV\'s', async () => {
+    // ffprobe stays the frame-rate authority across the WASM -> native swap
+    // (probeVideo.ts calls it ground truth), so the pose engine is the only
+    // variable that changed. Two extractors that disagree about a clip's fps
+    // assign different timestamps to the same frame index, and every phase
+    // index downstream is then measuring a different instant.
+    vi.mocked(analyzeAttempt).mockReturnValue({
+      valid: true, side: 'right', fps: 24, phases: { setup: 0, dip: 1, release: 2, followThrough: 3 },
+      features: [], metrics: {} as never, canonicalYawDegrees: 0, diffs: {} as never,
+    });
+    vi.mocked(probeVideo).mockResolvedValueOnce({ fps: 23.976, frameCount: 240, width: 720, height: 1280, durationSeconds: 10 });
+
+    await processExtractJob(deps(makeStore(), makeQueue()), job);
+
+    // .at(-1), not [0]: mocks aren't cleared between tests in this file, so
+    // [0] is the first test's call, not this one's.
+    expect(vi.mocked(extractClipLandmarks).mock.calls.at(-1)![1]).toMatchObject({ fps: 23.976 });
   });
 });

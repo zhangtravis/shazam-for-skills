@@ -4,19 +4,6 @@
 // stills (no flaw callout - that needs coach output, which doesn't exist
 // yet at this stage), and hands off to evaluate_jobs for coachWorker.ts.
 //
-// Extraction is the Python extractor (extractor/), not a headless-Chromium
-// harness - see docs/decisions/0012-attempt-extraction-uses-python.md. Two
-// things made this change, not just one: it is ~6-8x faster (measured: a
-// 144-frame clip that took 22-33s per-frame-seeking in a browser takes
-// 3.5-5s via one sequential native decode), and it CLOSES A LIVE
-// CORRECTNESS BUG - scripts/ingestReferences.ts already extracts every
-// reference clip with this same Python path, so an attempt measured with
-// the browser harness was being diffed against a band built with a
-// DIFFERENT instrument, which docs/ARCHITECTURE.md's own "one extraction
-// runtime" section says a tolerance band must never be. #38 is done for the
-// attempt path as of this change; only reference-clip extraction still had
-// a browser-vs-Python split, and this removes it project-wide.
-//
 // Run: npm run mocap-worker --workspace workers
 import path from 'node:path';
 import fs from 'node:fs';
@@ -24,7 +11,8 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { analyzeAttempt, type LateralityConfig } from 'pipeline';
 import { SupabaseStore, QueueStore, VIDEO_CLIPS_BUCKET } from 'supabase-client';
-import { extractLandmarksPython } from 'scripts/pythonExtraction.ts';
+import { extractClipLandmarks, isExtractorInstalled, MISSING_VENV_MESSAGE } from 'scripts/pythonExtraction.ts';
+import { probeVideo } from 'scripts/probeVideo.ts';
 import { renderKeyFrameStills } from 'scripts/renderKeyFrameStills.ts';
 import { runQueueLoop } from './queueLoop';
 
@@ -33,9 +21,11 @@ dotenv.config({ path: path.join(HERE, '..', '..', 'scripts', '.env') });
 
 const EXTRACT_JOBS_QUEUE = 'extract_jobs';
 const EVALUATE_JOBS_QUEUE = 'evaluate_jobs';
-const VISIBILITY_TIMEOUT_SECONDS = 60; // one native decode pass (~5-10s worst case) plus rendering, comfortably under this - was 120s for the browser harness
+// One native decode pass (~5-10s worst case) plus still rendering sits well
+// under this. Was 120s when extraction ran in the browser harness; lowered
+// with Richard's ADR 0012 measurements, kept as the merge of #38 and 0012.
+const VISIBILITY_TIMEOUT_SECONDS = 60;
 const TMP_DIR = path.join(HERE, '..', '..', 'scripts', 'downloads', '_worker_tmp');
-const OUTPUT_DIR = path.join(HERE, '..', 'output');
 const STILLS_WORK_DIR = path.join(HERE, '..', 'output', 'rendered_frames');
 
 interface ExtractJob {
@@ -91,21 +81,24 @@ export async function processExtractJob({ store, queue }: ExtractJobDeps, { clip
 
   // Extension must match the clip's real container format (api/'s
   // POST /v1/attempts already validated it against an allowlist when
-  // building storage_path) - extract_poses.py demuxes by real content, not
-  // this extension, but the temp filename still needs to be one ffmpeg
-  // (this file's own rendering step) and OpenCV can both open correctly.
+  // building storage_path) - ffprobe and OpenCV both dispatch on the
+  // container, and a .mov written as .mp4 can fail to decode.
   const extension = clip.storage_path.split('.').pop() ?? 'mov';
-  const tempFilename = `${clipId}.${extension}`;
-  const tempPath = path.join(TMP_DIR, tempFilename);
+  const tempPath = path.join(TMP_DIR, `${clipId}.${extension}`);
   try {
     const videoBytes = await store.downloadObject(VIDEO_CLIPS_BUCKET, clip.storage_path);
     fs.writeFileSync(tempPath, Buffer.from(videoBytes));
 
-    const landmarksOutPath = path.join(OUTPUT_DIR, `${clipId}.landmarks.json`);
-    const { frames } = extractLandmarksPython(tempPath, landmarksOutPath);
-    fs.rmSync(landmarksOutPath, { force: true });
-    const detected = frames.filter((f) => f.detected).length;
-    console.log(`  ${detected}/${frames.length} frames detected`);
+    // ffprobe stays the frame-rate authority (probeVideo.ts's own comment
+    // calls it ground truth) and is passed to the extractor rather than
+    // letting it fall back to OpenCV's CAP_PROP_FPS - see
+    // pythonExtraction.ts's `fps` option for why the swap deliberately
+    // changes only the pose engine.
+    const probe = await probeVideo(tempPath);
+    const { frames } = await extractClipLandmarks(tempPath, {
+      fps: probe.fps,
+      onDiagnostic: (line) => console.log(`  ${line}`),
+    });
 
     const band = await store.getReferenceBand(skill);
     if (!band) throw new Error(`mocapWorker: no reference_bands row for skill "${skill}"`);
@@ -155,9 +148,18 @@ export async function processExtractJob({ store, queue }: ExtractJobDeps, { clip
 
 async function main() {
   // Not mkdirSync(TMP_DIR) here - processExtractJob does it itself now, on
-  // every call, for the reason its own doc comment gives. No browser, no
-  // static server, no port to pick - extract_poses.py reads the downloaded
-  // file straight off disk.
+  // every call, for the reason its own doc comment gives.
+  //
+  // No browser session and no static server any more: the extractor takes a
+  // filesystem path, so the whole "serve the temp video over HTTP so a
+  // <video> element can seek it same-origin" apparatus is gone, along with
+  // its port, its SIGINT teardown, and Chromium's CONTEXT_LOST_WEBGL
+  // failure mode.
+  if (!isExtractorInstalled()) {
+    console.error(MISSING_VENV_MESSAGE);
+    process.exit(1);
+  }
+
   const store = new SupabaseStore('service');
   const queue = new QueueStore();
 

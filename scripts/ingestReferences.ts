@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { analyzeReferenceClip, describeMargin, type LateralityConfig, type MetricToleranceProfile } from 'pipeline';
 import { rebuildReferenceBand } from 'reference-bands';
 import { SupabaseStore, VIDEO_CLIPS_BUCKET, videoClipPath, type GenerationMetadata } from 'supabase-client';
-import { extractLandmarksPython } from './pythonExtraction';
+import { extractClipLandmarks } from './pythonExtraction';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.join(HERE, '..');
@@ -72,11 +72,6 @@ function parseGeneration(text: string | null): GenerationMetadata | null {
   meta.model = 'google-flow';
   meta.generatedAt = new Date().toISOString().slice(0, 10);
   return meta;
-}
-
-function extractLandmarks(mp4Path: string) {
-  const outPath = path.join(REPO_ROOT, 'scripts', 'output', `${path.basename(mp4Path)}.landmarks.json`);
-  return extractLandmarksPython(mp4Path, outPath);
 }
 
 async function main() {
@@ -148,7 +143,9 @@ async function main() {
         console.log(`    uploaded + video_clips.id=${row.id} (source=synthetic)`);
       }
 
-      const { frames, width, height, fps } = extractLandmarks(mp4Path);
+      const { frames, width, height, fps } = await extractClipLandmarks(mp4Path, {
+        onDiagnostic: (line) => console.log(`    ${line}`),
+      });
       const analysis = analyzeReferenceClip(frames, laterality);
       console.log(
         `    ${width}x${height} side=${analysis.side} yaw=${analysis.canonicalYawDegrees.toFixed(1)}deg ` +

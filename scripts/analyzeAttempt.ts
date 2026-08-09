@@ -16,8 +16,10 @@
 //   npx tsx analyzeAttempt.ts --dry-run            # no DB/storage writes
 //
 // Requires SUPABASE_URL/SUPABASE_SECRET_KEY in scripts/.env and the Python
-// extractor set up (extractor/README.md's Setup section). ANTHROPIC_API_KEY
-// is optional - without it every attempt uses the deterministic fallback.
+// extractor installed (`cd extractor && uv venv --python 3.12 && uv pip
+// install -e ".[dev]"`). No static server any more - the extractor reads the
+// file off disk. ANTHROPIC_API_KEY is optional; without it every attempt
+// uses the deterministic fallback.
 import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,8 +27,9 @@ import { fileURLToPath } from 'node:url';
 import { analyzeAttempt as runAnalyzeAttempt, type LateralityConfig, type Phase } from 'pipeline';
 import { generateFeedback, type DrillSpec, type SkillConfig } from 'coach';
 import { SupabaseStore, VIDEO_CLIPS_BUCKET, videoClipPath, type AttemptEvaluationRow } from 'supabase-client';
+import { probeVideo } from './probeVideo';
 import { renderKeyFrameStills } from './renderKeyFrameStills';
-import { extractLandmarksPython } from './pythonExtraction';
+import { extractClipLandmarks } from './pythonExtraction';
 
 const STILLS_WORK_DIR = path.join('output', 'rendered_frames');
 
@@ -96,10 +99,10 @@ async function main() {
 
   for (const label of targets) {
     console.log(`\n${'='.repeat(70)}\n${label}\n${'='.repeat(70)}`);
-    // Real attempts come off an iPhone as ".MOV" - extract_poses.py demuxes
-    // by real content regardless of extension, but resolving only ".mp4"
-    // here meant a real phone clip was reported as "not found" rather than
-    // analyzed. Try each extension a real upload can actually arrive as.
+    // Real attempts come off an iPhone as ".MOV" - staticServer.ts already
+    // carries a '.mov' MIME entry for exactly this reason, but resolving only
+    // ".mp4" here meant a real phone clip was reported as "not found" rather
+    // than analyzed. Try each extension the harness can actually serve.
     const filePath = ['.mp4', '.mov', '.MOV', '.MP4']
       .map((ext) => path.join('downloads', `${label}${ext}`))
       .find((candidate) => fs.existsSync(candidate));
@@ -108,11 +111,11 @@ async function main() {
       continue;
     }
 
+    // ffprobe stays the frame-rate authority and is handed to the
+    // extractor - see pythonExtraction.ts's `fps` option.
+    const probe = await probeVideo(filePath);
     const t0 = Date.now();
-    const landmarksOutPath = path.join(HERE, 'output', `${label}.landmarks.json`);
-    const { frames, width, height, fps: probeFps } = extractLandmarksPython(filePath, landmarksOutPath);
-    fs.rmSync(landmarksOutPath, { force: true });
-    const probe = { width, height, fps: probeFps, frameCount: frames.length };
+    const { frames } = await extractClipLandmarks(filePath, { fps: probe.fps });
     const detected = frames.filter((f) => f.detected).length;
     console.log(`  landmarks: ${detected}/${frames.length} detected (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
 

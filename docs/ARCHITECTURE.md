@@ -10,9 +10,9 @@ coaching layer can turn into feedback.
 Expo app - minus auth.** `coach/` makes a real Claude call (falls back to a
 deterministic stand-in automatically); `api/` + `workers/` are a real,
 production-shaped HTTP surface and queue-consumer pair, not a throwaway
-bridge - but they run locally on a laptop today, with no auth and a
-Node/Playwright extraction path standing in for the not-yet-built Python
-service. See "API, workers, and the app" below and
+bridge - but they run locally on a laptop today, with no auth. Extraction
+now runs on the Python extractor for every job, reference and attempt alike
+(#38). See "API, workers, and the app" below and
 `docs/decisions/0010-api-workers-interim-scope.md` for exactly what's real
 vs. interim and why.
 
@@ -28,12 +28,13 @@ coach/              Feedback generation: DiffResult -> Claude call (strict
 supabase-client/    Generalized Supabase data-access layer (SupabaseStore +
                     QueueStore + storage path builders). Knows the schema,
                     knows nothing about pipeline math.
-scripts/            Node-only laptop tooling: headless-browser pose
-                    extraction, CLI entrypoints, the local dev static server.
+scripts/            Node-only laptop tooling: CLI entrypoints, and
+                    pythonExtraction.ts - the one extraction entrypoint every
+                    caller goes through.
 extractor/          The only Python in the repo (ADR 0002): MediaPipe native
                     pose extraction, video in -> FrameLandmarks JSON out.
-                    Serves both extraction jobs (#38). Not yet wired into
-                    workers/, which still uses the browser harness.
+                    Serves both extraction jobs (#38), and is now the ONLY
+                    extractor - references, attempts, CLI and devtools alike.
 api/                HTTP surface for the app - creates attempts, mints
                     signed upload URLs, enqueues jobs, serves reads with
                     signed media URLs attached. Never touches pipeline math
@@ -155,8 +156,8 @@ and no WASM.
 
 | Job | Runs where | Notes |
 |---|---|---|
-| Reference clip extraction (current, `ingestReferences.ts`) | the extractor | Offline, batch, no latency pressure. |
-| User attempt extraction (`mocapWorker.ts`) | **the same extractor, the same code path**, as of [ADR 0012](decisions/0012-attempt-extraction-uses-python.md) | Asynchronous, not real-time. Measured ~6.7x faster than the browser harness it replaced (real clips, real project - see the ADR); a full attempt (extract → analyze → coach → complete) now runs ~23-25s end to end, Claude call included. The app uploads a clip and never runs a pose model ([#17](https://github.com/zhangtravis/shazam-for-skills/issues/17)): no MediaPipe, no WebView, no `pipeline` in the bundle. |
+| Reference clip extraction | `scripts/pythonExtraction.ts` -> `extractor/` | Offline, batch, no latency pressure. Driven by `scripts/ingestReferences.ts`. |
+| User attempt extraction | **the same module, the same code path**, as of [ADR 0012](decisions/0012-attempt-extraction-uses-python.md) and #38 | Asynchronous, not real-time; the target is p50 < 30s ([#24](https://github.com/zhangtravis/shazam-for-skills/issues/24)). Measured 5-9x faster than the browser harness it replaced; a full attempt (extract → analyze → coach → complete) now runs ~23-25s end to end, Claude call included. The app uploads a clip and never runs a pose model ([#17](https://github.com/zhangtravis/shazam-for-skills/issues/17)): no MediaPipe, no WebView, no `pipeline` in the bundle. |
 | Angle / key-event / DTW / diff math | `pipeline/` (shared, platform-agnostic) | Identical math regardless of which job produced the landmarks - see `docs/PIPELINE.md` for the full implementation guide, including the failure modes that shaped this design. |
 
 **Sharing one runtime is a correctness requirement, not just deduplication.**
@@ -175,17 +176,40 @@ width on several metrics, and flipped `side` outright on one clip. Closed
 for the two paths that matter most (production attempts, and
 `scripts/analyzeAttempt.ts`, the dev-loop CLI that rehearses them locally).
 
-**Not fully closed everywhere yet.** `scripts/extractReferencePoses.ts`
-(superseded by `ingestReferences.ts`, legacy, on its way out regardless) and
-`devtools/review`'s live-run SSE path still drive a headless browser over
-`scripts/extract.html`'s `@mediapipe/tasks-vision` harness - flagged in
-`STATE.md` as an open follow-up, not silently inconsistent. Neither builds
-or grades a live `reference_bands` row used by the production diff path
-today, so the correctness risk above doesn't apply to them the way it did
-to `mocapWorker.ts` - but they're still worth finishing off `extract.html`,
-which has no destination in the architecture above.
+**The swap has landed.** Every caller - `workers/mocapWorker.ts`,
+`scripts/analyzeAttempt.ts`, `scripts/ingestReferences.ts`,
+`scripts/extractReferencePoses.ts`, and `devtools/review`'s live run - now
+goes through `scripts/pythonExtraction.ts`. ffprobe (`probeVideo.ts`)
+remains the frame-rate authority and is passed to the extractor as `--fps`,
+so the pose engine was the only variable that changed.
 
-**Known-fragile, if you do touch the remaining browser path:**
+`scripts/browserExtraction.ts`, `scripts/extract.html` and
+`scripts/staticServer.ts` are now **orphaned but deliberately kept**: they
+are the only oracle #12 can grade the native extractor against, and that
+grading is not finished (see below). Delete them when #12 closes, not
+before - #38's last acceptance box.
+
+**The two engines do NOT agree yet, and that is the point of #38.** Measured
+2026-08-06 on three real clips, metric delta expressed as a fraction of that
+metric's `content/skills.json` tolerance:
+
+| Clip | Detection | Phases | Worst metric drift |
+|---|---|---|---|
+| `flow-2026-08-02-right.mp4` (720p CFR) | 240/240 both | within 2 frames | 50% of one tolerance |
+| `flow-2026-08-02-left.mp4` (720p CFR) | 240/240 both | `setup` off by 10 frames | **262% of one tolerance** |
+| `IMG_0073.MOV` (4K iPhone) | 159/159 both | within 1 frame | 44% of one tolerance |
+
+Both engines detect every frame; they disagree about *which frame* each
+phase starts on, and phase detection amplifies a small landmark difference
+into a large metric one. That divergence is exactly the constant offset
+#38 describes - it was landing in every user's diff as if it were a form
+error, because the band was already built natively while attempts were
+extracted under WASM. Running both jobs on one engine removes it. It does
+**not** yet establish that the native numbers are the CORRECT ones; that is
+still #12, and `extractor/README.md`'s ffmpeg-normalization gap is the
+leading suspect for the residual.
+
+**Known-fragile, if you do run the kept browser path as #12's oracle:**
 headless-Chromium MediaPipe extraction opens a WebGL context internally
 even with `delegate: 'CPU'` - watch for `WebGL: CONTEXT_LOST_WEBGL`. The
 failure mode to fear is silence rather than a crash; the previous build hit
@@ -267,9 +291,9 @@ stand-in vs. the eventual production shape from `docs/design/README.md`):
 2. App     PUT video bytes directly to Storage via uploadUrl
 3. App     POST /v1/attempts/:id/submit
    api/    marks processing_status='processing', enqueues extract_jobs
-4. mocapWorker.ts   extract_jobs -> download clip -> extract (the Python
-                    extractor, scripts/pythonExtraction.ts, same as
-                    scripts/analyzeAttempt.ts - ADR 0012) ->
+4. mocapWorker.ts   extract_jobs -> download clip -> ffprobe for fps ->
+                    extract (scripts/pythonExtraction.ts -> extractor/,
+                    same as scripts/analyzeAttempt.ts - ADR 0012) ->
                     analyzeAttempt() -> invalid: mark 'invalid', done. valid:
                     createPoseExtraction, render BASE stills (all four
                     phases concurrently), mark 'analyzing', enqueue
@@ -312,15 +336,15 @@ stand-in vs. the eventual production shape from `docs/design/README.md`):
   `'analyzing'`, `diffs`/`coachOutput` only at `'complete'`, and the app
   shows each half as soon as its own data exists rather than waiting for
   both.
-- **Python extraction** (`scripts/pythonExtraction.ts`, wrapping
-  `extractor/extract_poses.py`) is shared by `scripts/ingestReferences.ts`,
-  `scripts/analyzeAttempt.ts`, and `workers/src/mocapWorker.ts` - factored
-  out the same way `browserExtraction.ts` originally was (ADR 0012), so a
-  second/third caller is a clean import instead of a copy.
-  **Browser-based extraction** (`scripts/browserExtraction.ts`) still
-  exists and is still shared by `scripts/extractReferencePoses.ts` (legacy)
-  and `devtools/review`'s live-run path - see "One extraction runtime"
-  above for why these two haven't moved yet.
+- **Extraction** (`scripts/pythonExtraction.ts`, wrapping
+  `extractor/extract_poses.py`) is shared by every caller:
+  `scripts/analyzeAttempt.ts`, `scripts/ingestReferences.ts`,
+  `scripts/extractReferencePoses.ts`, `workers/src/mocapWorker.ts`, and
+  `devtools/review`'s live run. One entrypoint, no branching on job type -
+  the shape #38 requires. `mocapWorker.ts` no longer runs a static file
+  server or a Chromium session at all; the extractor reads the temp file
+  straight off disk. **`scripts/browserExtraction.ts` still exists** but
+  has no caller: it is kept only as the oracle #12 grades against.
 
 ## Storage buckets
 
@@ -355,7 +379,7 @@ Run from the `scripts/` directory; each needs `SUPABASE_URL` and
 
 | Command | Does |
 |---|---|
-| `npm run server` | Local static file server for the extraction harness (`extract.html`) + video assets. Must be running before the two commands below. |
+| `npm run server` | Local static file server for the retired `extract.html` harness. No longer needed by any extraction command - kept only so the browser extractor can still be run as #12's oracle. |
 | `npm run seed-references [skillId] [label ...]` | Uploads local files from `downloads/` to the `video-clips` bucket and creates their `video_clips` row (`role='reference'`) if one doesn't exist yet. With no labels, registers every `.mp4` in `downloads/`. |
 | `npm run download-references [skillId]` | Pulls every registered reference clip from `video-clips` into `downloads/`. |
 | `npm run extract-references [skillId]` | Full reference-clip pipeline run: extract landmarks → `analyzeReferenceClip` → insert a `pose_extractions` row per clip → aggregate every clip's current extraction into one `reference_bands` row. |
@@ -407,10 +431,11 @@ function's signature changes.
   the schema for this but nothing populates or reads them yet. This is the
   main thing standing between today's local loop and the real production
   architecture - see `docs/decisions/0010-api-workers-interim-scope.md`.
-- **Wiring `extractor/` into `workers/`** - `mocapWorker.ts` still drives the
-  Node/Playwright/Chromium harness `scripts/` proved out. The Python
-  extractor exists and is unit-tested but has never run on real footage, so
-  the swap waits on #12's metric-level comparison.
+- **#12's accuracy verdict.** The swap has landed (every caller is native
+  now), but "are the native numbers RIGHT?" is unanswered - the two engines
+  measurably disagree, see "One extraction runtime" above. ffmpeg
+  normalization (720p, rotation metadata, constant frame rate) is the
+  leading suspect and is not built.
 - **pgmq/pgmq queues deployed anywhere but this Supabase project's own
   Postgres** and **real horizontal scaling of either worker** - both run as
   a single local process today.

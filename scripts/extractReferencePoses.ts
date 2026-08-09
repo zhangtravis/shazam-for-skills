@@ -2,11 +2,11 @@
 // re-extraction is warranted - see below), offline, no latency pressure
 // (contrast with the app's on-device live-attempt extraction - see
 // docs/ARCHITECTURE.md "Two extraction runtimes, one shared math layer").
-// Drives a headless browser running @mediapipe/tasks-vision's Pose
-// Landmarker over each reference clip (see extract.html), then hands the
-// raw landmarks to `pipeline` for every downstream computation - shooting
-// side, features, phases, metrics. No angle/phase/diff math lives in this
-// file; it's all imported from the shared package.
+// Extracts each reference clip through scripts/pythonExtraction.ts - the
+// SAME entrypoint user attempts go through (#38) - then hands the raw
+// landmarks to `pipeline` for every downstream computation - shooting side,
+// features, phases, metrics. No angle/phase/diff math lives in this file;
+// it's all imported from the shared package.
 //
 // Inserts one NEW `pose_extractions` row per clip every run - re-running
 // this script (e.g. after improving the pose model or feature logic)
@@ -17,24 +17,28 @@
 // per camera angle (see docs/ARCHITECTURE.md's "Known limitation" note on
 // pooling clips from every camera angle together).
 //
-// Requires the static server running (`npm run server`),
-// SUPABASE_URL/SUPABASE_SECRET_KEY in scripts/.env, and the clips already
+// Requires SUPABASE_URL/SUPABASE_SECRET_KEY in scripts/.env, the Python
+// extractor installed (see extractor/README.md), and the clips already
 // registered via `npm run seed-references`.
+//
+// NOTE: this writes the same UNIQUE(skill) reference_bands row that
+// scripts/ingestReferences.ts writes, but pools every reference clip with a
+// confident laterality pick regardless of `video_clips.source` - including
+// the pre-0007 clips ADR 0011 says "cannot define correct form". Prefer
+// `npm run ingest-references`, which filters to source='synthetic' via
+// rebuildReferenceBand. See the retire-or-guard note on issue #38.
 import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Page } from 'playwright';
 import {
-  analyzeReferenceClip, buildToleranceProfile, type FrameLandmarks, type LateralityConfig, type MetricToleranceProfile,
+  analyzeReferenceClip, buildToleranceProfile, type LateralityConfig, type MetricToleranceProfile,
   describeMargin,
 } from 'pipeline';
 import { SupabaseStore } from 'supabase-client';
 import { probeVideo } from './probeVideo';
-import { openExtractionSession, extractClipLandmarks as extractRaw } from './browserExtraction';
+import { extractClipLandmarks } from './pythonExtraction';
 
-const PORT = process.env.EXTRACT_SERVER_PORT || 8934;
-const BASE_URL = `http://localhost:${PORT}`;
 const SKILL_ID = process.argv[2] || 'basketball-free-throw';
 const DOWNLOADS_DIR = 'downloads';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -45,17 +49,6 @@ const skillEntry = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'content', '
   metricTolerances: MetricToleranceProfile;
 };
 
-async function extractClipLandmarks(page: Page, label: string, fps: number, frameCount: number): Promise<FrameLandmarks[]> {
-  const results = await extractRaw(page, `${BASE_URL}/scripts/downloads/${label}.mp4`, fps, frameCount);
-  return results.map((r) => ({
-    frameIdx: r.frameIdx,
-    timestampMs: r.timestampMs,
-    detected: !!r.detected,
-    image: r.image as FrameLandmarks['image'],
-    world: r.world as FrameLandmarks['world'],
-  }));
-}
-
 async function main() {
   const store = new SupabaseStore('service');
 
@@ -64,7 +57,6 @@ async function main() {
     throw new Error(`No reference video_clips rows for skill "${SKILL_ID}" - run "npm run seed-references" first.`);
   }
 
-  const { browser, page } = await openExtractionSession(BASE_URL);
 
   // All extraction ids (every clip, confident or not - each still gets a
   // pose_extractions row). Only the confident subset feeds the pooled band.
@@ -83,7 +75,7 @@ async function main() {
     console.log(`${clipRow.label}: ${probe.width}x${probe.height}, ${probe.frameCount} frames @ ${probe.fps}fps`);
 
     const t0 = Date.now();
-    const frames = await extractClipLandmarks(page, clipRow.label!, probe.fps, probe.frameCount);
+    const { frames } = await extractClipLandmarks(filePath, { fps: probe.fps });
     const detectedCount = frames.filter((f) => f.detected).length;
     console.log(`  ${detectedCount}/${frames.length} detected, ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 
@@ -120,7 +112,6 @@ async function main() {
       allMetrics.push(analysis.metrics);
     }
   }
-  await browser.close();
 
   if (allMetrics.length === 0) {
     throw new Error('No clips were extracted with confident laterality - nothing to aggregate into a reference_bands row.');

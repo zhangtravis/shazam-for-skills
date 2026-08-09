@@ -13,8 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
-import type { Page } from 'playwright';
-import type { Phase, LateralityConfig, FrameLandmarks } from 'pipeline';
+import type { Phase, LateralityConfig } from 'pipeline';
 import { generateFeedback, type DrillSpec, type SkillConfig } from 'coach';
 import {
   SupabaseStore,
@@ -25,10 +24,9 @@ import {
   type SkillId,
   type AttemptEvaluationRow,
 } from 'supabase-client';
-import { openExtractionSession, extractClipLandmarks } from 'scripts/browserExtraction.ts';
+import { extractClipLandmarks } from 'scripts/pythonExtraction.ts';
 import { probeVideo } from 'scripts/probeVideo.ts';
 import { renderKeyFrameStills } from 'scripts/renderKeyFrameStills.ts';
-import { startStaticServer } from 'scripts/staticServer.ts';
 import { runStages, type StageResult } from './stages';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -41,7 +39,6 @@ const REPO_ROOT = path.join(HERE, '..', '..');
 // mocapWorker.ts's own _worker_tmp convention. The URL prefix is DERIVED
 // from the directory, not a second literal, so the two can't drift apart.
 const LIVE_UPLOADS_DIR = path.join(REPO_ROOT, 'scripts', 'downloads', '_devtool_live');
-const LIVE_UPLOADS_URL_PREFIX = path.relative(REPO_ROOT, LIVE_UPLOADS_DIR).split(path.sep).join('/');
 
 // Reuses scripts/.env rather than requiring a second copy of the same
 // SUPABASE_URL/SUPABASE_SECRET_KEY - one place to rotate credentials.
@@ -108,34 +105,16 @@ const ALLOWED_UPLOAD_EXTENSIONS = new Set(Object.keys(UPLOAD_MIME));
 // unbounded. 500MB comfortably covers a multi-minute 4K clip.
 const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
 
-// One shared browser/page for the process lifetime, opened lazily on the
-// first live-run rather than at server startup (most `npm start` sessions
-// never touch live-run at all) - matches mocapWorker.ts's single long-lived
-// session, not a fresh browser per upload. Safe to reuse across clips: the
-// PoseLandmarker instance itself is created fresh per call INSIDE
-// extract.html's `extractLandmarks` (see that file's own comment on why),
-// so nothing about VIDEO-mode's monotonic-timestamp requirement leaks
-// across live-runs sharing this one page.
+// The live-run path extracts through scripts/pythonExtraction.ts, the same
+// entrypoint mocapWorker.ts and the reference-ingest scripts use (#38) - so
+// what this tool shows you is what production measures, not an approximation
+// of it.
 //
-// extract.html and its MediaPipe assets (/node_modules/@mediapipe/...,
-// /scripts/models/*.task) only exist under the REPO ROOT, not this server's
-// own PUBLIC_DIR (devtools/review/public/) - so this needs its own
-// repo-root static server, exactly like workers/src/mocapWorker.ts's own
-// `startStaticServer(EXTRACT_PORT)` call, on yet another distinct port.
-// Serving the live-uploaded temp video from this SAME server (not a
-// separate route on this file's own PORT) also sidesteps a real
-// cross-origin canvas-tainting risk: MediaPipe's WASM delegate reads pixel
-// data from the <video> element, which browsers can restrict for a
-// cross-origin, non-CORS-headers video source.
-const DEVTOOL_EXTRACT_PORT = Number(process.env.DEVTOOL_EXTRACT_PORT) || 8937;
-let extractionSession: Promise<{ browser: import('playwright').Browser; page: Page }> | null = null;
-function ensureExtractionSession() {
-  if (!extractionSession) {
-    startStaticServer(DEVTOOL_EXTRACT_PORT);
-    extractionSession = openExtractionSession(`http://localhost:${DEVTOOL_EXTRACT_PORT}`);
-  }
-  return extractionSession;
-}
+// That deleted a lot of apparatus this file used to need: a lazily-opened
+// shared Chromium page, a second repo-root static server on its own port to
+// serve extract.html and its MediaPipe assets same-origin, and the
+// cross-origin canvas-tainting risk that came with reading pixels out of a
+// <video> element. The extractor reads the uploaded clip straight off disk.
 
 /** Signed URLs 404 for a still that was never rendered (e.g. an
  * undetected key frame, or an extraction from before this tool existed) -
@@ -370,17 +349,9 @@ async function handleLiveRun(req: http.IncomingMessage, res: http.ServerResponse
     emit({ event: 'started', clipId });
 
     emit({ name: 'extraction', label: 'Pose extraction', status: 'running', summary: 'extracting…', data: null });
+    // ffprobe stays the frame-rate authority - see pythonExtraction.ts.
     const probe = await probeVideo(tempPath);
-    const { page } = await ensureExtractionSession();
-    const videoUrl = `http://localhost:${DEVTOOL_EXTRACT_PORT}/${LIVE_UPLOADS_URL_PREFIX}/${tempFilename}`;
-    const rawResults = await extractClipLandmarks(page, videoUrl, probe.fps, probe.frameCount);
-    const frames: FrameLandmarks[] = rawResults.map((r) => ({
-      frameIdx: r.frameIdx,
-      timestampMs: r.timestampMs,
-      detected: !!r.detected,
-      image: r.image as FrameLandmarks['image'],
-      world: r.world as FrameLandmarks['world'],
-    }));
+    const { frames } = await extractClipLandmarks(tempPath, { fps: probe.fps });
 
     const run = runStages(
       frames,

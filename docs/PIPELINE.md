@@ -498,9 +498,26 @@ before a shot, practice swings before a swing, a run-up before a jump.
 
 ### 6.2 The correct approach for anchored phases
 
-1. Lightly smooth the relevant series first (a small moving average, on the
-   order of a 5-frame window, is enough) — this removes single-frame jitter
+1. Lightly smooth the relevant series first (a moving average on the order of a
+   **9-frame window**, ~0.4s at 24fps) — this removes single-frame jitter
    without erasing the real multi-frame shape of the motion.
+   - **Size the window from the two timescales it must separate, and expect to
+     need more than you think.** Pose-estimation jitter is 1–2° of knee angle
+     over 1–3 frames; a real phase transition is 10–40° over 10–20 frames. This
+     guide originally said 5 frames, which was too narrow and caused issue #41:
+     on a shooter who holds a stance for ~20 frames, `kneeAngle` is a flat noisy
+     plateau, a 1.0° jitter survived smoothing as a "local max", the backward
+     walk committed to it immediately, and `setup` collapsed onto `dip` — reading
+     the setup elbow at 158.6° (a straight, hanging arm) instead of ~118°.
+   - **A prominence/magnitude threshold cannot substitute for a wide enough
+     window, and it is worth understanding why.** On `free-throw-right` the
+     *correct* setup is only a 1.6° bump on its plateau; on
+     `free-throw-right2` the *wrong* setup was a 1.0° bump on its plateau. No
+     threshold separates 1.6° from 1.0°. The plateau has to be smoothed flat
+     before the reversal search runs, not filtered afterwards.
+   - Measured `elbowAngle` SD across the three side-view fixtures, by window:
+     5 → 33.1 (broken), 7 → 11.0, 9 → 11.2, 11 → 12.1, 15 → 31.4 (real motion
+     smoothed away). Prefer the middle of that stable plateau to its argmin.
 2. Walk from the anchor in the declared direction and stop at the **first**
    frame where the smoothed trend reverses — i.e., the *nearest* local
    extremum. Never allow the walk to re-extend past a confirmed reversal, even
@@ -541,6 +558,13 @@ bent" pause. When this happens:
 
 - `setup` and `dip` may correctly resolve to the same, or nearly the same,
   frame. This is not a bug — there is no separate event to find.
+  - **But it is also what a stalled backward walk looks like, so confirm which
+    one you have before shrugging** (issue #41 was the second kind, and read as
+    the first for a while). The check is cheap: look at the signal between the
+    collapsed frame and the anchor. A genuine no-dip shooter has no local
+    extremum there. A stalled walk has an obvious one that smoothing should
+    have erased — plus a metric read at the collapsed frame that is wildly out
+    of family with the other clips, which is the symptom you will notice first.
 - The resolved `dip` frame may show the ball near floor height (mid-dribble)
   rather than at hip/chest height. This is also not a bug in the detector —
   it is an accurate report of where the wrist's lowest point actually

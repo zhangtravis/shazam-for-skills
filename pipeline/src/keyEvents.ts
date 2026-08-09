@@ -1,8 +1,35 @@
 import type { FrameFeatures, Phases } from './types';
 
+/**
+ * Width of the moving average applied before any reversal search, in frames
+ * (~0.38s at the ~24fps these clips run at).
+ *
+ * Sized from the two timescales it has to separate, NOT tuned to taste:
+ *   - pose-estimation jitter is 1-2 deg of knee angle over 1-3 frames;
+ *   - a real phase transition is 10-40 deg over 10-20 frames.
+ * A window between those survives the second and erases the first.
+ *
+ * 5 was too narrow and caused #41: on real-clip-free-throw-right2 the shooter
+ * holds a stance for ~20 frames, so kneeAngle is a flat noisy plateau, and a
+ * 1.0 deg jitter at frame 25 survived smoothing as a "local max". The backward
+ * walk committed to it immediately and setup collapsed onto dip, reading
+ * elbowAngle at 158.6 deg instead of ~118 deg.
+ *
+ * Crucially, no *magnitude* threshold can fix that case: the CORRECT setup on
+ * free-throw-right is itself only a 1.6 deg bump on its plateau, while the
+ * WRONG one on right2 is a 1.0 deg bump. The two are not separable by
+ * prominence - only by smoothing the plateau flat first.
+ *
+ * Measured elbowAngle SD across the three side-view fixtures, by window:
+ * 5 -> 33.1 (broken), 7 -> 11.0, 9 -> 11.2, 11 -> 12.1, 15 -> 31.4 (the real
+ * motion is smoothed away too). 9 is chosen over 7's marginally lower SD
+ * because it sits mid-plateau rather than one step from the cliff at 5.
+ */
+const SMOOTHING_WINDOW = 9;
+
 /** Light moving average - removes single-frame jitter without erasing the
  * real multi-frame shape of the motion. */
-function smooth(values: Map<number, number>, idxs: number[], window = 5): Map<number, number> {
+function smooth(values: Map<number, number>, idxs: number[], window = SMOOTHING_WINDOW): Map<number, number> {
   const out = new Map<number, number>();
   const n = idxs.length;
   const half = Math.floor(window / 2);
@@ -83,6 +110,12 @@ function nearestLocalMaxBackward(values: Map<number, number>, idxs: number[], st
  * into the shot (see docs/PIPELINE.md §6.4). Do not tune
  * this further to force a hip-height dip where the real motion has none;
  * that's a product-level open question, not a detector bug.
+ *
+ * The one caveat, learned from #41: setup === dip is ALSO what a backward walk
+ * that stalled on plateau jitter looks like. Before accepting a collapse as
+ * real, check whether the signal between the two anchors actually lacks a
+ * turnaround - and whether the metric read there is in family with the other
+ * clips. #41's was 158.6 deg against 97.5 and 99.7, which is what gave it away.
  */
 export function detectPhases(features: (FrameFeatures | null)[], fps: number): Phases {
   const idxs: number[] = [];
