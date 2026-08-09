@@ -132,10 +132,12 @@ outright in Simulator. Revisit on a physical device before ever shipping GPU as 
 
 ## Revisit when
 
-1. **The laterality-margin fix lands** (`pipeline/src/laterality.ts`'s `CONFIDENCE_MARGIN_RATIO`,
-   plus running the existing segment-trim gate before laterality resolution for every clip, not
-   just live attempts) - the immediate next piece of work after this ADR, tracked in
-   `/ondevice-parity-findings.md`'s recommendations.
+1. ~~**The laterality-margin fix lands**~~ **Done, same session.** `CONFIDENCE_MARGIN_RATIO` raised
+   1%→5% and a new `longestLateralitySegment` (zero-gap-tolerance, unlike the existing
+   validity-gate segment) now runs before laterality resolution for every clip, not just live
+   attempts - see `/ondevice-parity-findings.md`'s "Update: the fix, verified". 6/8 clips were
+   already clean and stay clean; the other 2 now abstain consistently (or agree on side) instead
+   of flipping between platforms.
 2. **A physical iPhone becomes available** - re-run `docs/ondevice-parity/`'s comparison for real
    latency numbers and a real GPU-delegate accuracy/crash check, before either number gets treated
    as settled.

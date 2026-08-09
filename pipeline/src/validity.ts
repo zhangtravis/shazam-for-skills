@@ -47,10 +47,11 @@ const MAX_GAP_FRAMES = 5;
 const MIN_SEGMENT_DETECTED_FRAMES = 8;
 
 /** The longest run of `detected` frames, tolerating gaps of up to
- * `MAX_GAP_FRAMES` between real detections. Returns the frames belonging
- * to that run (gap frames excluded - they contribute no real signal to
- * wrist travel or anything else, they just don't END the run). */
-function longestDetectedSegment(frames: FrameLandmarks[]): FrameLandmarks[] {
+ * `maxGapFrames` (default `MAX_GAP_FRAMES`) between real detections. Returns
+ * the frames belonging to that run (gap frames excluded - they contribute no
+ * real signal to wrist travel or anything else, they just don't END the
+ * run). */
+export function longestDetectedSegment(frames: FrameLandmarks[], maxGapFrames = MAX_GAP_FRAMES): FrameLandmarks[] {
   let best: FrameLandmarks[] = [];
   let current: FrameLandmarks[] = [];
   let gapRun = 0;
@@ -60,7 +61,7 @@ function longestDetectedSegment(frames: FrameLandmarks[]): FrameLandmarks[] {
     if (detected) {
       current.push(frame);
       gapRun = 0;
-    } else if (current.length > 0 && gapRun < MAX_GAP_FRAMES) {
+    } else if (current.length > 0 && gapRun < maxGapFrames) {
       gapRun += 1;
     } else {
       if (current.length > best.length) best = current;
@@ -70,6 +71,33 @@ function longestDetectedSegment(frames: FrameLandmarks[]): FrameLandmarks[] {
   }
   if (current.length > best.length) best = current;
   return best;
+}
+
+/**
+ * Trims a clip to the frames laterality resolution should actually trust -
+ * ZERO gap tolerance, unlike `longestDetectedSegment` above. That gap
+ * tolerance exists for a good reason (see its own doc comment) but is wrong
+ * for this specific use: on `real-clip-free-throw-woman-right`, the camera
+ * pans away after release and MediaPipe (both Python and iOS) keeps
+ * returning isolated `detected: true` frames with plausible per-landmark
+ * visibility on an empty background - hallucinated detections, not
+ * dropouts. `longestDetectedSegment`'s gap-bridging is DESIGNED to reach
+ * past a real dropout and re-admit exactly this kind of isolated
+ * post-dropout detection, which is correct for "does a shot exist in this
+ * clip" but actively wrong for an excursion computation: those blips get
+ * folded in as legitimate motion and inflate a signal that should have
+ * stayed flat. A zero-tolerance run ends at the first true dropout instead,
+ * which is what actually fixed this clip's laterality flip (see
+ * ondevice-parity-findings.md's "Case 1"). Falls back to the lenient,
+ * gap-tolerant segment when the strict run is too short to be worth
+ * anything (`MIN_SEGMENT_DETECTED_FRAMES`, the same noise floor
+ * `checkAttemptValidity` uses) - a handful of legitimate motion-blur
+ * dropouts scattered through an otherwise-clean clip shouldn't be punished
+ * as harshly as a genuine hallucinated tail.
+ */
+export function longestLateralitySegment(frames: FrameLandmarks[]): FrameLandmarks[] {
+  const strict = longestDetectedSegment(frames, 0);
+  return strict.length >= MIN_SEGMENT_DETECTED_FRAMES ? strict : longestDetectedSegment(frames);
 }
 
 /**

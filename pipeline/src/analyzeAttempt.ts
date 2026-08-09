@@ -1,7 +1,7 @@
 import type { FrameLandmarks, ContractMetrics, Side, Phases, FrameFeatures, DiffResult, ToleranceProfile } from './types';
 import { canonicalizeFrames } from './canonicalize';
 import { resolveLaterality, type LateralityConfig } from './laterality';
-import { checkAttemptValidity, checkReleaseIsRaise, checkLateralityConfidence, type ValidityResult } from './validity';
+import { checkAttemptValidity, checkReleaseIsRaise, checkLateralityConfidence, longestLateralitySegment, type ValidityResult } from './validity';
 import { extractFeatureSeries } from './features';
 import { detectPhases } from './keyEvents';
 import { computePhaseMetrics } from './metrics';
@@ -35,7 +35,13 @@ export interface InvalidAttempt {
  * A. Canonicalize world landmarks into a single body-relative frame (see
  *    canonicalize.ts) - BEFORE laterality or any feature depends on it.
  * B. Resolve laterality (see laterality.ts) - which side is the working
- *    limb, from the skill's declared config.
+ *    limb, from the skill's declared config. Run on `longestLateralitySegment`
+ *    (validity.ts), not the raw frames - a hallucinated tail (camera pans
+ *    away, MediaPipe keeps returning isolated plausible-looking garbage on
+ *    an empty background) can otherwise inflate an excursion computation
+ *    enough to flip the pick. See ondevice-parity-findings.md's "Case 1".
+ *    Everything AFTER this step still uses the full `canonicalFrames` -
+ *    only the side DECISION is made from the trimmed segment.
  * C. Validity gate - reject degenerate input (empty clip, no person, no
  *    shot-shaped wrist motion) BEFORE phase detection runs on it. Unlike
  *    curated reference clips, live user video has no such guarantee - see
@@ -64,7 +70,7 @@ export function analyzeAttempt(
   lateralityConfig: LateralityConfig,
 ): AttemptAnalysis | InvalidAttempt {
   const { frames: canonicalFrames, yawDegrees } = canonicalizeFrames(frames);
-  const laterality = resolveLaterality(canonicalFrames, lateralityConfig);
+  const laterality = resolveLaterality(longestLateralitySegment(canonicalFrames), lateralityConfig);
   const { side } = laterality;
 
   const validity = checkAttemptValidity(canonicalFrames, side);

@@ -337,9 +337,17 @@ physical, not a measurement bug: both hands travel together until release
 on a well-formed shot, so their bounding boxes are close by construction.
 `resolveLaterality` now returns `confident: boolean` alongside `side`
 (`marginRatio` between the two candidate signals, gated against
-`CONFIDENCE_MARGIN_RATIO = 0.01` - a starting point calibrated against one
-0.5%-margin real clip and a couple of 2-3%-margin real clips, not derived
-from theory). `checkLateralityConfidence` in `validity.ts` turns
+`CONFIDENCE_MARGIN_RATIO = 0.05` - raised from an initial 0.01 after the
+on-device parity experiment measured that floor was too low: two real clips
+(`woman-right`, `woman-left3`) cleared 1% and still independently flipped
+sides between Python and iOS extraction of the SAME clip, while every clean
+clip in the corpus sits at 13%+ - see ondevice-parity-findings.md and
+laterality.ts's own doc comment for the full numbers). `resolveLaterality`
+is also now run on `longestLateralitySegment` (validity.ts), not the raw
+clip, for this exact reason: a hallucinated tail after tracking is lost
+(camera pans away, MediaPipe keeps returning isolated plausible-looking
+garbage) can otherwise inflate the excursion computation enough to flip the
+pick on its own. `checkLateralityConfidence` in `validity.ts` turns
 `confident: false` into a hard failure for a live attempt (`analyzeAttempt`
 rejects with `ambiguous_laterality`, AFTER the gross degenerate-input
 checks in `checkAttemptValidity` so a genuinely empty/no-person clip still
@@ -646,11 +654,12 @@ set grows: `docs/superpowers/specs/2026-08-03-tolerance-band-design.md`.
   (`reference-bands/src/rebuildBand.ts`) guards this automatically: it
   re-derives each candidate clip's `resolveLaterality` confidence from its
   own stored landmarks and excludes an unconfident one from the band, the
-  same way it excludes a clip by `source`. What's still open is
-  `CONFIDENCE_MARGIN_RATIO` itself being an uncalibrated starting point
-  (§4.2) — a real ambiguous clip is excluded correctly, but the exact
-  margin that counts as "ambiguous" hasn't been validated against a large
-  clip set. It applies to any asymmetric skill, not only to the free throw.
+  same way it excludes a clip by `source`. `CONFIDENCE_MARGIN_RATIO` (§4.2)
+  was recalibrated from 1% to 5% against the on-device parity experiment's
+  8-clip real corpus - no longer a from-theory starting point - but that's
+  still 8 clips, not a large validated set; revisit if a wider one narrows
+  the gap between fragile (≤5%) and decisive (13%+) margins. It applies to
+  any asymmetric skill, not only to the free throw.
 
 ---
 

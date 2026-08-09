@@ -13,6 +13,68 @@ For "what is true right now" rather than "what changed", read `STATE.md` instead
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-09 — Richard (laterality fix #42: root-caused and closed the flip mechanism)
+
+**TL;DR:** Same session as the on-device integration below, continued straight through per your
+instruction. The on-device parity experiment's "Recommendation" section named the exact fix -
+trim before resolving laterality, and recalibrate a margin threshold that was too permissive. Both
+are now in `pipeline/`, tested, and re-verified against the same 8-clip data that originally found
+the problem.
+
+**What changed**
+
+- New `longestLateralitySegment` (`pipeline/src/validity.ts`) - a ZERO-gap-tolerance longest run of
+  detected frames, used only to decide which frames laterality resolution trusts. Deliberately
+  stricter than the existing `longestDetectedSegment` (renamed-in-place with a new optional
+  `maxGapFrames` param): that function's gap-bridging is correct for "does a shot exist in this
+  clip" but was actively wrong here - on `free-throw-woman-right`, the camera pans away after
+  release and MediaPipe keeps returning isolated, plausible-looking detections on the empty
+  background, which gap-bridging was designed to reach past a real dropout and re-admit. Wired into
+  the three places that resolve laterality in production: `analyzeAttempt.ts`, `renderable.ts`'s
+  `deriveRenderableClip` (so every reference clip and every renderer gets it too), and
+  `reference-bands/rebuildBand.ts`.
+- `CONFIDENCE_MARGIN_RATIO` raised 1% → 5% (`pipeline/src/laterality.ts`). Measured, not guessed:
+  the two clips that flipped sides between Python and iOS extraction both cleared the old 1% floor
+  (1.1% and 2.2%), while every clean clip in the 8-clip set sits at 13%+ - a wide gap with real
+  room in it.
+- Updated two tests that were asserting the OLD (wrong) behavior as correct: `analyzeAttempt.test.ts`'s
+  woman-right case now expects `ambiguous_laterality` instead of a confident pick;
+  `realClipCoverage.test.ts`'s woman-left3 case now expects `lateralityConfident: false`. Both
+  document why the new behavior is right, not just what changed.
+- `scripts/ondeviceParityCompare.ts` now prints each platform's side/margin/confidence and marks a
+  metric comparison `ABSTAIN` (not `FLAGGED`) when either platform isn't confident - comparing
+  metrics from a pick neither platform trusts was never a real divergence question.
+- `ondevice-parity-findings.md`, `docs/PIPELINE.md`, ADR 0015: all updated with the re-run numbers
+  rather than left describing the bug as still-open.
+
+**What this means for you**
+
+1. **Re-run any comparison tooling using `content/skills.json`'s current `CONFIDENCE_MARGIN_RATIO`**
+   if you have anything hardcoding the old 1% - I didn't find any outside `pipeline/` itself, but
+   didn't exhaustively grep every script.
+2. **`free-throw-woman-right` and `free-throw-woman-left3` will now (correctly) report
+   `ambiguous_laterality` / get excluded from band-building** instead of contributing a
+   possibly-wrong-arm measurement. This is the fix working as intended, not a regression - if you
+   see either flagged, that's expected.
+3. **One honest residual, not swept under anything:** `woman-right`'s confidence classification
+   isn't perfectly symmetric across a re-run of Python vs. the original iOS run (python 3.83% not
+   confident, iOS 10.21% confident, on independently-re-extracted landmarks of the same clip) - see
+   the findings doc's "Update: the fix, verified" for the exact numbers and why I didn't chase the
+   threshold higher just to force that one clip clean.
+4. Nothing else in the on-device integration below changed - this landed as a second, separate
+   commit per your instruction, after the first was pushed and confirmed working.
+
+**Verified this session**
+
+- `npm test --workspace pipeline` → **143/143**. `npm test --workspace reference-bands` → **7/7**.
+  All other workspaces unaffected, re-ran full suite: 218/218 passing (`scripts`'s pre-existing
+  RLS-env-var skip aside).
+- `npx tsc --noEmit` clean in `pipeline`, `reference-bands`, `scripts` (unchanged pre-existing `api`
+  mock-typing error, not touched by this work).
+- Re-ran `scripts/ondeviceParityCompare.ts` against the ORIGINAL saved 8-clip landmark data (not
+  new synthetic numbers) - real before/after comparison, not a claim.
+- `npm run check-state --workspace scripts` → ok.
+
 ## 2026-08-09 — Richard (on-device MediaPipe extraction is now the production path — ADR 0015)
 
 **TL;DR:** Spent the prior session proving on-device MediaPipe (official iOS SDK, no third-party
@@ -1017,125 +1079,3 @@ watching the guard catch it with the exact numbers from the issue.
    in the issue, not solved by this session.
 3. Nothing about issue #9's actual fix changed - this session is purely the guard-rail on top of
    it.
-
-## 2026-08-01 — Richard (third session)
-
-**TL;DR:** Fixed a real conceptual bug in laterality detection (issue #9) - switched the signal
-from `peak_height` to `excursion` and added a confidence/abstention mechanism so a too-close-to-
-call clip gets rejected instead of silently guessing. Re-extracted the reference band with the
-fix; all 8 clips now resolve confidently. Also got a working Anthropic key and confirmed real
-Claude coaching output is actually good, not just non-crashing.
-
-**What changed**
-
-- `laterality.ts`: signal changed from `peak_height` (final position) to `excursion` (range of
-  motion) in the production config (`content/skills.json`). `peak_height` wasn't just noisy, it
-  was asking the wrong question - on a free throw the guide hand can legitimately end up higher
-  than the shooting hand, so "which hand is highest" picks the wrong arm even with perfect
-  tracking. `excursion` asks "which arm actually moved through the shot" instead, and was
-  measured correct where `peak_height` wasn't (8/8 vs 4/8 on clips checked).
-- `resolveLaterality` now returns `confident`/`marginRatio` - even `excursion` has an honest
-  limit (both hands travel together until release, so margins can be as thin as 0.5% on a
-  genuinely symmetric two-handed finish). `analyzeAttempt` hard-rejects a low-confidence pick
-  (new `ambiguous_laterality` validity failure) rather than confidently diffing against the
-  wrong arm; `extractReferencePoses.ts` excludes an unconfident reference clip's metrics from
-  the pooled band instead of silently pooling it in.
-- Also found and fixed a real bug in the margin math while wiring this in: the ordinary
-  occluded-limb case (one side has no tracked signal at all) was being scored as *unconfident*
-  instead of maximally confident, since "one side is non-finite" and "both sides are non-finite"
-  were treated the same. Fixed - see `laterality.ts`'s `marginRatio`.
-- Re-ran `extractReferencePoses.ts` against all 8 seeded clips - every one now resolves
-  confidently (previously-unconfirmed left/right split from last session is resolved).
-- Got a working `ANTHROPIC_API_KEY`. Ran a real attempt end to end and actually read the coaching
-  text this time - it's good: specific, grounded in the measured metrics, and correctly
-  identified the biggest actual gap (follow-through hold time) rather than something generic.
-- Updated `docs/PIPELINE.md` §4.2, `docs/ARCHITECTURE.md`'s "Known limitation" note, and
-  `docs/decisions/0003-laterality-model.md` (added an Update section rather than rewriting
-  history) to match.
-
-**What this means for you**
-
-1. **If you're adding new reference clips, check the `lateralityConfident`/`marginRatio` log
-   line `extractReferencePoses.ts` now prints per clip.** A clip that gets skipped from the band
-   still gets its own `pose_extractions` row (useful history) but won't be silently corrupting
-   the tolerance profile.
-2. **Real Claude coaching quality is no longer an open question** - it's good. If you want to
-   see it yourself: `npx tsx analyzeAttempt.ts <label> --dry-run` from `scripts/`.
-3. **`CONFIDENCE_MARGIN_RATIO` (1%) is a starting point, not a validated constant** - calibrated
-   against a handful of real clips. If a new clip looks wrongly confident or wrongly abstained,
-   that threshold is the first thing to revisit.
-4. Multi-sport generalization still hasn't started - same as last session, unchanged by this work.
-5. Issue #37 was referenced in the request that drove this session but I can't fetch it (no `gh`
-   CLI, private repo, unauthenticated API 404s) - still needs a human to paste its content in.
-
-## 2026-07-31 — Richard (second session)
-
-**TL;DR:** The full attempt loop runs end to end against the live project now - real video,
-real extraction, real coaching call (when the key works), real rendered stills, real persisted
-row. Built a local UI to look at all of it without an app. One real blocker: the Anthropic key
-in `scripts/.env` is dead, so coaching *quality* is still unverified even though the loop's
-*plumbing* is proven.
-
-**What changed**
-
-- New `coach/` workspace, ported from the archived build: strict tool-use JSON schema, grounding
-  system prompt (now built from `skill.name` instead of hardcoded to basketball - a five-minute
-  change worth doing now, not later), deterministic fallback. Retired the thinner duplicate that
-  was living in `pipeline/src/coachOutput.ts`.
-- `analyzeAttempt.ts` now calls `coach` for real, derives `priorFlaws` from the previous
-  evaluation's own coaching text (not just a joint-name guess), and renders each attempt's own
-  key-frame stills with the real flaw-callout joint - previously only reference clips got stills
-  at all. The render-and-upload loop is shared (`renderKeyFrameStills.ts`) between reference and
-  attempt paths now instead of being reference-only.
-- Widened the renderer's joint set from 4 to 6 (added shoulder/hip) - `coach`'s `Joint` type
-  already declared them, the renderer just hadn't caught up.
-- New `devtools/` directory - a standing home for tools like this, not one-off scratch scripts.
-  First tool: `devtools/review`, a small dependency-free local server + vanilla-JS page for
-  browsing reference clips and attempts against live data - metrics, phases, diffs
-  color-coded in/out-of-band, coaching text, rendered stills. Needed three new read-only
-  `SupabaseStore` methods (`getVideoClipById`, `getPoseExtractionById`,
-  `listAttemptEvaluationsForSkill`, `listSkills`) - nothing else changed there.
-
-**What this means for you**
-
-1. **`ANTHROPIC_API_KEY` needs a real value.** The live run hit a 401 and fell back correctly
-   (logged loudly, no crash, persisted fallback output) - which proves the degrade path works,
-   but nobody has actually seen real Claude coaching output yet. That was the entire point of
-   porting `coach`. If you have a working key, drop it into `scripts/.env` and re-run
-   `npx tsx analyzeAttempt.ts <label>` from `scripts/`.
-2. **`devtools/review` is genuinely useful for this today, not just in principle.** Run
-   `npm run start --workspace devtools-review`, open `http://localhost:4500` - it's already
-   showing all 8 reference clips and the one real attempt from this session.
-3. **Worth a look, not confirmed as a problem:** the 8 newly-seeded reference clips (mixed
-   camera angles, first footage that isn't the original two lab clips) resolve laterality to
-   `left` for 3 of 8, `right` for 5 of 8. Plausible (different people, different angles), but I
-   only rendered-and-checked this by eye for the original two clips, not these eight.
-4. **Multi-sport generalization hasn't started.** `ContractMetrics`, the four phase names
-   (`setup`/`dip`/`release`/`followThrough`), and `checkAttemptValidity`'s wrist-raise check are
-   all still basketball-specific. Real design work, not a quick pass - flagging so it doesn't
-   look forgotten.
-
-**Verified this session**
-
-- A real (non-`--dry-run`) attempt run against the live project: extraction, canonicalization,
-  laterality, diff against the 8-clip pooled band, fallback coaching (real Claude call 401'd),
-  persistence (`video_clips`/`pose_extractions`/`attempt_evaluations`), rendered stills uploaded
-  - all checked directly in Supabase and in `devtools/review`.
-- `devtools/review`'s four API routes against live data, and the actual rendered page in a real
-  browser (confirmed images load - first attempt looked broken but was a screenshot-timing
-  artifact, not a real bug, confirmed via `img.complete`/`naturalWidth`).
-- `npm test --workspace pipeline` → 109/14, `npm test --workspace coach` → 18/4,
-  `npm test --workspace supabase-client` → 7/1. `npx tsc --noEmit` clean in all five workspaces.
-  `npm run check-state --workspace scripts` → ok.
-- Did not re-verify RLS/storage isolation this session (no `SUPABASE_PUBLISHABLE_KEY` on this
-  machine) - nothing touched that area, so no reason to expect it moved.
-
-**Still open**
-
-- Get a working `ANTHROPIC_API_KEY` in, then actually read what Claude says about a real
-  attempt before calling the loop validated.
-- Multi-sport generalization - next up, sequenced after the above since judging output quality
-  on a broken key isn't possible yet and shouldn't be deferred further by a bigger detour.
-- Commits from this session are local only, not pushed - wanted the API-key blocker and the
-  laterality-variance note surfaced before pushing.
-

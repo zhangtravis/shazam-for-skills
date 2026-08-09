@@ -100,17 +100,23 @@ describe('analyzeAttempt - regression anchors on real captured data', () => {
     expect(result.canonicalYawDegrees).toBe(analyzeReferenceClip(rightFrames, BASKETBALL_LATERALITY_CONFIG).canonicalYawDegrees);
   });
 
-  it('flags an out-of-band metric when the attempt differs from a tight single-clip band (free-throw-woman-right vs. a band built only from free-throw-right - a different shooter, a different camera angle)', () => {
-    // Not free-throw-back here on purpose - see the abstention test below.
-    // free-throw-woman-right has a decisive excursion margin (~1.1%), so
-    // this exercises the diff/out-of-band mechanism without also exercising
-    // the laterality-confidence gate.
+  it('abstains on free-throw-woman-right rather than confidently picking a side (root-caused via the on-device parity experiment - see ondevice-parity-findings.md "Case 1")', () => {
+    // This used to be "flags an out-of-band metric... free-throw-woman-right
+    // has a decisive excursion margin (~1.1%)". That 1.1% was noise-inflated
+    // confidence, not a real signal: the camera pans away after release, and
+    // MediaPipe keeps returning isolated plausible-looking detections on the
+    // empty background that get folded into the excursion computation.
+    // Trimmed to `longestLateralitySegment`'s clean frames, this clip's TRUE
+    // margin is ~0.2% - thinner than free-throw-back's, and CONFIDENCE_MARGIN_RATIO
+    // was raised from 1% to 5% specifically because a margin this thin
+    // independently flipped sides between Python and iOS extraction of the
+    // SAME clip (see laterality.ts's own doc comment). Abstaining here,
+    // consistently across extractors, is the fix - not a regression.
     const profile = buildToleranceProfile([referenceMetrics(rightFrames)], TEST_TOLERANCES);
     const result = analyzeAttempt(womanRightFrames, profile, BASKETBALL_LATERALITY_CONFIG);
-    expect(result.valid).toBe(true);
-    if (!result.valid) return;
-    const outOfBand = Object.values(result.diffs).filter((d) => !d.inBand);
-    expect(outOfBand.length).toBeGreaterThan(0);
+    expect(result.valid).toBe(false);
+    if (result.valid) return;
+    expect(result.validity.failure).toBe('ambiguous_laterality');
   });
 
   it('abstains on free-throw-back rather than confidently picking a side (~0.5% excursion margin - the real clip that motivated CONFIDENCE_MARGIN_RATIO, see docs/PIPELINE.md §4.2)', () => {

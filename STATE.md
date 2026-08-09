@@ -8,22 +8,23 @@
 
 **Last updated:** 2026-08-09 · Richard: on-device MediaPipe extraction (ADR 0015) is now the
 production path for both reference clips (Mac, via Simulator) and attempts (iPhone) - Python
-extraction deprecated but kept for Travis. Laterality fix (#42) still open, next up.
+extraction deprecated but kept for Travis. Laterality fix (#42) landed same session, see below.
 
 ## Works today
 
 - **Extraction runs on-device via the official MediaPipe iOS SDK, same binary on Mac and iPhone
-  (ADR 0015).** `app/modules/pose-extractor` is a real Expo Native Module (Swift, CPU delegate -
-  GPU crashes in the Simulator, untested on a physical device); `mac-reference-harness/` runs the
-  same Swift source (shared by file path, not copied) in the iOS Simulator for reference clips via
-  `scripts/ingestReferencesIOS.ts`. Verified live: `npm run ingest-references-ios
-  basketball-free-throw --reextract` produced a real `pose_extractions` row
-  (`extraction_source='ios_ondevice'`) and rebuilt the band. **Not verified: the actual `app/`
-  binary end-to-end** - this machine's Xcode 16.2 can't build SDK 57's Swift-tools-6.2 requirement;
-  everything short of that (native module in isolation, api/workers wiring, unit tests) is tested.
-  See ADR 0015 and `ondevice-parity-findings.md` for the full evidence trail.
-- Python extraction (`extractor/`, `scripts/pythonExtraction.ts`, `ingestReferences.ts`,
-  `analyzeAttempt.ts`) is **deprecated, not deleted** - headers point at ADR 0015, kept for Travis.
+  (ADR 0015).** `app/modules/pose-extractor` (Expo Native Module, CPU delegate) + `mac-reference-
+  harness/` (same Swift source, shared by file path) for reference clips via
+  `scripts/ingestReferencesIOS.ts` - verified live (real `pose_extractions` row, rebuilt band).
+  **Not verified: the actual `app/` binary end-to-end** - this machine's Xcode 16.2 can't build
+  SDK 57's Swift-tools-6.2 requirement. Python extraction kept, deprecated, headers point at ADR
+  0015. See ADR 0015 / `ondevice-parity-findings.md` for the full evidence trail.
+- **Laterality (#42): `longestLateralitySegment` trims a hallucinated tail before resolution, and
+  `CONFIDENCE_MARGIN_RATIO` is 5% (was 1%)** - both were letting thin-margin clips flip sides
+  between Python and iOS runs of the SAME clip. Re-ran the 8-clip comparison: 6/8 unchanged, 1/8
+  now cleanly abstains both platforms, 1/8 now agrees on side (was flipping) with one honest
+  residual - confidence still straddles the line on that one clip. See findings doc's "Update:
+  the fix, verified".
 - **Attempt flow re-derives server-side, never trusts the client** - app POSTs raw landmarks to
   `/v1/attempts/:id/submit-extraction`, `api/` re-runs `analyzeAttempt` before persisting. Video
   upload (`/submit`) now only feeds `render_stills_jobs`; `mocapWorker.ts` no longer extracts.
@@ -42,14 +43,11 @@ metric/phase system (basketball-only) · Android side of `pose-extractor` (stubb
 
 ## In flight
 
-- **Laterality (#42) is next**: 2/8 real clips still flip sides. Root-caused to the pipeline's own
-  `CONFIDENCE_MARGIN_RATIO` being too thin, not a platform difference - not fixed yet. Plan: run
-  the validity segment-trim gate before laterality resolution for every clip, then recalibrate the
-  margin against all 8 real-clip fixtures. Discriminated union - narrow on `basis` before reading
+- Laterality margins are a discriminated union (#42) - narrow on `basis` before reading
   `marginRatio`. `api/test/attempts.test.ts` fails `tsc` (stale mock, pre-existing, not fixed).
-- **GPU delegate default is unresolved** - CPU-only parity was proven; GPU crashes in Simulator
-  (real Metal/CVMetalTextureCache limitation) so it's untested on a physical device. Shipping CPU
-  as default until a real iPhone is available to check.
+  Revisit the 5% margin again if a wider clip set narrows the fragile(≤5%)/decisive(13%+) gap.
+- **GPU delegate default is unresolved** - CPU parity proven; GPU crashes in Simulator (real
+  Metal/CVMetalTextureCache limitation), untested on a physical device. CPU stays default.
 - **Reference generation (#18)** — ingesting now, via the new iOS path. Flow clips land in
   `scripts/reference-inbox/<skill>/`. Both validation gates dropped from v1 (ADR 0011; #19/#20).
 - **Never replay `0002_storage_policies.sql`** — recreates the anon grants `0008` removed.
@@ -60,8 +58,8 @@ metric/phase system (basketball-only) · Android side of `pose-extractor` (stubb
 
 - **`eas build --profile development --platform ios` must run once, interactively, in your own
   terminal** — iOS credentials never existed; EAS can't generate them without your Apple ID (2FA).
-  Then `npx expo start --dev-client`, not plain `expo start`. **Also the only way to actually run
-  the new on-device pose-extractor module inside the real app** - unverified until then.
+  Then `npx expo start --dev-client`. Also the only way to run the new pose-extractor module
+  inside the real app - unverified until then.
 - **The band is not trustworthy and attempts are self-graded (#39).** `free-throw-woman-left2` is
   both a seeded reference clip and the attempt used to verify the loop. Plumbing proven, not quality.
 - **Camera angle is computed, stored, ignored (#40)** — settle with one Flow clip pair first.

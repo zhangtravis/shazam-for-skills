@@ -13,7 +13,7 @@ export const ALL_SIGNALS: LateralitySignal[] = ['peak_height', 'excursion', 'ang
  * than evidence, even if it happens to land on the correct side - a margin
  * this close to zero doesn't discriminate the two candidates in any
  * meaningful sense. Deliberately much looser than `laterality.ts`'s
- * `CONFIDENCE_MARGIN_RATIO` (1%, the RUNTIME bar for trusting a single
+ * `CONFIDENCE_MARGIN_RATIO` (5%, the RUNTIME bar for trusting a single
  * live clip's pick) - these answer different questions. A signal can be
  * correctly, validly the right choice for a skill (this floor) while still
  * legitimately abstaining on a specific hard clip at runtime (that bar).

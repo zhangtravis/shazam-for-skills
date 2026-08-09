@@ -87,23 +87,27 @@ describe('real-clip-free-throw-woman-left (KNOWN ANOMALOUS INPUT - source video 
   });
 });
 
-describe('real-clip-free-throw-woman-left3 (borderline laterality margin + an outlier release-elbow-extension - flagged, not confirmed broken)', () => {
-  it('documents a thin confidence margin and an unusually bent release elbow', () => {
+describe('real-clip-free-throw-woman-left3 (borderline laterality margin - now correctly abstains, not confirmed broken otherwise)', () => {
+  it('abstains on laterality (root-caused via the on-device parity experiment) but still documents an unusually bent release elbow', () => {
     // marginRatio here is ~2.2% - thinner than every other newly-added clip
-    // (16-17.6%) though still above CONFIDENCE_MARGIN_RATIO's 1% floor, so
-    // `confident` reads true. releaseElbowExtension reads ~109 deg, well
-    // below the 126-155 deg range every other clip in this suite lands in -
-    // release is supposed to be the single most reliable, visually
-    // unambiguous phase (docs/PIPELINE.md 6.5: near-full elbow extension).
-    // Visual inspection of the rendered setup/dip stills also shows two
-    // frames that look nearly identical in stance (no obvious crouch), which
-    // is consistent with either a genuinely shallow-dip shooter or a
-    // laterality/phase pick that isn't quite tracking the true working arm.
-    // Not confirmed as a bug - flagged as the one clip in this batch most
-    // worth a second look before trusting its contribution to a real band.
+    // (16-17.6%), with no hallucinated-tail confound at all (144/144 frames
+    // confidently tracked both sides throughout). It cleared the OLD 1%
+    // CONFIDENCE_MARGIN_RATIO floor and independently flipped sides between
+    // Python (`left`) and iOS (`right`) extraction of the SAME clip - direct
+    // evidence the floor was too low to separate "genuinely decisive" from
+    // "coin-flip-adjacent" (see laterality.ts's doc comment, now 5%).
+    // `analyzeReferenceClip` still computes `side`/`metrics` regardless of
+    // confidence (a curated clip has no hard validity gate) - a caller
+    // aggregating into a band MUST still check `lateralityConfident` and
+    // exclude this clip, which `rebuildReferenceBand` already does.
+    // releaseElbowExtension reads ~109 deg, well below the 126-155 deg range
+    // every other clip in this suite lands in - release is supposed to be
+    // the single most reliable, visually unambiguous phase (docs/PIPELINE.md
+    // 6.5: near-full elbow extension). Kept as a documented anomaly, not
+    // confirmed as a bug - this clip is excluded from any real band anyway.
     const analysis = analyzeReferenceClip(realWomanLeft3 as unknown as FrameLandmarks[], BASKETBALL_LATERALITY_CONFIG);
     expect(analysis.side).toBe('left');
-    expect(analysis.lateralityConfident).toBe(true);
+    expect(analysis.lateralityConfident).toBe(false);
     expect(analysis.metrics.releaseElbowExtension.value).toBeLessThan(120);
   });
 });

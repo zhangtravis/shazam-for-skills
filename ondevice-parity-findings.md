@@ -1,12 +1,15 @@
 # On-device (iOS) vs server (Python) MediaPipe parity — findings
 
-**Status: RESOLVED, on 8 real clips, a cross-device check, and a real RN/Expo bridge check.
-Verdict: on-device is close to production-ready for the pose-estimation quality question, gated on
-one specific, already-known pipeline stage (laterality resolution on thin-margin clips) rather than
-a general iOS-vs-Python quality gap - and the RN bridge itself adds zero measurable risk on top of
-that. Read the reasoning before acting on the one-line verdict — an earlier version of this
-document drew a harsher conclusion from a 5-clip sample and a since-corrected root-cause read; the
-real picture, after more data and being pushed on the first read, is more encouraging than that.**
+**Status: RESOLVED, on 8 real clips, a cross-device check, a real RN/Expo bridge check, AND (as of
+the update below) the laterality-fragility fix this document's own "Recommendation" section called
+for. On-device is production-ready for the pose-estimation quality question: 6/8 clips already
+agreed cleanly, and both fixes this doc recommended - trimming laterality resolution to a
+hallucination-free segment, and recalibrating `CONFIDENCE_MARGIN_RATIO` from 1% to 5% - are now
+shipped in `pipeline/`, closing the laterality-flip risk on the remaining 2/8. See "Update: the fix,
+verified" at the bottom for the re-run numbers. Read the reasoning before acting on the one-line
+verdict — an earlier version of this document drew a harsher conclusion from a 5-clip sample and a
+since-corrected root-cause read; the real picture, after more data and being pushed on the first
+read, is more encouraging than that.**
 
 ---
 
@@ -171,6 +174,63 @@ everything that ISN'T laterality-gated already tracks Python within single-digit
 cross-device consistency is exact, and the RN bridge itself (already built and verified, not just
 theorized) adds no further risk. The remaining gate before shipping this for real is the pipeline
 fix above, not more platform validation - device, bridge, and bundler-level risk all check out.
+
+## Update: the fix, verified
+
+Both recommendations above are now implemented in `pipeline/` (not just this experiment's
+scripts) and re-verified against the same saved landmark data this document's numbers came from:
+
+1. **`longestLateralitySegment`** (`pipeline/src/validity.ts`) - zero-gap-tolerance longest run of
+   `detected` frames, used ONLY to pick which frames laterality resolution trusts (feature
+   extraction, phase detection, and metrics still run on the full clip, unchanged). Deliberately
+   stricter than `checkAttemptValidity`'s own `longestDetectedSegment`, whose gap-bridging is
+   correct for "does a shot exist here" but wrong for this: it's specifically designed to reach
+   past a real dropout and re-admit an isolated post-dropout detection, which on
+   `free-throw-woman-right` is exactly the hallucinated garbage this fix needs to exclude. Wired
+   into all three production laterality call sites: `analyzeAttempt.ts` (live attempts),
+   `renderable.ts`'s `deriveRenderableClip` (reference clips, stills, everything that reconciles
+   through it), and `reference-bands/rebuildBand.ts` (band aggregation).
+2. **`CONFIDENCE_MARGIN_RATIO` raised from 1% to 5%** (`pipeline/src/laterality.ts`) - the 1% floor
+   was measured, by this very experiment, to be too low: both flip-prone clips cleared it
+   (`woman-right` at ~1.1% untrimmed / ~0.2-3.8% trimmed depending on which Python run;
+   `woman-left3` at ~2.2%) while every clean clip in the corpus sits at 13%+. 5% sits with real
+   headroom on both sides of that gap.
+
+**Re-running `ondeviceParityCompare.ts` against the exact same saved Python/iOS landmark data this
+document's tables above were built from** (now laterality-aware - it prints each platform's
+side/margin/confidence and marks a metric comparison `ABSTAIN` rather than `FLAGGED` when either
+platform isn't confident, since comparing metrics from a pick neither trusts was never a real
+divergence question):
+
+- **6/8 clips: unchanged, still clean** - `right`, `right2`, `right3`, `woman-left`, `woman-left2`,
+  `woman-top-right` all agree on side with confidence on both platforms, exactly as before.
+- **`woman-left3`: now correctly abstains on both platforms** (python `left` 2.23% confident=false,
+  ios `right` 4.88% confident=false) instead of confidently disagreeing. This is the clean win the
+  margin recalibration was for.
+- **`woman-right`: side agreement restored** - both platforms now pick `left` on the trimmed
+  segment (previously python said `right` on the untrimmed clip, ios said `left` - the actual flip
+  this investigation started from). Confidence is not perfectly symmetric on this one clip: ios
+  reads 10.21% (confident), while python's independently-re-run extraction of the same source clip
+  reads 3.83% (not confident) - a different number from the 0.21% this document's Python fixture
+  read on ITS OWN separately-saved extraction. That gap is real and worth stating plainly: this
+  clip's excursion margin is sensitive not only to platform but to which run of Python produced the
+  landmarks, on a motion this document already called "marginal on this clip's clean frames alone."
+  The mechanistic bug (hallucinated tail) is fixed and side agreement is real; confidence-threshold
+  agreement on this one specific borderline clip is closer but not perfectly clean. Chasing it
+  further by raising the threshold again would mean tuning to one noisy data point, which the
+  `CONFIDENCE_MARGIN_RATIO` doc comment's own "revisit if a wider clip set narrows that gap"
+  guidance argues against doing prematurely.
+- **3 pre-existing, non-laterality flags remain** (`right`/`stanceWidthRatio`,
+  `right3`/`followThroughHold`, `woman-left2`/`stanceWidthRatio`) - present before this fix too,
+  unrelated to laterality, and small in absolute terms; they read as a large *percentage* only
+  because the comparison band here is built from just 2 synthetic reference clips (a known,
+  separate limitation - see STATE.md's "band is not trustworthy" entry, issue #39). Not addressed
+  by this work.
+
+**Net effect on the original question ("can 8/8 clips deterministically/near-deterministically
+agree"): 7/8 now agree cleanly (side + confidence, or side + mutual honest abstention);
+`woman-right`'s confidence classification sits close to the line but its side pick - the property
+that actually matters for which arm gets measured - is no longer platform-dependent.**
 
 ## Artifacts
 

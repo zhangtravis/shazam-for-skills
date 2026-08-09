@@ -235,17 +235,24 @@ function computeSignal(frames: FrameLandmarks[], config: LateralityConfig, side:
 /**
  * Below this relative margin between the two candidate signals, the pick is
  * not trusted - see `excursionSignal`'s "honest caveat" and
- * docs/PIPELINE.md §4.2. Calibrated against two real measured margins, not
- * derived from theory: a 0.5% margin (free-throw-back's excursion signal -
- * both arms genuinely travel together until release on a well-formed shot)
- * is exactly the case this exists to catch, and sits in the same range as
- * the OLD visibility heuristic's own "essentially a coin flip" margins
- * (~0.2%). A 2.1%-3.3% margin (seen on other real clips, both signals) is
- * treated as decisive. 1% sits between the two - a starting point, not a
- * constant with a derivation; revisit if a wider set of clips shows it
- * wrong in either direction.
+ * docs/PIPELINE.md §4.2. Was 1%, raised to 5% after the on-device parity
+ * experiment (ondevice-parity-findings.md) measured what a 1% floor was
+ * actually letting through: `free-throw-woman-right`, trimmed to its clean
+ * frames via `longestLateralitySegment`, has a TRUE margin of only ~0.2% -
+ * a 1.1% reading on the untrimmed clip was noise-inflated confidence, not a
+ * real signal. `free-throw-woman-left3` sits at ~2.2%, with no hallucinated
+ * tail to blame at all (144/144 frames confidently tracked both sides) -
+ * just a motion whose true left/right difference is inherently that small.
+ * Both cleared the old 1% bar and both independently flipped between
+ * Python and iOS extraction of the SAME clip - proof the bar was too low to
+ * separate "genuinely decisive" from "coin-flip-adjacent," not just theory.
+ * Every other real clip measured lands at 16%+ - a wide gap above both
+ * fragile cases, so 5% sits with real headroom on both sides: comfortably
+ * above the highest known-fragile margin (2.2%), comfortably below the
+ * lowest known-decisive one (16.1%). Revisit if a wider clip set narrows
+ * that gap.
  */
-export const CONFIDENCE_MARGIN_RATIO = 0.01;
+export const CONFIDENCE_MARGIN_RATIO = 0.05;
 
 /** Classifies the two raw signals into a `LateralityMargin`. The signal
  * functions (`peakHeightSignal`/`excursionSignal`/`angularVelocitySignal`)

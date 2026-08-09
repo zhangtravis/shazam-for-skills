@@ -6,6 +6,127 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-01 — Richard (third session)
+
+**TL;DR:** Fixed a real conceptual bug in laterality detection (issue #9) - switched the signal
+from `peak_height` to `excursion` and added a confidence/abstention mechanism so a too-close-to-
+call clip gets rejected instead of silently guessing. Re-extracted the reference band with the
+fix; all 8 clips now resolve confidently. Also got a working Anthropic key and confirmed real
+Claude coaching output is actually good, not just non-crashing.
+
+**What changed**
+
+- `laterality.ts`: signal changed from `peak_height` (final position) to `excursion` (range of
+  motion) in the production config (`content/skills.json`). `peak_height` wasn't just noisy, it
+  was asking the wrong question - on a free throw the guide hand can legitimately end up higher
+  than the shooting hand, so "which hand is highest" picks the wrong arm even with perfect
+  tracking. `excursion` asks "which arm actually moved through the shot" instead, and was
+  measured correct where `peak_height` wasn't (8/8 vs 4/8 on clips checked).
+- `resolveLaterality` now returns `confident`/`marginRatio` - even `excursion` has an honest
+  limit (both hands travel together until release, so margins can be as thin as 0.5% on a
+  genuinely symmetric two-handed finish). `analyzeAttempt` hard-rejects a low-confidence pick
+  (new `ambiguous_laterality` validity failure) rather than confidently diffing against the
+  wrong arm; `extractReferencePoses.ts` excludes an unconfident reference clip's metrics from
+  the pooled band instead of silently pooling it in.
+- Also found and fixed a real bug in the margin math while wiring this in: the ordinary
+  occluded-limb case (one side has no tracked signal at all) was being scored as *unconfident*
+  instead of maximally confident, since "one side is non-finite" and "both sides are non-finite"
+  were treated the same. Fixed - see `laterality.ts`'s `marginRatio`.
+- Re-ran `extractReferencePoses.ts` against all 8 seeded clips - every one now resolves
+  confidently (previously-unconfirmed left/right split from last session is resolved).
+- Got a working `ANTHROPIC_API_KEY`. Ran a real attempt end to end and actually read the coaching
+  text this time - it's good: specific, grounded in the measured metrics, and correctly
+  identified the biggest actual gap (follow-through hold time) rather than something generic.
+- Updated `docs/PIPELINE.md` §4.2, `docs/ARCHITECTURE.md`'s "Known limitation" note, and
+  `docs/decisions/0003-laterality-model.md` (added an Update section rather than rewriting
+  history) to match.
+
+**What this means for you**
+
+1. **If you're adding new reference clips, check the `lateralityConfident`/`marginRatio` log
+   line `extractReferencePoses.ts` now prints per clip.** A clip that gets skipped from the band
+   still gets its own `pose_extractions` row (useful history) but won't be silently corrupting
+   the tolerance profile.
+2. **Real Claude coaching quality is no longer an open question** - it's good. If you want to
+   see it yourself: `npx tsx analyzeAttempt.ts <label> --dry-run` from `scripts/`.
+3. **`CONFIDENCE_MARGIN_RATIO` (1%) is a starting point, not a validated constant** - calibrated
+   against a handful of real clips. If a new clip looks wrongly confident or wrongly abstained,
+   that threshold is the first thing to revisit.
+4. Multi-sport generalization still hasn't started - same as last session, unchanged by this work.
+5. Issue #37 was referenced in the request that drove this session but I can't fetch it (no `gh`
+   CLI, private repo, unauthenticated API 404s) - still needs a human to paste its content in.
+
+## 2026-07-31 — Richard (second session)
+
+**TL;DR:** The full attempt loop runs end to end against the live project now - real video,
+real extraction, real coaching call (when the key works), real rendered stills, real persisted
+row. Built a local UI to look at all of it without an app. One real blocker: the Anthropic key
+in `scripts/.env` is dead, so coaching *quality* is still unverified even though the loop's
+*plumbing* is proven.
+
+**What changed**
+
+- New `coach/` workspace, ported from the archived build: strict tool-use JSON schema, grounding
+  system prompt (now built from `skill.name` instead of hardcoded to basketball - a five-minute
+  change worth doing now, not later), deterministic fallback. Retired the thinner duplicate that
+  was living in `pipeline/src/coachOutput.ts`.
+- `analyzeAttempt.ts` now calls `coach` for real, derives `priorFlaws` from the previous
+  evaluation's own coaching text (not just a joint-name guess), and renders each attempt's own
+  key-frame stills with the real flaw-callout joint - previously only reference clips got stills
+  at all. The render-and-upload loop is shared (`renderKeyFrameStills.ts`) between reference and
+  attempt paths now instead of being reference-only.
+- Widened the renderer's joint set from 4 to 6 (added shoulder/hip) - `coach`'s `Joint` type
+  already declared them, the renderer just hadn't caught up.
+- New `devtools/` directory - a standing home for tools like this, not one-off scratch scripts.
+  First tool: `devtools/review`, a small dependency-free local server + vanilla-JS page for
+  browsing reference clips and attempts against live data - metrics, phases, diffs
+  color-coded in/out-of-band, coaching text, rendered stills. Needed three new read-only
+  `SupabaseStore` methods (`getVideoClipById`, `getPoseExtractionById`,
+  `listAttemptEvaluationsForSkill`, `listSkills`) - nothing else changed there.
+
+**What this means for you**
+
+1. **`ANTHROPIC_API_KEY` needs a real value.** The live run hit a 401 and fell back correctly
+   (logged loudly, no crash, persisted fallback output) - which proves the degrade path works,
+   but nobody has actually seen real Claude coaching output yet. That was the entire point of
+   porting `coach`. If you have a working key, drop it into `scripts/.env` and re-run
+   `npx tsx analyzeAttempt.ts <label>` from `scripts/`.
+2. **`devtools/review` is genuinely useful for this today, not just in principle.** Run
+   `npm run start --workspace devtools-review`, open `http://localhost:4500` - it's already
+   showing all 8 reference clips and the one real attempt from this session.
+3. **Worth a look, not confirmed as a problem:** the 8 newly-seeded reference clips (mixed
+   camera angles, first footage that isn't the original two lab clips) resolve laterality to
+   `left` for 3 of 8, `right` for 5 of 8. Plausible (different people, different angles), but I
+   only rendered-and-checked this by eye for the original two clips, not these eight.
+4. **Multi-sport generalization hasn't started.** `ContractMetrics`, the four phase names
+   (`setup`/`dip`/`release`/`followThrough`), and `checkAttemptValidity`'s wrist-raise check are
+   all still basketball-specific. Real design work, not a quick pass - flagging so it doesn't
+   look forgotten.
+
+**Verified this session**
+
+- A real (non-`--dry-run`) attempt run against the live project: extraction, canonicalization,
+  laterality, diff against the 8-clip pooled band, fallback coaching (real Claude call 401'd),
+  persistence (`video_clips`/`pose_extractions`/`attempt_evaluations`), rendered stills uploaded
+  - all checked directly in Supabase and in `devtools/review`.
+- `devtools/review`'s four API routes against live data, and the actual rendered page in a real
+  browser (confirmed images load - first attempt looked broken but was a screenshot-timing
+  artifact, not a real bug, confirmed via `img.complete`/`naturalWidth`).
+- `npm test --workspace pipeline` → 109/14, `npm test --workspace coach` → 18/4,
+  `npm test --workspace supabase-client` → 7/1. `npx tsc --noEmit` clean in all five workspaces.
+  `npm run check-state --workspace scripts` → ok.
+- Did not re-verify RLS/storage isolation this session (no `SUPABASE_PUBLISHABLE_KEY` on this
+  machine) - nothing touched that area, so no reason to expect it moved.
+
+**Still open**
+
+- Get a working `ANTHROPIC_API_KEY` in, then actually read what Claude says about a real
+  attempt before calling the loop validated.
+- Multi-sport generalization - next up, sequenced after the above since judging output quality
+  on a broken key isn't possible yet and shouldn't be deferred further by a bigger detour.
+- Commits from this session are local only, not pushed - wanted the API-key blocker and the
+  laterality-variance note surfaced before pushing.
+
 ## 2026-07-31 — Richard
 
 **TL;DR:** #9 and #10 are done - `pickShootingSide` is gone, replaced by a declared per-skill

@@ -96,9 +96,15 @@ function compareLandmarks(pyFrames: FrameLandmarks[], iosFrames: FrameLandmarks[
   }
 }
 
-function metricsFor(frames: FrameLandmarks[], laterality: LateralityConfig): ContractMetrics {
+interface RenderableMetrics { metrics: ContractMetrics; side: string; confident: boolean; marginDescription: string }
+
+function metricsFor(frames: FrameLandmarks[], laterality: LateralityConfig): RenderableMetrics {
   const renderable = deriveRenderableClip(frames, laterality);
-  return computePhaseMetrics(renderable.features, renderable.phases, renderable.fps);
+  const metrics = computePhaseMetrics(renderable.features, renderable.phases, renderable.fps);
+  const marginDescription = renderable.lateralityMargin.basis === 'both_limbs'
+    ? `${(renderable.lateralityMargin.marginRatio * 100).toFixed(2)}%`
+    : renderable.lateralityMargin.basis;
+  return { metrics, side: renderable.side, confident: renderable.lateralityConfident, marginDescription };
 }
 
 interface Row { clip: string; metric: string; phase: string; pythonValue: number; iosValue: number; absDiff: number; bandWidth: number | null; pctOfBand: number | null; verdict: string; }
@@ -134,20 +140,35 @@ function main() {
 
     compareLandmarks(pyFrames, iosFrames);
 
-    const pyMetrics = metricsFor(pyFrames, laterality);
-    const iosMetrics = metricsFor(iosFrames, laterality);
+    const py = metricsFor(pyFrames, laterality);
+    const ios = metricsFor(iosFrames, laterality);
 
-    console.log(`  contract metrics (python vs ios):`);
-    for (const name of Object.keys(pyMetrics) as Array<keyof ContractMetrics>) {
-      const py = pyMetrics[name];
-      const ios = iosMetrics[name];
-      const absDiff = Math.abs(py.value - ios.value);
+    // Both platforms run through the SAME production laterality-confidence
+    // gate a real caller would apply (checkLateralityConfidence for a live
+    // attempt, excludedForAmbiguousLaterality for a reference band) - see
+    // ondevice-parity-findings.md and laterality.ts's CONFIDENCE_MARGIN_RATIO.
+    // A per-metric diff is only a meaningful "does the pose measurement
+    // agree" question when BOTH sides are confident; comparing metrics from
+    // an abstained pick just measures how differently two implementations
+    // hallucinate a decision neither trusts, which is not the same finding.
+    const abstainNote = !py.confident || !ios.confident
+      ? ` (laterality NOT CONFIDENT - python: ${py.side} ${py.marginDescription}, confident=${py.confident}; ios: ${ios.side} ${ios.marginDescription}, confident=${ios.confident} - a real caller would reject/exclude this clip, not compare its metrics)`
+      : '';
+    console.log(`  laterality: python=${py.side} (${py.marginDescription}, confident=${py.confident})  ios=${ios.side} (${ios.marginDescription}, confident=${ios.confident})`);
+    console.log(`  contract metrics (python vs ios)${abstainNote}:`);
+    for (const name of Object.keys(py.metrics) as Array<keyof ContractMetrics>) {
+      const pyMetric = py.metrics[name];
+      const iosMetric = ios.metrics[name];
+      const absDiff = Math.abs(pyMetric.value - iosMetric.value);
       const bandRange = band?.[name]?.range;
       const bandWidth = bandRange ? bandRange[1] - bandRange[0] : null;
       const pctOfBand = bandWidth ? (absDiff / bandWidth) * 100 : null;
-      const verdict = pctOfBand === null ? 'n/a (no band)' : pctOfBand < 20 ? 'PARITY HOLDS' : 'FLAGGED - large divergence';
-      console.log(`    ${name.padEnd(24)} python=${py.value.toFixed(2).padStart(8)}  ios=${ios.value.toFixed(2).padStart(8)}  |diff|=${absDiff.toFixed(2).padStart(6)}  bandWidth=${bandWidth?.toFixed(2) ?? 'n/a'}  ${pctOfBand !== null ? pctOfBand.toFixed(0) + '% of band' : ''}  ${verdict}`);
-      rows.push({ clip: label, metric: name, phase: py.phase, pythonValue: py.value, iosValue: ios.value, absDiff, bandWidth, pctOfBand, verdict });
+      const bothConfident = py.confident && ios.confident;
+      const verdict = !bothConfident
+        ? 'ABSTAIN (laterality ambiguous on one or both platforms - not a real divergence)'
+        : pctOfBand === null ? 'n/a (no band)' : pctOfBand < 20 ? 'PARITY HOLDS' : 'FLAGGED - large divergence';
+      console.log(`    ${name.padEnd(24)} python=${pyMetric.value.toFixed(2).padStart(8)}  ios=${iosMetric.value.toFixed(2).padStart(8)}  |diff|=${absDiff.toFixed(2).padStart(6)}  bandWidth=${bandWidth?.toFixed(2) ?? 'n/a'}  ${pctOfBand !== null ? pctOfBand.toFixed(0) + '% of band' : ''}  ${verdict}`);
+      rows.push({ clip: label, metric: name, phase: pyMetric.phase, pythonValue: pyMetric.value, iosValue: iosMetric.value, absDiff, bandWidth, pctOfBand, verdict });
     }
   }
 
