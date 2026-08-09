@@ -43,8 +43,37 @@ still be mutually destructive when replayed out of order.
   and recreates `0004`'s two verbatim. Every `create` is now preceded by its own
   `drop policy if exists`, so `0008` can be replayed safely. That also settles the `0004`
   idempotency item STATE.md was carrying.
-- `docs/session-notes-archive.md` is new. This file hit the 15-entry cap, so the 2026-07-29
-  entry moved there. `check-state` told me to; nothing was deleted.
+- `docs/session-notes-archive.md` is new. This file hit the 15-entry cap, so the three oldest
+  entries (2026-07-29, and both 2026-07-30 early ones) moved there. `check-state` told me to;
+  nothing was deleted.
+
+**Richard: we both wrote `scripts/pythonExtraction.ts`, and I kept mine. Sorry.**
+
+Your `e83cb3c` (ADR 0012) and my #38 landed as an add/add conflict on the same filename. I
+merged rather than rebased, so both histories are intact. What I did with each file:
+
+- `pythonExtraction.ts` — **mine** (173 lines, async `execFile`, 13 tests, an
+  `isExtractorInstalled()` preflight, and it converts `extractReferencePoses` and
+  `devtools/review` too). Yours was the same idea at 66 lines with no tests. Nothing about
+  yours was wrong; mine was just further along. **Your API is gone** — `extractLandmarksPython`
+  is now `extractClipLandmarks`, async, and returns diagnostics via an `onDiagnostic` callback
+  instead of parsing stderr.
+- `analyzeAttempt.ts`, `ingestReferences.ts`, `mocapWorker.ts`, `mocapWorker.test.ts` — mine,
+  after checking your diffs line by line for anything beyond the extraction swap. There wasn't
+  any, so nothing of yours was lost here.
+- `renderKeyFrameStills.ts`, `renderAnnotatedFrame.ts`, `coachWorker.ts`, `workers/package.json`
+  — **yours, untouched.** The concurrent still-rendering race fix and the coachWorker
+  re-download overlap are entirely your work and are in.
+- Your `VISIBILITY_TIMEOUT_SECONDS` 120 → 60 carried over into my `mocapWorker.ts`. Mine had
+  left it at 120 by omission, not on purpose, and your reasoning was measured.
+- `docs/ARCHITECTURE.md` — merged. Your Chromium `CONTEXT_LOST_WEBGL` warning stayed, retitled,
+  because we keep `browserExtraction.ts` as #12's oracle. Your "not fully closed everywhere"
+  paragraph went, since every caller is converted now.
+- `STATE.md` — merged. Your on-device iPhone verification, the light theme, the `extractor/`
+  pytest count and the ~23-25s end-to-end figure are all still in "Works today".
+
+If you'd rather have your version back for any of these, say so and I'll revert that file
+specifically — it is all in `git log`, nothing was squashed away.
 
 **What this means for you**
 
@@ -224,6 +253,149 @@ detection amplifies a small landmark difference into a large metric one. Also: 5
 - `api/test/attempts.test.ts` still fails `tsc` on a stale `VideoClipRow` mock (already in
   STATE.md).
 
+
+## 2026-08-07 — Richard (backend performance pass: attempt extraction moved off the browser
+harness, ~6.7x faster, plus a real race found and fixed along the way)
+
+**TL;DR:** Upload-to-feedback latency was flagged as unacceptable. Measured first rather than
+guessing: the browser-based per-frame-seeking extraction `mocapWorker.ts` used was overwhelmingly
+the dominant cost (20-35s of it), and the Python extractor already built for reference clips
+(`extractor/`, never wired into the live attempt path) was sitting right there. Swapped it in,
+measured 6.7x faster on real clips against the real project, and - the more important finding -
+confirmed this closes a live correctness bug: references were already being measured with Python
+while attempts were measured with the browser, two different instruments grading the same
+comparison. Two smaller wins landed alongside it once real concurrent runs (not just mocked unit
+tests) were exercised.
+
+**What changed**
+
+- New `scripts/pythonExtraction.ts` (mirrors `browserExtraction.ts`'s own factoring) wraps
+  `extractor/extract_poses.py`. `workers/src/mocapWorker.ts` and `scripts/analyzeAttempt.ts` now
+  use it instead of Playwright/`extract.html`; `workers/` drops its Playwright dependency
+  entirely. `scripts/ingestReferences.ts` was already on Python - it now imports the shared
+  helper instead of carrying its own inline copy.
+- Measured, not assumed: extracted all 8 real clips in `scripts/downloads/` with both extractors
+  and diffed the resulting `ContractMetrics` as a fraction of each metric's tolerance-band width.
+  Several clips showed differences exceeding a full band width (one flipped `side` outright, one
+  detected 70/144 frames via browser vs 144/144 via Python on the identical file) - not two valid
+  readings disagreeing slightly, a real accuracy gap on top of the speed one. Full numbers and
+  reasoning: `docs/decisions/0012-attempt-extraction-uses-python.md`.
+- **Found a real bug while verifying end to end, not in a mock:** parallelized
+  `renderKeyFrameStills.ts`'s four still-renders (`Promise.all`, was sequential) as a secondary
+  win, then hit a real, intermittent `ENOENT` on a real run. Root cause: `Promise.all` fails fast
+  on the first rejection without waiting for sibling in-flight work, so a failing phase could let
+  the caller's own cleanup (which deletes the shared source video) run while other phases were
+  still mid-render. Fixed at the root, not the symptom: `renderAnnotatedFrame.ts`'s intermediate
+  temp filename is now a random UUID (collision-proof by construction), and the render loop uses
+  `Promise.allSettled` so one phase failing can't race the others - consistent with this
+  function's existing "skip one bad phase, don't fail the whole clip" philosophy. Verified with 4
+  consecutive clean real end-to-end runs after the fix, where the same sequence had failed
+  roughly 1-in-2 before it.
+- `workers/src/coachWorker.ts` starts its (stateless-by-design) video re-download concurrently
+  with the Claude call instead of after it - they're independent until rendering actually needs
+  both. A `.then`/no-op-`.catch` pair tracks the resolved temp path as soon as it's ready so a
+  Claude failure can't orphan a download finishing in the background afterward.
+- Every change verified against the real, live project (not just mocked tests) - real uploads,
+  real Supabase writes, real Claude calls, cleaned up after each run. `npm test` green across all
+  6 real workspaces (195 tests) plus 4 repeated real end-to-end passes.
+
+**What this means for you**
+
+1. **A full attempt now takes ~23-25s end to end** (was substantially more - the browser
+   extraction step alone took 20-35s, before anything else). Try it yourself:
+   `npx tsx analyzeAttempt.ts <label> --dry-run` from `scripts/`, or a real upload through the app.
+2. **`extractReferencePoses.ts` (legacy) and `devtools/review`'s live-run path are still on the
+   browser harness** - deliberately not touched this pass (the first is already being retired,
+   the second's SSE-streaming server code deserves its own focused look). Not silently
+   inconsistent - flagged in STATE.md.
+3. **The Claude call itself (~13-15s) is now the biggest remaining chunk.** Didn't touch it -
+   model/prompt changes are a coaching-quality decision, not an infra one, and deserve their own
+   explicit call rather than riding in on a performance pass. Worth knowing if more speed is
+   wanted next.
+4. If you're adding a `rebuildReferenceBand`/`pythonExtraction` caller: `extractLandmarksPython`
+   is synchronous (`spawnSync`, matching the pattern `ingestReferences.ts` already established) -
+   fine for a single-job-at-a-time worker, worth knowing if that assumption ever changes.
+
+## 2026-08-06 — Richard (first real phone testing session: 3 real bugs found and fixed getting
+Expo Go working, then a light-theme + attempt-history UI pass on direct feedback)
+
+**TL;DR:** This was the app's first-ever test on a physical device, and it surfaced three real,
+non-obvious bugs that no amount of `expo start --web`/headless testing had caught. Once the loop
+actually worked end to end on a phone, direct UI feedback drove a light-theme pivot (away from
+the dark "Film Room" design), a restructured attempt-history list, and honest error copy.
+
+**Getting Expo Go working at all, in order of discovery:**
+1. **SDK mismatch.** The project was on Expo SDK 57; the Expo Go app on the App Store only
+   supports SDK 54 (a real version wall - reinstalling Expo Go doesn't fix it, there's no newer
+   build available yet). Downgraded `app/`'s `expo`/`expo-*`/`react-native` versions to their
+   SDK-54-compatible set via `npx expo install --fix`.
+2. **Wrong project root.** Even after the downgrade, Expo Go kept reporting SDK 57 - `npm run
+   start --workspace app` doesn't `cd` into `app/` at the OS process level, so Expo's CLI resolved
+   `expo` from a stale copy hoisted at the repo root instead of `app/node_modules`. Fix: always
+   run `expo start` from an actual `cd app` in your own terminal, not via the npm workspace
+   script.
+3. **Stale lockfile duplicating react-native.** `package-lock.json` kept re-pinning the old SDK-57
+   `react-native`/`expo` at the repo root alongside the correct nested SDK-54 copies even after
+   `node_modules` was wiped - Metro then mixed a source file from the stale copy with the codegen
+   tool from the correct one, crashing the bundle (`Unable to determine event arguments for
+   "onModeChange"`). Fixed by deleting both `node_modules` *and* `package-lock.json` and
+   reinstalling from scratch - `expo-doctor` went from 3 failing checks to 18/18 passing.
+4. **`expo-file-system`'s upload API doesn't exist at SDK 54** (`File.upload()`/`UploadTask` was
+   added in a later release than this project is now pinned to). `lib/upload.ts` used to pass the
+   `File` instance directly as a fetch body since it declares `implements Blob` - confirmed live
+   that this silently uploads ZERO bytes on this RN version (PUT still returns 200, but the
+   Storage object is 0 bytes) - `ffprobe` then fails downstream with no streams found. Fixed by
+   reading real bytes via `file.arrayBuffer()` and wrapping them in a genuine `new Blob(...)`,
+   which RN's fetch does recognize. Real cost: back to holding the whole clip in JS memory before
+   upload starts (no way around that without the missing native API), and no more byte-level
+   upload progress (fetch has no progress event).
+5. **`submitAttempt`'s body-less POST** got `Content-Type: application/json` set unconditionally
+   by the shared `request()` helper in `lib/api.ts`, and Fastify rejects that combination outright
+   (`FST_ERR_CTP_EMPTY_JSON_BODY`) before the route - which never reads a body for this call -
+   ever runs. Fixed: only set the header when `init.body` is actually present.
+
+**UI pass, on direct feedback after the first successful attempt:**
+- **Light theme.** `app/theme.ts`'s dark "Film Room" palette (documented in
+  `shazam-planning/docs/ui-design.md`) is now light - a deliberate pivot, not drift, so it's
+  called out explicitly rather than silently diverging from that doc. Token *names* kept stable
+  (every screen already imports by name), only values changed, except `telestrator` (the yellow
+  accent) - left unchanged on purpose, since that exact color is burned into the server-rendered
+  skeleton overlay stills too and would desync from the UI otherwise.
+- **Found while flipping the palette:** four places (`session.tsx`'s active filter chip,
+  `index.tsx`'s "Send to coach" button, `AttemptComparisonCard`'s ribbon, `SkillPicker`'s active
+  option) rendered light-on-yellow or yellow-on-white text that only had contrast by coincidence
+  in the old dark theme (`court` used to be dark, worked as inverted text; `chalk` used to be
+  light). All four fixed to use `chalk` (now the dark token) instead.
+- **Attempt history was "way too long to scroll".** Every previous attempt rendered at full detail
+  (all phases, stills, metrics, drills) in one long list. New `AttemptSummaryRow` component shows
+  just a collapsed row (date, setup-phase YOU/COACH stills, 2-line feedback); tapping opens the
+  existing full `AttemptComparisonCard` in a modal. That card itself needed zero changes.
+- **Processing loading bar already existed and was already correct** (`ProcessingBar.tsx` - real
+  staged progress off `video_clips.processing_status`, not a fake percent bar, matching
+  `ui-design.md`'s own rule). What looked like a missing feature was actually it correctly
+  rendering the ffprobe failure above. The one real gap: `errorMessageFrom` surfaced *any* error's
+  raw `.message`, including a caught exception's stack-trace-like text (confirmed live: the user
+  saw the literal `ffprobe` command line). Now it only trusts `.message` for `status: 'invalid'`
+  (the pipeline's own crafted, user-facing validity messages) - `status: 'error'` always gets a
+  generic, actionable fallback instead.
+- Skill-picker discoverability was raised, then explicitly deferred by the user - not touched.
+
+**What this means for you**
+
+1. **To run Expo Go against this app, `cd app` first, then `npx expo start --clear`** - never
+   `npm run start --workspace app` from the repo root, for the reason above. If you ever see
+   "Project is incompatible with this version of Expo Go" again, check `app/package.json`'s
+   `expo` version against whatever Expo Go's error message says it supports before assuming
+   anything else is wrong.
+2. If Metro ever throws a codegen/native-component parse error after a dependency change, suspect
+   a stale root-hoisted duplicate before anything else - `npx expo-doctor` catches it directly
+   ("Check that no duplicate dependencies are installed").
+3. `app/lib/upload.ts` no longer streams from disk - large clips are held in memory during
+   upload, and there's no upload progress bar anymore (start/done only). Fine at today's clip
+   lengths; revisit if clips get meaningfully longer or upload memory becomes a real problem.
+4. `shazam-planning/docs/ui-design.md` is now stale (still describes the dark theme) and was left
+   that way on purpose - it's the other repo's historical planning record, not live source of
+   truth here.
 
 ## 2026-08-05 — Richard (fifth session, fixed 2 bugs from Travis's review)
 
@@ -952,147 +1124,4 @@ Prefer medians and percentiles to means and extrema anywhere pose data is involv
 
 Migration `0005` (`video_clips.source`) is written into the spec but **not yet created or
 applied**. The implementation plan for #18 is not written yet.
-
-## 2026-07-30 — Travis (second session)
-
-**TL;DR:** Storage is no longer the weak link. Attempt videos and their rendered frames are
-scoped to the owning user, and no client can write to either bucket at all. Issue #3 is closed.
-The first two items below change behaviour you may be relying on.
-
-**What changed**
-
-- `supabase/migrations/0004_storage_access_scoping.sql` is written and applied. It replaces all
-  three policies from `0002`. Reads resolve an object path back to its owning row and reuse
-  `0003`'s `can_read_clip`, so the reference-vs-owner rule is written in one place instead of
-  two. Scope grew past the issue as filed: `rendered-frames` had the identical hole, and the
-  `attempt/` INSERT policy let any signed-in client write anywhere under that prefix.
-- Client writes to storage are gone entirely — dropped, not scoped. Under RLS an absent policy
-  denies, which is the same call `0003` made for the four tables. Every write in the system,
-  row or object, now goes through the service key. One rule, no exceptions.
-- `scripts/test/rlsIsolation.test.ts` grew six storage assertions and now covers both buckets.
-  It uploads real objects and asserts on returned bytes, not just error codes.
-- `paths.ts` and `docs/ARCHITECTURE.md` both still claimed the `attempt/` prefix was
-  anon-writable. Corrected. If you had either of those in your head, that is the bit to drop.
-
-**What this means for you**
-
-1. **Anything reading storage on the publishable key now needs a signed-in user, and only sees
-   its own attempts.** Same shape as the row-level change last session: zero results is correct
-   behaviour, not a bug.
-2. **You cannot upload to either bucket from a client key any more.** Use the service key
-   (`scripts/` already does) or a signed upload URL minted with it. Nothing in `scripts/` needed
-   changing, because the service key carries BYPASSRLS.
-3. **`npm test --workspace scripts` is now 12 tests and uploads real objects.** The "don't run
-   it at the same time as me" warning from last session still stands, and now applies to bucket
-   contents too — the sweep deletes anything under a `rls-test-` folder in either bucket.
-4. **`0002_storage_policies.sql`'s header is now false**, the same way `0001`'s became false
-   last session. Read `0004`'s header instead. Applied migrations do not get edited.
-
-**Worth knowing**
-
-The tests were run **before** the migration and failed on exactly three assertions — B signed
-and downloaded A's attempt video, B reached the rendered frame from A's extraction, and A
-uploaded to an arbitrary `attempt/` path. That is issue #3 reproduced rather than assumed.
-
-One assumption turned out wrong in a useful direction: overwriting another user's existing
-object was *already* denied, because Supabase treats an upsert over an existing object as an
-UPDATE on `storage.objects` and `0002` defined no UPDATE policy. The reachable hole was
-creating new objects, not overwriting them. The assertion stays in place either way.
-
-**Verified this session**
-
-- `npm test --workspace scripts` → 12 passing, against the live database
-- `npm test --workspace pipeline` → 101 passing, 13 files
-- `npm test --workspace supabase-client` → 7 passing
-- `npx tsc --noEmit` clean in all three workspaces
-- `npm run check-state --workspace scripts` → ok
-
-**Still open**
-
-- Whether `0001` matches the live schema is still unverified. The three `storage.objects`
-  policies are now directly measured; the rest of `0001` is not.
-- Migrations are still pasted into Studio by hand (#5, deferred alongside CI).
-
-## 2026-07-30 — Travis
-
-**TL;DR:** RLS policies are live on all four tables. The anon key now reads nothing unless
-someone is signed in, and a signed-in user sees only their own attempts. There is a new test
-that proves this against the real database. Three things below need action from you before
-you next run anything in `scripts/`.
-
-**What changed**
-
-- `supabase/migrations/0003_rls_policies.sql` is written and applied. SELECT-only policies for
-  `authenticated`. There are no write policies at all, which is deliberate: under RLS an absent
-  policy denies, so client writes are impossible by construction rather than by a rule someone
-  has to remember. Every insert still goes through server-side tooling on the secret key.
-- New test lane in `scripts/`. `npm test --workspace scripts` runs `rlsIsolation.test.ts`,
-  which creates two real auth users, signs both in, and checks each can only see its own rows.
-  Six assertions, all passing.
-- New probe: `npm run audit-rls --workspace scripts` reports what the publishable key can read
-  versus what the secret key can read.
-- `supabase-client` now accepts `SUPABASE_PUBLISHABLE_KEY` as well as the legacy
-  `SUPABASE_ANON_KEY`, and has its own small test suite for key resolution.
-- CI is switched off for now. `.github/workflows/ci.yml` is still there;
-  `gh workflow enable CI` brings it back. We are prioritising MVP speed.
-- All seven ADRs are Accepted, including 0003 (laterality) and 0005 (canonicalization), so
-  **#9 and #10 are unblocked**.
-
-**What this means for you**
-
-1. **Add `SUPABASE_PUBLISHABLE_KEY` to your `scripts/.env`.** Supabase dashboard, Project
-   Settings, API Keys, the publishable one. Without it the new tests fail immediately. Your
-   `SUPABASE_SECRET_KEY` is unchanged and everything else in `scripts/` works exactly as
-   before, because the secret key bypasses RLS entirely.
-2. **Do not run `npm test --workspace scripts` at the same time as me.** Its cleanup deletes
-   anything with the `rls-test-` prefix. If our runs overlap, my cleanup can delete your
-   in-flight fixtures. It cannot touch real data, the filters are anchored to that prefix. It
-   will just fail your run in a confusing way.
-3. **If you point anything at the anon/publishable key, expect zero rows.** That is correct
-   behaviour now, not a bug. You need a signed-in user. This is exactly the failure mode that
-   would have looked like a data bug once the app existed, which is why it was worth doing
-   before the app exists.
-4. **`0001_schema.sql`'s header comment is now false.** It still says RLS is intentionally left
-   disabled on these tables. It is not. I did not edit it, because we do not edit applied
-   migrations. Read `0003_rls_policies.sql`'s header instead.
-5. **Storage is now the weak link.** `0002_storage_policies.sql` still lets any signed-in user
-   read the entire `video-clips` bucket, so a row can be hidden while its video stays
-   downloadable. That is issue #3, and I left a comment on it: `paths.ts` builds
-   `<skill>/<role>/<filename>` with no user segment, so #3 cannot be fixed by writing a
-   smarter policy. It needs a user segment in the path, or signed URLs for everything.
-
-**Verified this session**
-
-- `npm test --workspace scripts` → 6 passing, against the live database
-- `npm test --workspace pipeline` → 101 passing, 13 files
-- `npm test --workspace supabase-client` → 7 passing
-- `npx tsc --noEmit` clean in all three workspaces
-- `npm run check-state --workspace scripts` → ok
-- The audit probe measured the publishable key reading 0 rows from all four tables while the
-  secret key sees them
-
-**Process change, same day: we are done with pull requests**
-
-- **Work goes straight to `main` now.** No feature branches required, no PRs. ADR
-  `0008-commit-directly-to-main.md` records it; ADR 0007 is amended to point at it.
-- **`Closes #N` moves into the commit message.** GitHub honours the closing keyword from a
-  commit pushed to the default branch exactly as it did from a PR, so issues still close
-  themselves and the board still matches reality. Nothing about Issues changes.
-- **Two things this makes load-bearing, since CI is also off.** There is now no review and no
-  automated check anywhere:
-  1. `npm test --workspace pipeline` before every push.
-  2. `npm run check-state --workspace scripts` before every push — this is what catches
-     conflict markers, which the old repo committed four separate times.
-- **`SESSION-NOTES.md` is now the only handoff channel.** We used to have two: a PR description
-  per unit of work, and this file per session. One is gone. If an entry does not get written,
-  you can only find out what I did by reading diffs.
-
-**Still open**
-
-- The RLS work above is now merged to `main` (it went through PR #34 before this change).
-- Whether `0001` and `0002` actually match the live schema is still unverified. Only RLS state
-  on the four tables was measured directly.
-- Migrations are still pasted into Studio by hand. That is #5, deferred alongside CI.
-- Next up is **#9, kinematic laterality**, which is your area. It is unblocked and testable
-  against the `real-clip-free-throw-back` fixture that the current heuristic gets wrong.
 

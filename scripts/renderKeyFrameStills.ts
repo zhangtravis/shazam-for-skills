@@ -39,9 +39,25 @@ export interface RenderKeyFrameStillsInput {
   workDir: string;
 }
 
-/** Renders and uploads all four key-frame stills for one extraction.
- * Skips (and warns on) any phase whose frame has no detected image
- * landmarks, rather than failing the whole clip over one bad frame. */
+/** Renders and uploads all four key-frame stills for one extraction, all
+ * four phases concurrently - each is a fully independent (ffmpeg frame
+ * grab, canvas draw, storage upload) chain: different source timestamp,
+ * different local output file, different remote path, nothing shared but
+ * the read-only input video.
+ *
+ * `allSettled`, not `all`: this function never throws over a single phase
+ * failing, on purpose, the same tolerance the "not detected" skip below
+ * already has - a bad frame (or a transient ffmpeg hiccup) shouldn't fail
+ * an otherwise-good attempt over one missing still. This is also a
+ * correctness requirement, not just a nicety, now that the four phases run
+ * concurrently: with `Promise.all`, one phase throwing rejects immediately
+ * WITHOUT waiting for the other three in-flight chains to finish, and the
+ * caller's own `finally` (which deletes the shared source video) can then
+ * run while those other phases are still mid-render - a real, reproduced
+ * intermittent ENOENT this fixes at the root, not just the symptom
+ * (renderAnnotatedFrame.ts's random temp filename is the OTHER half of
+ * that fix - collision-proof either way, but this stops failures from
+ * racing at all). */
 export async function renderKeyFrameStills({
   store,
   skill,
@@ -57,24 +73,32 @@ export async function renderKeyFrameStills({
   await store.ensureBucket(RENDERED_FRAMES_BUCKET);
   fs.mkdirSync(workDir, { recursive: true });
 
-  for (const phase of PHASES) {
-    const frameIdx = phases[phase];
-    const fl = landmarks[frameIdx];
-    if (!fl?.detected || !fl.image) {
-      console.warn(`  ${phase}: frame ${frameIdx} not detected, skipping still`);
-      continue;
+  const results = await Promise.allSettled(
+    PHASES.map(async (phase) => {
+      const frameIdx = phases[phase];
+      const fl = landmarks[frameIdx];
+      if (!fl?.detected || !fl.image) {
+        console.warn(`  ${phase}: frame ${frameIdx} not detected, skipping still`);
+        return;
+      }
+      const stillLocal = path.join(workDir, `${extractionId}_${phase}.png`);
+      await renderAnnotatedFrame({
+        videoPath,
+        timestampSeconds: frameIdx / fps,
+        imageLandmarks: fl.image,
+        side,
+        priorityJoint: priorityJointFor?.(phase) ?? null,
+        outPath: stillLocal,
+      });
+      const remotePath = renderedFramePath(skill, extractionId, phase);
+      await store.uploadObject(RENDERED_FRAMES_BUCKET, remotePath, fs.readFileSync(stillLocal), 'image/png');
+      console.log(`  uploaded ${remotePath}`);
+    }),
+  );
+
+  results.forEach((result, i) => {
+    if (result.status === 'rejected') {
+      console.warn(`  ${PHASES[i]}: still render failed, skipping - ${result.reason}`);
     }
-    const stillLocal = path.join(workDir, `${extractionId}_${phase}.png`);
-    await renderAnnotatedFrame({
-      videoPath,
-      timestampSeconds: frameIdx / fps,
-      imageLandmarks: fl.image,
-      side,
-      priorityJoint: priorityJointFor?.(phase) ?? null,
-      outPath: stillLocal,
-    });
-    const remotePath = renderedFramePath(skill, extractionId, phase);
-    await store.uploadObject(RENDERED_FRAMES_BUCKET, remotePath, fs.readFileSync(stillLocal), 'image/png');
-    console.log(`  uploaded ${remotePath}`);
-  }
+  });
 }

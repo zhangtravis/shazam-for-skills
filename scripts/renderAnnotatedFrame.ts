@@ -5,6 +5,7 @@
 // no guessing, pure coordinate math (see docs/PIPELINE.md §11).
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { createCanvas, loadImage } from 'canvas';
 import {
@@ -62,7 +63,15 @@ export async function renderAnnotatedFrame({
   priorityJoint,
   outPath,
 }: RenderAnnotatedFrameInput): Promise<string> {
-  const stillPath = `${outPath}.still.png`;
+  // Random, not derived from outPath alone: renderKeyFrameStills.ts runs
+  // every phase concurrently, and a retried/re-queued job can call this
+  // again for the same extraction+phase while an earlier attempt's own
+  // still-in-flight ffmpeg/unlink is finishing - two invocations racing on
+  // the identical intermediate filename produced a real, intermittent
+  // ENOENT (one invocation's cleanup unlinking the file the other was still
+  // using). Random makes a collision structurally impossible rather than
+  // just unlikely.
+  const stillPath = `${outPath}.${crypto.randomUUID()}.still.png`;
   await extractStillFrame(videoPath, timestampSeconds, stillPath);
 
   const image = await loadImage(stillPath);
@@ -103,6 +112,10 @@ export async function renderAnnotatedFrame({
   }
 
   fs.writeFileSync(outPath, canvas.toBuffer('image/png'));
-  fs.unlinkSync(stillPath);
+  // force: true, not unlinkSync - this is scratch-file cleanup, not a
+  // correctness step; a random UUID in stillPath's own name already makes a
+  // collision structurally impossible, but there's no reason for cleanup
+  // itself to be able to throw on an already-gone file.
+  fs.rmSync(stillPath, { force: true });
   return outPath;
 }

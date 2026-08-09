@@ -21,7 +21,10 @@ dotenv.config({ path: path.join(HERE, '..', '..', 'scripts', '.env') });
 
 const EXTRACT_JOBS_QUEUE = 'extract_jobs';
 const EVALUATE_JOBS_QUEUE = 'evaluate_jobs';
-const VISIBILITY_TIMEOUT_SECONDS = 120; // must comfortably exceed one clip's real extraction time (~20-30s)
+// One native decode pass (~5-10s worst case) plus still rendering sits well
+// under this. Was 120s when extraction ran in the browser harness; lowered
+// with Richard's ADR 0012 measurements, kept as the merge of #38 and 0012.
+const VISIBILITY_TIMEOUT_SECONDS = 60;
 const TMP_DIR = path.join(HERE, '..', '..', 'scripts', 'downloads', '_worker_tmp');
 const STILLS_WORK_DIR = path.join(HERE, '..', 'output', 'rendered_frames');
 

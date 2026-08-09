@@ -157,19 +157,24 @@ and no WASM.
 | Job | Runs where | Notes |
 |---|---|---|
 | Reference clip extraction | `scripts/pythonExtraction.ts` -> `extractor/` | Offline, batch, no latency pressure. Driven by `scripts/ingestReferences.ts`. |
-| User attempt extraction | **the same module, the same code path** | Asynchronous, not real-time; the target is p50 < 30s ([#24](https://github.com/zhangtravis/shazam-for-skills/issues/24)). The app uploads a clip and never runs a pose model ([#17](https://github.com/zhangtravis/shazam-for-skills/issues/17)): no MediaPipe, no WebView, no `pipeline` in the bundle. |
+| User attempt extraction | **the same module, the same code path**, as of [ADR 0012](decisions/0012-attempt-extraction-uses-python.md) and #38 | Asynchronous, not real-time; the target is p50 < 30s ([#24](https://github.com/zhangtravis/shazam-for-skills/issues/24)). Measured 5-9x faster than the browser harness it replaced; a full attempt (extract → analyze → coach → complete) now runs ~23-25s end to end, Claude call included. The app uploads a clip and never runs a pose model ([#17](https://github.com/zhangtravis/shazam-for-skills/issues/17)): no MediaPipe, no WebView, no `pipeline` in the bundle. |
 | Angle / key-event / DTW / diff math | `pipeline/` (shared, platform-agnostic) | Identical math regardless of which job produced the landmarks - see `docs/PIPELINE.md` for the full implementation guide, including the failure modes that shaped this design. |
 
 **Sharing one runtime is a correctness requirement, not just deduplication.**
 A tolerance band is a measurement comparison: `diffMetric` asks whether a
 user's value falls inside a range built from reference clips. That is only
 meaningful if both numbers came from the same instrument. Extract references
-with MediaPipe's native binding and attempts with the WASM build under a CPU
-delegate, and any systematic difference between those two implementations
-lands in the user's diff *as if it were a form error* - a constant offset on
-every user, invisible in testing because both paths "work", and
-indistinguishable from real coaching signal. Two extraction runtimes means
-every band is calibrated to an instrument that does not measure the user.
+with one implementation and attempts with another, and any systematic
+difference between them lands in the user's diff *as if it were a form
+error* - a constant offset on every user, invisible in testing because both
+paths "work", and indistinguishable from real coaching signal. **This was
+true in production, not just a theoretical risk**: before ADR 0012,
+`ingestReferences.ts` extracted references with the Python extractor while
+`mocapWorker.ts` extracted attempts with the browser harness - measured
+divergence between the two on real clips exceeded a full tolerance-band
+width on several metrics, and flipped `side` outright on one clip. Closed
+for the two paths that matter most (production attempts, and
+`scripts/analyzeAttempt.ts`, the dev-loop CLI that rehearses them locally).
 
 **The swap has landed.** Every caller - `workers/mocapWorker.ts`,
 `scripts/analyzeAttempt.ts`, `scripts/ingestReferences.ts`,
@@ -203,6 +208,14 @@ extracted under WASM. Running both jobs on one engine removes it. It does
 **not** yet establish that the native numbers are the CORRECT ones; that is
 still #12, and `extractor/README.md`'s ffmpeg-normalization gap is the
 leading suspect for the residual.
+
+**Known-fragile, if you do run the kept browser path as #12's oracle:**
+headless-Chromium MediaPipe extraction opens a WebGL context internally
+even with `delegate: 'CPU'` - watch for `WebGL: CONTEXT_LOST_WEBGL`. The
+failure mode to fear is silence rather than a crash; the previous build hit
+a `PoseLandmarker` timestamp bug where every clip after the first returned
+zero detections with no error at all. Do not invest in Chromium GPU-flag
+tuning.
 
 ## Data model
 
@@ -279,15 +292,18 @@ stand-in vs. the eventual production shape from `docs/design/README.md`):
 3. App     POST /v1/attempts/:id/submit
    api/    marks processing_status='processing', enqueues extract_jobs
 4. mocapWorker.ts   extract_jobs -> download clip -> ffprobe for fps ->
-                    extract (scripts/pythonExtraction.ts -> extractor/) ->
+                    extract (scripts/pythonExtraction.ts -> extractor/,
+                    same as scripts/analyzeAttempt.ts - ADR 0012) ->
                     analyzeAttempt() -> invalid: mark 'invalid', done. valid:
-                    createPoseExtraction, render BASE stills, mark
-                    'analyzing', enqueue evaluate_jobs
+                    createPoseExtraction, render BASE stills (all four
+                    phases concurrently), mark 'analyzing', enqueue
+                    evaluate_jobs
 5. coachWorker.ts   evaluate_jobs -> re-derive the diff (alignAndDiff, cheap
-                    and pure - not persisted twice) -> generateFeedback() ->
-                    createAttemptEvaluation -> render the flaw-callout pass
-                    onto the stills (two-pass rendering, docs/PIPELINE.md
-                    §11) -> mark 'complete'
+                    and pure - not persisted twice) -> re-download the clip
+                    concurrently with generateFeedback() (independent of
+                    each other - ADR 0012) -> createAttemptEvaluation ->
+                    render the flaw-callout pass onto the stills (two-pass
+                    rendering, docs/PIPELINE.md §11) -> mark 'complete'
 6. App     polls GET /v1/attempts/:id every ~2s until status is terminal
 ```
 
@@ -315,13 +331,15 @@ stand-in vs. the eventual production shape from `docs/design/README.md`):
   never needed direct database access in the first place, `api/` (holding
   the service key server-side) was always meant to be the only thing with
   real access once auth exists too.
-- **Extraction** (`scripts/pythonExtraction.ts`) is shared by every caller:
+- **Extraction** (`scripts/pythonExtraction.ts`, wrapping
+  `extractor/extract_poses.py`) is shared by every caller:
   `scripts/analyzeAttempt.ts`, `scripts/ingestReferences.ts`,
   `scripts/extractReferencePoses.ts`, `workers/src/mocapWorker.ts`, and
   `devtools/review`'s live run. One entrypoint, no branching on job type -
   the shape #38 requires. `mocapWorker.ts` no longer runs a static file
   server or a Chromium session at all; the extractor reads the temp file
-  straight off disk.
+  straight off disk. **`scripts/browserExtraction.ts` still exists** but
+  has no caller: it is kept only as the oracle #12 grades against.
 
 ## Storage buckets
 
