@@ -8,7 +8,7 @@
 
 **Last updated:** 2026-08-08 · Merged: Travis (#3 storage RLS reassert, #38 unified extractor,
 #41 phase-detection fix) + Richard (ADR 0012 Python extraction, ADR 0013 progressive rendering,
-ADR 0014 video cleanup/local storage, phone-testing fixes)
+ADR 0014 video cleanup/local storage, phone-testing fixes, SDK 57 + EAS dev build for real upload)
 
 ## Works today
 
@@ -23,9 +23,11 @@ ADR 0014 video cleanup/local storage, phone-testing fixes)
   OR-ing past `0004`; `0008` drops them, replay-safe. Ownership still vacuous until auth (#4).
 - **#41 phase detection fixed** - smoothing window widened 5→9; all six contract metrics now read
   `'ok'` on `right2`. Small residual: `dip` kneeBend still off (165.9° vs 149/134.2°).
-- **Phone upload actually works** (`fetch()` a `file://` URI, take `.blob()` off the Response).
-  **Validity gate judges the shot, not the whole clip.** **Duplicate `attempt_evaluations` rows
-  fixed** (pgmq redelivery; dedupes to latest/clip). Verified on a physical iPhone via Expo Go.
+- **App back on SDK 57 + an EAS development build** - `expo-file-system`'s native `File.upload()`
+  only exists past SDK 54; restored it instead of patching more JS-side workarounds (chase is in
+  SESSION-NOTES.md). `eas.json`/`app.config.js` EAS-linked, `expo-doctor` 20/20 - **needs a human**
+  to finish (below). **Validity gate judges the shot, not the whole clip. Duplicate
+  `attempt_evaluations` rows fixed** (pgmq redelivery; dedupes to latest/clip).
 - All migrations `0001`–`0008` applied. Bands use declared width from `content/skills.json`.
   `devtools/review`: stage debugger, scrubbable overlay, feature chart, live upload, Compare tab.
 - `pipeline` 138, `coach` 18, `api` 13, `supabase-client` 7, `reference-bands` 7, `workers` 18,
@@ -43,12 +45,11 @@ the app's scrubbable overlay player (no endpoint exposes raw `pose_extractions.l
   <skill>/` with a `.txt` prompt each. Both validation gates dropped from v1 (ADR 0011; #19/#20).
 - **Never replay `0002_storage_policies.sql`** — recreates the anon grants `0008` removed.
   Policies are PERMISSIVE; they OR together.
-- **#12, open half of #38: are the native numbers RIGHT?** Worst drift 36%/157%/61%. Phase
-  detection is only ~40% of it — the floor is real landmark disagreement (median 1.1cm/joint).
-  `browserExtraction.ts` is callerless but KEPT as #12's only oracle.
-- Claude's own call (~13-15s) is now the biggest remaining latency chunk - a coaching-quality
-  lever, deliberately untouched. The redelivery-causes-duplicate-rows root cause isn't fixed,
-  only its read-side symptom.
+- **#12, open half of #38: are the native numbers RIGHT?** Worst drift 36%/157%/61%; ~40% is
+  phase detection, rest is real landmark disagreement (median 1.1cm/joint). `browserExtraction.ts`
+  is callerless but KEPT as #12's only oracle.
+- Claude's own call (~13-15s) is now the biggest remaining latency chunk, deliberately untouched.
+  Redelivery-causes-duplicate-rows root cause isn't fixed, only its read-side symptom.
 - **`npm run rebuild-band --workspace scripts [skill]`** re-derives a band without ingesting.
   Live `reference_bands` row predates the band formula AND #41's fix — rerun to pick up both.
 - Laterality margins are a discriminated union (#42) - narrow on `basis` before reading
@@ -56,6 +57,9 @@ the app's scrubbable overlay player (no endpoint exposes raw `pose_extractions.l
 
 ## Blocked / needs a human
 
+- **`eas build --profile development --platform ios` must run once, interactively, in your own
+  terminal** — iOS credentials (cert + provisioning profile) never existed; EAS can't generate
+  them without your Apple ID auth (2FA). Then `npx expo start --dev-client`, not plain `expo start`.
 - **The band is not trustworthy and attempts are self-graded (#39).** `free-throw-woman-left2` is
   both a seeded reference clip and the attempt used to verify the loop. Plumbing proven, not quality.
 - **Camera angle is computed, stored, ignored (#40)** — shooter-confounded, settle with one Flow

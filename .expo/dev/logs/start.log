@@ -1,0 +1,21 @@
+{"_e":"root:init","_t":1785997337419,"format":"v0-jsonl","version":"57.0.11"}
+{"_e":"env:mode","_t":1785997337420,"nodeEnv":"development","babelEnv":"development","mode":"development"}
+{"_e":"env:load","_t":1785997337421,"mode":"development","files":[],"env":{}}
+{"_e":"root:init","_t":1785997349382,"format":"v0-jsonl","version":"57.0.11"}
+{"_e":"env:mode","_t":1785997349383,"nodeEnv":"development","babelEnv":"development","mode":"development"}
+{"_e":"env:load","_t":1785997349384,"mode":"development","files":[],"env":{}}
+{"_e":"devserver:start","_t":1785997350023,"mode":"development","web":true,"baseUrl":"","asyncRoutes":false,"routerRoot":"../../../app","serverComponents":false,"serverActions":false,"serverRendering":false,"apiRoutes":false,"exporting":false}
+{"_e":"metro:config","_t":1785997350273,"serverRoot":"../../..","projectRoot":"../../..","exporting":false,"flags":{"autolinkingModuleResolution":false,"serverActions":false,"serverComponents":false,"reactCompiler":false,"optimizeGraph":false,"treeshaking":false,"logbox":false}}
+{"_e":"expo:dev-tools-plugin:load","_t":1785997350346,"plugins":[]}
+{"_e":"metro:instantiate","_t":1785997350689,"atlas":false,"workers":6,"host":"::","port":8083}
+{"_e":"metro:client_log","_t":1785997356567,"level":"error","data":["Project is incompatible with this version of Expo Go\n\nThe project you requested requires a newer version of Expo Go.\n\nHow to fix this error:\n\nDownload the latest version of Expo Go from the App Store."]}
+{"_e":"metro:client_log","_t":1785997383558,"level":"error","data":["Project is incompatible with this version of Expo Go\n\nThe project you requested requires a newer version of Expo Go.\n\nHow to fix this error:\n\nDownload the latest version of Expo Go from the App Store."]}
+{"_e":"root:init","_t":1785998836290,"format":"v0-jsonl","version":"57.0.11"}
+{"_e":"env:mode","_t":1785998836291,"nodeEnv":"development","babelEnv":"development","mode":"development"}
+{"_e":"env:load","_t":1785998836292,"mode":"development","files":[],"env":{}}
+{"_e":"devserver:start","_t":1785998838358,"mode":"development","web":true,"baseUrl":"","asyncRoutes":false,"routerRoot":"../../../app","serverComponents":false,"serverActions":false,"serverRendering":false,"apiRoutes":false,"exporting":false}
+{"_e":"metro:config","_t":1785998838583,"serverRoot":"../../..","projectRoot":"../../..","exporting":false,"flags":{"autolinkingModuleResolution":false,"serverActions":false,"serverComponents":false,"reactCompiler":false,"optimizeGraph":false,"treeshaking":false,"logbox":false}}
+{"_e":"expo:dev-tools-plugin:load","_t":1785998838649,"plugins":[]}
+{"_e":"metro:instantiate","_t":1785998839125,"atlas":false,"workers":6,"host":"::","port":8083}
+{"_e":"metro:client_log","_t":1785998845638,"level":"error","data":["Project is incompatible with this version of Expo Go\n\nThe project you requested requires a newer version of Expo Go.\n\nHow to fix this error:\n\nDownload the latest version of Expo Go from the App Store."]}
+{"_e":"metro:client_log","_t":1785998859298,"level":"error","data":["Project is incompatible with this version of Expo Go\n\nThe project you requested requires a newer version of Expo Go.\n\nHow to fix this error:\n\nDownload the latest version of Expo Go from the App Store."]}

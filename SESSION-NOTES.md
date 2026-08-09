@@ -12,6 +12,69 @@ reconstructed from `git log`. That part cannot.
 For "what is true right now" rather than "what changed", read `STATE.md` instead.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
+
+## 2026-08-08 — Richard (upload chase resolved: it was never a fixable JS bug, moved to an EAS
+development build to restore the native upload API SDK 54 doesn't have)
+
+**TL;DR:** Four upload "fixes" in a row hadn't worked because none of them could work - the app
+was missing a real capability, not running buggy JS. Found by reviewing this session's own commit
+history on the user's suggestion: the ORIGINAL `app/lib/upload.ts` used `File.upload()` (native
+streaming, real progress, no memory tricks) and that's what the user remembered working. It was
+removed during the SDK 57→54 downgrade because `expo-file-system` only gained that API in a
+release newer than 54. Bumped back to SDK 57 and set up an EAS development build instead of
+continuing to patch around the gap.
+
+**The chase, for the record (each looked like "the fix" until actually run):**
+1. `new Blob([await file.arrayBuffer()])` - throws outright, RN's Blob polyfill can't construct
+   from raw JS data.
+2. `fetch(file://uri).blob()` then `fetch(uploadUrl, {body})` - worked for at least one clip, then
+   hit "Network request timed out" for both a large library-picked clip and (confirmed by the
+   user) a normal 720p recording - not a size problem specifically.
+3. Same Blob via raw `XMLHttpRequest` (explicit timeout, real `xhr.upload.onprogress`) - same
+   symptom, no improvement.
+4. A raw `ArrayBuffer` XHR body was considered and rejected without shipping it: read RN's own
+   `convertRequestBody.js` directly - an ArrayBuffer body gets synchronously base64-encoded on the
+   JS thread before sending. Worse for a large file, not better.
+
+None of these were wrong reasoning, exactly - each was a real, working RN pattern in general, just
+not for this. The actual fix was recognizing the pattern: every attempt was trying to reconstruct
+"stream a big file to a URL reliably" using web-platform primitives RN's bridge doesn't handle as
+well as a real native upload task does, because the real native upload task (`File.upload()`) was
+the one thing removed by the SDK downgrade.
+
+**What changed**
+
+- `app/package.json` back to `expo ~57.0.8` (same process as the downgrade, reversed:
+  `expo install --fix`, then a clean `node_modules`/lockfile reinstall - `expo-doctor` 20/20).
+- `app/lib/upload.ts` restored to `File.upload()`, keeping the caller-supplied `mimeType` fix from
+  later (the original hardcoded `video/mp4`; `mimeTypeFor()` correctly sends `video/quicktime` for
+  iOS's real `.mov` output - that later fix had to survive the revert, and does).
+- `app/app.config.js`: two new plugins SDK 57 requires (`expo-image`, `expo-status-bar` - couldn't
+  auto-write since this is a dynamic config); `owner`/`extra.eas.projectId` linking to an EAS
+  project that already existed for this app (`@rgu0114/shazam-for-skills`, presumably the original
+  hackathon plan's "insurance scaffold build," never actually used); `ITSAppUsesNonExemptEncryption:
+  false` (flagged by `eas build` - no custom encryption here, so the honest answer). New
+  `app/eas.json` - one `development` profile (`developmentClient: true`, `distribution: internal`).
+  `expo-dev-client` installed, required for that profile.
+- Also fixed two small light-theme leftovers found while touching this: `app.config.js`'s
+  `backgroundColor`/`userInterfaceStyle` and `_layout.tsx`'s `<StatusBar>` were both still at their
+  original dark-theme values (white status bar icons, dark splash) - now light/`dark`, matching
+  the actual theme pivot from earlier this week.
+
+**What this means for you**
+
+1. **`eas build --profile development --platform ios` needs to run once, interactively, in your
+   own terminal.** Ran it here `--non-interactive` and it failed cleanly: this project's iOS
+   credentials (distribution cert + provisioning profile) have never been created, and EAS can't
+   generate them without your Apple ID auth (2FA included) - not something scriptable from here.
+   Once you've done that once, credentials are stored on EAS's servers and later builds (mine or
+   yours) can run non-interactively.
+2. Once the build finishes, install it on your phone via the link/QR EAS gives you - it replaces
+   Expo Go for this app going forward. Start the dev server with `npx expo start --dev-client`
+   (not plain `expo start`) - `cd app` first still applies, same reasoning as before.
+3. This should be the last upload fix needed - `File.upload()` doesn't have the Blob/base64/timeout
+   problems every SDK-54 workaround hit, by construction, not by another guess.
+
 ## 2026-08-08 — Travis (#3 reopened: storage RLS was open to anon the whole time)
 
 **TL;DR:** The 3 red tests in `rlsIsolation.test.ts` were not a flaky test or a missing
@@ -1028,84 +1091,4 @@ in `scripts/.env` is dead, so coaching *quality* is still unverified even though
   on a broken key isn't possible yet and shouldn't be deferred further by a bigger detour.
 - Commits from this session are local only, not pushed - wanted the API-key blocker and the
   laterality-variance note surfaced before pushing.
-
-## 2026-07-31 — Richard
-
-**TL;DR:** #9 and #10 are done - `pickShootingSide` is gone, replaced by a declared per-skill
-laterality config plus a canonicalization stage, exactly as your ADRs specced. Along the way I
-found and fixed a real bug your design didn't anticipate: a naive kinematic signal can get
-fooled by an occluded landmark's noise, not just be unable to discriminate the way visibility
-was. Not pushed yet - wanted to flag the bug and the canonicalization finding below before this
-lands on `main`.
-
-**What changed**
-
-- `pipeline/src/laterality.ts` (new) - `resolveLaterality(frames, config)` replaces
-  `pickShootingSide`. Only `dominant_limb` is implemented (basketball's only model);
-  `bilateral_symmetric`/`stance_handedness` are typed but throw - nothing needs them yet, and I'd
-  rather throw than guess at an implementation with no consumer to validate it against.
-- `pipeline/src/canonicalize.ts` (new) - `canonicalizeFrames` rotates world landmarks into a
-  body-relative frame per your spec (yaw from the shoulder line, rotate about y only).
-- `content/skills.json` gained a `laterality` block. `analyzeReferenceClip`/`analyzeAttempt`/
-  `deriveRenderableClip` all take a `LateralityConfig` param now - that's the breaking signature
-  change, and `scripts/extractReferencePoses.ts`/`analyzeAttempt.ts` are updated for it.
-- Stage order matches `docs/design/README.md`'s diagram: canonicalize → laterality → validity →
-  features → phases → metrics.
-
-**The bug, since it's the part your ADRs didn't anticipate**
-
-First pass at `dominant_limb` (peak wrist height, no confidence check) picked the WRONG arm on
-`real-clip-free-throw-right` - a side-view clip with one clearly-tracked shooting arm, the case
-that should've been easy. Rendered the actual frames to check (frame 116, the known release, vs.
-frame 44, where the far wrist hit a more extreme height). The far wrist's own image-space
-visibility at frame 44 is 0.23, against 0.92 for the near wrist same frame. MediaPipe still
-returns a world-space guess for a landmark it can't see, and that guess can be MORE extreme than
-the true signal, not just noisier. Fix: every signal (`peak_height`, `excursion`,
-`angular_velocity`) now only looks at frames where the relevant landmarks clear
-`metrics.ts`'s existing 0.5 visibility bar. Full writeup: `docs/PIPELINE.md` §4.2.
-
-**What this means for you**
-
-1. **Canonicalization is measurably a no-op for the current six metrics** - verified against
-   both real fixtures, not assumed. `elbowAngle`/`kneeAngle` are single-joint angles (rotation-
-   invariant by construction), `elbowFlare` is measured against a fixed axis-aligned vertical
-   (also rotation-invariant under a y-axis rotation specifically), `stanceWidthRatio` is a
-   distance ratio (rotation preserves distances). The stage is real and worth having - a future
-   decomposed flare metric or a renderer needs the frame it establishes - but don't expect it to
-   have changed any number you're looking at today, and don't write docs implying it did.
-   `docs/PIPELINE.md` §4.1 has the full argument if you want to check my math.
-2. **`free-throw-back`'s exact `setup`/`dip` phase indices are no longer asserted in tests.**
-   Its release is a genuinely near-symmetric two-handed finish (rendered and looked - both arms
-   extend together toward the rim). Even confidence-gated, its two candidate signals land a few
-   percent apart, not the wide margin `free-throw-right` shows. That's not a bug I introduced;
-   it's the same back-view ambiguity `docs/PIPELINE.md` §4 has warned about all along, now backed
-   by a real measurement instead of a prediction. `release`/`followThrough` still match exactly.
-3. **The estimated-yaw-from-setup-window idea in the original canonicalization spec isn't what's
-   built.** `docs/design/README.md`'s diagram runs canonicalize BEFORE key-event detection, so
-   "the setup phase" doesn't exist yet at that point - it'd be circular. Used the whole-clip
-   shoulder-line average instead (already-existing `computeCameraOrientation`), which its own doc
-   comment already argued is robust for this specific motion. Flag if you wanted the narrower
-   window enough to reorder the pipeline stages for it.
-4. **content/skills.json shape changed** (new `laterality` field) - if you've got a script or
-   note referencing its old shape, it still has everything it had before, just with one more key.
-
-**Verified this session**
-
-- `npm test --workspace pipeline` → 115 passing, 14 files (up from 101/13)
-- `npm test --workspace supabase-client` → 7 passing
-- `npx tsc --noEmit` clean in all three workspaces
-- `npm run check-state --workspace scripts` → ok
-- Did NOT run `npm test --workspace scripts` (the live RLS isolation suite) - this machine's
-  `scripts/.env` doesn't have `SUPABASE_PUBLISHABLE_KEY` yet. Nothing in this session touched
-  RLS/storage, so I don't expect it to have moved, but it's still unverified by me.
-
-**Still open**
-
-- Not pushed. Want a look at the occlusion-noise fix and the canonicalization no-op finding
-  before this lands, since both are real findings your ADRs didn't call out.
-- `bilateral_symmetric`/`stance_handedness` remain unimplemented (throw with a message pointing
-  at ADR 0003) - whoever adds the next skill needing either will need to design the actual
-  downstream wiring, not just the signal math.
-- Reference clips beyond the original four are sitting in `scripts/downloads/` unseeded
-  (`free-throw-right3`, four `free-throw-woman-*` clips) - separate task, didn't touch them here.
 

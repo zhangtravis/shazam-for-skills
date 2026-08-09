@@ -17,7 +17,13 @@ export default function RootLayout() {
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="session" options={{ title: 'Film Session' }} />
       </Stack>
-      <StatusBar style="light" />
+      {/* "dark" = dark icons/text, correct for the app's light theme (see
+          theme.ts) - was "light" from before that pivot, invisible on a
+          light background. The camera screen sits under this same global
+          setting; not split per-screen for now since it isn't blocking
+          anything - a real follow-up if it reads poorly over the live
+          viewfinder in practice. */}
+      <StatusBar style="dark" />
     </>
   );
 }

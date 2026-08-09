@@ -30,6 +30,24 @@ const TELESTRATOR = '#FFD447';
 const CHALK = '#F2F4F6';
 const FLAG = '#FF6B4A';
 
+// Mirrors devtools/review/public/app.js's drawSkeleton exactly (same
+// constant, same reasoning) - MediaPipe `visibility` scores "unoccluded in
+// the image", not "did the model track this joint". On a side-view clip the
+// far arm sits below this bar for the whole clip (measured: left elbow
+// averages 0.16 on free-throw-right, never once clears 0.5) while the model
+// still emits stable, anatomically plausible coordinates for it. This used
+// to make renderAnnotatedFrame DROP those landmarks entirely - the exact
+// "whole far arm vanishes" bug the devtool's own drawSkeleton was fixed for
+// (see SESSION-NOTES 2026-08-03/04) - except that fix only ever landed in
+// the devtool's client-side JS, never here, so every REAL user-facing still
+// (an attempt's or a reference clip's, via renderKeyFrameStills) has been
+// shipping with the bug the whole time. Low-confidence joints now draw
+// dashed + dimmed instead of not at all - shows what the model actually
+// produced rather than pretending it saw nothing.
+const CONFIDENT_VISIBILITY = 0.5;
+const TELESTRATOR_DIM = 'rgba(255, 212, 71, 0.5)';
+const CHALK_DIM = 'rgba(242, 244, 246, 0.5)';
+
 // Full six-joint set `coach`'s Joint type declares, not just the four
 // basketball's own metrics touch - a future skill's priority joint (e.g.
 // hip rotation in a golf swing) must already be drawable here.
@@ -80,25 +98,35 @@ export async function renderAnnotatedFrame({
   ctx.drawImage(image, 0, 0);
 
   const points = imageLandmarks.map(([x, y]) => [x * image.width, y * image.height]);
-  const visible = imageLandmarks.map(([, , , v]) => v >= 0.5);
+  const confident = imageLandmarks.map(([, , , v]) => v >= CONFIDENT_VISIBILITY);
 
-  ctx.strokeStyle = TELESTRATOR;
-  ctx.lineWidth = 3;
-  for (const [a, b] of POSE_CONNECTIONS) {
-    if (visible[a] && visible[b]) {
+  // Low-confidence pass first so the confident skeleton draws over it
+  // wherever the two overlap, rather than being dimmed by it - same order
+  // as the devtool's drawSkeleton.
+  for (const confidentPass of [false, true]) {
+    ctx.setLineDash(confidentPass ? [] : [4, 3]);
+    ctx.strokeStyle = confidentPass ? TELESTRATOR : TELESTRATOR_DIM;
+    ctx.lineWidth = 3;
+    // An edge is only confident when BOTH endpoints are - one uncertain
+    // endpoint is enough to make the whole segment uncertain.
+    for (const [a, b] of POSE_CONNECTIONS) {
+      if ((confident[a] && confident[b]) !== confidentPass) continue;
       ctx.beginPath();
       ctx.moveTo(points[a][0], points[a][1]);
       ctx.lineTo(points[b][0], points[b][1]);
       ctx.stroke();
     }
+    ctx.fillStyle = confidentPass ? CHALK : CHALK_DIM;
+    points.forEach(([x, y], i) => {
+      if (confident[i] !== confidentPass) return;
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, 2 * Math.PI);
+      ctx.fill();
+    });
   }
-  ctx.fillStyle = CHALK;
-  points.forEach(([x, y], i) => {
-    if (!visible[i]) return;
-    ctx.beginPath();
-    ctx.arc(x, y, 4, 0, 2 * Math.PI);
-    ctx.fill();
-  });
+  // Don't leave a dash pattern on a context the flaw-callout circle below
+  // (always solid) also draws into.
+  ctx.setLineDash([]);
 
   if (priorityJoint) {
     const [leftIdx, rightIdx] = JOINT_TO_LANDMARKS[priorityJoint];
