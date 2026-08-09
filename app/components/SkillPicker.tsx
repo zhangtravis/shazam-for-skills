@@ -68,5 +68,9 @@ const styles = StyleSheet.create({
   sheet: { backgroundColor: colors.panel, borderRadius: radii.card, margin: layout.screenGutter, padding: spacing.sm },
   option: { paddingVertical: spacing.md, paddingHorizontal: spacing.md, minHeight: layout.minTouchTarget, justifyContent: 'center' },
   optionText: { ...type.body, color: colors.chalk },
-  optionTextActive: { color: colors.telestrator },
+  // Bold chalk, not telestrator text - this one wasn't a token-reuse bug
+  // like the others (it was already telestrator-on-dark-panel before, and
+  // that had fine contrast), but yellow text directly on a now-white panel
+  // doesn't, so it gets the same fix: dark, not accent-colored, text.
+  optionTextActive: { color: colors.chalk, fontWeight: '700' },
 });

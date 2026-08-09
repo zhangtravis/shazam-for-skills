@@ -41,11 +41,43 @@ describe('checkAttemptValidity - degenerate input rejection', () => {
     expect(r.failure).toBe('no_person');
   });
 
-  it('rejects a clip where the person is only intermittently visible', () => {
-    const frames = Array.from({ length: 20 }, (_, i) => shotFrame(0.5, i, i < 6)); // 30% detected
+  it('rejects a clip whose only real detected run is too short to be a shot (not overall rate - see below)', () => {
+    // 6 consecutive detected frames, well under MIN_SEGMENT_DETECTED_FRAMES -
+    // too short to trust regardless of what the rest of a longer clip looks
+    // like, which is the point: this is a per-segment floor, not a
+    // whole-clip fraction.
+    const frames = Array.from({ length: 20 }, (_, i) => shotFrame(0.5, i, i < 6));
     const r = checkAttemptValidity(frames, 'right');
     expect(r.valid).toBe(false);
-    expect(r.failure).toBe('low_detection_rate');
+    expect(r.failure).toBe('no_contiguous_segment');
+  });
+
+  it('accepts a clip with heavy dead time around a real shot - the actual bug this fixed', () => {
+    // Confirmed live: a real ~30s attempt with solid stretches out of frame
+    // before/after the shot used to get rejected by a whole-clip
+    // detection-rate threshold. Here: 60 frames total, only the middle 16
+    // are detected (a real shot-shaped wrist arc) - 27% overall detection,
+    // well under the OLD 50% threshold, but a real shot is genuinely there.
+    const wristYs = [0.6, 0.6, 0.58, 0.5, 0.4, 0.3, 0.2, 0.15, 0.15, 0.2, 0.3, 0.4, 0.5, 0.58, 0.6, 0.6];
+    const dead = (i: number) => shotFrame(0.5, i, false);
+    const frames = [
+      ...Array.from({ length: 22 }, (_, i) => dead(i)),
+      ...wristYs.map((y, i) => shotFrame(y, 22 + i)),
+      ...Array.from({ length: 22 }, (_, i) => dead(38 + i)),
+    ];
+    const r = checkAttemptValidity(frames, 'right');
+    expect(r.valid).toBe(true);
+    expect(r.detectionRate).toBeCloseTo(16 / 60, 2); // still low overall - diagnostics only, not the gate
+  });
+
+  it('merges a brief mid-shot dropout instead of splitting one real shot into two too-short segments', () => {
+    // A single missed frame (motion blur, brief occlusion) in the middle of
+    // an otherwise continuous shot must not fail the clip - MAX_GAP_FRAMES
+    // bridges it into one segment.
+    const wristYs = [0.6, 0.55, 0.5, 0.4, 0.3, 0.2, 0.15, 0.2, 0.3, 0.4, 0.5, 0.55, 0.6];
+    const frames = wristYs.map((y, i) => shotFrame(y, i, i !== 6)); // drop one frame mid-shot
+    const r = checkAttemptValidity(frames, 'right');
+    expect(r.valid).toBe(true);
   });
 
   it('rejects someone standing still (no meaningful wrist travel)', () => {

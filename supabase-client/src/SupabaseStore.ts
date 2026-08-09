@@ -320,12 +320,26 @@ export class SupabaseStore {
     return data;
   }
 
-  /** Every attempt_evaluations row for a skill, newest first - the listing
-   * counterpart to `getLatestAttemptEvaluationForSkill`. Used by the review
-   * devtool and by api/'s GET /v1/attempts to browse attempt history - each
-   * row already carries its OWN diffs/coach_output, so a caller building a
-   * per-attempt view from this list should use that directly rather than
-   * re-deriving via getAttemptEvaluationByExtractionId per row. */
+  /** The latest attempt_evaluations row per clip for a skill, newest first -
+   * the listing counterpart to `getLatestAttemptEvaluationForSkill`. Used by
+   * the review devtool and by api/'s GET /v1/attempts to browse attempt
+   * history - each row already carries its OWN diffs/coach_output, so a
+   * caller building a per-attempt view from this list should use that
+   * directly rather than re-deriving via getAttemptEvaluationByExtractionId
+   * per row.
+   *
+   * One clip CAN have more than one evaluation row - pgmq redelivers a
+   * message if the worker holding it dies before archiving (crash, kill,
+   * restart mid-processing), and reprocessing writes a new row rather than
+   * upserting. Confirmed live: 7 of 14 clips in the real project had two
+   * evaluations each, which surfaced as a React "two children with the same
+   * key" crash once the app started using `video_clips.id` as a list key -
+   * every caller of this method assumes one row per clip, so dedup belongs
+   * here, not in each caller. Fetches a wider page than `limit` before
+   * deduping (rather than deduping post-`.limit()`, which could silently
+   * return fewer than `limit` distinct clips when duplicates land inside
+   * the page) - cheap at today's volumes, revisit if this table gets large
+   * enough for that widening to matter. */
   async listAttemptEvaluationsForSkill(skill: SkillId, limit = 50): Promise<AttemptEvaluationRow[]> {
     const { data, error } = await this.client
       .from('attempt_evaluations')
@@ -333,9 +347,19 @@ export class SupabaseStore {
       .eq('pose_extractions.video_clips.skill', skill)
       .eq('pose_extractions.video_clips.role', 'attempt')
       .order('created_at', { ascending: false })
-      .limit(limit);
+      .limit(Math.max(limit * 4, 200));
     if (error) throw new Error(`listAttemptEvaluationsForSkill: ${error.message}`);
-    return data ?? [];
+
+    const seenClips = new Set<string>();
+    const deduped: AttemptEvaluationRow[] = [];
+    for (const row of data ?? []) {
+      const clipId = (row as unknown as { pose_extractions: { clip_id: string } }).pose_extractions.clip_id;
+      if (seenClips.has(clipId)) continue;
+      seenClips.add(clipId);
+      deduped.push(row);
+      if (deduped.length >= limit) break;
+    }
+    return deduped;
   }
 
   /** Every distinct skill with at least one video_clips row - drives the
@@ -376,6 +400,20 @@ export class SupabaseStore {
     const { data, error } = await this.client.storage.from(bucket).download(path);
     if (error) throw new Error(`downloadObject(${bucket}/${path}): ${error.message}`);
     return data.arrayBuffer();
+  }
+
+  /** Used by coachWorker.ts to drop an attempt's uploaded video once
+   * processing finishes (ADR 0013) - nothing server-side reads
+   * `video-clips/<attempt path>` again after that (landmarks/stills/
+   * coaching text all persist separately). Never call this on a REFERENCE
+   * clip's video - those are the permanent gold-standard asset, not
+   * transient upload scratch, and this method doesn't know or enforce that
+   * distinction itself; the caller owns getting the path right. Storage's
+   * own `remove` doesn't error on an already-missing object, so this is
+   * safe to call more than once for the same path. */
+  async deleteObject(bucket: string, path: string): Promise<void> {
+    const { error } = await this.client.storage.from(bucket).remove([path]);
+    if (error) throw new Error(`deleteObject(${bucket}/${path}): ${error.message}`);
   }
 
   async createSignedUrl(bucket: string, path: string, ttlSeconds: number): Promise<string> {

@@ -3,7 +3,7 @@ import * as L from './landmarks';
 
 export type ValidityFailure =
   | 'no_frames'
-  | 'low_detection_rate'
+  | 'no_contiguous_segment'
   | 'no_person'
   | 'insufficient_wrist_travel'
   | 'no_arm_raise'
@@ -26,8 +26,51 @@ export interface ValidityResult {
 // static pose, a non-shot video, the camera pointed at the floor), NOT to
 // judge shot quality. Anything with a plausible shot-shaped wrist arc should
 // pass and let the real metrics do the judging.
-const MIN_DETECTION_RATE = 0.5;
 const MIN_WRIST_TRAVEL_BODY_FRACTIONS = 0.25;
+
+// Confirmed live: a real ~30s attempt with solid dead time before/after the
+// actual shot (walking into position, camera briefly on empty background)
+// used to get rejected outright by a whole-clip detection-rate threshold,
+// even though a complete shot genuinely was in there. A human watching the
+// footage would judge the SHOT, not the dead time around it - these two
+// constants find the longest contiguous stretch of real detection and
+// scope every check below to that stretch instead of the whole clip.
+//
+// MAX_GAP_FRAMES bridges brief dropouts (motion blur, a half-second
+// occlusion) so one real continuous shot doesn't get split into two
+// shorter segments by a couple of missed frames in the middle of it.
+// MIN_SEGMENT_DETECTED_FRAMES is a noise floor - without it, a segment
+// that's mostly gap with a couple of stray detected frames could pass
+// on wrist-travel alone if those two frames happen to be noisy. Both
+// loose on purpose, same philosophy as the thresholds above.
+const MAX_GAP_FRAMES = 5;
+const MIN_SEGMENT_DETECTED_FRAMES = 8;
+
+/** The longest run of `detected` frames, tolerating gaps of up to
+ * `MAX_GAP_FRAMES` between real detections. Returns the frames belonging
+ * to that run (gap frames excluded - they contribute no real signal to
+ * wrist travel or anything else, they just don't END the run). */
+function longestDetectedSegment(frames: FrameLandmarks[]): FrameLandmarks[] {
+  let best: FrameLandmarks[] = [];
+  let current: FrameLandmarks[] = [];
+  let gapRun = 0;
+
+  for (const frame of frames) {
+    const detected = frame.detected && frame.image;
+    if (detected) {
+      current.push(frame);
+      gapRun = 0;
+    } else if (current.length > 0 && gapRun < MAX_GAP_FRAMES) {
+      gapRun += 1;
+    } else {
+      if (current.length > best.length) best = current;
+      current = [];
+      gapRun = 0;
+    }
+  }
+  if (current.length > best.length) best = current;
+  return best;
+}
 
 /**
  * Guards the pipeline against degenerate user input BEFORE phase detection /
@@ -58,16 +101,22 @@ export function checkAttemptValidity(frames: FrameLandmarks[], side: Side): Vali
   }
 
   const detected = frames.filter((f) => f.detected && f.image);
+  // Whole-clip fraction - diagnostics only (see ValidityResult's own doc
+  // comment), NOT a gate: it's exactly the number that used to reject a
+  // real attempt for having dead time around the shot rather than during
+  // it. The segment below is what actually gates.
   const detectionRate = detected.length / frames.length;
 
   if (detected.length === 0) {
     return base({ failure: 'no_person', detectionRate, message: "Couldn't spot a person in that clip. Get your full body in frame and re-record." });
   }
-  if (detectionRate < MIN_DETECTION_RATE) {
+
+  const segment = longestDetectedSegment(frames);
+  if (segment.length < MIN_SEGMENT_DETECTED_FRAMES) {
     return base({
-      failure: 'low_detection_rate',
+      failure: 'no_contiguous_segment',
       detectionRate,
-      message: "We lost track of you for too much of that clip. Get your full body in frame with good lighting and re-record.",
+      message: "We could only see you for a moment at a time in that clip. Make sure your whole shot - from setup through follow-through - happens while you're clearly in frame, then re-record.",
     });
   }
 
@@ -75,12 +124,15 @@ export function checkAttemptValidity(frames: FrameLandmarks[], side: Side): Vali
   const shoulderIdx = side === 'right' ? L.RIGHT_SHOULDER : L.LEFT_SHOULDER;
   const ankleIdx = side === 'right' ? L.RIGHT_ANKLE : L.LEFT_ANKLE;
 
-  const wristYs = detected.map((f) => f.image![wristIdx][1]);
+  const wristYs = segment.map((f) => f.image![wristIdx][1]);
   const wristTravel = Math.max(...wristYs) - Math.min(...wristYs);
 
   // median standing body height (shoulder->ankle) in image space, as the
   // scale reference. Median rather than mean to shrug off a few bad frames.
-  const bodyHeights = detected
+  // From the same segment as wrist travel, not every detected frame in the
+  // clip - a stray detected frame elsewhere (different distance from
+  // camera) would give the wrong scale for THIS shot.
+  const bodyHeights = segment
     .map((f) => Math.abs(f.image![ankleIdx][1] - f.image![shoulderIdx][1]))
     .sort((a, b) => a - b);
   const bodyHeight = bodyHeights[Math.floor(bodyHeights.length / 2)] || 1;
@@ -132,7 +184,7 @@ export function checkReleaseIsRaise(
 /**
  * Gate on `resolveLaterality`'s own confidence. Runs in `analyzeAttempt`
  * AFTER `checkAttemptValidity`'s gross degenerate-input checks (no_frames /
- * no_person / low_detection_rate don't need a correct `side` to fire, and
+ * no_person / no_contiguous_segment don't need a correct `side` to fire, and
  * are more specific, more actionable failures than "ambiguous" for a clip
  * with no real signal at all) but BEFORE anything that trusts `side` for a
  * genuine per-arm measurement - a low-confidence side pick makes every

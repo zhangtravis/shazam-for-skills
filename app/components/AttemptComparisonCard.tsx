@@ -1,13 +1,23 @@
 import { Image } from 'expo-image';
 import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import type { AttemptView, DrillContent, SkillContent } from '../lib/api';
-import { groupDiffByPhase } from '../lib/metricInfo';
+import { groupDiffByPhase, PHASE_ORDER } from '../lib/metricInfo';
 import { colors, layout, radii, spacing, type } from '../theme';
 import DrillCard from './DrillCard';
 import MetricRow from './MetricRow';
 
 const PHASE_LABEL: Record<string, string> = { setup: 'Setup', dip: 'Dip', release: 'Release', followThrough: 'Follow-Through' };
+
+// mocapWorker.ts writes extraction + base stills first (~9-10s), then
+// coachWorker.ts writes diffs/coachOutput once the Claude call finishes
+// (~13-15s more, currently the dominant chunk - see docs/decisions/0012-*.md).
+// Those two are independently nullable on AttemptView specifically so the
+// card can render whichever half exists rather than waiting for both -
+// stills and phase blocks appear as soon as extraction lands, the coaching
+// section fills in behind them instead of the user staring at one blank
+// spinner for the whole ~23-25s.
+const FAILED_STATUSES = new Set(['invalid', 'error']);
 
 /**
  * One attempt, two sizes - replaces the old app's three independent,
@@ -34,34 +44,56 @@ export default function AttemptComparisonCard({
   size?: 'compact' | 'featured';
 }) {
   const featured = size === 'featured';
-  const phaseGroups = attempt.diffs ? groupDiffByPhase(attempt.diffs) : [];
+  const failed = FAILED_STATUSES.has(attempt.status ?? '');
+  // Driven by which phases extraction found (available as soon as
+  // mocapWorker finishes), not by diffs (only available once coachWorker's
+  // Claude call finishes) - this is what lets stills appear well before the
+  // coaching text does, instead of the whole block waiting on the slower
+  // half. `diffsByPhase` is looked up per phase below and is legitimately
+  // still empty here for a phase whose comparison hasn't landed yet.
+  const knownPhases = attempt.extraction ? PHASE_ORDER.filter((p) => attempt.extraction!.phases[p] !== undefined) : [];
+  const diffsByPhase = new Map((attempt.diffs ? groupDiffByPhase(attempt.diffs) : []).map((g) => [g.phase, g.diffs]));
+  const coachingPending = !attempt.coachOutput && !failed;
   const drills = resolveDrills(attempt.coachOutput?.drillNames ?? [], skillContent);
 
   return (
     <View style={[styles.card, featured && styles.cardFeatured]}>
-      {featured && <Text style={styles.ribbon}>JUST FINISHED</Text>}
+      {featured && (
+        <View style={styles.ribbon}>
+          <Text style={styles.ribbonText}>JUST FINISHED</Text>
+        </View>
+      )}
       <Text style={type.data}>{new Date(attempt.createdAt).toLocaleString()}</Text>
 
-      {phaseGroups.map(({ phase, diffs }) => (
-        <View key={phase} style={styles.phaseBlock}>
-          <Text style={type.label}>{PHASE_LABEL[phase] ?? phase}</Text>
-          <View style={styles.stillsRow}>
-            <Still uri={attempt.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null} tag="YOU" size={size} />
-            <Still uri={attempt.reference?.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null} tag="COACH" size={size} />
+      {knownPhases.map((phase) => {
+        const diffs = diffsByPhase.get(phase);
+        return (
+          <View key={phase} style={styles.phaseBlock}>
+            <Text style={type.label}>{PHASE_LABEL[phase] ?? phase}</Text>
+            <View style={styles.stillsRow}>
+              <Still uri={attempt.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null} tag="YOU" size={size} />
+              <Still uri={attempt.reference?.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null} tag="COACH" size={size} />
+            </View>
+            {diffs ? (
+              <View style={styles.metrics}>
+                {diffs.map(({ name, diff }) => (
+                  <MetricRow key={name} name={name} diff={diff} />
+                ))}
+              </View>
+            ) : (
+              !failed && <PendingRow label="Comparing to reference…" />
+            )}
           </View>
-          <View style={styles.metrics}>
-            {diffs.map(({ name, diff }) => (
-              <MetricRow key={name} name={name} diff={diff} />
-            ))}
-          </View>
-        </View>
-      ))}
+        );
+      })}
 
       {attempt.coachOutput && (
         <View style={styles.overallQuote}>
           <Text style={styles.overallText}>{attempt.coachOutput.overallFeedback}</Text>
         </View>
       )}
+
+      {coachingPending && knownPhases.length > 0 && <PendingRow label="Getting your coaching feedback…" />}
 
       {attempt.coachOutput?.progressNote && (
         <View style={styles.progressNoteCard}>
@@ -86,6 +118,21 @@ function resolveDrills(drillNames: string[], skillContent: SkillContent | null):
   return drillNames.map((n) => skillContent.drillCatalog.find((d) => d.name === n)).filter((d): d is DrillContent => !!d);
 }
 
+/** The in-place stand-in for whichever half of an attempt hasn't landed
+ * yet - a per-phase diff comparison, or the overall coaching text - while
+ * the rest of the card (stills, other phases) is already showing real data.
+ * Small and inline on purpose: `ProcessingBar` above already owns the
+ * macro "which pipeline stage are we on" story, this is only "this
+ * specific piece isn't ready yet." */
+function PendingRow({ label }: { label: string }) {
+  return (
+    <View style={styles.pendingRow}>
+      <ActivityIndicator size="small" color={colors.slate} />
+      <Text style={styles.pendingText}>{label}</Text>
+    </View>
+  );
+}
+
 function Still({ uri, tag, size }: { uri: string | null; tag: string; size: 'compact' | 'featured' }) {
   const [failed, setFailed] = useState(false);
   const showFallback = failed || !uri;
@@ -108,7 +155,14 @@ function Still({ uri, tag, size }: { uri: string | null; tag: string; size: 'com
 const styles = StyleSheet.create({
   card: { backgroundColor: colors.panel, borderRadius: radii.card, padding: layout.cardPadding, gap: spacing.md },
   cardFeatured: { borderWidth: 2, borderColor: colors.telestrator },
-  ribbon: { ...type.label, color: colors.telestrator },
+  // Filled chip, not colored text directly on `panel` - yellow text on a
+  // light/white panel is poor contrast (fine on the old dark panel, not
+  // here).
+  ribbon: { alignSelf: 'flex-start', backgroundColor: colors.telestrator, borderRadius: radii.chip, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
+  // colors.chalk, not court - court used to be the dark background color
+  // (worked as on-accent text by coincidence in the old dark theme), but
+  // it's light now; chalk is the token that's actually dark.
+  ribbonText: { ...type.label, color: colors.chalk },
   phaseBlock: { gap: spacing.sm },
   stillsRow: { flexDirection: 'row', gap: spacing.sm },
   still: { flex: 1, aspectRatio: 9 / 16, borderRadius: radii.still, overflow: 'hidden', backgroundColor: colors.court, maxHeight: 160 },
@@ -126,6 +180,8 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xs,
   },
   metrics: { gap: spacing.xs },
+  pendingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xs },
+  pendingText: { ...type.label, color: colors.slate, textTransform: 'none' },
   overallQuote: { borderLeftWidth: 3, borderLeftColor: colors.telestrator, paddingLeft: spacing.md },
   overallText: { ...type.body, fontSize: 18, color: colors.chalk },
   progressNoteCard: { borderLeftWidth: 3, borderLeftColor: colors.improved, paddingLeft: spacing.md, gap: spacing.xs },

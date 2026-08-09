@@ -9,7 +9,7 @@ const STAGE_COPY: Record<ProcessingStatus, string> = {
   analyzing: 'Comparing you to the reference and writing feedback…',
   complete: 'Done.',
   invalid: "That clip didn't look like a full attempt.",
-  error: 'Something went wrong processing that attempt.',
+  error: 'Something went wrong processing that attempt. Try again, and if it keeps failing, re-record a fresh clip.',
 };
 
 const STAGE_ORDER: ProcessingStatus[] = ['pending', 'processing', 'analyzing', 'complete'];
@@ -21,7 +21,7 @@ export default function ProcessingBar({ status, error }: { status: ProcessingSta
   const failed = status === 'invalid' || status === 'error';
   const currentIdx = status ? STAGE_ORDER.indexOf(status) : -1;
   const progressPct = failed ? 100 : currentIdx >= 0 ? ((currentIdx + 1) / STAGE_ORDER.length) * 100 : 0;
-  const label = status ? (failed ? (errorMessageFrom(error) ?? STAGE_COPY[status]) : STAGE_COPY[status]) : 'Starting…';
+  const label = status ? (failed ? (errorMessageFrom(error, status) ?? STAGE_COPY[status]) : STAGE_COPY[status]) : 'Starting…';
 
   return (
     <View style={styles.container}>

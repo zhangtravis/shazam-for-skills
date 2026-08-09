@@ -54,17 +54,34 @@ describe('analyzeAttempt - regression anchors on real captured data', () => {
     }
   });
 
-  it('rejects a genuinely low-quality clip (free-throw-right2, 70/144 frames detected) via the validity gate rather than producing confident nonsense', () => {
-    // This is a real, previously-verified-live behavior, not a synthetic
-    // case - free-throw-right2's detection rate (~49%) sits just under
-    // checkAttemptValidity's 50% threshold. If pose extraction, the
-    // validity gate, or its threshold ever regress, this must fail loudly
-    // here rather than silently starting to "diff" garbage.
+  it('passes free-throw-right2 through validity - a real shot genuinely exists in its first 2.94s, even though the clip loses tracking after (#41 is a separate, still-open bug)', () => {
+    // This clip used to be rejected by checkAttemptValidity's OLD whole-clip
+    // detection-rate threshold (70/144 = ~49%, just under the old 50% cut).
+    // That was validity accidentally acting as a backstop for issue #41 (a
+    // real, separate, already-tracked phase-detection bug - `setup === dip`,
+    // elbow read at 158.6° instead of ~85° - see STATE.md), not a genuine
+    // "this clip has no real shot" case. Confirmed directly: the first 70
+    // frames are one continuous, clean shot motion (wrist-travel fraction
+    // 0.83, monotonic setup->release rise) - the validity gate's own job
+    // ("is there a shot here", not "will phase detection interpret it
+    // correctly") says this SHOULD pass, and now does.
+    //
+    // What that means concretely: this clip now reaches phase detection,
+    // where #41 actually fires - every one of the 6 contract metrics comes
+    // back out-of-band (confirmed by running analyzeAttempt directly on
+    // this fixture). That's #41 surfacing for real, not a new bug this
+    // introduced - it was always going to happen for any equivalent live
+    // clip once the validity gate stopped incidentally masking it. This
+    // test exists so #41's real severity (not just "one metric's a bit
+    // off" - literally all six) stays visible rather than silently hidden
+    // behind an unrelated gate again.
     const profile = buildToleranceProfile([referenceMetrics(rightFrames)], TEST_TOLERANCES);
     const result = analyzeAttempt(right2Frames, profile, BASKETBALL_LATERALITY_CONFIG);
-    expect(result.valid).toBe(false);
-    if (result.valid) return;
-    expect(result.validity.failure).toBe('low_detection_rate');
+    expect(result.valid).toBe(true);
+    if (!result.valid) return;
+    for (const [name, d] of Object.entries(result.diffs)) {
+      expect(d.inBand, name).toBe(false);
+    }
   });
 
   it('rejects empty input without crashing', () => {

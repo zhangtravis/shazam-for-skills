@@ -2,16 +2,24 @@
 // attemptPaths.ts) - a .tsx file that imports react-native can't be
 // unit-tested under plain vitest (react-native's own index.js uses Flow
 // syntax vitest/rollup can't parse), so any logic worth testing directly
-// has to live in a file like this one instead.
-//
+// has to live in a file like this one instead. `ProcessingStatus` is a
+// type-only import, erased at compile time, so it doesn't pull api.ts's
+// real (expo-constants-importing) runtime code into this file's bundle.
+import type { ProcessingStatus } from './api';
+
 // video_clips.processing_error's shape depends on status: a ValidityResult
 // object (has a real, actionable .message - e.g. "Get your full body in
 // frame and re-record", crafted by the pipeline's validity gate) for
-// 'invalid', or a plain caught-exception string for 'error'. Prefer the
-// specific message over a generic fallback whenever one is actually there -
-// shazam-planning/docs/ui-design.md's own copy rule is "errors say what
-// happened + what to do", and the backend already wrote exactly that.
-export function errorMessageFrom(error: unknown): string | null {
+// 'invalid', or a plain caught-exception string/object for 'error' - e.g.
+// a raw stack trace, file paths and command names included. Confirmed live:
+// an ffprobe failure surfaced its full "Command failed: ffprobe -v quiet
+// ..." invocation straight to the screen. Only 'invalid' messages are ever
+// meant for a user - shazam-planning/docs/ui-design.md's own copy rule is
+// "errors say what happened + what to do", not "here is the exception".
+// `status` gates which case this is; the caller supplies its own generic
+// fallback copy for anything this returns null for.
+export function errorMessageFrom(error: unknown, status: ProcessingStatus | null): string | null {
+  if (status !== 'invalid') return null;
   if (typeof error === 'string' && error.trim()) return error;
   if (error && typeof error === 'object' && 'message' in error && typeof (error as { message: unknown }).message === 'string') {
     return (error as { message: string }).message;

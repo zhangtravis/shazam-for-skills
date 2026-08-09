@@ -20,9 +20,15 @@ function apiUrl(): string {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  // Content-Type only when there's actually a body - confirmed live: a
+  // body-less POST (submitAttempt) with this header set unconditionally
+  // hit Fastify's default JSON body parser, which rejects
+  // Content-Type: application/json paired with an empty body
+  // (FST_ERR_CTP_EMPTY_JSON_BODY) before the route handler - which never
+  // reads req.body for this call - ever runs.
   const res = await fetch(`${apiUrl()}${path}`, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...init?.headers },
+    headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers },
   });
   if (!res.ok) {
     const body = await res.text().catch(() => '');

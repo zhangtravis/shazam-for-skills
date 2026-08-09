@@ -13,6 +13,68 @@ For "what is true right now" rather than "what changed", read `STATE.md` instead
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-08 — Richard (continued phone testing: upload finally works, a duplicate-evaluations
+crash traced to worker redelivery, and the validity gate redesigned around real shot content)
+
+**TL;DR:** Three more real bugs found by actually using the app on a phone, each different in
+kind: a wrong assumption about how React Native's `Blob` works (third attempt at the upload fix -
+finally correct), a data-integrity gap that had been silently accumulating duplicate rows all
+session, and a validity-gate design flaw that rejected a genuinely valid attempt for having dead
+time in the clip. The last one surfaced a real, more-severe-than-documented instance of the
+already-tracked #41 phase-detection bug.
+
+**Upload, third time.** `new Blob([await file.arrayBuffer()])` (last session's fix) throws
+outright on this RN version: "Creating blobs from 'ArrayBuffer' and 'ArrayBufferView' are not
+supported" - RN's Blob polyfill doesn't support constructing a Blob from raw JS data at all, full
+stop. What actually works, and is RN's own long-standing pattern for this: `fetch()` a local
+`file://` URI and take `.blob()` off the Response - native-level special-case handling for local
+files, backed by a real native blob reference rather than JS heap data. `app/lib/upload.ts` no
+longer imports `expo-file-system` at all for this. Confirmed working live.
+
+**Duplicate `attempt_evaluations` rows crashed the app's history list** ("two children with the
+same key") the first time a long clip was tested. Root cause: `pgmq` redelivers a message if the
+worker holding it dies before archiving (a crash, a kill, a restart mid-processing - this exact
+session has had its background worker processes killed by the environment repeatedly), and
+reprocessing wrote a NEW `attempt_evaluations` row instead of superseding the old one. Confirmed
+live against the real project: 7 of 14 clips for `basketball-free-throw` had two evaluation rows
+each, matching every clip ID in the crash log exactly. Fixed in
+`SupabaseStore.listAttemptEvaluationsForSkill` - dedupes to the latest evaluation per clip
+(fetches a wider page before deduping so `.limit()` still returns the right count of *distinct*
+clips). The underlying redelivery-causes-a-second-row gap is real and not fixed here (would need
+the worker to check for/supersede an existing evaluation, not just this read-side symptom) - a
+real follow-up if it keeps happening outside this session's flaky-background-process situation.
+
+**Validity gate redesigned around the shot, not the whole clip.** A real ~30s attempt with solid
+dead time before/after the actual shot got rejected: `checkAttemptValidity` measured detection
+rate across the ENTIRE clip and rejected anything under 50%, with no way to tell "dead time
+around a real shot" from "no real shot at all." Redesigned in `pipeline/src/validity.ts`: find
+the longest contiguous run of detected frames (tolerating brief gaps - motion blur, a half-second
+occlusion - so one real shot doesn't get split into two too-short segments), then run the
+existing wrist-travel check against THAT segment only, not every detected frame in the clip. The
+old `low_detection_rate` failure is renamed `no_contiguous_segment` (nothing outside this file
+keyed off the literal string).
+
+**What this means for you**
+
+1. **This exposed a real, more severe version of #41 than STATE.md described.** The old coarse
+   threshold was, by coincidence, also acting as a backstop that kept `free-throw-right2`
+   (detection ~49%, just under the old cutoff) from ever reaching phase detection. Confirmed
+   directly by running `analyzeAttempt` on it: it's a genuine, clean shot in the first 2.94s
+   (wrist-travel fraction 0.83, monotonic setup->release rise) - so the validity gate is now
+   correctly passing it - but #41's bug means **every single one of the 6 contract metrics**
+   comes back out-of-band, not just the elbow angle STATE.md's summary mentioned. That's what a
+   real user hits on an equivalent clip today. Worth prioritizing #41 higher now that it's not
+   silently masked - `pipeline/test/analyzeAttempt.test.ts`'s updated test documents this exactly
+   (asserts all 6 metrics out-of-band, so a future #41 fix will fail it loudly and need updating,
+   which is the point).
+2. Both workers keep getting killed by something outside this Claude session's control mid-testing
+   (7th+ occurrence this week) - if you're seeing a submitted attempt stuck in "processing"
+   forever, check `ps aux | grep -E "mocapWorker|coachWorker"` before assuming it's a code bug.
+3. Video trimming (cutting dead time out of the clip before/during extraction, to cut processing
+   time on long clips) was raised alongside the validity-gate ask and explicitly deferred - real
+   idea, genuinely separate scope (needs a way to find the relevant window before extracting,
+   which is its own two-pass design), not started.
+
 ## 2026-08-07 — Richard (backend performance pass: attempt extraction moved off the browser
 harness, ~6.7x faster, plus a real race found and fixed along the way)
 
@@ -1027,112 +1089,3 @@ you next run anything in `scripts/`.
 - Next up is **#9, kinematic laterality**, which is your area. It is unblocked and testable
   against the `real-clip-free-throw-back` fixture that the current heuristic gets wrong.
 
-## 2026-07-29 — Travis
-
-**TL;DR:** No code changes. Planned the v2 production architecture, reviewed everything
-in this repo, and set up the docs we use to stay in sync. Four things in the current code
-need attention before the app can exist, one of them is in your area.
-
-**What changed**
-
-- This repo is now the home for all new code. The old hackathon repo (`projects/shazam`)
-  is archived and read-only. We still read it for prior art, nothing else.
-- Added `CLAUDE.md`, `STATE.md`, this file, `docs/decisions/`, and `scripts/checkState.ts`.
-  No source code touched.
-- Locked the v2 architecture. Full detail in `docs/decisions/`, short version below.
-
-**The architecture, short version**
-
-- Pose extraction moves to the server. The app never runs MediaPipe. That kills the v1
-  setup where the phone needed a laptop on the same wifi to analyze anything.
-- Because of that, the app becomes a thin client: record, upload, subscribe, render.
-- Two job queues (Postgres-backed, pgmq) and two workers. One does mocap, one does the
-  Claude call. They have very different runtimes, so they scale separately.
-- Results reach the phone through Supabase Realtime, not through a queue return path.
-- One new Python service, and only one: the pose extractor. Everything else stays
-  TypeScript, including the API, so it can reuse your `supabase-client`.
-- Real accounts from day 1 (Supabase Auth), RLS enforced.
-- Reference videos are AI-generated for the MVP, gated by validation before they can
-  become a tolerance band.
-
-**What this means for you**
-
-1. **Your schema is being kept as-is.** `video_clips` / `pose_extractions` /
-   `reference_bands` / `attempt_evaluations` is the design we are building on. Append-only
-   `pose_extractions` and `previous_evaluation_id` are doing real work in the plan.
-2. **`pickShootingSide` is going to change, and it touches the band pooling you just
-   simplified.** Detail below. Worth talking through before I open a PR, since retiring
-   angle groups was a deliberate call on your side.
-3. **The extraction path moves off headless Chromium.** `scripts/extract.html` and the
-   Playwright driver stay for local tooling. Production extraction becomes MediaPipe's
-   Python binding, in its own small service. Nothing you wrote gets deleted.
-4. **Storage policies need a rewrite before the app ships.** Detail below.
-5. **The API service will be TypeScript, not FastAPI.** Only so it can import
-   `supabase-client` directly instead of us maintaining a second data layer for the same
-   four tables.
-
-**The `pickShootingSide` issue, since it is yours**
-
-- It picks the working arm by average wrist visibility. Your own `PIPELINE.md` §4 says
-  this is roughly a coin flip on back-view clips.
-- Four of the six metrics are arm metrics. A wrong pick measures the guide arm, which
-  does not extend and does not follow through. It is not noisy data, it is a different
-  motion.
-- This existed in v1 too. The difference is that v1 bucketed reference clips by camera
-  angle, so a bad back-view clip only polluted the `back` band. Now that all clips pool
-  into one band per skill, one mis-sided clip corrupts the only band there is.
-- Proposed fix is to stop using visibility and use motion instead: the working limb is
-  the one whose wrist travels highest, or whose elbow extends most at release. That works
-  from any camera angle.
-- It also has to generalize past basketball. Soccer's working limb is a leg. A squat has
-  no dominant limb at all, and there the left/right asymmetry is the thing you want to
-  measure. So it becomes a per-skill declared "laterality model" rather than a
-  shooting-side function.
-- **Your pooling decision stays.** The goal is to make it correct rather than just
-  simpler. If you would rather fix `pickShootingSide` in place and keep it narrow, say so.
-
-**Heads-up**
-
-- **RLS is on for all four tables, and there are no table policies yet.** Postgres denies
-  everything by default once RLS is on. Nothing is broken today only because every current
-  caller is `scripts/` using the service-role key, which bypasses RLS. The moment the app
-  uses the anon key, every query returns zero rows and it will look like a data bug rather
-  than a permissions one.
-- **`0002_storage_policies.sql` grants read on the entire `video-clips` bucket to anyone
-  logged in.** Once we have real accounts that means any user can read any other user's
-  attempt videos. This is people's bodies on camera. It is the first thing I want to fix.
-- **Expo Go is not usable and is not in the plan.** Expo Go for SDK 55 sat unapproved in
-  Apple's App Store review from around January to at least May 2026. We use EAS development
-  builds instead. Day-to-day iteration is the same (JS still hot-reloads from Metro), we
-  just each need one build per device up front.
-- **Migrations still get pasted into Studio by hand.** In v1 that left 3 of 8 migrations
-  written but never applied, and the resulting bugs looked like logic bugs. Moving this to
-  CI is in Phase 0b.
-
-**Verified this session**
-
-- `npm install` clean at repo root, 0 vulnerabilities.
-- `npm test --workspace pipeline` → **101 tests, 13 files, all passing**.
-- `npx tsc --noEmit` clean in all three workspaces.
-- Could not verify anything Supabase-side. There is no `scripts/.env` on my machine yet,
-  so the RLS and policy state above is from what you told me, not something I confirmed.
-
-**Still open**
-
-- **The whole backlog is now GitHub Issues — 32 of them.** 25 in the `v1` milestone, 1 in
-  `v1.5`, 6 in `v2`. Every one has context, scope, and acceptance criteria, and links to the
-  ADR behind it where there is one. Filter with `gh issue list --milestone v1` or by
-  `phase:0b-foundations` … `phase:5-ship` to see the sequence.
-- **Start here:** #2 (RLS table policies) and #3 (unscoped `video-clips` read policy). Both are
-  security, both block the app.
-- Issues labeled `needs-human` are blocked on something only a person can do — Apple account,
-  CI secrets, a dashboard click. Right now: #5 (migrations into CI), #8 (dev builds), #26
-  (TestFlight).
-- **Put `Closes #N` in every PR description.** That is the whole link between a PR and its task;
-  without it the issue stays open after the work merges.
-- Open question for you: TypeScript API and the laterality change (items 2 and 5 above).
-  #9 is blocked on your sign-off on ADR 0003.
-- `docs/design/README.md` has all three v2 diagrams as Mermaid, which GitHub renders inline.
-  **Decided: Mermaid is the source, no committed images.** A PNG is opaque to review and can
-  drift from reality without any diff saying so. If you want to edit one visually, paste it
-  into draw.io (`Arrange → Insert → Advanced → Mermaid`) and bring the change back as Mermaid.

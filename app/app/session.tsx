@@ -1,7 +1,8 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import AttemptComparisonCard from '../components/AttemptComparisonCard';
+import AttemptSummaryRow from '../components/AttemptSummaryRow';
 import ProcessingBar from '../components/ProcessingBar';
 import SkillPicker from '../components/SkillPicker';
 import { getSkillContent, listAttempts, listSkills, type AttemptView, type SkillContent } from '../lib/api';
@@ -24,6 +25,7 @@ export default function SessionScreen() {
   const [filter, setFilter] = useState<HistoryFilter>('all');
   const [history, setHistory] = useState<AttemptView[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
+  const [expandedAttempt, setExpandedAttempt] = useState<AttemptView | null>(null);
 
   const { attempt: currentAttempt } = useAttemptPolling(justSubmittedAttemptId ?? null);
   const currentComplete = currentAttempt?.status === 'complete';
@@ -72,7 +74,14 @@ export default function SessionScreen() {
         </View>
       )}
 
-      {currentAttempt && currentComplete && (
+      {/* Extraction (mocapWorker) lands well before coaching (coachWorker's
+          Claude call, currently the dominant ~13-15s chunk - docs/decisions/
+          0012-*.md) - render the card as soon as there's an extraction to
+          show rather than waiting for the whole attempt to reach 'complete'.
+          AttemptComparisonCard itself renders each still-pending piece (a
+          phase's comparison, the coaching text) as its own inline spinner,
+          so this doesn't jump the gun on data that isn't there yet. */}
+      {currentAttempt?.extraction && (
         <AttemptComparisonCard attempt={currentAttempt} skillContent={skillContent} size="featured" />
       )}
 
@@ -92,8 +101,17 @@ export default function SessionScreen() {
       {history
         .filter((a) => a.attemptId !== currentAttempt?.attemptId)
         .map((attempt) => (
-          <AttemptComparisonCard key={attempt.attemptId} attempt={attempt} skillContent={skillContent} size="compact" />
+          <AttemptSummaryRow key={attempt.attemptId} attempt={attempt} onPress={() => setExpandedAttempt(attempt)} />
         ))}
+
+      <Modal visible={!!expandedAttempt} animationType="slide" onRequestClose={() => setExpandedAttempt(null)}>
+        <ScrollView style={styles.container} contentContainerStyle={styles.modalContent}>
+          <Pressable style={styles.closeButton} onPress={() => setExpandedAttempt(null)}>
+            <Text style={styles.closeButtonText}>Close</Text>
+          </Pressable>
+          {expandedAttempt && <AttemptComparisonCard attempt={expandedAttempt} skillContent={skillContent} size="compact" />}
+        </ScrollView>
+      </Modal>
     </ScrollView>
   );
 }
@@ -121,7 +139,16 @@ const styles = StyleSheet.create({
   historyHeader: { gap: spacing.sm },
   filterRow: { flexDirection: 'row', gap: spacing.sm },
   chip: { paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: 999, backgroundColor: colors.panel },
+  modalContent: { padding: layout.screenGutter, gap: spacing.lg, paddingBottom: spacing.xxl },
+  closeButton: { alignSelf: 'flex-end', paddingHorizontal: spacing.md, paddingVertical: spacing.sm, minHeight: layout.minTouchTarget, justifyContent: 'center' },
+  // colors.chalk, not telestrator - same reasoning as AttemptComparisonCard's
+  // ribbon fix: that yellow reads fine as a background/border accent, not as
+  // plain text directly on the light court/panel background.
+  closeButtonText: { ...type.label, color: colors.chalk },
   chipActive: { backgroundColor: colors.telestrator },
-  chipTextActive: { color: colors.court },
+  // colors.chalk, not court - court used to be the dark background color
+  // (worked as inverted/on-accent text by coincidence in the old dark
+  // theme), but it's light now; chalk is the token that's actually dark.
+  chipTextActive: { color: colors.chalk },
   emptyText: { ...type.body, color: colors.slate, textAlign: 'center', paddingVertical: spacing.xl },
 });
