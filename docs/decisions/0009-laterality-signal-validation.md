@@ -61,12 +61,13 @@ trusted by convention.
    clip (original or mirrored), the cited evidence doesn't match what's actually measured (a
    stale or fabricated `validatedAgainstFixtures`/`worstMarginRatio`), or the worst margin falls
    below `MIN_VALIDATION_MARGIN_RATIO` (0.1%) - deliberately much looser than the RUNTIME
-   abstention bar (`CONFIDENCE_MARGIN_RATIO`, 1% - see [0003](0003-laterality-model.md)'s
-   update), because those answer different questions: "is this signal ever the right choice for
-   this skill" vs. "should this one live clip be trusted right now." Basketball's own
-   `excursion` proves the distinction is real - it's correct on the back clip at a ~0.5% margin
-   (above the 0.1% validation floor, below the 1% runtime one), and abstaining live on that
-   specific clip while still being the right declared signal are both correct at once.
+   abstention bar (`CONFIDENCE_MARGIN_RATIO`, 1% as of this ADR - see `laterality.ts`'s own doc
+   comment for the current value, since it's been recalibrated since), because those answer
+   different questions: "is this signal ever the right choice for this skill" vs. "should this
+   one live clip be trusted right now." Basketball's own `excursion` proves the distinction is
+   real - it was correct on the back clip at a ~0.5% margin (above the 0.1% validation floor,
+   below the runtime one), and abstaining live on that specific clip while still being the right
+   declared signal are both correct at once.
 5. **Ground truth is a data file, not new code per skill.** The guard globs
    `pipeline/test/fixtures/real-clip-*.json` (`import.meta.glob`, Vite/vitest-native) rather
    than statically importing each fixture by name, so a second skill's ground truth is a new
@@ -90,9 +91,9 @@ trusted by convention.
 
 - `MIN_VALIDATION_MARGIN_RATIO` (0.1%) is as uncalibrated as `CONFIDENCE_MARGIN_RATIO` was at
   first - a starting point, not a value derived from a large clip set. A validated signal with a
-  margin between 0.1% and 1% (like basketball's `excursion` on the back clip) is real evidence
-  the signal is right, but will still abstain at runtime on clips that thin - that's intentional,
-  not a bug, but easy to misread as a contradiction without this ADR.
+  margin between 0.1% and the runtime floor (like basketball's `excursion` on the back clip) is
+  real evidence the signal is right, but will still abstain at runtime on clips that thin - that's
+  intentional, not a bug, but easy to misread as a contradiction without this ADR.
 - Only `dominant_limb` (the only implemented model) is covered. `bilateral_symmetric` and
   `stance_handedness` remain unimplemented (separate problem, noted in issue #37) and this
   validation framework has no story for them yet.

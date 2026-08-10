@@ -19,6 +19,11 @@ declare class PoseExtractorModule extends NativeModule<{}> {
    * `JSON.parse` it and hand `.results` to `pipeline`'s `FrameLandmarks[]`
    * consumers directly (see app/lib/onDeviceExtraction.ts). */
   extract(videoPath: string, modelPath: string, fps: number, delegate: ExtractionDelegate): Promise<string>;
+
+  /** One JPEG per timestamp (ms into the clip), written locally and
+   * returned as `file://` paths - never uploads or holds full-video data,
+   * so only these few small stills need to leave the device (ADR 0015). */
+  extractStills(videoPath: string, timestampsMs: number[]): Promise<string[]>;
 }
 
 export default requireNativeModule<PoseExtractorModule>('PoseExtractor');

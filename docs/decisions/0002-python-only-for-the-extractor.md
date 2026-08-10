@@ -1,7 +1,9 @@
 # 0002. Python for the pose extractor, TypeScript for everything else
 
 **Date:** 2026-07-29
-**Status:** Accepted
+**Status:** Accepted — production extraction moved on-device per
+[0015](0015-on-device-ios-extraction.md); Python is kept per that same ADR for comparison/reference
+tooling, not deleted.
 **Deciders:** Travis, Richard (confirmed — it touches `scripts/`)
 
 ## Context

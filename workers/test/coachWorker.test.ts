@@ -66,9 +66,10 @@ describe('processEvaluateJob', () => {
     expect(store.updateProcessingStatus).toHaveBeenCalledWith('clip-1', 'complete');
   });
 
-  // ADR 0013: the uploaded video is scratch once an attempt completes - the
-  // user's own recording is the durable copy (app/lib/localVideoStorage.ts).
-  it('deletes the uploaded video from Storage after marking the attempt complete', async () => {
+  // ADR 0015: the raw per-phase stills are scratch once an attempt
+  // completes - the rendered versions persist separately in rendered-frames,
+  // and the user's own recording never left the device in the first place.
+  it('deletes the raw per-phase stills from attempt-stills after marking the attempt complete', async () => {
     vi.mocked(generateFeedback).mockResolvedValue({
       source: 'claude', perPhaseFeedback: {}, overallFeedback: 'good', drillNames: [], progressNote: null,
     });
@@ -76,7 +77,8 @@ describe('processEvaluateJob', () => {
 
     await processEvaluateJob(store, job);
 
-    expect(store.deleteObject).toHaveBeenCalledWith('video-clips', 'basketball-free-throw/attempt/1.mov');
+    expect(store.deleteObject).toHaveBeenCalledWith('attempt-stills', 'basketball-free-throw/clip-1/setup.jpg');
+    expect(store.deleteObject).toHaveBeenCalledWith('attempt-stills', 'basketball-free-throw/clip-1/followThrough.jpg');
     // Order matters: a delete must never precede (and so never risk racing)
     // the status update that tells the app the attempt is actually done.
     const completedAt = vi.mocked(store.updateProcessingStatus).mock.invocationCallOrder[0];
@@ -84,7 +86,7 @@ describe('processEvaluateJob', () => {
     expect(deletedAt).toBeGreaterThan(completedAt);
   });
 
-  it('still marks the attempt complete even when deleting the video fails - cleanup is best-effort, not load-bearing', async () => {
+  it('still marks the attempt complete even when deleting a still fails - cleanup is best-effort, not load-bearing', async () => {
     vi.mocked(generateFeedback).mockResolvedValue({
       source: 'claude', perPhaseFeedback: {}, overallFeedback: 'good', drillNames: [], progressNote: null,
     });

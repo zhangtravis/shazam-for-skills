@@ -104,18 +104,19 @@ describe('full chain on real captured data (regression anchor)', () => {
     const features = extractFeatureSeries(frames, side);
     const phases = detectPhases(features, FPS);
 
-    // These exact values were captured from a real, visually-verified
-    // extraction run (see HANDOFF.md / docs/PIPELINE.md) - free-throw-right's
-    // release clearly shows full arm extension in the rendered frame. If
-    // this test starts failing, either a real behavior change happened
-    // (update the expectation deliberately) or an accuracy regression
-    // crept in (investigate before touching this number).
+    // Values re-pinned against a fresh `extract_poses.py` run - the
+    // checked-in fixture predated the current extractor and had drifted
+    // (see ADR 0015's laterality follow-up). Free-throw-right's release
+    // clearly shows full arm extension in the rendered frame. If this test
+    // starts failing, either a real behavior change happened (update the
+    // expectation deliberately) or an accuracy regression crept in
+    // (investigate before touching this number).
     expect(side).toBe('right');
-    expect(phases).toEqual({ setup: 75, dip: 94, release: 116, followThrough: 123 });
+    expect(phases).toEqual({ setup: 78, dip: 93, release: 115, followThrough: 122 });
 
     const metrics = computePhaseMetrics(features, phases, FPS);
-    expect(metrics.elbowAngle.value).toBeCloseTo(97.5, 0);
-    expect(metrics.kneeBend.value).toBeCloseTo(149.0, 0);
+    expect(metrics.elbowAngle.value).toBeCloseTo(96.0, 0);
+    expect(metrics.kneeBend.value).toBeCloseTo(154.0, 0);
   });
 
   it('does not stall the setup walk on plateau jitter (regression #41: free-throw-right2)', () => {
@@ -132,17 +133,17 @@ describe('full chain on real captured data (regression anchor)', () => {
     const phases = detectPhases(features, FPS);
 
     expect(side).toBe('right');
-    expect(phases).toEqual({ setup: 16, dip: 25, release: 54, followThrough: 61 });
+    expect(phases).toEqual({ setup: 15, dip: 24, release: 53, followThrough: 60 });
     // The structural invariant the old behaviour violated. Note setup === dip
     // is legitimate in general (docs/PIPELINE.md 6.4) - it is wrong *here*,
     // where the clip plainly contains a distinct straight-legged stance.
     expect(phases.setup).not.toBe(phases.dip);
 
     // The metric the misdetection actually corrupted. The two other side-view
-    // fixtures read 97.5 and ~99.7; a straight-arm reading near 158 is the
+    // fixtures read 96 and ~99.7; a straight-arm reading near 158 is the
     // regression this locks out, so the bound is deliberately loose.
     const metrics = computePhaseMetrics(features, phases, FPS);
-    expect(metrics.elbowAngle.value).toBeCloseTo(117.9, 0);
+    expect(metrics.elbowAngle.value).toBeCloseTo(118.8, 0);
     expect(metrics.elbowAngle.value).toBeLessThan(130);
   });
 });

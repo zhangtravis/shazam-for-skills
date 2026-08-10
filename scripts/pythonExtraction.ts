@@ -27,6 +27,7 @@ import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import type { FrameLandmarks } from 'pipeline';
+import { parseExtractionOutputJson } from './extractionOutputJson';
 
 const execFileAsync = promisify(execFile);
 
@@ -150,30 +151,5 @@ export async function extractClipLandmarks(
 }
 
 function readExtraction(outPath: string): ExtractionResult {
-  const raw = JSON.parse(fs.readFileSync(outPath, 'utf8')) as {
-    width: number;
-    height: number;
-    fps: number;
-    frameCount: number;
-    results: Array<{
-      frameIdx: number;
-      timestampMs: number;
-      detected?: boolean;
-      image?: number[][];
-      world?: number[][];
-    }>;
-  };
-
-  // `detected: !!r.detected` rather than passing it through: an undetected
-  // frame carries NO landmark keys at all in this JSON shape (not nulls,
-  // not empty lists), so `detected` is the only field guaranteed present.
-  const frames: FrameLandmarks[] = raw.results.map((r) => ({
-    frameIdx: r.frameIdx,
-    timestampMs: r.timestampMs,
-    detected: !!r.detected,
-    image: r.image as FrameLandmarks['image'],
-    world: r.world as FrameLandmarks['world'],
-  }));
-
-  return { frames, width: raw.width, height: raw.height, fps: raw.fps, frameCount: raw.frameCount };
+  return parseExtractionOutputJson(fs.readFileSync(outPath, 'utf8'));
 }

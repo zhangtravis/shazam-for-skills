@@ -233,24 +233,14 @@ function computeSignal(frames: FrameLandmarks[], config: LateralityConfig, side:
 }
 
 /**
- * Below this relative margin between the two candidate signals, the pick is
- * not trusted - see `excursionSignal`'s "honest caveat" and
- * docs/PIPELINE.md §4.2. Was 1%, raised to 5% after the on-device parity
- * experiment (ondevice-parity-findings.md) measured what a 1% floor was
- * actually letting through: `free-throw-woman-right`, trimmed to its clean
- * frames via `longestLateralitySegment`, has a TRUE margin of only ~0.2% -
- * a 1.1% reading on the untrimmed clip was noise-inflated confidence, not a
- * real signal. `free-throw-woman-left3` sits at ~2.2%, with no hallucinated
- * tail to blame at all (144/144 frames confidently tracked both sides) -
- * just a motion whose true left/right difference is inherently that small.
- * Both cleared the old 1% bar and both independently flipped between
- * Python and iOS extraction of the SAME clip - proof the bar was too low to
- * separate "genuinely decisive" from "coin-flip-adjacent," not just theory.
- * Every other real clip measured lands at 16%+ - a wide gap above both
- * fragile cases, so 5% sits with real headroom on both sides: comfortably
- * above the highest known-fragile margin (2.2%), comfortably below the
- * lowest known-decisive one (16.1%). Revisit if a wider clip set narrows
- * that gap.
+ * Below this relative margin, the pick is not trusted. Was 1%, raised to 5%:
+ * `free-throw-woman-right` (~3.8-4.8% depending on trim) and
+ * `free-throw-woman-left3` (~2.2%) both cleared 1% yet flipped sides between
+ * Python and iOS extraction of the same clip. Every other real clip measured
+ * lands at 16%+, so 5% has headroom on both sides. See
+ * ondevice-parity-findings.md for the full clip-by-clip numbers, including
+ * why a multi-signal vote was tried and rejected (it breaks `free-throw-back`,
+ * which is correctly meant to abstain).
  */
 export const CONFIDENCE_MARGIN_RATIO = 0.05;
 

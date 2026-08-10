@@ -6,8 +6,9 @@ import { processRenderStillsJob } from '../src/mocapWorker';
 // Repurposed under docs/decisions/0015-on-device-ios-extraction.md: this
 // worker no longer extracts (on-device now does that, submitted via
 // POST /v1/attempts/:id/submit-extraction) - it only renders base stills
-// from an already-persisted pose_extractions row. Mocked so tests exercise
-// CONTROL FLOW only - rendering itself has its own test suite.
+// from an already-persisted pose_extractions row, downloading the app's
+// on-device-extracted per-phase stills instead of a video. Mocked so tests
+// exercise CONTROL FLOW only - rendering itself has its own test suite.
 vi.mock('scripts/renderKeyFrameStills.ts', () => ({ renderKeyFrameStills: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
@@ -40,14 +41,19 @@ describe('processRenderStillsJob', () => {
     vi.clearAllMocks();
   });
 
-  it('downloads the video and renders base stills from the already-persisted extraction', async () => {
+  it('downloads the four per-phase stills and renders base stills from the already-persisted extraction', async () => {
     const store = makeStore();
 
     await processRenderStillsJob(deps(store), job);
 
-    expect(store.downloadObject).toHaveBeenCalled();
+    expect(store.downloadObject).toHaveBeenCalledTimes(4);
+    expect(store.downloadObject).toHaveBeenCalledWith('attempt-stills', 'basketball-free-throw/clip-1/setup.jpg');
     expect(renderKeyFrameStills).toHaveBeenCalledWith(
-      expect.objectContaining({ extractionId: 'extraction-1', side: 'right', fps: 24 }),
+      expect.objectContaining({
+        extractionId: 'extraction-1',
+        side: 'right',
+        source: expect.objectContaining({ kind: 'perPhase' }),
+      }),
     );
   });
 
@@ -67,17 +73,26 @@ describe('processRenderStillsJob', () => {
   });
 
   it('logs but does not throw when rendering fails - a missing still must not be treated as a failed attempt', async () => {
-    vi.mocked(renderKeyFrameStills).mockRejectedValueOnce(new Error('ffmpeg exploded'));
+    vi.mocked(renderKeyFrameStills).mockRejectedValueOnce(new Error('render exploded'));
     const store = makeStore();
 
     await expect(processRenderStillsJob(deps(store), job)).resolves.toBeUndefined();
   });
 
-  it('uses the clip storage_path\'s real extension, not an assumed .mp4, for the temp download path', async () => {
-    const store = makeStore();
+  it('still renders whichever phases downloaded successfully when one still is missing', async () => {
+    const store = makeStore({
+      downloadObject: vi.fn().mockImplementation((_bucket: string, objectPath: string) => {
+        if (objectPath.includes('dip')) return Promise.reject(new Error('not found'));
+        return Promise.resolve(new ArrayBuffer(0));
+      }),
+    });
 
     await processRenderStillsJob(deps(store), job);
 
-    expect(vi.mocked(renderKeyFrameStills).mock.calls.at(-1)![0].videoPath).toContain('clip-1.mov');
+    const call = vi.mocked(renderKeyFrameStills).mock.calls.at(-1)![0];
+    expect(call.source.kind).toBe('perPhase');
+    if (call.source.kind !== 'perPhase') return;
+    expect(call.source.stillPaths.setup).toBeDefined();
+    expect(call.source.stillPaths.dip).toBeUndefined();
   });
 });

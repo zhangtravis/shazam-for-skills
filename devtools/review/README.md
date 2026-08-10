@@ -22,10 +22,11 @@ Three tabs, all sharing one stage-flowchart view:
 - **Live run** - pick a video file from disk, press "Run through pipeline",
   and watch the same flowchart fill in stage by stage as the real pipeline
   actually runs against it (`POST /api/live-run`, streamed over
-  Server-Sent Events). This is a real run, not a simulation: it uses the
-  same browser-based MediaPipe extraction and the same real Claude coaching
-  call every other path in this repo uses, and persists the result exactly
-  like a real attempt - it'll show up in the Attempts tab afterward too.
+  Server-Sent Events). This is a real run, not a simulation, and persists
+  the result exactly like a real attempt - it'll show up in the Attempts
+  tab afterward too. Extraction goes through `scripts/pythonExtraction.ts`
+  (the deprecated Python path, ADR 0015) since this tool runs on a laptop,
+  not a phone - it does not exercise the app's on-device extraction path.
 
 ## Reading the skeleton overlay
 

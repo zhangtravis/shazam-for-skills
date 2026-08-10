@@ -8,8 +8,10 @@ scripts/reference-inbox/basketball-free-throw/
     flow-2026-08-02-a.txt     <- same basename, holds the prompt + cohort
 ```
 
-`npm run ingest-references <skillId>` uploads each clip, extracts poses, re-derives the
-skill's tolerance band, and moves the processed files to `scripts/reference-archive/`.
+`npm run ingest-references-ios <skillId>` (production, on-device extraction - ADR 0015) or
+`npm run ingest-references <skillId>` (deprecated, Python) uploads each clip, extracts poses,
+re-derives the skill's tolerance band, and moves the processed files to
+`scripts/reference-archive/`.
 
 Contents are gitignored — the durable home is Supabase (mp4 in the `video-clips` bucket,
 prompt in `video_clips.generation`).

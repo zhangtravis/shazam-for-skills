@@ -4,21 +4,11 @@ import SwiftUI
 /// project.yml's own top comment for why) and shares its extraction code
 /// with app/modules/pose-extractor/ios/ directly, not a copy.
 ///
-/// Two modes, both driven by what's staged in Resources/ before building:
-///
-/// 1. VALIDATION MODE (this session's ADR 0015 spot-check): processes every
-///    bundled clip with BOTH delegates, writing `<name>.cpu.landmarks.json`
-///    and `<name>.gpu.landmarks.json` - lets scripts/gpuDelegateCompare.ts
-///    diff them before production defaults to one. See
-///    /ondevice-parity-findings.md for the result once run.
-/// 2. PRODUCTION INGESTION MODE: scripts/ingestReferencesIOS.ts stages
-///    exactly one new reference clip at a time and reads back
-///    `<name>.<delegate>.landmarks.json` for whichever delegate ADR 0015
-///    settled on.
-///
-/// Both modes are the same code path - this harness always processes
-/// whatever it finds in Resources/, with both delegates. The caller decides
-/// which output file it actually wants.
+/// Processes every clip staged in Resources/ with the CPU delegate, writing
+/// `<name>.cpu.landmarks.json` per clip - what scripts/ingestReferencesIOS.ts
+/// reads back. GPU is not run here: it hard-crashes in the iOS Simulator
+/// (see the CPU-only loop below), so production defaults to CPU until a
+/// physical device can evaluate GPU - see ADR 0015's "Revisit when".
 @main
 struct MacReferenceHarnessApp: App {
     var body: some Scene {
@@ -63,29 +53,26 @@ private final class HarnessState: ObservableObject {
                 return
             }
 
+            // GPU is not run here: it hard-crashes (SIGABRT, deep inside
+            // MediaPipe's own DrishtiMetalHelper / ImageToTensorMetalConverter
+            // Metal-texture-conversion code) in the iOS Simulator on this
+            // Xcode/macOS version - a real Simulator Metal/CVMetalTextureCache
+            // gap, not a bug here. See /ondevice-parity-findings.md's GPU
+            // section - needs a physical device to evaluate.
+            let delegate = ExtractionDelegate.cpu
             for videoURL in clipURLs {
                 let label = videoURL.deletingPathExtension().lastPathComponent
-                // .gpu removed from this loop: it hard-crashes (SIGABRT,
-                // deep inside MediaPipe's own DrishtiMetalHelper /
-                // ImageToTensorMetalConverter Metal-texture-conversion code)
-                // in the iOS Simulator on this Xcode/macOS version - not a
-                // bug in this harness, a real Simulator Metal/
-                // CVMetalTextureCache gap. See
-                // /ondevice-parity-findings.md's GPU section - this needs a
-                // physical device to evaluate, not Simulator.
-                for delegate: ExtractionDelegate in [.cpu] {
-                    do {
-                        let t0 = Date()
-                        let result = try PoseExtractionHarness.extract(videoURL: videoURL, fps: DEFAULT_FPS, modelURL: modelURL, delegate: delegate)
-                        let elapsed = Date().timeIntervalSince(t0)
-                        let detected = result.results.filter(\.detected).count
-                        let data = try JSONEncoder().encode(result)
-                        let outURL = outDir.appendingPathComponent("\(label).\(delegate.rawValue).landmarks.json")
-                        try data.write(to: outURL)
-                        await self.append("OK \(label) [\(delegate.rawValue)]: \(detected)/\(result.frameCount) detected, \(String(format: "%.1f", elapsed))s -> \(outURL.lastPathComponent)")
-                    } catch {
-                        await self.append("ERROR \(label) [\(delegate.rawValue)]: \(error)")
-                    }
+                do {
+                    let t0 = Date()
+                    let result = try PoseExtractionHarness.extract(videoURL: videoURL, fps: DEFAULT_FPS, modelURL: modelURL, delegate: delegate)
+                    let elapsed = Date().timeIntervalSince(t0)
+                    let detected = result.results.filter(\.detected).count
+                    let data = try JSONEncoder().encode(result)
+                    let outURL = outDir.appendingPathComponent("\(label).\(delegate.rawValue).landmarks.json")
+                    try data.write(to: outURL)
+                    await self.append("OK \(label) [\(delegate.rawValue)]: \(detected)/\(result.frameCount) detected, \(String(format: "%.1f", elapsed))s -> \(outURL.lastPathComponent)")
+                } catch {
+                    await self.append("ERROR \(label) [\(delegate.rawValue)]: \(error)")
                 }
             }
             await self.append("Done. Pull files from the Documents directory (Xcode: Window > Devices and Simulators > Download Container, or `xcrun simctl get_app_container <udid> <bundle-id> data` + copy from Documents/ directly).")
@@ -104,7 +91,7 @@ private struct HarnessRunnerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Mac Reference Harness").font(.headline)
-            Text("Extracts every clip staged in Resources/ with both CPU and GPU delegates.")
+            Text("Extracts every clip staged in Resources/ with the CPU delegate.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Button("Run") { state.run() }

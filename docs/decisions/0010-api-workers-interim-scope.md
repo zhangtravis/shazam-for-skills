@@ -1,7 +1,9 @@
 # 0010. Build the real API/worker shape now, against three named interim substitutions
 
 **Date:** 2026-08-02
-**Status:** Accepted
+**Status:** Accepted — the auth/Realtime scoping below is still current. The extraction row in the
+table and "coachWorker re-downloads the video" are not: extraction moved on-device and the video
+stopped being uploaded at all, see [0015](0015-on-device-ios-extraction.md).
 **Deciders:** Richard
 
 ## Context

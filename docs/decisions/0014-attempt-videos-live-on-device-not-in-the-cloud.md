@@ -1,7 +1,10 @@
 # 0014. An attempt's raw video is on-device data, not a permanent cloud asset
 
 **Date:** 2026-08-08
-**Status:** Accepted
+**Status:** Accepted — superseded by [0015](0015-on-device-ios-extraction.md)'s later "video stays
+local" follow-up: an attempt video is never uploaded at all now, so there is nothing to delete
+after processing. The reasoning here (why a user's video shouldn't live permanently in the cloud)
+is still the motivating principle, just carried further than this ADR itself achieved.
 **Deciders:** Richard
 
 ## Context

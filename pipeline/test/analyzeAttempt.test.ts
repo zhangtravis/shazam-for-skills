@@ -54,33 +54,19 @@ describe('analyzeAttempt - regression anchors on real captured data', () => {
     }
   });
 
-  it('passes free-throw-right2 through validity - a real shot genuinely exists in its first 2.94s, even though the clip loses tracking after (#41 is a separate, still-open bug)', () => {
-    // This clip used to be rejected by checkAttemptValidity's OLD whole-clip
-    // detection-rate threshold (70/144 = ~49%, just under the old 50% cut).
-    // That was validity accidentally acting as a backstop for issue #41 (a
-    // real, separate, already-tracked phase-detection bug - `setup === dip`,
-    // elbow read at 158.6° instead of ~85° - see STATE.md), not a genuine
-    // "this clip has no real shot" case. Confirmed directly: the first 70
-    // frames are one continuous, clean shot motion (wrist-travel fraction
-    // 0.83, monotonic setup->release rise) - the validity gate's own job
-    // ("is there a shot here", not "will phase detection interpret it
-    // correctly") says this SHOULD pass, and now does.
-    //
-    // What that means concretely: this clip now reaches phase detection,
-    // where #41 actually fires - every one of the 6 contract metrics comes
-    // back out-of-band (confirmed by running analyzeAttempt directly on
-    // this fixture). That's #41 surfacing for real, not a new bug this
-    // introduced - it was always going to happen for any equivalent live
-    // clip once the validity gate stopped incidentally masking it. This
-    // test exists so #41's real severity (not just "one metric's a bit
-    // off" - literally all six) stays visible rather than silently hidden
-    // behind an unrelated gate again.
+  it('passes free-throw-right2 through validity and flags it against a single-clip free-throw-right band - a different shooter with a different form, not #41 (fixed; see keyEvents.test.ts)', () => {
+    // free-throw-right2 is a real, cleanly-tracked shot (144/144 frames) with
+    // a visibly different form from free-throw-right - diffing it against a
+    // band built from `right` alone should and does flag most metrics.
+    // elbowFlare is the one exception: both shooters happen to release with
+    // a similar flare, so it lands in-band - that's a real agreement, not a
+    // gate malfunction.
     const profile = buildToleranceProfile([referenceMetrics(rightFrames)], TEST_TOLERANCES);
     const result = analyzeAttempt(right2Frames, profile, BASKETBALL_LATERALITY_CONFIG);
     expect(result.valid).toBe(true);
     if (!result.valid) return;
     for (const [name, d] of Object.entries(result.diffs)) {
-      expect(d.inBand, name).toBe(false);
+      expect(d.inBand, name).toBe(name === 'elbowFlare');
     }
   });
 

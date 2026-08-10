@@ -1,7 +1,9 @@
 # 0012. Live attempt extraction uses the Python extractor, not the browser harness
 
 **Date:** 2026-08-06
-**Status:** Accepted
+**Status:** Accepted — attempt extraction itself moved on-device per
+[0015](0015-on-device-ios-extraction.md); the "one shared instrument for both jobs" principle this
+ADR argued for continues under 0015, now via shared Swift instead of shared Python.
 **Deciders:** Richard
 
 ## Context

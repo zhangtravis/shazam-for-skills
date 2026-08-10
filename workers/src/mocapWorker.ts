@@ -5,14 +5,16 @@
 // is no extraction step left in this worker at all, no Python, no
 // analyzeAttempt call.
 //
-// This worker now consumes render_stills_jobs: once the attempt's video
-// finishes uploading (api/'s POST /v1/attempts/:id/submit enqueues this),
-// download it and render the BASE skeleton stills (no flaw callout - that
-// needs coach output, which coachWorker.ts adds in its own pass 2) from the
+// This worker now consumes render_stills_jobs: once the app has uploaded
+// its on-device-extracted per-phase stills (api/'s POST
+// /v1/attempts/:id/submit enqueues this), download those small JPEGs -
+// never the full video, which never reaches Supabase at all now - and
+// render the BASE skeleton stills (no flaw callout - that needs coach
+// output, which coachWorker.ts adds in its own pass 2) from the
 // pose_extractions row that already exists by the time this runs. Fully
 // decoupled from coaching: evaluate_jobs/coachWorker.ts never wait on this,
 // since on-device extraction already gave them everything they need before
-// the video upload even necessarily finished. A stills-render failure here
+// the stills upload even necessarily finished. A stills-render failure here
 // is logged but does NOT flip the attempt's processing_status - coachWorker's
 // 'analyzing' -> 'complete' transition is the authoritative one now; a
 // missing still degrades to the app's existing "Not detected" fallback
@@ -24,7 +26,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
-import { SupabaseStore, QueueStore, VIDEO_CLIPS_BUCKET } from 'supabase-client';
+import type { Phase } from 'pipeline';
+import { SupabaseStore, QueueStore, ATTEMPT_STILLS_BUCKET, attemptStillPath } from 'supabase-client';
 import { renderKeyFrameStills } from 'scripts/renderKeyFrameStills.ts';
 import { runQueueLoop } from './queueLoop';
 
@@ -32,9 +35,10 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(HERE, '..', '..', 'scripts', '.env') });
 
 const RENDER_STILLS_JOBS_QUEUE = 'render_stills_jobs';
-const VISIBILITY_TIMEOUT_SECONDS = 60; // a video download + 4 concurrent still renders, comfortably under this
+const VISIBILITY_TIMEOUT_SECONDS = 60; // 4 small still downloads + 4 concurrent renders, comfortably under this
 const TMP_DIR = path.join(HERE, '..', '..', 'scripts', 'downloads', '_worker_tmp');
 const STILLS_WORK_DIR = path.join(HERE, '..', 'output', 'rendered_frames');
+const PHASES: Phase[] = ['setup', 'dip', 'release', 'followThrough'];
 
 interface RenderStillsJob {
   clipId: string;
@@ -43,6 +47,26 @@ interface RenderStillsJob {
 
 export interface RenderStillsJobDeps {
   store: SupabaseStore;
+}
+
+/** Downloads whichever of the 4 per-phase raw stills exist for this clip,
+ * to local temp files. A missing/failed phase is skipped, not fatal - same
+ * per-phase tolerance `renderKeyFrameStills` already has for a bad frame. */
+async function downloadRawStills(store: SupabaseStore, skill: string, clipId: string): Promise<Partial<Record<Phase, string>>> {
+  const paths: Partial<Record<Phase, string>> = {};
+  await Promise.all(
+    PHASES.map(async (phase) => {
+      try {
+        const bytes = await store.downloadObject(ATTEMPT_STILLS_BUCKET, attemptStillPath(skill, clipId, phase));
+        const localPath = path.join(TMP_DIR, `${clipId}_${phase}.jpg`);
+        fs.writeFileSync(localPath, Buffer.from(bytes));
+        paths[phase] = localPath;
+      } catch (err) {
+        console.warn(`mocapWorker: no raw still for ${phase} (clip ${clipId}) - skipping that phase:`, err);
+      }
+    }),
+  );
+  return paths;
 }
 
 /**
@@ -66,7 +90,7 @@ export async function processRenderStillsJob({ store }: RenderStillsJobDeps, { c
   const extraction = await store.getLatestPoseExtraction(clipId);
   if (!extraction) {
     // Should not normally happen - POST /v1/attempts/:id/submit-extraction
-    // persists this before the app ever calls the video-upload-complete
+    // persists this before the app ever calls the stills-upload-complete
     // /submit route that enqueues this job. Logged, not fatal: an attempt
     // stuck without stills is a visible, recoverable gap (the app's own
     // "Not detected" fallback), not a reason to touch processing_status,
@@ -75,21 +99,13 @@ export async function processRenderStillsJob({ store }: RenderStillsJobDeps, { c
     return;
   }
 
-  const extension = clip.storage_path.split('.').pop() ?? 'mov';
-  const tempPath = path.join(TMP_DIR, `${clipId}.${extension}`);
+  const stillPaths = await downloadRawStills(store, skill, clipId);
   try {
-    const videoBytes = await store.downloadObject(VIDEO_CLIPS_BUCKET, clip.storage_path);
-    fs.writeFileSync(tempPath, Buffer.from(videoBytes));
-
-    // Base pass only - no priorityJointFor, matching renderKeyFrameStills'
-    // own two-pass contract (docs/PIPELINE.md §11). coachWorker does pass 2
-    // once coaching feedback exists, independently of this job.
     await renderKeyFrameStills({
       store,
       skill,
       extractionId: extraction.id,
-      videoPath: tempPath,
-      fps: extraction.fps!,
+      source: { kind: 'perPhase', stillPaths },
       landmarks: extraction.landmarks,
       phases: extraction.key_frames,
       side: extraction.shooting_side!,
@@ -99,7 +115,7 @@ export async function processRenderStillsJob({ store }: RenderStillsJobDeps, { c
   } catch (err) {
     console.error(`mocapWorker: stills render failed for clip ${clipId} (non-fatal - attempt's own status is unaffected):`, err);
   } finally {
-    fs.rmSync(tempPath, { force: true });
+    for (const p of Object.values(stillPaths)) fs.rmSync(p, { force: true });
   }
 }
 

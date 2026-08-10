@@ -1,6 +1,7 @@
 import AVFoundation
 import ExpoModulesCore
 import Foundation
+import UIKit
 
 /// Production Expo Native Module wrapping PoseExtractionHarness.swift (see
 /// that file's own doc comment - this is the canonical extraction
@@ -54,6 +55,17 @@ public class PoseExtractorModule: Module {
       }
       return json
     }
+
+    // ADR 0015's "on-device overlay rendering" follow-up: grabs the exact
+    // frames the app already knows are the key-frame phases (from its own
+    // on-device `analyzeAttempt` call), so only ~4 small JPEGs need to leave
+    // the device - never the full video. Returns local file:// paths, not
+    // JPEG bytes, matching how a video URI is already passed around this
+    // app rather than marshaling image data across the bridge as a string.
+    AsyncFunction("extractStills") { (videoPath: String, timestampsMs: [Double]) -> [String] in
+      let videoURL = PoseExtractorModule.fileURL(from: videoPath)
+      return try PoseExtractorModule.extractStills(videoURL: videoURL, timestampsMs: timestampsMs)
+    }
   }
 
   /// A local `file://` URI (what expo-camera/expo-image-picker/expo-asset
@@ -64,6 +76,37 @@ public class PoseExtractorModule: Module {
       return url
     }
     return URL(fileURLWithPath: path)
+  }
+
+  /// One JPEG per requested timestamp, written to the caller's temp
+  /// directory under a fresh UUID subfolder (so two attempts in flight at
+  /// once can't collide on filename). `AVAssetImageGenerator` snaps to the
+  /// nearest real frame by default (`requestedTimeToleranceBefore/After`
+  /// left at their default `.positiveInfinity`) - exact-frame precision
+  /// doesn't matter here the way it does for `PoseExtractionHarness`'s own
+  /// sequential decode, since this is grabbing a already-identified phase
+  /// frame for display, not re-deriving landmarks from it.
+  private static func extractStills(videoURL: URL, timestampsMs: [Double]) throws -> [String] {
+    let asset = AVURLAsset(url: videoURL)
+    let generator = AVAssetImageGenerator(asset: asset)
+    generator.appliesPreferredTrackTransform = true
+
+    let outDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+    var outputPaths: [String] = []
+    for timestampMs in timestampsMs {
+      let time = CMTime(seconds: timestampMs / 1000.0, preferredTimescale: 600)
+      let cgImage = try generator.copyCGImage(at: time, actualTime: nil)
+      let uiImage = UIImage(cgImage: cgImage)
+      guard let jpegData = uiImage.jpegData(compressionQuality: 0.9) else {
+        throw NSError(domain: "PoseExtractorModule", code: 4, userInfo: [NSLocalizedDescriptionKey: "failed to encode still as JPEG"])
+      }
+      let outURL = outDir.appendingPathComponent("\(Int(timestampMs)).jpg")
+      try jpegData.write(to: outURL)
+      outputPaths.append(outURL.absoluteString)
+    }
+    return outputPaths
   }
 
   /// CocoaPods' `s.resource` on a `static_framework` pod can land files

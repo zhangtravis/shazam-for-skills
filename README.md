@@ -35,16 +35,26 @@ real vs. a named interim stand-in.
 npm install                            # from repo root - hoists deps for all workspaces
 cp scripts/.env.example scripts/.env   # fill in SUPABASE_URL / SUPABASE_SECRET_KEY
 npm test --workspace pipeline          # pipeline unit tests, no network/Supabase needed
+```
 
-# Pose extraction is Python (ADR 0002) - every extraction path needs this:
+**Pose extraction runs on-device now** (ADR 0015) - the official MediaPipe
+iOS SDK via a real Expo Native Module (`app/modules/pose-extractor`), with
+reference clips processed by the same Swift code in the iOS Simulator on a
+Mac (`mac-reference-harness/`, driven by `scripts/ingestReferencesIOS.ts`).
+That needs Xcode, `xcodegen`, and CocoaPods - see `docs/decisions/
+0015-on-device-ios-extraction.md`. The older Python extractor
+(`extractor/`) still works and is kept for comparison, but nothing new
+should be built against it:
+
+```
+# Only needed for the deprecated Python path (Travis's comparison work, not production):
 cd extractor && uv venv --python 3.12 && uv pip install -e ".[dev]" && cd ..
 npm run fetch-model --workspace scripts   # 9MB pose model, gitignored
 ```
 
 MediaPipe has no Python 3.13 wheels yet; `extractor/pyproject.toml` pins the
 ceiling so a wrong version fails at venv creation rather than several steps
-later. Without this venv every extraction command exits with the setup
-instructions above.
+later.
 
 There is no CI to catch a mistake for you: the GitHub Actions workflow is
 disabled while we build the MVP (see `CLAUDE.md` § CI/CD), so run the test
@@ -68,38 +78,35 @@ happened once already (issue #3). To check what is actually live, query
 `SUPABASE_PUBLISHABLE_KEY` in `scripts/.env`; run it through npm, since
 `dotenv` resolves `.env` from the working directory).
 
-To run the real pipeline against reference clips (needs `ffmpeg`/`ffprobe`
-on PATH, the extractor venv above, `.env` filled in, and the migrations
-applied):
+To ingest reference clips (needs `.env` filled in and the migrations applied):
 
 ```
 cd scripts
-# put curated reference clips (e.g. free-throw-back.mp4) in scripts/downloads/ first
-npm run seed-references
-npm run extract-references
-npm run render-frames
-npm run analyze-attempt -- --dry-run
+# put generated clips + prompts in scripts/reference-inbox/<skillId>/ first -
+# see docs/GENERATING-REFERENCE-CLIPS.md
+npm run ingest-references-ios <skillId>   # production: on-device extraction (needs Xcode)
+npm run ingest-references <skillId>       # deprecated: Python extraction, for comparison
 ```
 
-No static server is needed any more - extraction reads clips off disk
-through `scripts/pythonExtraction.ts`, the single entrypoint both reference
-clips and user attempts go through (#38).
+Both read the same inbox, upload the same way, and rebuild the band from
+`source='synthetic'` clips only - they differ purely in which extractor
+produces the landmarks. `scripts/analyze-attempt -- --dry-run` runs the
+(deprecated) Python attempt path against a downloaded clip for local
+rehearsal; the app itself extracts on-device, not through this script.
 
-For **generated** reference clips, prefer `npm run ingest-references`: it
-reads `scripts/reference-inbox/<skill>/`, and rebuilds the band from
-`source='synthetic'` clips only. `extract-references` pools every reference
-clip regardless of provenance, including pre-`0007` footage ADR 0011 says
-cannot define correct form.
-
-> **Any stored `reference_bands` row predating the #41 fix is stale.** Phase
-> detection's smoothing window widened from 5 to 9 frames
-> (`pipeline/src/keyEvents.ts`), which moves `setup`/`dip` frame indices and so
-> the metrics read at them. Re-derive with
+> **Any stored `reference_bands` row predating #41's or #42's fix is stale.**
+> #41 widened phase-detection's smoothing window (`pipeline/src/keyEvents.ts`),
+> which moves `setup`/`dip` frame indices; #42 changed which frames laterality
+> resolution trusts and raised its confidence margin (`pipeline/src/laterality.ts`).
+> Either can change measured metrics. Re-derive with
 > `npm run rebuild-band --workspace scripts [skill]` — no re-ingest needed.
 
 To run the app against a real local backend (needs the reference clips above already seeded,
-plus `0005_attempt_processing_status.sql` and `0006_queues.sql` applied - see that second
-file's header for a manual dashboard step it needs first):
+plus `0005_attempt_processing_status.sql` through `0009_pose_extraction_source_and_stills_queue.sql`
+applied - see `0006`'s header for a manual dashboard step it needs first). `mocap-worker` no
+longer extracts (ADR 0015) - it only renders stills from an already-persisted extraction; the app
+itself needs `app/modules/pose-extractor` built, which needs Xcode - not possible via `expo start
+--web` alone, see that module's own README:
 
 ```
 npm run start --workspace api                 # terminal 1

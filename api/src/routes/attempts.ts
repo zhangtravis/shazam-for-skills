@@ -2,7 +2,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
-import { SupabaseStore, QueueStore, VIDEO_CLIPS_BUCKET, videoClipPath, type AttemptEvaluationRow, type VideoClipRow } from 'supabase-client';
+import { SupabaseStore, QueueStore, ATTEMPT_STILLS_BUCKET, videoClipPath, attemptStillPath, type AttemptEvaluationRow, type VideoClipRow } from 'supabase-client';
 import { analyzeAttempt, type FrameLandmarks, type LateralityConfig, type Phase } from 'pipeline';
 import { stillUrlsFor, videoUrlFor } from '../media.js';
 
@@ -10,6 +10,19 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 const EVALUATE_JOBS_QUEUE = 'evaluate_jobs';
 const RENDER_STILLS_JOBS_QUEUE = 'render_stills_jobs';
+const PHASES: Phase[] = ['setup', 'dip', 'release', 'followThrough'];
+
+/** One signed upload URL per phase, so the app can PUT its on-device-
+ * extracted stills straight to Storage the same way it already PUTs a video
+ * - see app/lib/upload.ts. Bucket is ensured here rather than assumed to
+ * exist, since attempt-stills (ADR 0015) is newer than video-clips. */
+async function mintStillUploadUrls(store: SupabaseStore, skill: string, clipId: string): Promise<Record<Phase, string>> {
+  await store.ensureBucket(ATTEMPT_STILLS_BUCKET);
+  const entries = await Promise.all(
+    PHASES.map(async (phase) => [phase, await store.createSignedUploadUrl(ATTEMPT_STILLS_BUCKET, attemptStillPath(skill, clipId, phase))] as const),
+  );
+  return Object.fromEntries(entries) as Record<Phase, string>;
+}
 
 // See docs/decisions/0015-on-device-ios-extraction.md. content/skills.json is
 // a single object today (one skill), not a list - same map-cached-by-first-
@@ -128,7 +141,14 @@ async function buildAttemptView(
 const ALLOWED_VIDEO_EXTENSIONS = new Set(['mov', 'mp4', 'm4v']);
 
 export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore, queue: QueueStore): void {
-  // Creates the video_clips row and a signed upload URL - nothing runs yet.
+  // Creates the video_clips row - nothing runs yet. `storagePath` is still
+  // computed and stored (the column is NOT NULL, and this repo's own rule is
+  // every path goes through paths.ts, never an inline string) but, as of
+  // ADR 0015, nothing ever writes an object there for an attempt: the video
+  // stays on-device, so no upload URL is minted for it. This is known,
+  // slightly-mismatched-with-the-column's-name debt, not an oversight -
+  // fully retiring video_clips.storage_path for attempts is a schema change
+  // out of scope for this pass.
   app.post<{ Body: { skill: string; extension?: string } }>('/v1/attempts', async (req, reply) => {
     const { skill, extension } = req.body;
     if (!skill) return reply.code(400).send({ error: 'missing skill' });
@@ -137,38 +157,29 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
 
     const storagePath = videoClipPath(skill, 'attempt', `${Date.now()}.${ext}`);
     const clip = await store.createVideoClip({ skill, role: 'attempt', storagePath, processingStatus: 'pending' });
-    const uploadUrl = await store.createSignedUploadUrl(VIDEO_CLIPS_BUCKET, storagePath);
 
-    return reply.code(201).send({ attemptId: clip.id, uploadUrl });
+    return reply.code(201).send({ attemptId: clip.id });
   });
 
-  // The app calls this once its PUT to uploadUrl succeeds. Repurposed under
-  // ADR 0015: extraction now happens on-device, before or independent of
-  // this upload finishing (see POST .../submit-extraction below) - this
-  // route's only remaining job is "the video is up, go render base stills
-  // from whatever's already extracted" - decoupled from coaching, which
-  // never waits on it. Renders nothing itself: enqueues render_stills_jobs
-  // for the (repurposed) mocapWorker.ts to pick up.
+  // The app calls this once its 4 stillUploadUrls PUTs (from
+  // submit-extraction's response) all succeed - not a video PUT, ADR 0015
+  // means one never happens. Extraction already happened on-device and
+  // independently of this route; this just enqueues base-still rendering
+  // now that the raw stills it needs are actually in Storage.
   app.post<{ Params: { id: string } }>('/v1/attempts/:id/submit', async (req, reply) => {
     const clip = await store.getVideoClipById(req.params.id);
     if (!clip || clip.role !== 'attempt') return reply.code(404).send({ error: 'no such attempt' });
 
     await queue.send(RENDER_STILLS_JOBS_QUEUE, { clipId: clip.id, skill: clip.skill });
 
-    return reply.send({ status: 'video uploaded' });
+    return reply.send({ status: 'stills uploaded' });
   });
 
-  // NEW under ADR 0015: the app calls this with landmarks it already
-  // extracted on-device (app/modules/pose-extractor) - independent of, and
-  // not waiting on, the video upload above. Never trusts a client-computed
-  // diff: re-runs `analyzeAttempt` (the SAME `pipeline` package the app used
-  // locally) server-side before persisting anything, so the number that
-  // actually drives coaching was independently derived here, not accepted
-  // verbatim from the client - the one guarantee worth keeping given there's
-  // no auth yet. Marks `processing_status` itself (no worker in the loop for
-  // this step at all - the math is 2-5ms, measured, not worth a queue) and
-  // enqueues evaluate_jobs immediately, since coaching needs nothing the
-  // video upload produces.
+  // ADR 0015: the app calls this with landmarks already extracted on-device,
+  // independent of the video upload above. Re-runs `analyzeAttempt` here
+  // rather than trusting the client's result - the one integrity guarantee
+  // worth keeping with no auth yet. No worker in the loop for this step
+  // (the math is 2-5ms, not worth a queue); enqueues evaluate_jobs directly.
   app.post<{ Params: { id: string }; Body: { skill: string; landmarks: FrameLandmarks[] } }>(
     '/v1/attempts/:id/submit-extraction',
     async (req, reply) => {
@@ -206,7 +217,8 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
       await store.updateProcessingStatus(clip.id, 'analyzing');
       await queue.send(EVALUATE_JOBS_QUEUE, { extractionId: extraction.id, clipId: clip.id, skill });
 
-      return reply.send({ status: 'analyzing', extractionId: extraction.id });
+      const stillUploadUrls = await mintStillUploadUrls(store, skill, clip.id);
+      return reply.send({ status: 'analyzing', extractionId: extraction.id, stillUploadUrls });
     },
   );
 

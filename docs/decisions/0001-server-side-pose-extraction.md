@@ -1,7 +1,8 @@
 # 0001. Pose extraction runs server-side, not on-device
 
 **Date:** 2026-07-29
-**Status:** Accepted
+**Status:** Accepted — reversed by [0015](0015-on-device-ios-extraction.md); extraction now runs
+on-device. Kept as an accurate record of why off-device was the right call at the time.
 **Deciders:** Travis
 
 ## Context

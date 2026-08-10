@@ -1,5 +1,5 @@
 import Constants from 'expo-constants';
-import type { FrameLandmarks, LateralityConfig, ToleranceProfile, ValidityResult } from 'pipeline';
+import type { FrameLandmarks, LateralityConfig, Phase, ToleranceProfile, ValidityResult } from 'pipeline';
 
 // The app never talks to Supabase directly - no anon key, no RLS to reason
 // about (auth doesn't exist yet - see docs/decisions/0010-*.md). api/ holds
@@ -135,27 +135,32 @@ export function getReferenceBand(skill: string): Promise<ReferenceBand> {
   return request(`/v1/reference-band?skill=${encodeURIComponent(skill)}`);
 }
 
-/** `extension` (no dot, e.g. "mov") is what the storage path and the
- * signed upload URL get built with server-side - see app/lib/attemptPaths.ts's
- * own doc comment for why this can't just be assumed to be "mp4". */
-export async function createAttempt(skill: string, extension: string): Promise<{ attemptId: string; uploadUrl: string }> {
+/** `extension` (no dot, e.g. "mov") only shapes the row's (unused - ADR
+ * 0015, no attempt video is ever uploaded) `storage_path` placeholder - see
+ * app/lib/attemptPaths.ts's own doc comment for why it still has to match
+ * the local recording's real format rather than an assumed one. */
+export async function createAttempt(skill: string, extension: string): Promise<{ attemptId: string }> {
   return request('/v1/attempts', { method: 'POST', body: JSON.stringify({ skill, extension }) });
 }
 
+/** Call once the 4 stills from a successful `submitOnDeviceExtraction` have
+ * all uploaded to their `stillUploadUrls` - triggers base-still rendering. */
 export async function submitAttempt(attemptId: string): Promise<{ status: string }> {
   return request(`/v1/attempts/${attemptId}/submit`, { method: 'POST' });
 }
 
-/** ADR 0015: submits the landmarks the app already extracted on-device -
- * independent of, and not waiting on, the video upload `submitAttempt`
- * confirms. The server re-derives the diff itself from these raw
- * landmarks rather than trusting anything the app computed locally - see
- * api/src/routes/attempts.ts's own doc comment on that route. */
+/** ADR 0015: submits the landmarks the app already extracted on-device. The
+ * server re-derives the diff itself from these raw landmarks rather than
+ * trusting anything the app computed locally - see
+ * api/src/routes/attempts.ts's own doc comment on that route. On a valid
+ * attempt, also mints one signed upload URL per phase (`stillUploadUrls`) -
+ * see app/lib/onDeviceExtraction.ts's `extractPhaseStills` for what the app
+ * uploads to them. */
 export async function submitOnDeviceExtraction(
   attemptId: string,
   skill: string,
   landmarks: FrameLandmarks[],
-): Promise<{ status: string; extractionId?: string; validity?: ValidityResult }> {
+): Promise<{ status: string; extractionId?: string; validity?: ValidityResult; stillUploadUrls?: Record<Phase, string> }> {
   return request(`/v1/attempts/${attemptId}/submit-extraction`, {
     method: 'POST',
     body: JSON.stringify({ skill, landmarks }),

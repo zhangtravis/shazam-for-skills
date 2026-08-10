@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extensionOf, mimeTypeFor } from './attemptPaths';
+import { extensionOf } from './attemptPaths';
 
 describe('extensionOf', () => {
   it('reads the extension expo-camera actually produces on iOS', () => {
@@ -20,23 +20,5 @@ describe('extensionOf', () => {
 
   it('falls back to mov for a trailing dot with nothing after it', () => {
     expect(extensionOf('file:///tmp/clip.')).toBe('mov');
-  });
-});
-
-describe('mimeTypeFor', () => {
-  it('maps mov to video/quicktime', () => {
-    expect(mimeTypeFor('mov')).toBe('video/quicktime');
-  });
-
-  it('maps mp4 to video/mp4', () => {
-    expect(mimeTypeFor('mp4')).toBe('video/mp4');
-  });
-
-  it('is case-insensitive', () => {
-    expect(mimeTypeFor('MOV')).toBe('video/quicktime');
-  });
-
-  it('falls back to video/quicktime for an unknown extension', () => {
-    expect(mimeTypeFor('webm')).toBe('video/quicktime');
   });
 });

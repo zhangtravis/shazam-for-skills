@@ -1,15 +1,13 @@
 # On-device (iOS) vs server (Python) MediaPipe parity — findings
 
-**Status: RESOLVED, on 8 real clips, a cross-device check, a real RN/Expo bridge check, AND (as of
-the update below) the laterality-fragility fix this document's own "Recommendation" section called
-for. On-device is production-ready for the pose-estimation quality question: 6/8 clips already
-agreed cleanly, and both fixes this doc recommended - trimming laterality resolution to a
-hallucination-free segment, and recalibrating `CONFIDENCE_MARGIN_RATIO` from 1% to 5% - are now
-shipped in `pipeline/`, closing the laterality-flip risk on the remaining 2/8. See "Update: the fix,
-verified" at the bottom for the re-run numbers. Read the reasoning before acting on the one-line
-verdict — an earlier version of this document drew a harsher conclusion from a 5-clip sample and a
-since-corrected root-cause read; the real picture, after more data and being pushed on the first
-read, is more encouraging than that.**
+**Status: RESOLVED. On-device is production-ready for the pose-estimation quality question.
+6/8 real clips resolve confidently and correctly (including `right2`, previously miscounted due to
+a stale test fixture - see "Update: a stale-fixture bug" below). The remaining 2/8
+(`woman-right`, `woman-left3`) correctly and deterministically ABSTAIN rather than guess - traced,
+with direct visual evidence, to genuinely thin/occluded source footage, not a platform or algorithm
+gap. Read the reasoning before acting on the one-line verdict: this document went through three
+rounds of revision as evidence accumulated (5-clip → 8-clip → corrected-fixture), each correcting
+the previous round's read rather than confirming a first impression.**
 
 ---
 
@@ -231,6 +229,60 @@ divergence question):
 agree"): 7/8 now agree cleanly (side + confidence, or side + mutual honest abstention);
 `woman-right`'s confidence classification sits close to the line but its side pick - the property
 that actually matters for which arm gets measured - is no longer platform-dependent.**
+
+## Update: a stale-fixture bug, and why woman-right/woman-left3 stay abstained
+
+Revisiting this for production quality surfaced a real, separate bug: three of the eight
+`pipeline/test/fixtures/real-clip-*.json` files (`right`, `right2`, `woman-right`) had drifted from
+what the current `extract_poses.py` actually produces - confirmed by re-extracting all 8 source
+clips fresh and diffing. `right2` was the worst case: the checked-in fixture showed only 70/144
+frames detected (feeding a `single_limb` laterality read and a whole family of tests asserting
+"loses tracking after 2.94s"); a fresh extraction shows 144/144, fully tracked, resolving `right`
+with a clean 40.76% excursion margin. Re-extraction was independently verified deterministic first
+(two fresh runs on the same file, byte-identical output) before trusting it as the new ground truth.
+All three stale fixtures were regenerated; every dependent test was re-pinned to the corrected
+values (see `pipeline/test/keyEvents.test.ts`, `bandConfidence.test.ts`, etc.) rather than adjusted
+to keep old numbers passing.
+
+With correct data, 6 of 8 clips resolve confidently and correctly, including `right2` (previously
+miscounted as a trivial single-limb case). The 2 that still abstain were re-investigated from
+scratch on the corrected data, not assumed to be the same problem as before:
+
+- **`woman-right`**: isolating canonicalization from trimming (4-way: raw/canonical ×
+  untrimmed/trimmed) shows the untrimmed clip reads `right` at 4.81% - technically the "correct"
+  side, but only by including frames 109-131, which visual inspection (extracted directly from the
+  source video, not the rendered overlay) confirms is the camera panning up to follow the ball into
+  the hoop - the shooter is fully out of frame there. Trusting that reading means trusting
+  MediaPipe's hallucinated guess on an empty scene to happen to land on the right side, not a real
+  measurement. The genuinely clean frames (0-108) read `left` at 3.83-4.81% depending on
+  canonicalization - i.e. the trustworthy portion of this clip does not decisively support either
+  side. `longestLateralitySegment` is doing exactly what it's supposed to: refusing to let known
+  garbage inflate the signal, even though (on this specific clip) the garbage happened to point the
+  right way.
+- **`woman-left3`**: no hallucinated tail (144/144 real detections both sides), but the presumed
+  shooting arm's elbow sits at 0.2-0.48 visibility (below the 0.5 confidence floor) for most of the
+  clip - a real, sustained partial occlusion, not noise. Confidently-tracked-frame counts are
+  imbalanced 144 vs 59 between the two arms. A raw bounding-box excursion computed from a
+  systematically truncated sample understates that arm's true range, which plausibly explains why
+  the less-occluded (but likely non-shooting) arm wins by a thin 2.23% margin.
+- **Multi-signal cross-validation was tried and rejected as a fix.** Scoring `peak_height` and
+  `angular_velocity` alongside `excursion` on the corrected data: `angular_velocity` confidently
+  (42.49%) picks a side on `free-throw-back` - the one clip that is SUPPOSED to abstain (a
+  genuinely symmetric two-handed finish, the original case that motivated
+  `CONFIDENCE_MARGIN_RATIO`). Any combination rule that lets a second signal override a thin
+  `excursion` margin breaks a case that's already correct today. Rejected on evidence, not
+  intuition.
+
+**Conclusion: this is a source-footage problem, not an algorithm bug.** `woman-right`'s usable
+frames don't contain a decisive laterality signal (and its follow-through frames show both hands
+finishing together, more consistent with staged/stock footage than a real one-handed release);
+`woman-left3`'s shooting arm is occluded enough, for enough of the clip, that its measured range is
+unreliable regardless of formula. The fix that would actually reach 8/8 confident is replacing
+these two reference clips with real capture footage filmed clearly from the shooting-arm side - see
+STATE.md's existing "Generate more Flow clips" item. Forcing confidence out of either clip via a
+tuned threshold or a smarter-sounding formula would mean trusting noise or an incomplete sample
+over an honest "I don't know," which is worse for whichever attempt eventually gets compared
+against a corrupted band.
 
 ## Artifacts
 

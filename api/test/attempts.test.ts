@@ -47,6 +47,7 @@ function makeStore(overrides: Partial<Record<keyof SupabaseStore, unknown>> = {}
   return {
     createVideoClip: vi.fn().mockResolvedValue(makeClip()),
     createSignedUploadUrl: vi.fn().mockResolvedValue('https://example.supabase.co/upload?token=abc'),
+    ensureBucket: vi.fn().mockResolvedValue(undefined),
     getVideoClipById: vi.fn().mockResolvedValue(null),
     updateProcessingStatus: vi.fn().mockResolvedValue(undefined),
     getPrimaryReferenceClip: vi.fn().mockResolvedValue(null),
@@ -72,7 +73,7 @@ function makeQueue(overrides: Partial<Record<keyof QueueStore, unknown>> = {}): 
 }
 
 describe('POST /v1/attempts', () => {
-  it('creates a pending video_clips row and returns a signed upload URL', async () => {
+  it('creates a pending video_clips row - no upload URL (ADR 0015: no attempt video is ever uploaded)', async () => {
     const store = makeStore();
     const app = buildServer(store, makeQueue());
 
@@ -81,7 +82,7 @@ describe('POST /v1/attempts', () => {
     expect(res.statusCode).toBe(201);
     const body = res.json();
     expect(body.attemptId).toBe('clip-1');
-    expect(body.uploadUrl).toContain('token=');
+    expect(body.uploadUrl).toBeUndefined();
     expect(store.createVideoClip).toHaveBeenCalledWith(
       expect.objectContaining({ skill: 'basketball-free-throw', role: 'attempt', processingStatus: 'pending' }),
     );
@@ -127,9 +128,9 @@ describe('POST /v1/attempts/:id/submit', () => {
 
   // Repurposed under ADR 0015: extraction now happens on-device and is
   // submitted via POST .../submit-extraction (see below), independent of
-  // this route - this route's only remaining job is "the video is up, go
-  // render stills whenever you get to it."
-  it('enqueues render_stills_jobs once the video is uploaded - does not touch processing_status (coachWorker owns that now)', async () => {
+  // this route - this route's only remaining job is "the raw stills are up,
+  // go render base stills whenever you get to it."
+  it('enqueues render_stills_jobs once the stills are uploaded - does not touch processing_status (coachWorker owns that now)', async () => {
     const store = makeStore({ getVideoClipById: vi.fn().mockResolvedValue(makeClip()) });
     const queue = makeQueue();
     const app = buildServer(store, queue);
@@ -187,6 +188,27 @@ describe('POST /v1/attempts/:id/submit-extraction', () => {
     expect(store.createPoseExtraction).toHaveBeenCalledWith(expect.objectContaining({ extractionSource: 'ios_ondevice' }));
     expect(store.updateProcessingStatus).toHaveBeenCalledWith('clip-1', 'analyzing');
     expect(queue.send).toHaveBeenCalledWith('evaluate_jobs', { extractionId: 'extraction-1', clipId: 'clip-1', skill: 'basketball-free-throw' });
+  });
+
+  it('mints a signed upload URL for each of the 4 phases so the app can PUT its on-device stills', async () => {
+    vi.mocked(analyzeAttempt).mockReturnValue({
+      valid: true, side: 'right', fps: 24, phases: { setup: 0, dip: 1, release: 2, followThrough: 3 },
+      features: [], metrics: {} as never, canonicalYawDegrees: 0, diffs: {} as never,
+    });
+    const store = makeStore({
+      getVideoClipById: vi.fn().mockResolvedValue(makeClip()),
+      getReferenceBand: vi.fn().mockResolvedValue({ id: 'band-1', skill: 'basketball-free-throw', metrics: {}, source_extraction_ids: [], updated_at: '' }),
+      createPoseExtraction: vi.fn().mockResolvedValue({ id: 'extraction-1' }),
+    });
+    const app = buildServer(store, makeQueue());
+
+    const res = await app.inject({ method: 'POST', url: '/v1/attempts/clip-1/submit-extraction', payload: landmarksBody });
+
+    expect(res.statusCode).toBe(200);
+    expect(store.ensureBucket).toHaveBeenCalledWith('attempt-stills');
+    const { stillUploadUrls } = res.json();
+    expect(Object.keys(stillUploadUrls).sort()).toEqual(['dip', 'followThrough', 'release', 'setup']);
+    expect(store.createSignedUploadUrl).toHaveBeenCalledWith('attempt-stills', 'basketball-free-throw/clip-1/setup.jpg');
   });
 
   it('on an invalid attempt: marks invalid with the validity reason, does not persist or enqueue', async () => {

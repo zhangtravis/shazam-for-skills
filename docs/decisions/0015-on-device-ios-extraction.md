@@ -80,10 +80,18 @@ and user attempts - the same extraction code, not merely comparable implementati
   API re-runs `analyzeAttempt`/`alignAndDiff` (the same `pipeline` package) server-side before
   persisting anything - preserving the one guarantee "no auth yet" still depends on, at near-zero
   cost (pipeline math measured at 2-5ms).
-- **Video upload is retained, but decoupled from extraction.** The app still uploads the attempt
-  video (for still-rendering only, not extraction or the diff), so coaching can start the instant
-  on-device extraction finishes rather than waiting on upload. Full on-device overlay rendering
-  (eliminating the upload too) is a real, separate follow-up - see "Revisit when."
+- ~~Video upload is retained, but decoupled from extraction~~ **Superseded, same session: the
+  video is never uploaded at all.** The app extracts 4 raw JPEGs on-device
+  (`PoseExtractorModule.extractStills`, `AVAssetImageGenerator`) at the phase timestamps
+  `analyzeAttempt` already identified, and uploads only those - `mocapWorker.ts`/`coachWorker.ts`
+  download from the new `attempt-stills` bucket (`supabase/migrations/0010_*.sql`) instead of a
+  video, draw the skeleton overlay server-side same as before, and delete the raw stills once the
+  attempt completes. `video_clips.storage_path` still gets a well-formed value for an attempt row
+  (the column is `not null`) but nothing ever writes an object there - known debt, not a bug, see
+  `docs/ARCHITECTURE.md`'s data-model section. Verified live against the real Supabase project:
+  submit-extraction minted real signed URLs, real JPEGs uploaded and downloaded, mocapWorker and
+  coachWorker both rendered real skeleton-overlay stills, and the raw stills were confirmed deleted
+  after `'complete'`.
 - `extractor/` (Python) and every script that calls it (`scripts/pythonExtraction.ts`,
   `scripts/ingestReferences.ts`, `scripts/analyzeAttempt.ts`) are **deprecated for production, not
   deleted** - header comments added, zero functional changes, so Travis's existing workflows and
@@ -143,6 +151,6 @@ outright in Simulator. Revisit on a physical device before ever shipping GPU as 
    as settled.
 3. **`app/`'s Expo/React Native version becomes buildable in this environment** (or EAS is used) -
    confirm the fully-wired app behaves as the isolated pieces predict.
-4. **On-device overlay rendering** is worth building - would let attempt videos stop being
-   uploaded at all (today they still are, for stills only - see "Decision" above), completing the
-   privacy/storage-cost intent ADR 0014 already established for the raw video itself.
+4. ~~On-device overlay rendering~~ **Done, same session** - the video itself never uploads now
+   (see "Decision" above); only drawing the skeleton overlay on-device too (currently still a
+   server-side step) remains open, and is a smaller, lower-priority follow-up.

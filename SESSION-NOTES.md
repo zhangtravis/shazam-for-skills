@@ -13,6 +13,72 @@ For "what is true right now" rather than "what changed", read `STATE.md` instead
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-09 — Richard (quality pass: docs cleanup, laterality re-investigated, video stopped uploading)
+
+**TL;DR:** Same day as the two entries below, continued straight through on your request for a
+quality/correctness pass over everything from those two sessions. Four things landed: (1) every
+`.md` file describing the extraction architecture got checked and fixed where stale, (2) the
+on-device Swift/TS code got a real review pass (found and fixed a real bug, not just style), (3)
+the laterality fix got revisited and a genuinely important bug surfaced - 3 of the pipeline's own
+real-clip test fixtures had drifted from the current extractor - and (4) the attempt video now
+never reaches Supabase at all; only 4 small stills do. Everything below that could be tested
+without a real device build, was - including a real run against the live Supabase project, not
+just mocks.
+
+**Docs**
+
+- Root `CLAUDE.md`, `README.md`, and `docs/ARCHITECTURE.md` all still described Python/browser
+  extraction as current - all three rewritten. `docs/ARCHITECTURE.md`'s "Out of scope" section
+  used to call on-device extraction "a decided-against feature," the exact opposite of current
+  reality - replaced.
+- ADRs 0001, 0002, 0010, 0012, 0014 got their Status lines updated to point at ADR 0015 as the
+  decision that superseded or partially superseded them - their own Context/Decision text is
+  untouched, per this repo's "ADRs are historical, don't rewrite" rule.
+- New READMEs for `app/modules/pose-extractor/` and `mac-reference-harness/` - both were
+  undocumented production tools.
+
+**Laterality (#42) - a second, more important finding**
+
+Re-investigating this from scratch (visual frame inspection, occlusion-coverage analysis,
+comparing raw/canonical/trimmed landmark data directly) surfaced something bigger than the margin
+recalibration from earlier today: **3 of the 8 `pipeline/test/fixtures/real-clip-*.json` files had
+drifted from what the current `extract_poses.py` actually produces.** `right2` was the worst case
+- the checked-in fixture showed only 70/144 frames tracked (feeding a phantom "single_limb"
+laterality read and an entire family of tests asserting "loses tracking after 2.94s"); a fresh,
+independently-verified-deterministic extraction shows 144/144, fully tracked. All 3 stale fixtures
+were regenerated and every dependent test re-pinned to the corrected values. With correct data,
+6/8 clips resolve confidently and correctly (up from an effective 5/8 before). The remaining 2
+correctly abstain - traced to real, visually-confirmed issues in the source footage itself (a
+likely-mislabeled/ambiguous stock clip; a shooter whose arm is occluded for 60% of the clip), not
+an algorithm gap. A multi-signal combination approach was tested and explicitly rejected: it would
+have "fixed" both remaining clips but broken `free-throw-back`'s already-correct abstention.
+
+**Video stays local now**
+
+You asked for this explicitly: the attempt video should never reach Supabase, only the results of
+extraction/processing. Implemented: the app now extracts 4 raw JPEGs on-device at the phase
+timestamps (`app/modules/pose-extractor`'s new `extractStills`, using `AVAssetImageGenerator`) and
+uploads only those - to a new `attempt-stills` bucket (migration `0010`, applied). Both workers
+download from there instead of a video; the skeleton overlay is still drawn server-side (moving
+that on-device too is flagged as a future follow-up, not done). The "Upload & process" button/copy
+in the app is unchanged, per your instruction - only what happens underneath changed.
+
+**What this means for you**
+
+1. **Verified for real, not just typechecked**: I ran the actual flow against the live Supabase
+   project - created a real attempt, got real signed URLs back, uploaded real JPEGs, ran both
+   workers for real (including a real Claude call), confirmed the rendered stills looked correct,
+   and confirmed the raw stills were deleted after `'complete'`. Test data was cleaned up
+   afterward - nothing should be left in the live project from this.
+2. **`video_clips.storage_path` is now a placeholder for attempt rows** - the column is `not
+   null` so it still gets a well-formed value, but nothing is ever uploaded there anymore. Known,
+   documented debt (see `docs/ARCHITECTURE.md`'s data-model section), not an oversight. A real
+   fix is a schema migration, out of scope for this pass.
+3. **The 2 remaining laterality-fragile reference clips should be replaced**, not further
+   algorithm-tuned - see `ondevice-parity-findings.md`'s latest update for exactly which ones and
+   why.
+4. Still true from earlier today: the actual `app/` binary has never been built on this machine.
+
 ## 2026-08-09 — Richard (laterality fix #42: root-caused and closed the flip mechanism)
 
 **TL;DR:** Same session as the on-device integration below, continued straight through per your
@@ -1036,46 +1102,3 @@ pipeline runs, persisting the result as a real attempt.
   yet" for what it needs. (`devtools/review`'s new frame-by-frame scrub player is a proof of
   concept for the same idea, browser-vanilla-JS rather than React Native - worth looking at before
   building the RN version from scratch.)
-
-## 2026-08-01 — Richard (fourth session, issue #37)
-
-**TL;DR:** Issue #9 fixed basketball's own laterality declaration. This session builds the thing
-that stops the NEXT skill from making the same mistake silently: a mirror helper, a
-signal-scoring harness, and a test that fails if a skill's declared signal is actually wrong
-against real evidence. Proved it works by deliberately breaking basketball's declaration and
-watching the guard catch it with the exact numbers from the issue.
-
-**What changed**
-
-- `pipeline/src/mirror.ts` - flips a clip's landmarks left-for-right (swap L/R indices, reflect
-  the lateral axis). A right-handed clip's mirror is a left-handed clip by construction, with
-  real tracking noise and no manual labelling - this is what makes "known handedness" coverage
-  double for free.
-- `pipeline/src/lateralityValidation.ts` - scores every candidate signal (`peak_height`,
-  `excursion`, `angular_velocity`) against a skill's known-handedness clips and reports
-  correctness + worst margin. Run it directly: `npm run laterality-report --workspace scripts`.
-- `pipeline/test/lateralityDeclarations.test.ts` - the actual guard. Reads whatever signal
-  `content/skills.json` declares, re-derives its correctness from real fixtures (`laterality-
-  ground-truth.json`), and fails the suite if it's wrong on any clip or if the evidence fields
-  now required in the declaration (`validatedAgainstFixtures`, `worstMarginRatio`) are stale.
-- `content/skills.json`'s `laterality` block now cites its evidence instead of just naming a
-  signal. Sanity-checked the guard for real: reverted the signal to `peak_height` locally, ran
-  the suite, watched it fail with the same 4/8 numbers issue #37 was filed with, reverted back.
-- New ADR: `docs/decisions/0009-laterality-signal-validation.md` - includes why the "just combine
-  every signal by confidence" idea from the issue doesn't work (the most confident signal on the
-  back clip, `angular_velocity`, is also the most wrong one - it isn't measuring anything real on
-  a free throw, so combining amplifies it instead of diluting it).
-- Installed the `gh` CLI (not yet authenticated - run `gh auth login` when you get a chance).
-
-**What this means for you**
-
-1. **If you're adding a new skill (issue #22), you now need real ground-truth clips before you
-   can declare a signal for it** - drop them in `pipeline/test/fixtures/`, add an entry to
-   `laterality-ground-truth.json`, run `npm run laterality-report` to see which signal actually
-   works, then declare it with the evidence fields filled in. The guard will fail loudly if you
-   skip this or declare something the fixtures don't support.
-2. **`bilateral_symmetric`/`stance_handedness` are still unimplemented, not just unvalidated** -
-   a squat and a golf swing both need laterality models this framework doesn't cover yet. Noted
-   in the issue, not solved by this session.
-3. Nothing about issue #9's actual fix changed - this session is purely the guard-rail on top of
-   it.

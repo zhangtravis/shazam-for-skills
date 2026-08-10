@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseExtractionOutputJson } from './extractionOutputJson';
 import type { FrameLandmarks } from 'pipeline';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -144,18 +145,6 @@ export async function extractClipLandmarksIOS(mp4Path: string, options: IOSExtra
   // ondeviceParityTest.ts's own polling loops used successfully this session.
   await new Promise((resolve) => setTimeout(resolve, 500));
 
-  const raw = JSON.parse(fs.readFileSync(outPath, 'utf8')) as {
-    width: number;
-    height: number;
-    fps: number;
-    results: Array<{ frameIdx: number; timestampMs: number; detected?: boolean; image?: number[][]; world?: number[][] }>;
-  };
-  const frames: FrameLandmarks[] = raw.results.map((r) => ({
-    frameIdx: r.frameIdx,
-    timestampMs: r.timestampMs,
-    detected: !!r.detected,
-    image: r.image as FrameLandmarks['image'],
-    world: r.world as FrameLandmarks['world'],
-  }));
-  return { frames, width: raw.width, height: raw.height, fps: raw.fps };
+  const parsed = parseExtractionOutputJson(fs.readFileSync(outPath, 'utf8'));
+  return { frames: parsed.frames, width: parsed.width, height: parsed.height, fps: parsed.fps };
 }

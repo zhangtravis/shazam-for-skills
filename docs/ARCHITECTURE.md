@@ -10,11 +10,12 @@ coaching layer can turn into feedback.
 Expo app - minus auth.** `coach/` makes a real Claude call (falls back to a
 deterministic stand-in automatically); `api/` + `workers/` are a real,
 production-shaped HTTP surface and queue-consumer pair, not a throwaway
-bridge - but they run locally on a laptop today, with no auth. Extraction
-now runs on the Python extractor for every job, reference and attempt alike
-(#38). See "API, workers, and the app" below and
-`docs/decisions/0010-api-workers-interim-scope.md` for exactly what's real
-vs. interim and why.
+bridge - but they run locally on a laptop today, with no auth. **Pose
+extraction runs on-device** via the official MediaPipe iOS SDK - the same
+Swift code for both jobs, on the phone for attempts and in the iOS Simulator
+on a Mac for reference clips (ADR 0015). See "API, workers, and the app"
+below and `docs/decisions/0010-api-workers-interim-scope.md` for what else
+is interim vs. real.
 
 ## Repo layout
 
@@ -28,23 +29,33 @@ coach/              Feedback generation: DiffResult -> Claude call (strict
 supabase-client/    Generalized Supabase data-access layer (SupabaseStore +
                     QueueStore + storage path builders). Knows the schema,
                     knows nothing about pipeline math.
-scripts/            Node-only laptop tooling: CLI entrypoints, and
-                    pythonExtraction.ts - the one extraction entrypoint every
-                    caller goes through.
-extractor/          The only Python in the repo (ADR 0002): MediaPipe native
-                    pose extraction, video in -> FrameLandmarks JSON out.
-                    Serves both extraction jobs (#38), and is now the ONLY
-                    extractor - references, attempts, CLI and devtools alike.
-api/                HTTP surface for the app - creates attempts, mints
-                    signed upload URLs, enqueues jobs, serves reads with
-                    signed media URLs attached. Never touches pipeline math
-                    directly; composes SupabaseStore/QueueStore.
+scripts/            Node-only laptop tooling: CLI entrypoints, plus
+                    iosExtraction.ts/ingestReferencesIOS.ts - the production
+                    extraction entrypoints (ADR 0015). pythonExtraction.ts
+                    still exists but is deprecated.
+extractor/          Python MediaPipe extraction (ADR 0002) - deprecated
+                    (ADR 0015), kept for comparison/reference. No longer the
+                    production extraction path for either job.
+app/modules/        Real Expo Native Module wrapping the official
+pose-extractor/     MediaPipeTasksVision iOS SDK - what the app calls
+                    on-device to extract an attempt's landmarks.
+mac-reference-       Runs that same Swift extraction code (shared by file
+harness/            path, not copied) in the iOS Simulator, so reference
+                    clips are processed by the identical instrument as
+                    attempts. Driven by scripts/ingestReferencesIOS.ts.
+api/                HTTP surface for the app - creates attempts, accepts
+                    on-device extraction results, enqueues jobs, serves
+                    reads with signed media URLs attached. Never touches
+                    pipeline math directly; composes SupabaseStore/QueueStore.
 workers/            Two long-running queue consumers: mocapWorker.ts
-                    (extract_jobs -> extraction + base stills) and
-                    coachWorker.ts (evaluate_jobs -> coaching + flaw-callout
-                    stills). See "API, workers, and the app" below.
-app/                Expo React Native frontend. Talks only to api/ - no
-                    Supabase client, no anon key (auth doesn't exist yet).
+                    (render_stills_jobs -> base stills from an already-
+                    persisted extraction, no extraction of its own anymore)
+                    and coachWorker.ts (evaluate_jobs -> coaching +
+                    flaw-callout stills). See "API, workers, and the app" below.
+app/                Expo React Native frontend. Extracts + validates a shot
+                    on-device before any network call; talks to api/ for
+                    everything else - no Supabase client, no anon key (auth
+                    doesn't exist yet).
 devtools/           Standing local tools for human QA (e.g. devtools/review,
                     a stage-by-stage pipeline debugger - re-derives every
                     pipeline stage for a stored clip, or runs a fresh upload
@@ -143,79 +154,40 @@ clip regardless of camera angle. `computeCameraOrientation` /
 and persisted per extraction, but purely as descriptive metadata (useful for
 QA - see "Known limitation" below), not as a routing decision.
 
-## One extraction runtime, one shared math layer
+## One extraction instrument, one shared math layer
 
-[ADR 0001](decisions/0001-server-side-pose-extraction.md) decided extraction
-runs off-device for **both** jobs - reference clips and user attempts - and
-its first stated consequence is "one extraction runtime instead of two." The
-hackathon build's duplication (a browser harness for reference clips, a
-WebView for attempts) is the exact problem that ADR names. [ADR
-0002](decisions/0002-python-only-for-the-extractor.md) names the replacement:
-one Python service in `extractor/`, MediaPipe's native binding, no browser
-and no WASM.
+**Reference clips and user attempts run through the identical extraction
+code today - the official MediaPipe iOS SDK, in Swift.** [ADR
+0015](decisions/0015-on-device-ios-extraction.md) is the current decision
+record; it supersedes [ADR 0001](decisions/0001-server-side-pose-extraction.md)'s
+"extraction runs off-device" stance now that on-device proved to have the
+property that actually mattered (one shared instrument for both jobs), not
+the one ADR 0001 was worried about losing.
 
 | Job | Runs where | Notes |
 |---|---|---|
-| Reference clip extraction | `scripts/pythonExtraction.ts` -> `extractor/` | Offline, batch, no latency pressure. Driven by `scripts/ingestReferences.ts`. |
-| User attempt extraction | **the same module, the same code path**, as of [ADR 0012](decisions/0012-attempt-extraction-uses-python.md) and #38 | Asynchronous, not real-time; the target is p50 < 30s ([#24](https://github.com/zhangtravis/shazam-for-skills/issues/24)). Measured 5-9x faster than the browser harness it replaced; a full attempt (extract → analyze → coach → complete) now runs ~23-25s end to end, Claude call included. The app uploads a clip and never runs a pose model ([#17](https://github.com/zhangtravis/shazam-for-skills/issues/17)): no MediaPipe, no WebView, no `pipeline` in the bundle. |
-| Angle / key-event / DTW / diff math | `pipeline/` (shared, platform-agnostic) | Identical math regardless of which job produced the landmarks - see `docs/PIPELINE.md` for the full implementation guide, including the failure modes that shaped this design. |
+| Reference clip extraction | `mac-reference-harness/` (iOS Simulator on a Mac) via `scripts/ingestReferencesIOS.ts` | Offline, batch, no latency pressure. Shares `PoseExtractionHarness.swift` with the app module by file path, not a copy. |
+| User attempt extraction | `app/modules/pose-extractor` (the same Swift code, running on the phone) | Runs before the app makes any network call - an invalid attempt is caught locally with no round trip. `api/`'s `POST .../submit-extraction` re-derives the diff server-side from the raw landmarks; it never trusts a client-computed result. |
+| Angle / key-event / DTW / diff math | `pipeline/` (shared, platform-agnostic TypeScript) | Identical math regardless of which job produced the landmarks - see `docs/PIPELINE.md` for the full implementation guide. |
 
-**Sharing one runtime is a correctness requirement, not just deduplication.**
-A tolerance band is a measurement comparison: `diffMetric` asks whether a
-user's value falls inside a range built from reference clips. That is only
-meaningful if both numbers came from the same instrument. Extract references
-with one implementation and attempts with another, and any systematic
-difference between them lands in the user's diff *as if it were a form
-error* - a constant offset on every user, invisible in testing because both
-paths "work", and indistinguishable from real coaching signal. **This was
-true in production, not just a theoretical risk**: before ADR 0012,
-`ingestReferences.ts` extracted references with the Python extractor while
-`mocapWorker.ts` extracted attempts with the browser harness - measured
-divergence between the two on real clips exceeded a full tolerance-band
-width on several metrics, and flipped `side` outright on one clip. Closed
-for the two paths that matter most (production attempts, and
-`scripts/analyzeAttempt.ts`, the dev-loop CLI that rehearses them locally).
+**Why sharing one instrument matters, not just which instrument:** a
+tolerance band is a measurement comparison - `diffMetric` asks whether a
+user's value falls inside a range built from reference clips, which is only
+meaningful if both numbers came from the same instrument. This repo has hit
+that bug for real twice before landing on-device: browser vs. Python
+extraction disagreed by more than a full tolerance-band width on several
+metrics and flipped `side` outright on one clip (ADR 0012); the on-device
+parity experiment that led to ADR 0015 found the same shape of bug between
+Python and iOS on 2 of 8 real clips, root-caused to a pipeline-level
+laterality bug rather than a platform difference (fixed - see issue #42 and
+`ondevice-parity-findings.md`).
 
-**The swap has landed.** Every caller - `workers/mocapWorker.ts`,
-`scripts/analyzeAttempt.ts`, `scripts/ingestReferences.ts`,
-`scripts/extractReferencePoses.ts`, and `devtools/review`'s live run - now
-goes through `scripts/pythonExtraction.ts`. ffprobe (`probeVideo.ts`)
-remains the frame-rate authority and is passed to the extractor as `--fps`,
-so the pose engine was the only variable that changed.
-
-`scripts/browserExtraction.ts`, `scripts/extract.html` and
-`scripts/staticServer.ts` are now **orphaned but deliberately kept**: they
-are the only oracle #12 can grade the native extractor against, and that
-grading is not finished (see below). Delete them when #12 closes, not
-before - #38's last acceptance box.
-
-**The two engines do NOT agree yet, and that is the point of #38.** Measured
-2026-08-06 on three real clips, metric delta expressed as a fraction of that
-metric's `content/skills.json` tolerance:
-
-| Clip | Detection | Phases | Worst metric drift |
-|---|---|---|---|
-| `flow-2026-08-02-right.mp4` (720p CFR) | 240/240 both | within 2 frames | 50% of one tolerance |
-| `flow-2026-08-02-left.mp4` (720p CFR) | 240/240 both | `setup` off by 10 frames | **262% of one tolerance** |
-| `IMG_0073.MOV` (4K iPhone) | 159/159 both | within 1 frame | 44% of one tolerance |
-
-Both engines detect every frame; they disagree about *which frame* each
-phase starts on, and phase detection amplifies a small landmark difference
-into a large metric one. That divergence is exactly the constant offset
-#38 describes - it was landing in every user's diff as if it were a form
-error, because the band was already built natively while attempts were
-extracted under WASM. Running both jobs on one engine removes it. It does
-**not** yet establish that the native numbers are the CORRECT ones; that is
-still #12, and `extractor/README.md`'s ffmpeg-normalization gap is the
-leading suspect for the residual.
-
-**Known-fragile, if you do run the kept browser path as #12's oracle:**
-headless-Chromium MediaPipe extraction opens a WebGL context internally
-even with `delegate: 'CPU'` - watch for `WebGL: CONTEXT_LOST_WEBGL`. The
-failure mode to fear is silence rather than a crash; the previous build hit
-a `PoseLandmarker` timestamp bug where every clip after the first returned
-zero detections with no error at all. Do not invest in Chromium GPU-flag
-tuning.
+**History, not current state:** `extractor/` (Python), `scripts/pythonExtraction.ts`,
+`scripts/ingestReferences.ts`, and `scripts/browserExtraction.ts` all still
+exist. The Python path is deprecated but kept for comparison/reference
+(ADR 0015); the browser/WASM path was already orphaned before that and is
+kept only as issue #12's oracle. Neither is what a new caller should use -
+see ADR 0015 and each file's own deprecation header.
 
 ## Data model
 
@@ -237,7 +209,7 @@ reference_bands        - the AGGREGATE derived from every reference extraction f
 attempt_evaluations     - the COMPARISON result for one attempt against a band
 ```
 
-- **`video_clips`** - `id, skill, role ('reference'|'attempt'), label, storage_path, user_id, session_id, processing_status, processing_error, created_at`. `label` is a human-readable identifier and is only ever set for `role='reference'` (enforced by a check constraint); `storage_path` is always the real file location and is never overloaded to double as a label. `user_id`/`session_id` are unused today (no auth/session system exists) - present so a future multi-user feature is a data backfill, not a schema migration. `processing_status` (`pending`/`processing`/`analyzing`/`complete`/`invalid`/`error`, `0005_attempt_processing_status.sql`) is only meaningful for `role='attempt'` rows - it's the single source of truth `api/`'s `GET /v1/attempts/:id` polls, written by `api/` (submit) and both workers (every later transition), so a caller never has to infer status by checking whether `pose_extractions`/`attempt_evaluations` rows exist yet.
+- **`video_clips`** - `id, skill, role ('reference'|'attempt'), label, storage_path, user_id, session_id, processing_status, processing_error, created_at`. `label` is a human-readable identifier and is only ever set for `role='reference'` (enforced by a check constraint). `storage_path` is the real file location for a `role='reference'` row; for `role='attempt'` it's a well-formed but never-written placeholder as of ADR 0015 (`storage_path` is `not null`, and the video it would name stays on-device permanently) - known debt, not a bug, see ARCHITECTURE.md's "API, workers, and the app" and STATE.md. `user_id`/`session_id` are unused today (no auth/session system exists) - present so a future multi-user feature is a data backfill, not a schema migration. `processing_status` (`pending`/`processing`/`analyzing`/`complete`/`invalid`/`error`, `0005_attempt_processing_status.sql`) is only meaningful for `role='attempt'` rows - it's the single source of truth `api/`'s `GET /v1/attempts/:id` polls, written by `api/` (submit-extraction) and both workers (every later transition), so a caller never has to infer status by checking whether `pose_extractions`/`attempt_evaluations` rows exist yet.
 
 - **`pose_extractions`** - `id, clip_id, fps, canonical_yaw_degrees, shooting_side, side_corrected, key_frames, features, landmarks, dtw_confidence, created_at`. **One row per (clip, extraction run), not one row per clip.** Re-running extraction (e.g. after improving the pose model or feature logic) inserts a new row against the same `clip_id` rather than overwriting the old one - extraction history is preserved. Callers wanting "the current extraction" for a clip take the most recent row (`SupabaseStore.getLatestPoseExtraction` / `getLatestPoseExtractionsForSkill`). `features` (the six `ContractMetrics`) is the same shape whether the extraction came from a reference clip or a live attempt - this is what makes the two trivially diffable. `landmarks` is the raw per-frame `FrameLandmarks[]`, including undetected frames.
 
@@ -265,13 +237,11 @@ pick. `rebuildReferenceBand` re-derives each candidate extraction's
 confidence from its own stored `landmarks` rather than trusting a value
 computed at ingest time - nothing persists `lateralityConfident`/
 `marginRatio` as its own column, so this is the one place, shared by every
-caller (`scripts/ingestReferences.ts` today, a future HTTP route per #12/#13
-later), where that check actually happens; an ingest script skipping it
-itself would not be a second layer of safety, it would be the only one.
-What remains open: the `CONFIDENCE_MARGIN_RATIO` threshold (`laterality.ts`)
-is a starting point calibrated against a small number of real clips, not a
-value derived from theory or validated against a large clip set - revisit
-if a wider set of reference clips shows it wrong in either direction.
+caller (`scripts/ingestReferencesIOS.ts` today), where that check actually
+happens; an ingest script skipping it itself would not be a second layer of
+safety, it would be the only one. See `laterality.ts`'s own doc comment on
+`CONFIDENCE_MARGIN_RATIO` for the current threshold and how it was
+calibrated - not restated here so this file doesn't drift from it again.
 `reference_bands` still pools every CONFIDENT reference clip for a skill
 into one band regardless of camera angle (that part of the design is
 unchanged and is a separate concern from laterality confidence).
@@ -285,48 +255,59 @@ The real end-to-end loop, running locally today (see
 `docs/decisions/0010-api-workers-interim-scope.md` for what's a deliberate
 stand-in vs. the eventual production shape from `docs/design/README.md`):
 
+The attempt video never reaches Supabase at all - only landmarks and 4 small
+JPEGs do (ADR 0015's "on-device overlay rendering" follow-up):
+
 ```
-1. App     POST /v1/attempts {skill}
-   api/    creates video_clips (role=attempt) -> {attemptId, uploadUrl}
-2. App     PUT video bytes directly to Storage via uploadUrl
-3. App     POST /v1/attempts/:id/submit
-   api/    marks processing_status='processing', enqueues extract_jobs
-4. mocapWorker.ts   extract_jobs -> download clip -> ffprobe for fps ->
-                    extract (scripts/pythonExtraction.ts -> extractor/,
-                    same as scripts/analyzeAttempt.ts - ADR 0012) ->
-                    analyzeAttempt() -> invalid: mark 'invalid', done. valid:
-                    createPoseExtraction, render BASE stills (all four
-                    phases concurrently), mark 'analyzing', enqueue
-                    evaluate_jobs
-5. coachWorker.ts   evaluate_jobs -> re-derive the diff (alignAndDiff, cheap
-                    and pure - not persisted twice) -> re-download the clip
-                    concurrently with generateFeedback() (independent of
-                    each other - ADR 0012) -> createAttemptEvaluation ->
-                    render the flaw-callout pass onto the stills (two-pass
-                    rendering, docs/PIPELINE.md §11) -> mark 'complete' ->
-                    delete the uploaded video (best-effort, ADR 0014)
-6. App     polls GET /v1/attempts/:id every ~2s until status is terminal
+1. App     extracts + validates on-device (app/modules/pose-extractor +
+            pipeline's analyzeAttempt) before any network call. Invalid:
+            shown locally, nothing sent.
+2. App     POST /v1/attempts {skill}
+   api/    creates video_clips (role=attempt) -> {attemptId}
+3. App     POST /v1/attempts/:id/submit-extraction {landmarks}
+   api/    re-derives the diff server-side (analyzeAttempt again, never
+            trusting the client's) -> invalid: mark 'invalid'. valid:
+            createPoseExtraction, mark 'analyzing', enqueue evaluate_jobs,
+            mint one signed upload URL per phase -> {stillUploadUrls}
+4. App     extracts 4 stills locally at the phase timestamps
+            (PoseExtractor.extractStills) and PUTs each to its
+            stillUploadUrls entry, then POST /v1/attempts/:id/submit
+   api/    enqueues render_stills_jobs
+5. mocapWorker.ts   render_stills_jobs -> download the 4 raw stills from
+                    attempt-stills -> render BASE skeleton stills from the
+                    already-persisted extraction (no video, no extraction
+                    here)
+6. coachWorker.ts   evaluate_jobs -> re-derive the diff (alignAndDiff, cheap
+                    and pure - not persisted twice) -> re-download the same
+                    4 raw stills concurrently with generateFeedback()
+                    (independent of each other - ADR 0012; Claude's own call
+                    is the slow part, decoupled from extraction on purpose)
+                    -> createAttemptEvaluation -> render the flaw-callout
+                    pass onto them (two-pass rendering, docs/PIPELINE.md
+                    §11) -> mark 'complete' -> delete the raw stills
+                    (best-effort, same spirit as ADR 0014's video deletion)
+7. App     polls GET /v1/attempts/:id every ~2s until status is terminal
 ```
 
 - **`api/`** (Fastify) never touches pipeline math directly - every route
   composes `SupabaseStore`/`QueueStore` calls. No auth middleware anywhere;
   CORS is wide open. Endpoints: `POST /v1/attempts`, `POST
-  /v1/attempts/:id/submit`, `GET /v1/attempts/:id`, `GET
-  /v1/attempts?skill=`, `GET /v1/reference-clips?skill=`, `GET
-  /v1/reference-band?skill=`, `GET /v1/skills`, `GET
-  /v1/skills/:id/content` (instructions + drill catalog - the only place
-  `content/skills.json` gets read over HTTP, since `coach_output` only
-  carries `drillNames`, not resolved drill text).
+  /v1/attempts/:id/submit`, `POST /v1/attempts/:id/submit-extraction`, `GET
+  /v1/attempts/:id`, `GET /v1/attempts?skill=`, `GET
+  /v1/reference-clips?skill=`, `GET /v1/reference-band?skill=`, `GET
+  /v1/skills`, `GET /v1/skills/:id/content` (instructions + drill catalog +
+  the skill's `laterality` config, which the app needs locally to run
+  `analyzeAttempt` on-device).
 - **`workers/`** are plain poll loops (`workers/src/queueLoop.ts`) against
   pgmq via Supabase's hosted Queues feature (`QueueStore`, `supabase-js`
   against the `pgmq_public` schema - no separate Postgres connection
   needed). Requires a one-time manual step before either queue exists: enable
   the `pgmq` extension and expose `pgmq_public` in the Supabase dashboard,
   then apply `supabase/migrations/0006_queues.sql` - see that file's header
-  for exact steps. Stateless by design: `coachWorker.ts` re-downloads the
-  video rather than assuming `mocapWorker.ts`'s temp file still exists, since
-  the two are independently scalable processes in the real architecture, not
-  a pipeline sharing local state.
+  for exact steps. Stateless by design: `coachWorker.ts` re-downloads the raw
+  stills from `attempt-stills` rather than assuming `mocapWorker.ts`'s temp
+  files still exist, since the two are independently scalable processes in
+  the real architecture, not a pipeline sharing local state.
 - **`app/`** talks only to `api/` over HTTP - no Supabase client, no anon
   key. This is what makes skipping auth clean rather than a hack: the app
   never needed direct database access in the first place, `api/` (holding
@@ -336,15 +317,13 @@ stand-in vs. the eventual production shape from `docs/design/README.md`):
   `'analyzing'`, `diffs`/`coachOutput` only at `'complete'`, and the app
   shows each half as soon as its own data exists rather than waiting for
   both.
-- **Extraction** (`scripts/pythonExtraction.ts`, wrapping
-  `extractor/extract_poses.py`) is shared by every caller:
-  `scripts/analyzeAttempt.ts`, `scripts/ingestReferences.ts`,
-  `scripts/extractReferencePoses.ts`, `workers/src/mocapWorker.ts`, and
-  `devtools/review`'s live run. One entrypoint, no branching on job type -
-  the shape #38 requires. `mocapWorker.ts` no longer runs a static file
-  server or a Chromium session at all; the extractor reads the temp file
-  straight off disk. **`scripts/browserExtraction.ts` still exists** but
-  has no caller: it is kept only as the oracle #12 grades against.
+- **Extraction happens on-device now** (ADR 0015) - `app/modules/pose-extractor`
+  for attempts, `mac-reference-harness/` for reference clips. Neither
+  `api/` nor `workers/` runs a pose model anymore; `mocapWorker.ts` was
+  repurposed to a stills-only worker (see the flow above). `extractor/`
+  (Python) and `scripts/browserExtraction.ts` still exist with no
+  production caller - kept deprecated/as an oracle respectively, not
+  deleted (see ADR 0015 and each file's own header).
 
 ## Storage buckets
 
@@ -354,8 +333,12 @@ supersedes every policy in `0002_storage_policies.sql`):
 
 | Bucket | Path convention |
 |---|---|
-| `video-clips` | `<skill>/<role>/<filename>` - e.g. `basketball-free-throw/reference/free-throw-back.mp4`. Neither bucket is client-writable: every upload uses the service-role key or a signed upload URL minted with it. Reads are scoped to the owning user, with reference clips readable by any signed-in user. **Reference clips are permanent. An `attempt` clip's video is deleted once `coachWorker.ts` marks it `'complete'`** (ADR 0014) - nothing server-side needs it again after that (landmarks/stills/coaching text all persist separately), and the user's own recording is the durable copy going forward (`app/lib/localVideoStorage.ts` moves it into the device's Documents directory before upload, independent of what happens to the cloud copy). An `'invalid'`/`'error'` attempt's video is NOT deleted (scoped out of ADR 0014 deliberately, not an oversight). |
-| `rendered-frames` | `<skill>/<pose_extraction_id>/<phase>.png` - cached skeleton-overlay stills, regenerable from a `pose_extractions` row at any time via `scripts/renderExtractionStills.ts`. Unaffected by the attempt-video deletion above - these persist regardless. |
+| `video-clips` | `<skill>/<role>/<filename>` - e.g. `basketball-free-throw/reference/free-throw-back.mp4`. Reference clip videos only as of ADR 0015 - an attempt row still gets a `storage_path` value (the column is `not null`) but nothing ever uploads an object there, since the attempt video stays on-device and is never needed server-side at all. Reads are scoped to the owning user, with reference clips readable by any signed-in user. |
+| `attempt-stills` | `<skill>/<clip_id>/<phase>.jpg` - the raw (un-annotated) per-phase stills the app extracts on-device (ADR 0015). Segment 2 is a `video_clips` id, not a `pose_extractions` one - these are uploaded before that row exists. Both `mocapWorker.ts` and `coachWorker.ts` download from here independently; deleted once `coachWorker.ts` marks the attempt `'complete'` (same spirit as ADR 0014's now-moot video deletion), not before. |
+| `rendered-frames` | `<skill>/<pose_extraction_id>/<phase>.png` - cached skeleton-overlay stills, regenerable from a `pose_extractions` row at any time via `scripts/renderExtractionStills.ts`. Persist regardless of what happens to `attempt-stills` above. |
+
+None are client-writable: every upload uses the service-role key or a
+signed upload URL minted with it.
 
 All path construction goes through `supabase-client/src/paths.ts` - never
 an inline template string - so a writer and a reader can never drift apart
@@ -379,13 +362,12 @@ Run from the `scripts/` directory; each needs `SUPABASE_URL` and
 
 | Command | Does |
 |---|---|
-| `npm run server` | Local static file server for the retired `extract.html` harness. No longer needed by any extraction command - kept only so the browser extractor can still be run as #12's oracle. |
-| `npm run seed-references [skillId] [label ...]` | Uploads local files from `downloads/` to the `video-clips` bucket and creates their `video_clips` row (`role='reference'`) if one doesn't exist yet. With no labels, registers every `.mp4` in `downloads/`. |
-| `npm run download-references [skillId]` | Pulls every registered reference clip from `video-clips` into `downloads/`. |
-| `npm run extract-references [skillId]` | Full reference-clip pipeline run: extract landmarks → `analyzeReferenceClip` → insert a `pose_extractions` row per clip → aggregate every clip's current extraction into one `reference_bands` row. |
-| `npm run render-frames [skillId]` | Renders and uploads skeleton-overlay stills for each reference clip's current extraction into `rendered-frames`. |
-| `npm run analyze-attempt -- [label] [--dry-run]` | Runs the full live-attempt path (validity → phases → metrics → diff → `coach`'s real Claude call, automatic fallback if no key/on error) against a downloaded clip; persists `video_clips` + `pose_extractions` + `attempt_evaluations` rows and renders stills unless `--dry-run`. Same orchestration `workers/` runs, just synchronous and driven by a local file instead of a queue message. |
+| `npm run ingest-references-ios [skillId]` | **The production reference-ingestion path (ADR 0015).** `scripts/reference-inbox/<skill>/*.mp4` -> Supabase -> on-device (iOS Simulator) extraction via `mac-reference-harness/` -> re-derive the skill's band. |
+| `npm run ingest-references [skillId]` | Same inbox/upload/band-rebuild flow, Python extraction instead. Deprecated (ADR 0015) - kept for Travis/comparison. |
+| `npm run rebuild-band -- [skillId]` | Re-derives a skill's `reference_bands` row from whatever `pose_extractions` already exist, without ingesting anything new. |
+| `npm run analyze-attempt -- [label] [--dry-run]` | Runs the full live-attempt path (validity → phases → metrics → diff → `coach`'s real Claude call, automatic fallback if no key/on error) against a downloaded clip via the deprecated Python path; persists rows and renders stills unless `--dry-run`. A dev-loop rehearsal of the Python path, not what the app runs today. |
 | `npm run laterality-report [skillId]` | Scores every candidate `LateralitySignal` against a skill's ground-truth clips (real + mirrored) and recommends which to declare - see "Testing" below and GitHub issue #37. Read-only, no DB/network access. |
+| `npm run seed-references` / `download-references` / `extract-references` / `server` | Older, pre-inbox-workflow tooling (`downloads/`-folder based, Python/browser extraction) - superseded by the `ingest-references*` commands above for new work. |
 
 ## Testing
 
@@ -431,19 +413,21 @@ function's signature changes.
   the schema for this but nothing populates or reads them yet. This is the
   main thing standing between today's local loop and the real production
   architecture - see `docs/decisions/0010-api-workers-interim-scope.md`.
-- **#12's accuracy verdict.** The swap has landed (every caller is native
-  now), but "are the native numbers RIGHT?" is unanswered - the two engines
-  measurably disagree, see "One extraction runtime" above. ffmpeg
-  normalization (720p, rotation metadata, constant frame rate) is the
-  leading suspect and is not built.
+- **#12's original accuracy question (Python vs. browser/WASM) is moot** -
+  neither is the production path anymore (ADR 0015). The equivalent live
+  question is on-device (iOS) vs. Python parity, answered in
+  `ondevice-parity-findings.md`.
 - **pgmq/pgmq queues deployed anywhere but this Supabase project's own
   Postgres** and **real horizontal scaling of either worker** - both run as
   a single local process today.
 - **Realtime push to the phone** - the app polls `api/` instead; Realtime
   needs an RLS-scoped signed-in user to subscribe as, which doesn't exist
   without auth.
-- **On-device pose extraction.** Not a deferred feature - a decided-against
-  one. ADR 0001 makes the app a thin client that runs no pose model, and #38
-  requires reference clips and attempts to share one extractor so a tolerance
-  band is never calibrated to an instrument that does not measure the user.
-  ADR 0001's own revisit trigger is measured latency (#24), not preference.
+- **On-device SKELETON rendering.** The video itself never leaves the phone
+  (ADR 0015) - the app extracts 4 raw stills and uploads only those - but
+  drawing the skeleton overlay onto them still happens server-side
+  (`mocapWorker.ts`/`coachWorker.ts`, unchanged rendering code). Moving that
+  drawing on-device too is a real, smaller follow-up, not done yet.
+- **A physical iPhone.** Every on-device number so far comes from the iOS
+  Simulator on Apple Silicon (a valid CPU-accuracy proxy, not a latency or
+  GPU-delegate proxy) - see ADR 0015's "Revisit when".

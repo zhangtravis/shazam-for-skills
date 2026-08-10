@@ -1,16 +1,17 @@
-// Consumes evaluate_jobs: loads the extraction mocapWorker.ts just wrote,
-// re-derives the diff against the reference band (cheap and pure - not
-// worth persisting a second time, same "re-derive, don't duplicate
-// storage" reasoning as deriveRenderableClip elsewhere in this repo), calls
-// the real coach package (falls back automatically), persists the
-// evaluation, and renders the flaw-callout pass onto the stills
-// mocapWorker.ts already uploaded a base version of (two-pass rendering,
-// docs/PIPELINE.md §11).
+// Consumes evaluate_jobs: loads the extraction created by
+// POST /v1/attempts/:id/submit-extraction, re-derives the diff against the
+// reference band (cheap and pure - not worth persisting a second time, same
+// "re-derive, don't duplicate storage" reasoning as deriveRenderableClip
+// elsewhere in this repo), calls the real coach package (falls back
+// automatically), persists the evaluation, and renders the flaw-callout
+// pass onto the stills mocapWorker.ts already uploaded a base version of
+// (two-pass rendering, docs/PIPELINE.md §11).
 //
-// Stateless by design: re-downloads the video rather than assuming
-// mocapWorker's temp file still exists - the two workers are independently
-// scalable processes in the real architecture, not a pipeline with shared
-// local state.
+// Stateless by design: re-downloads the raw per-phase stills from
+// attempt-stills rather than assuming mocapWorker's temp files still exist -
+// the two workers are independently scalable processes, not a pipeline with
+// shared local state. Never touches a video - ADR 0015 means one never
+// reaches Supabase for an attempt in the first place.
 //
 // Run: npm run coach-worker --workspace workers
 import path from 'node:path';
@@ -19,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { alignAndDiff, type Phase } from 'pipeline';
 import { generateFeedback, type DrillSpec, type SkillConfig } from 'coach';
-import { SupabaseStore, QueueStore, VIDEO_CLIPS_BUCKET, type AttemptEvaluationRow } from 'supabase-client';
+import { SupabaseStore, QueueStore, ATTEMPT_STILLS_BUCKET, attemptStillPath, type AttemptEvaluationRow } from 'supabase-client';
 import { renderKeyFrameStills } from 'scripts/renderKeyFrameStills.ts';
 import { runQueueLoop } from './queueLoop';
 
@@ -30,6 +31,7 @@ const EVALUATE_JOBS_QUEUE = 'evaluate_jobs';
 const VISIBILITY_TIMEOUT_SECONDS = 60; // one Claude call + 4 still re-renders, comfortably under this
 const TMP_DIR = path.join(HERE, '..', '..', 'scripts', 'downloads', '_worker_tmp');
 const STILLS_WORK_DIR = path.join(HERE, '..', 'output', 'rendered_frames');
+const PHASES: Phase[] = ['setup', 'dip', 'release', 'followThrough'];
 
 interface EvaluateJob {
   extractionId: string;
@@ -66,6 +68,25 @@ function derivePriorFlaws(previous: AttemptEvaluationRow | null): string[] | nul
   return flaws.length > 0 ? flaws : null;
 }
 
+/** Same per-phase tolerance as mocapWorker.ts's identical helper - a
+ * missing/failed phase is skipped, not fatal. */
+async function downloadRawStills(store: SupabaseStore, skill: string, clipId: string): Promise<Partial<Record<Phase, string>>> {
+  const paths: Partial<Record<Phase, string>> = {};
+  await Promise.all(
+    PHASES.map(async (phase) => {
+      try {
+        const bytes = await store.downloadObject(ATTEMPT_STILLS_BUCKET, attemptStillPath(skill, clipId, phase));
+        const localPath = path.join(TMP_DIR, `${clipId}_${phase}_pass2.jpg`);
+        fs.writeFileSync(localPath, Buffer.from(bytes));
+        paths[phase] = localPath;
+      } catch (err) {
+        console.warn(`coachWorker: no raw still for ${phase} (clip ${clipId}) - skipping that phase:`, err);
+      }
+    }),
+  );
+  return paths;
+}
+
 /**
  * Handles one evaluate_jobs message. Exported and dependency-injected
  * (`store`/`queue` passed in rather than read from module scope) so this is
@@ -98,35 +119,22 @@ export async function processEvaluateJob(store: SupabaseStore, { extractionId, c
     return;
   }
 
-  let tempPath: string | null = null;
+  let stillPaths: Partial<Record<Phase, string>> = {};
   try {
     // Pass 2's re-download (see this file's own top comment for why not
-    // reused from mocapWorker) needs nothing the Claude call below
-    // produces - only clipId, already in hand. Started here, awaited only
-    // once rendering actually needs it, so a multi-second Claude call and a
-    // multi-second video download overlap instead of adding together. This
-    // is a plain Promise, not a `.catch`-swallowed one: a download failure
-    // still needs to reach the outer catch below, same as before.
-    const downloadPromise = (async () => {
-      const clip = await store.getVideoClipById(clipId);
-      if (!clip) throw new Error(`coachWorker: video_clips ${clipId} not found`);
-      // Extension must match the clip's real container format - see
-      // mocapWorker.ts's identical comment for why this can't be assumed.
-      const downloadTempPath = path.join(TMP_DIR, `${clipId}.${clip.storage_path.split('.').pop() ?? 'mov'}`);
-      const videoBytes = await store.downloadObject(VIDEO_CLIPS_BUCKET, clip.storage_path);
-      fs.writeFileSync(downloadTempPath, Buffer.from(videoBytes));
-      return { tempPath: downloadTempPath, storagePath: clip.storage_path };
-    })();
-    // Tracks tempPath as soon as the download finishes, independent of
+    // reused from mocapWorker) needs nothing the Claude call below produces -
+    // only clipId/skill, already in hand. Started here, awaited only once
+    // rendering actually needs it, so the Claude call and these small
+    // downloads overlap instead of adding together. A plain Promise, not a
+    // `.catch`-swallowed one: a download failure still needs to reach the
+    // outer catch below.
+    const downloadPromise = downloadRawStills(store, skill, clipId);
+    // Tracks stillPaths as soon as the download finishes, independent of
     // whether the main flow below ever reaches `await downloadPromise` - if
     // generateFeedback throws first, the download can still finish in the
-    // background, and without this the `finally` below wouldn't know to
-    // clean up the file it wrote. The rejection handler is a deliberate
-    // no-op, not a swallow: a real download failure still surfaces through
-    // `await downloadPromise` later (or, if that line is never reached
-    // because something else already threw, there's nothing to clean up
-    // and nothing further to report).
-    downloadPromise.then((r) => { tempPath = r.tempPath; }, () => {});
+    // background, and without this the `finally` below wouldn't know which
+    // files to clean up.
+    downloadPromise.then((paths) => { stillPaths = paths; }, () => {});
 
     const band = await store.getReferenceBand(skill);
     if (!band) throw new Error(`coachWorker: no reference_bands row for skill "${skill}"`);
@@ -150,15 +158,13 @@ export async function processEvaluateJob(store: SupabaseStore, { extractionId, c
     });
     console.log(`  attempt_evaluations.id=${evaluation.id}`);
 
-    const downloaded = await downloadPromise;
-    tempPath = downloaded.tempPath;
+    stillPaths = await downloadPromise;
 
     await renderKeyFrameStills({
       store,
       skill,
       extractionId,
-      videoPath: tempPath,
-      fps: extraction.fps!,
+      source: { kind: 'perPhase', stillPaths },
       landmarks: extraction.landmarks,
       phases: extraction.key_frames,
       side: extraction.shooting_side!,
@@ -168,25 +174,24 @@ export async function processEvaluateJob(store: SupabaseStore, { extractionId, c
 
     await store.updateProcessingStatus(clipId, 'complete');
 
-    // ADR 0014: nothing server-side reads this object again once an attempt
-    // is complete - landmarks/stills/coaching text all persisted separately
-    // above. The user's own recording lives on-device now (app/lib/
-    // localVideoStorage.ts), not permanently mirrored here too. Best-effort
-    // and deliberately AFTER marking 'complete', not before: a delete
-    // failure must not turn an otherwise-successful attempt into an error,
-    // and must not block on retrying something that costs nothing to leave
-    // for a future sweep if it fails here.
-    try {
-      await store.deleteObject(VIDEO_CLIPS_BUCKET, downloaded.storagePath);
-      console.log(`  deleted ${VIDEO_CLIPS_BUCKET}/${downloaded.storagePath}`);
-    } catch (err) {
-      console.warn(`  could not delete ${VIDEO_CLIPS_BUCKET}/${downloaded.storagePath} (non-fatal):`, err);
+    // Same spirit as ADR 0014's video deletion: nothing server-side reads
+    // these raw stills again once an attempt is complete (the rendered
+    // versions above persist separately in rendered-frames). Best-effort and
+    // deliberately AFTER marking 'complete' - a delete failure must not turn
+    // an otherwise-successful attempt into an error.
+    for (const phase of PHASES) {
+      try {
+        await store.deleteObject(ATTEMPT_STILLS_BUCKET, attemptStillPath(skill, clipId, phase));
+      } catch (err) {
+        console.warn(`  could not delete ${ATTEMPT_STILLS_BUCKET}/${attemptStillPath(skill, clipId, phase)} (non-fatal):`, err);
+      }
     }
+    console.log(`  deleted raw stills for clip ${clipId}`);
   } catch (err) {
     console.error(`coachWorker: extraction ${extractionId} failed:`, err);
     await store.updateProcessingStatus(clipId, 'error', err instanceof Error ? err.message : String(err));
   } finally {
-    if (tempPath) fs.rmSync(tempPath, { force: true });
+    for (const p of Object.values(stillPaths)) fs.rmSync(p, { force: true });
   }
 }
 

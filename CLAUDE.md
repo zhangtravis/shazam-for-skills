@@ -93,14 +93,16 @@ write to it. `../shazam-planning` holds pre-build design docs only.
 
 - Node workspaces: `pipeline`, `coach`, `supabase-client`, `scripts`, `api`, `workers`, `app`,
   `devtools/*`. `npm install` runs at the **root**.
-- Tests: `npm test --workspace pipeline` (121 tests, no network needed) is the main gate. `coach`,
-  `supabase-client`, `api`, `workers` each have their own smaller suites.
+- Tests: `npm test --workspace pipeline` (no network needed) is the main gate. `coach`,
+  `supabase-client`, `reference-bands`, `api`, `workers`, `app` each have their own smaller suites.
 - `claude-sonnet-5` **rejects a non-default `temperature` with a 400.** Grounding comes from
   strict tool schemas and forced `tool_choice`, not sampling params. It also runs adaptive
   thinking by default, and `max_tokens` caps thinking plus output together.
-- Python is used for exactly one service (the pose extractor), **not built yet** —
-  `workers/mocapWorker.ts` uses the Playwright/Chromium extraction path instead in the meantime.
-  See `docs/decisions/0010-api-workers-interim-scope.md`.
+- **Pose extraction runs on-device via the official MediaPipe iOS SDK (ADR 0015)**, not server-side.
+  `app/modules/pose-extractor` is a real Expo Native Module (Swift); reference clips go through the
+  same Swift code via `mac-reference-harness/` in the iOS Simulator, orchestrated by
+  `scripts/ingestReferencesIOS.ts`. Building either needs Xcode + `xcodegen` + CocoaPods. `extractor/`
+  (Python) still exists and still works but is deprecated — kept for comparison, not production.
 - Expo Go is not usable for this project. Use EAS development builds (for a real device — local
   verification of `app/` so far has been `expo start --web`, no device needed).
 - **There is no auth yet, on purpose.** `app/` never talks to Supabase directly — only to `api/`,

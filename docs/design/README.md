@@ -6,10 +6,13 @@ Three panels describing the v2 architecture, plus the original whiteboard they c
 `docs/ARCHITECTURE.md` or `docs/decisions/` disagree, the docs win — a picture can go stale
 silently and nobody notices, which is exactly why the reasoning lives in ADRs instead of here.
 
-**Current real gap: this diagram is the target, not what's running today.** Auth (steps 1),
-Realtime (step 18), and the Python pose extractor (inside step 9) are all built as named interim
-substitutions instead — see `docs/decisions/0010-api-workers-interim-scope.md` and
-`docs/ARCHITECTURE.md`'s "API, workers, and the app" for exactly what's real vs. stand-in.
+**Current real gap: this diagram is the target, not what's running today** for auth (step 1) and
+Realtime (step 18) - see `docs/decisions/0010-api-workers-interim-scope.md`. **The "Pose Extractor
+(Python)" box (step 9) is not an interim stand-in for the target below - it's superseded by the
+target.** [ADR 0015](../decisions/0015-on-device-ios-extraction.md) moved extraction on-device (the
+official MediaPipe iOS SDK, in the app itself and in `mac-reference-harness/` for reference clips);
+there is no server-side pose-extraction service in the real target anymore. See
+`docs/ARCHITECTURE.md`'s "API, workers, and the app" for the current shape.
 
 **Diagrams live here as Mermaid source, not as images.** GitHub renders the fences inline, so
 they display in the repo without any image files.
@@ -50,8 +53,9 @@ flowchart LR
     TypeScript"]
     MoCap["MoCap Worker
     TypeScript ×N"]
-    Extract["Pose Extractor
-    Python · MediaPipe + ffmpeg"]
+    Extract["Pose Extractor - SUPERSEDED (ADR 0015)
+    was: Python · MediaPipe + ffmpeg
+    now: on-device, no server-side step"]
     Coach["Coach Worker
     TypeScript ×N"]
     Claude["Claude API
@@ -89,7 +93,7 @@ flowchart LR
 | Both message queues moved inside Supabase | They are pgmq — Postgres tables, not separate infrastructure |
 | Video uploads Phone → Storage directly | Proxying video through the API means holding large files in memory and eating request timeouts |
 | Authentication moved inside Supabase | It is Supabase Auth, not a service we run |
-| MoCap service split into MoCap Worker (TS) + Pose Extractor (Python) | See [ADR 0002](../decisions/0002-python-only-for-the-extractor.md) |
+| MoCap service split into MoCap Worker (TS) + Pose Extractor (Python) | See [ADR 0002](../decisions/0002-python-only-for-the-extractor.md) - itself superseded by [ADR 0015](../decisions/0015-on-device-ios-extraction.md)'s on-device split (app + `mac-reference-harness/`) |
 | "API Gateway" is now "API (TypeScript)" | It reuses `supabase-client` rather than duplicating the data layer |
 
 ---

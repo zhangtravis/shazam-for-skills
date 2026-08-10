@@ -64,9 +64,18 @@ async function extractStillFrame(videoPath: string, timestampSeconds: number, ou
   await execFileAsync('ffmpeg', ['-y', '-ss', String(timestampSeconds), '-i', videoPath, '-frames:v', '1', outPath]);
 }
 
+/** Where the raw (un-annotated) still comes from before drawing on it.
+ * `fromVideo` ffmpeg-grabs a frame from a full video (reference-clip
+ * ingestion, and the deprecated Python attempt path, both of which still
+ * have the whole video locally). `preExtracted` points at a still the app
+ * already grabbed on-device (ADR 0015's attempt path) - no video, no
+ * ffmpeg, since the exact right frame already exists as a file. */
+export type StillSource =
+  | { kind: 'fromVideo'; videoPath: string; timestampSeconds: number }
+  | { kind: 'preExtracted'; stillPath: string };
+
 export interface RenderAnnotatedFrameInput {
-  videoPath: string;
-  timestampSeconds: number;
+  source: StillSource;
   imageLandmarks: Array<[number, number, number, number]>;
   side: Side;
   priorityJoint: Joint | null;
@@ -74,8 +83,7 @@ export interface RenderAnnotatedFrameInput {
 }
 
 export async function renderAnnotatedFrame({
-  videoPath,
-  timestampSeconds,
+  source,
   imageLandmarks,
   side,
   priorityJoint,
@@ -88,9 +96,12 @@ export async function renderAnnotatedFrame({
   // the identical intermediate filename produced a real, intermittent
   // ENOENT (one invocation's cleanup unlinking the file the other was still
   // using). Random makes a collision structurally impossible rather than
-  // just unlikely.
-  const stillPath = `${outPath}.${crypto.randomUUID()}.still.png`;
-  await extractStillFrame(videoPath, timestampSeconds, stillPath);
+  // just unlikely. Only relevant for `fromVideo` - a `preExtracted` still is
+  // read-only input here, not a temp file this function created or owns.
+  const stillPath = source.kind === 'fromVideo' ? `${outPath}.${crypto.randomUUID()}.still.png` : source.stillPath;
+  if (source.kind === 'fromVideo') {
+    await extractStillFrame(source.videoPath, source.timestampSeconds, stillPath);
+  }
 
   const image = await loadImage(stillPath);
   const canvas = createCanvas(image.width, image.height);
@@ -140,10 +151,12 @@ export async function renderAnnotatedFrame({
   }
 
   fs.writeFileSync(outPath, canvas.toBuffer('image/png'));
-  // force: true, not unlinkSync - this is scratch-file cleanup, not a
-  // correctness step; a random UUID in stillPath's own name already makes a
-  // collision structurally impossible, but there's no reason for cleanup
-  // itself to be able to throw on an already-gone file.
-  fs.rmSync(stillPath, { force: true });
+  // Only clean up a still THIS function created (`fromVideo`) - a
+  // `preExtracted` stillPath is caller-owned input, not a temp file. force:
+  // true, not unlinkSync: scratch-file cleanup, not a correctness step: a
+  // random UUID in stillPath's own name already makes a collision
+  // structurally impossible, but there's no reason cleanup itself should be
+  // able to throw on an already-gone file.
+  if (source.kind === 'fromVideo') fs.rmSync(stillPath, { force: true });
   return outPath;
 }
