@@ -80,16 +80,20 @@ public class PoseExtractorModule: Module {
 
   /// One JPEG per requested timestamp, written to the caller's temp
   /// directory under a fresh UUID subfolder (so two attempts in flight at
-  /// once can't collide on filename). `AVAssetImageGenerator` snaps to the
-  /// nearest real frame by default (`requestedTimeToleranceBefore/After`
-  /// left at their default `.positiveInfinity`) - exact-frame precision
-  /// doesn't matter here the way it does for `PoseExtractionHarness`'s own
-  /// sequential decode, since this is grabbing a already-identified phase
-  /// frame for display, not re-deriving landmarks from it.
+  /// once can't collide on filename). Zero tolerance is required, not just
+  /// nice-to-have: `AVAssetImageGenerator`'s default tolerance is
+  /// `.positiveInfinity` on both sides, which lets it snap every request to
+  /// the SAME nearby keyframe for speed - confirmed directly against a real
+  /// clip (docs/ondevice-parity/verify-extract-stills.swift) where all 4
+  /// phase timestamps, spanning 3+ seconds, came back as byte-identical
+  /// images under the default tolerance. Zero tolerance forces a real
+  /// per-timestamp decode instead.
   private static func extractStills(videoURL: URL, timestampsMs: [Double]) throws -> [String] {
     let asset = AVURLAsset(url: videoURL)
     let generator = AVAssetImageGenerator(asset: asset)
     generator.appliesPreferredTrackTransform = true
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = .zero
 
     let outDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)

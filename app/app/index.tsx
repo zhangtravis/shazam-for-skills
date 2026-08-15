@@ -223,6 +223,7 @@ export default function RecordScreen() {
     if (!videoUri) return;
     setStage('uploading');
     setErrorMessage(null);
+    setUploadPct(0);
     try {
       // ADR 0015: extract + analyze on-device FIRST, before anything ever
       // touches the network. An invalid clip (no real shot detected) is
@@ -239,11 +240,15 @@ export default function RecordScreen() {
 
       const { attemptId } = await createAttempt(SKILL_ID, extensionOf(videoUri));
 
-      // Landmarks go up first - the response's stillUploadUrls is what the
-      // stills below upload to. The video itself never uploads at all
-      // (ADR 0015): only the 4 small stills extractPhaseStills grabs leave
-      // the device.
-      const submitResult = await submitOnDeviceExtraction(attemptId, SKILL_ID, frames);
+      // Landmarks go up and the 4 phase stills get grabbed on-device
+      // concurrently - the still extraction needs nothing submitExtraction's
+      // response produces, only analysis.phases/fps, already in hand. The
+      // video itself never uploads at all (ADR 0015): only these 4 small
+      // stills leave the device.
+      const [submitResult, localStills] = await Promise.all([
+        submitOnDeviceExtraction(attemptId, SKILL_ID, frames),
+        extractPhaseStills(videoUri, analysis.phases, analysis.fps),
+      ]);
       if (!submitResult.stillUploadUrls) {
         setStage('preview');
         setErrorMessage(submitResult.validity?.message ?? UPLOAD_ERROR);
@@ -251,7 +256,6 @@ export default function RecordScreen() {
       }
       const { stillUploadUrls } = submitResult;
 
-      const localStills = await extractPhaseStills(videoUri, analysis.phases, analysis.fps);
       const phases = Object.keys(stillUploadUrls) as Phase[];
       let uploadedCount = 0;
       await Promise.all(

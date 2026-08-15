@@ -6,30 +6,29 @@
      3. Nothing enters "Works today" without the command that verified it.
      4. Never commit a conflict marker. -->
 
-**Last updated:** 2026-08-09 · Richard: on-device MediaPipe (ADR 0015) is the production path;
-laterality (#42) root-caused and fixed; the attempt video never reaches Supabase at all now
-(only 4 small stills do). See SESSION-NOTES.md for the full trail of this large session.
+**Last updated:** 2026-08-14 · Richard: on-device MediaPipe (ADR 0015) is production; laterality
+(#42) fixed; attempt video never reaches Supabase now. See SESSION-NOTES.md for the full trail.
 
 ## Works today
 
 - **Extraction runs on-device via the official MediaPipe iOS SDK, same Swift code on Mac
-  (`mac-reference-harness/`, reference clips) and iPhone (`app/modules/pose-extractor`,
-  attempts).** Python kept, deprecated. **Not verified: the actual `app/` binary end-to-end** -
-  this machine's Xcode can't satisfy SDK 57's Swift-tools requirement.
-- **The attempt video never uploads (ADR 0015 follow-up, verified live end to end against the
-  real Supabase project).** The app extracts 4 raw JPEGs on-device (`extractStills`,
-  `AVAssetImageGenerator`) and uploads only those, to a new `attempt-stills` bucket
-  (`0010_*.sql`); `mocapWorker.ts`/`coachWorker.ts` download from there, draw the skeleton
-  overlay server-side as before, and delete the raw stills once `'complete'`.
-  `video_clips.storage_path` still gets a value for an attempt row (column is `not null`) but
-  nothing is ever written there - known debt, not a bug.
+  (`mac-reference-harness/`) and iPhone (`app/modules/pose-extractor`).** Python kept, deprecated.
+  **Not verified: the actual `app/` binary end-to-end** - see "Blocked" below.
+- **The attempt video never uploads (ADR 0015); only 4 on-device-extracted JPEGs do, to a new
+  `attempt-stills` bucket (`0010_*.sql`).** Stress-tested with 2 full real clips end to end against
+  the real Supabase project (real extraction, real stills, both workers, a real Claude call,
+  correct rendered output, cleaned up after). Found and fixed a real bug along the way, in code
+  never executed before this session: `extractStills`'s `AVAssetImageGenerator` used default
+  tolerance (`.positiveInfinity`), which snapped every requested timestamp to the same nearby
+  keyframe - 4 phase stills spanning 3+ seconds came back byte-identical. Fixed with
+  `requestedTimeToleranceBefore/After = .zero`, confirmed via `docs/ondevice-parity/
+  verify-extract-stills.swift` (plain `swift` script, no Xcode project - immune to the toolchain
+  wall below) - distinct hashes, correct poses per phase, re-verified through the full pipeline.
 - **Laterality (#42) fixed**: `longestLateralitySegment` trims a hallucinated tail before
   resolution, `CONFIDENCE_MARGIN_RATIO` is 5% (was 1%), and 3 stale real-clip test fixtures were
-  regenerated from the current extractor (`right2`'s old one showed 70/144 frames tracked; fresh
-  extraction shows 144/144). 6/8 real clips now resolve confidently and correctly; the other 2
-  deterministically abstain - root-caused to thin/occluded source footage via visual inspection,
-  not an algorithm gap (a multi-signal override was tried and rejected: breaks `free-throw-back`'s
-  correct abstention). Fix: replace those 2 reference clips.
+  regenerated from the current extractor. 6/8 real clips resolve confidently and correctly; the
+  other 2 deterministically abstain - traced to thin/occluded source footage, not an algorithm
+  gap. Fix: replace those 2 reference clips.
 - Server never trusts client-computed diffs (re-derives via `pipeline` in submit-extraction).
   Also still true: progressive rendering (ADR 0013), one Python extractor for legacy callers
   (#38/ADR 0012), RLS reasserted (#3), #41 phase detection fixed. Migrations `0001`-`0010` applied.
@@ -57,10 +56,13 @@ multi-sport metric/phase system (basketball-only) · Android `pose-extractor` (e
 
 ## Blocked / needs a human
 
-- **`eas build --profile development --platform ios` must run once, interactively** — iOS
-  credentials never existed. Then `npx expo start --dev-client`. Also the only way to run the new
-  pose-extractor module (and the new attempt-stills upload flow) inside the real app - unverified
-  until then; everything short of that was tested, including a real run against live Supabase.
+- **Building the real app is blocked two independent ways, both confirmed, neither fixed.**
+  (1) Local Xcode: Expo SDK 57 needs Swift tools 6.2 via SPM, this Mac's Xcode 16.2/macOS 15.1.1
+  only has 6.0 - hits for both Simulator and device (needs macOS Tahoe 26 + Xcode 26, a full OS
+  upgrade, not attempted). A personal Apple Team CAN sign local builds otherwise (confirmed).
+  (2) `eas build` needs interactive Apple ID/2FA that stalled on a stale Keychain password - moot
+  anyway, since EAS's remote-build flow needs a paid account regardless. Untested: an actual
+  device run; everything short of that was tested for real, including against live Supabase.
 - **The band is not trustworthy and attempts are self-graded (#39).**
 - **Camera angle is computed, stored, ignored (#40)** — settle with one Flow clip pair first.
 - **Generate more Flow clips** — 2 of 6, plus the 2 laterality-fragile ones above need replacing.

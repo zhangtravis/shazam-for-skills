@@ -6,6 +6,194 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-02 — Richard (fifth session, frontend app + api/workers, verified live; same-day
+follow-up: gallery-pick + devtools/review rebuilt into a stage-by-stage debugger)
+
+**TL;DR:** There's a real Expo app now, a real API/worker pair to run it against, and — as of
+this same session — a real, live-verified record→upload→process loop, not a mock and not just a
+dry run. Uploaded an actual clip through a signed URL, both workers picked it up off pgmq,
+extraction + a real Claude call ran for real, `GET /v1/attempts/:id` came back `complete` with
+real diffs/coachOutput/stillUrls, and the app rendered it correctly in-browser as the featured
+"JUST FINISHED" card. Also: this project's migrations went through the Supabase CLI for the
+first time ever (previously always pasted into Studio by hand), and a test-and-improve pass on
+the new code caught and fixed 3 real bugs before anyone hit them.
+
+**Same-day follow-up:** closed the app's gallery-pick gap, and rebuilt `devtools/review` from a
+read-only stills-and-metrics viewer into a real stage-by-stage pipeline debugger — the ask was
+"help us debug everything start to end in the processing pipeline, visually, and let us upload a
+clip on the spot and watch it move through the pipeline step by step." Both Reference clips and
+Attempts tabs now show a full stage flowchart (extraction → canonicalize → laterality → validity
+→ features → phases → metrics → diff → feedback → rendering) instead of a flat stills+table view,
+and a new Live run tab uploads a clip and streams that same flowchart live over SSE as the real
+pipeline runs, persisting the result as a real attempt.
+
+**Getting the last mile working, since it wasn't straightforward:**
+- pgmq is NOT the generic "enable an extension, add it to Exposed schemas" pattern I originally
+  wrote into `0006`'s header — that was wrong, assumed from generic custom-schema docs. Queues is
+  its own managed integration: Dashboard → Integrations → Queues Postgres Module to enable it,
+  then Queues → Settings → "Expose Queues via PostgREST" specifically. Corrected in `0006`'s
+  header before it could mislead anyone else.
+- The direct DB connection string (`db.<ref>.supabase.co`) is IPv6-only and didn't resolve on
+  this network — needed the **Session pooler** connection string instead (Transaction pooler
+  doesn't support the prepared statements `db push` needs).
+- This project had never used the Supabase CLI before, so `0001`-`0004` had no migration-history
+  record even though they were already live. `db push --include-all` replayed them; `0004`
+  failed (`create policy ... already exists`) because it isn't idempotent for its own new
+  policies, only for `0002`'s old ones (a real gap — every other migration follows the `drop
+  policy if exists` pattern, `0004` only half does). Used `supabase migration repair --status
+  applied 0004` rather than edit an applied migration or risk a partial re-run — its actual
+  policies were already correct and untouched (Postgres rolled back the failed transaction
+  cleanly). `0005`/`0006` then applied cleanly.
+
+**What changed**
+
+- New workspaces: `api/` (Fastify, no auth, composes `SupabaseStore`/`QueueStore`), `workers/`
+  (`mocapWorker.ts` + `coachWorker.ts`, pgmq-backed poll loops), `app/` (Expo, talks only to
+  `api/`, never touches Supabase directly). Three deliberate interim substitutions — no auth,
+  Playwright not the Python extractor, polling not Realtime — recorded in new
+  `docs/decisions/0010-api-workers-interim-scope.md`, not silently decided.
+- New migrations (**not yet applied — see "What this means for you"**): `0005_attempt_processing_status.sql`
+  (adds `video_clips.processing_status`/`processing_error` — the single thing `api/` polls,
+  replacing "infer status by checking whether extraction/evaluation rows exist yet") and
+  `0006_queues.sql` (pgmq `extract_jobs`/`evaluate_jobs` — needs a dashboard step first, see its
+  header).
+- Refactored `scripts/browserExtraction.ts` out of `analyzeAttempt.ts`/`extractReferencePoses.ts`
+  (previously near-duplicated between them) so `mocapWorker.ts` is a third clean caller instead
+  of a third copy. Re-verified both existing scripts still work with a real extraction run after
+  the refactor, not just typecheck.
+- Found and fixed a real data gap while verifying in-browser: the reference band's "primary"
+  clip (the one shown as the comparison video) had no rendered stills — its extraction had been
+  re-run (laterality/excursion signal change) since `render-frames` last ran. Re-ran it; fixed.
+- `app/` ports the old hackathon app's genuinely good pieces (theme tokens, the per-phase
+  key-frame-stills pattern, `MetricRow`'s color-coded delta, the native-streaming upload
+  approach) into one `AttemptComparisonCard` component (`size: 'compact' | 'featured'`) instead
+  of the old app's three independent, never-converged versions of "show an attempt."
+- Gallery-pick fallback is now built (`expo-image-picker`, "Library" button next to record on
+  `app/app/index.tsx`'s camera stage — feeds the same `preview` stage a recording does). The Record
+  screen itself got its first real visual check this session (Chrome, headless — camera permission
+  can't actually be granted there, but that's itself a useful check: the permission-denied banner,
+  layout, and button wiring all rendered correctly under exactly the code path a user who declines
+  camera access on their phone would hit). Never verified against a real camera/device.
+- Still cut, and now a real distinct follow-up rather than a vague gap: the old app's live
+  scrubbable skeleton-overlay video player. Needs raw per-frame landmarks in the API response
+  (today's endpoints deliberately don't send them, to keep list-response payloads small) plus a
+  new RN canvas/SVG overlay synced to `expo-video` playback — real backend + frontend work.
+- **`devtools/review` rebuilt into a stage-by-stage debugger.** New `devtools/review/stages.ts`
+  exports `runStages(frames, opts, onStage?)`, which calls the exact same pipeline functions
+  `analyzeAttempt.ts` already calls (`canonicalizeFrames` → `resolveLaterality` →
+  `checkAttemptValidity` → ... → `alignAndDiff`), just capturing every intermediate value instead
+  of only pass/fail — one function serves both a synchronous "re-derive every stage from stored
+  `pose_extractions.landmarks`" path (new `GET /api/reference-clips/:id/stages` and
+  `GET /api/attempts/:id/stages`) and a live SSE-streamed path (new `POST /api/live-run`). Chose
+  to run the live path fully in-process in `devtools/review/server.ts` rather than reuse the real
+  `api/`+`workers/` queue — the queue only ever exposes coarse `pending/processing/analyzing/
+  complete`, not per-stage granularity, and this keeps every bit of devtool-only instrumentation
+  out of production worker code. A live-run persists exactly like a real attempt (same
+  `createVideoClip`/`createPoseExtraction`/`createAttemptEvaluation`/`renderKeyFrameStills` calls
+  `mocapWorker.ts`/`coachWorker.ts` make) so it shows up afterward in the ordinary Attempts list.
+- New frontend pieces in `public/app.js` (still plain vanilla JS, no framework/build step): a
+  stage-card flowchart component reused across all three tabs; a `<video>`+`<canvas>`
+  frame-by-frame scrub player (ports `scripts/extract.html`'s own `POSE_CONNECTIONS`/palette
+  constants directly, rather than re-deriving the skeleton topology) — the literal "frame by
+  frame" view, now genuinely scrubbable across every extracted frame, not just 4 fixed stills; a
+  plain-canvas feature time-series chart (elbowAngle/kneeAngle/wristYImage over the whole clip,
+  phase frame indices marked) that didn't exist in any form before. Reference clips tab converted
+  from a flat card grid to the same list+detail split Attempts already used.
+- Real bug caught during verification, not left in: the live-run flow's own extraction session
+  was first pointed at `devtools/review`'s own server port, which only serves that tool's
+  `public/` directory — `scripts/extract.html` and the MediaPipe WASM/model assets live under the
+  repo root, so the extraction page never loaded (`page.waitForFunction` timeout). Fixed by
+  starting a dedicated repo-root static server (`scripts/staticServer.ts`, same one
+  `mocapWorker.ts` uses) on its own port, serving both `extract.html` and the live-uploaded temp
+  video same-origin — also sidesteps a real cross-origin canvas-tainting risk for the pixel reads
+  MediaPipe's WASM delegate does. Also fixed: the "View in Attempts tab" link after a live run set
+  `state.selectedAttemptId` before refreshing the list, which made the list's own "auto-select if
+  nothing's selected" guard silently skip selecting the just-created attempt — fixed by explicitly
+  calling `selectAttempt` after the list refresh instead of relying on that default.
+- **Follow-up code-review pass, right after the first commit+push, on explicit instruction to keep
+  this codebase production-quality as it grows.** Found and fixed real issues, not cosmetic ones:
+  `runStages` used to return only `StageResult[]` (`data: unknown`), so `handleLiveRun` re-extracted
+  typed values back out via `stages.find(...).data as {...}` four separate times — a rename inside
+  `stages.ts` could silently desync from these casts with no type error. `runStages` now also
+  returns a typed `RunStagesResult` (`side`/`fps`/`phases`/`metrics`/`diffs`, each populated exactly
+  when the corresponding stage succeeded) that `handleLiveRun` reads directly, casts gone. Also:
+  the live-run route accepted any extension (production's own `POST /v1/attempts` allowlists
+  `mov`/`mp4`/`m4v` - this didn't); a missing reference band was only discovered AFTER a full
+  15-30s extraction had already run and a `pose_extractions` row was already persisted, instead of
+  failing fast; the raw upload body had no size cap; and a rejected-before-SSE-even-started
+  response (the new extension check) would have been silently misread as an empty SSE stream by
+  the frontend's own reader loop, since it never checked `res.ok` first - all fixed. On the
+  frontend: every `getJson`-calling loader (both list tabs, live-run's own fetch+stream loop, even
+  `loadSkills` itself) was unguarded - a network blip left "Loading…" on screen forever with the
+  Live-run button stuck disabled and no way to tell anything had failed; all now show a real error
+  and recover. Also fixed a `URL.createObjectURL` leak (never revoked across repeated live-runs in
+  one session) and deduplicated the live-run-button-enabled check that existed in two places.
+- **Follow-up: every stage card now shows a visual, not just metadata** (the ask was "a screenshot
+  of what the data looks like at that stage"), for both Reference clips and Attempts.
+  Canonicalization gets a small yaw compass (no image-space analog exists for a world-landmark
+  rotation); laterality gets the representative frame with the chosen side's arm chain highlighted
+  and everything else muted; validity/laterality-confidence/release-is-raise/phases/metrics/diff
+  all get real skeleton-overlaid stills captured client-side from the clip's own video (`grabStill`
+  in `app.js`), reusing the same `POSE_CONNECTIONS`/palette-drawing code the scrub player uses.
+- **Found and fixed a real, non-obvious video-capture reliability bug while verifying the above.**
+  Seeking an already-loaded `<video>` to an arbitrary timestamp doesn't mean the frame is ready
+  the moment `currentTime` updates - the browser decodes forward from the nearest earlier keyframe
+  first, which can take anywhere from under 100ms to tens of seconds depending on the seek
+  distance. A fixed delay after `seeked` (what this used to do) is a guess that's wrong under
+  load. Fixed by waiting on `requestVideoFrameCallback` until its `metadata.mediaTime` actually
+  confirms the target frame decoded, instead of assuming enough time has passed. Also removed a
+  "priming seek" that used to run before the first real capture - it made that first real capture
+  a *backward* seek, and a backward seek right after a forward one stalls Chromium's decoder badly.
+  Every real capture is now a single clean forward seek.
+
+**What this means for you**
+
+1. **The full loop is live and working now** — `scripts/.env` has a working `SUPABASE_DB_URL`
+   (Session pooler, real password) if you need to run `supabase db push`/`migration list` again.
+   All 6 migrations show as applied: `supabase migration list --db-url "$SUPABASE_DB_URL"`.
+2. **Both workers need to be running for a submitted attempt to ever reach `complete`**:
+   `npm run mocap-worker --workspace workers` / `npm run coach-worker --workspace workers`.
+3. 3 real bugs found and fixed this session by actually exercising the new code, not just
+   typechecking — see commits `652cbcc`/`63ab4dd`: a history-list bug that silently nulled out
+   every attempt but the newest, a worker that could leave an attempt stuck in `'analyzing'`
+   forever with no error surfaced, and both workers' `main()` running unconditionally on import
+   (would break any future test or reuse). Also fixed: every attempt video was stored as `.mp4`
+   regardless of its real format (expo-camera writes `.mov` on iOS).
+4. `0004_storage_access_scoping.sql`'s policies aren't idempotent for themselves (see above) —
+   noted in STATE.md as a small real follow-up, not fixed this session (didn't want to edit an
+   applied migration under time pressure; a new small migration adding the missing `drop policy
+   if exists` guards would let `db push` replay cleanly without `migration repair` next time).
+5. Installed two Supabase skills (`npx skills add supabase/agent-skills`, now in
+   `.claude/skills/`) - worth using next time anything Supabase-related comes up; caught my own
+   wrong pgmq guidance this session before it went further.
+6. **`devtools/review` now needs Playwright's Chromium and `scripts`' MediaPipe assets available**
+   (it didn't before - it was read-only). `npm install` at repo root already pulls these in since
+   `workers`/`scripts` already depend on them; nothing extra to set up. The server opens one
+   shared Chromium tab lazily on the first Live-run upload and keeps it open for the process's
+   lifetime (same pattern as `mocapWorker.ts`) - don't be surprised to see a Chromium process
+   alongside `tsx server.ts` once you've used Live run once.
+7. A clip's detection rate can vary a lot clip-to-clip and that's real, not a devtool bug -
+   confirmed by re-deriving one specific reference clip's stored landmarks (70/144 detected) and
+   independently live-uploading the exact same source file (also 70/144, identical yaw) - the two
+   paths agree exactly. Some of the existing reference clips have a materially worse detection
+   rate than others; the new stage-by-stage view surfaces this for the first time (the old tool
+   never showed a detection rate at all), worth a look before trusting any clip's tolerance-band
+   contribution too much.
+8. A stage card's still capture can occasionally take a few seconds to appear ("Generating
+   preview…" staying up a bit) - that's the `requestVideoFrameCallback` confirmation wait (see
+   "What changed" above) doing its job on a clip whose target frame is far from the nearest
+   keyframe, not a hang. It's correct, not fast, by design - a slow still beats a silently wrong
+   one.
+
+**Still open**
+
+- Multi-sport generalization, `bilateral_symmetric`/`stance_handedness` laterality — unchanged
+  from last session.
+- The live scrubbable skeleton-overlay video player from the old app — see STATE.md "Not built
+  yet" for what it needs. (`devtools/review`'s new frame-by-frame scrub player is a proof of
+  concept for the same idea, browser-vanilla-JS rather than React Native - worth looking at before
+  building the RN version from scratch.)
+
 ## 2026-08-01 — Richard (fourth session, issue #37)
 
 **TL;DR:** Issue #9 fixed basketball's own laterality declaration. This session builds the thing
