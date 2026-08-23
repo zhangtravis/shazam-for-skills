@@ -105,6 +105,37 @@ this and confirmed all 4 previously-orphaned entries came back. **What this mean
 watch - nothing curated yet, that's the next step together. Gates re-run clean after the fix
 (`npm test --workspace pipeline`, `npm run check-state --workspace scripts`).
 
+**Same session, continued a third time - you asked if I could visually find and trim just the
+stroke from these, since most of the 21 are multi-minute tutorials/compilations, not clean 5-10s
+reps:** yes - I can't watch video directly, but `ffmpeg -vf tile=...` into a grid-of-thumbnails
+image is something I *can* read, so for each of the 21 I generated a coarse "contact sheet"
+(1 frame per few seconds, tiled into a grid), looked at it, picked the window(s) that actually
+show a clean stroke (no talking heads, no graphic overlays, no scene cuts), then `ffmpeg -ss/-to`
+cut just that window. Output: 20 trimmed clips (9 forehand, 11 backhand, 5-27s each, 93MB total)
+in `scripts/harvest-clips/tennis-forehand/` and `.../tennis-backhand/` (gitignored, still
+UNREVIEWED by you - I'm judging "is there a clean visible stroke", not "is this good form").
+Each folder has a `clips-manifest.json` mapping every trimmed file back to its source video
+URL/title and exact start/end seconds - #36's "manifest maps clip to source and time range"
+acceptance item, now actually satisfied instead of just the URL half.
+
+**4 of the 21 source videos got skipped entirely** - no clip extracted, because the contact
+sheet showed no clean isolated stroke to cut: `5arVdubK9Pg`/`kmwzGXRen3s` (talking-head
+technique/analysis videos, no real swing in frame), `TdlXwYS_Neo` (real footage cuts off ~23s
+into a reported 41s file, mostly a static loaded stance, not a swing), `53DI6ZSwUt4`/
+`i1k8MLOsOwI` (coaching sessions - captions covering the frame, or a presenter holding up a
+tablet rather than swinging). Also skipped as a source for extraction (but not deleted):
+`qkQmT4fXKD8`, a real "back view" broadcast compilation - didn't process because the wide
+broadcast angle makes the player small in frame, but flagging it since a back-view angle is
+exactly what #40 (camera angle) would eventually want more of.
+
+**What this means for you:** this was a judgment call on my part each time (frame-by-frame is
+not exhaustive - I sampled every few seconds, so a short flash of something off-camera between
+samples wouldn't show up). Treat `harvest-clips/` as a shortlist to confirm, not ground truth -
+watch them for real before anything moves to `reference-inbox/`. If you want more clips pulled
+from the same sources (some compilations, like the 35-minute `K49xtHv5VkQ`, have far more than
+the 2 reps I grabbed) or want this contact-sheet-and-trim process turned into a reusable script
+instead of the ad-hoc `ffmpeg` commands I ran by hand, say so.
+
 ## 2026-08-14 — Richard (tried the real device build, hit two real walls, then stress-tested the upload flow and found a real bug)
 
 **TL;DR:** Spent the first half of this session trying to get the app running on a real iPhone -

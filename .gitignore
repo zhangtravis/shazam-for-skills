@@ -27,6 +27,10 @@ node_modules/
 # awaiting human review - never point ingest-references-ios at this folder.
 /scripts/harvest-inbox/*/
 
+# trimmed candidate stroke windows cut from the above with ffmpeg - still
+# UNREVIEWED (Richard is watching these next), still not reference-inbox/.
+/scripts/harvest-clips/*/
+
 # python - extractor/ (see ADR 0002) and youtube-harvest/ (yt-dlp only, no
 # custom Python - see youtube-harvest/README.md) both keep their venvs local.
 /extractor/.venv/

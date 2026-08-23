@@ -41,10 +41,9 @@ multi-sport metric/phase system (basketball-only) · Android `pose-extractor` (e
   on a physical device. CPU stays default.
 - **Reference generation (#18)** — ingesting now, via the iOS path. Both validation gates dropped
   from v1 (ADR 0011; #19/#20).
-- **Tennis is next (#22).** yt-dlp harvest tool landed (`npm run harvest-youtube --workspace
-  scripts`, stage 1 of #36 only); fixed a real bug where one unavailable search result aborted
-  the whole run before the manifest was written. 21 forehand/backhand clips sit in
-  `scripts/harvest-inbox/` awaiting Richard's manual review. No `tennis-serve` skill entry yet.
+- **Tennis is next (#22).** yt-dlp harvest tool landed (#36 stage 1); 21 forehand/backhand
+  source videos reviewed (ffmpeg contact sheets) and hand-trimmed into 20 clean stroke clips
+  in `scripts/harvest-clips/` (gitignored, UNREVIEWED by Richard) - see SESSION-NOTES.md.
 - **Never replay `0002_storage_policies.sql`** — recreates the anon grants `0008` removed.
 - Claude's own call (~13-15s) is the biggest remaining latency chunk, deliberately untouched.
 
