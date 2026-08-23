@@ -32,6 +32,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
+import { YT_DLP_FORMAT_SELECTOR, isDeviceDecodable } from './harvestFormat';
+
 const execFileAsync = promisify(execFile);
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -70,6 +72,9 @@ interface HarvestManifestEntry {
   uploader: string | null;
   durationSeconds: number | null;
   localFile: string;
+  /** Recorded so a clip that slipped through as AV1 is traceable after the fact, not just
+   *  at download time - see harvestFormat.ts. */
+  vcodec: string | null;
   query: string;
   downloadedAt: string;
 }
@@ -100,7 +105,7 @@ async function main() {
     '--ignore-errors', // one unavailable/region-locked result in a search batch shouldn't
                         // sink the rest - see the manifest-write guard below for the other
                         // half of this: even a hard exec failure must not skip it either.
-    '-f', 'bv*[ext=mp4][height<=720]+ba[ext=m4a]/b[ext=mp4][height<=720]/b',
+    '-f', YT_DLP_FORMAT_SELECTOR,
     '--merge-output-format', 'mp4',
     '--write-info-json',
     '--no-write-thumbnail',
@@ -138,6 +143,7 @@ async function main() {
       uploader: info.uploader ?? null,
       durationSeconds: info.duration ?? null,
       localFile,
+      vcodec: info.vcodec ?? null,
       query: target,
       downloadedAt: new Date().toISOString(),
     });
@@ -153,6 +159,18 @@ async function main() {
 
   console.log(`\n${manifest.length} clip(s) downloaded this run, ${byId.size} total in manifest.`);
   console.log(`manifest: ${path.relative(REPO_ROOT, manifestPath)}`);
+  const undecodable = manifest.filter((e) => !isDeviceDecodable(e.vcodec));
+  if (undecodable.length > 0) {
+    // Loud, not fatal: the files are on disk and a human may still want them. What must not
+    // happen is this passing unremarked, since the failure would otherwise surface on-device.
+    console.error(`\nWARNING: ${undecodable.length} clip(s) are NOT H.264 and may fail to decode`);
+    console.error(`on-device (AVFoundation, ADR 0015). Re-encode before using them as references:`);
+    for (const e of undecodable) {
+      console.error(`  ${e.localFile} (${e.vcodec ?? 'unknown codec'})`);
+    }
+    console.error(`  ffmpeg -i <in>.mp4 -c:v libx264 -crf 18 -preset slow -an <out>.mp4`);
+  }
+
   console.log(`\nUNREVIEWED - watch these before treating any of them as reference-grade. Move the`);
   console.log(`ones that are actually usable into scripts/reference-inbox/<skillId>/ by hand.`);
 }

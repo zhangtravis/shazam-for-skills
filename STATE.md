@@ -6,8 +6,8 @@
      3. Nothing enters "Works today" without the command that verified it.
      4. Never commit a conflict marker. -->
 
-**Last updated:** 2026-08-23 · Richard: #39's self-grading guard added; yt-dlp harvest tool
-added for tennis (#36/#22). See SESSION-NOTES.md for the full trail.
+**Last updated:** 2026-08-23 · Richard: #39 self-grading guard, tennis harvest tool (#36/#22),
+pose model now committed not hook-staged. Travis: harvest tool forces H.264. See SESSION-NOTES.md.
 
 ## Works today
 
@@ -41,9 +41,10 @@ multi-sport metric/phase system (basketball-only) · Android `pose-extractor` (e
   on a physical device. CPU stays default.
 - **Reference generation (#18)** — ingesting now, via the iOS path. Both validation gates dropped
   from v1 (ADR 0011; #19/#20).
-- **Tennis is next (#22).** yt-dlp harvest tool landed (#36 stage 1); 21 forehand/backhand
-  source videos reviewed (ffmpeg contact sheets) and hand-trimmed into 20 clean stroke clips
-  in `scripts/harvest-clips/` (gitignored, UNREVIEWED by Richard) - see SESSION-NOTES.md.
+- **Tennis is next (#22).** yt-dlp harvest tool landed (#36 stage 1), selector now pins H.264
+  (was silently AV1, see SESSION-NOTES.md); 21 source videos hand-trimmed into 20 stroke clips
+  in `scripts/harvest-clips/` (gitignored, UNREVIEWED, harvested pre-fix - verify codec first).
+  No `tennis-serve` entry in skills.json yet.
 - **Never replay `0002_storage_policies.sql`** — recreates the anon grants `0008` removed.
 - Claude's own call (~13-15s) is the biggest remaining latency chunk, deliberately untouched.
 
