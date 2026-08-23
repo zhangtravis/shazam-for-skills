@@ -1,0 +1,317 @@
+{
+  "real-clip-free-throw-back.json": {
+    "side": "right",
+    "phases": {
+      "setup": 76,
+      "dip": 76,
+      "release": 101,
+      "followThrough": 110
+    },
+    "metrics": {
+      "elbowAngle": {
+        "phase": "setup",
+        "value": 122.04712513448915
+      },
+      "stanceWidthRatio": {
+        "phase": "setup",
+        "value": 1.2109391925883528
+      },
+      "kneeBend": {
+        "phase": "dip",
+        "value": 170.51221889663
+      },
+      "elbowFlare": {
+        "phase": "release",
+        "value": 9.615295573826245
+      },
+      "releaseElbowExtension": {
+        "phase": "release",
+        "value": 155.18696368437247
+      },
+      "followThroughHold": {
+        "phase": "followThrough",
+        "value": 0.36666666666666664
+      }
+    }
+  },
+  "real-clip-free-throw-right.json": {
+    "side": "right",
+    "phases": {
+      "setup": 78,
+      "dip": 93,
+      "release": 115,
+      "followThrough": 124
+    },
+    "metrics": {
+      "elbowAngle": {
+        "phase": "setup",
+        "value": 95.97067991547797
+      },
+      "stanceWidthRatio": {
+        "phase": "setup",
+        "value": 0.8820975506167521
+      },
+      "kneeBend": {
+        "phase": "dip",
+        "value": 154.02041791572765
+      },
+      "elbowFlare": {
+        "phase": "release",
+        "value": 60.32293339208421
+      },
+      "releaseElbowExtension": {
+        "phase": "release",
+        "value": 133.23911695030299
+      },
+      "followThroughHold": {
+        "phase": "followThrough",
+        "value": 0.16666666666666666
+      }
+    }
+  },
+  "real-clip-free-throw-right2.json": {
+    "side": "right",
+    "phases": {
+      "setup": 15,
+      "dip": 24,
+      "release": 53,
+      "followThrough": 62
+    },
+    "metrics": {
+      "elbowAngle": {
+        "phase": "setup",
+        "value": 118.81867144050534
+      },
+      "stanceWidthRatio": {
+        "phase": "setup",
+        "value": 0.5799817003109692
+      },
+      "kneeBend": {
+        "phase": "dip",
+        "value": 165.97994426219788
+      },
+      "elbowFlare": {
+        "phase": "release",
+        "value": 63.75066424318009
+      },
+      "releaseElbowExtension": {
+        "phase": "release",
+        "value": 148.4530367228
+      },
+      "followThroughHold": {
+        "phase": "followThrough",
+        "value": 0.7
+      }
+    }
+  },
+  "real-clip-free-throw-right3.json": {
+    "side": "right",
+    "phases": {
+      "setup": 21,
+      "dip": 29,
+      "release": 85,
+      "followThrough": 94
+    },
+    "metrics": {
+      "elbowAngle": {
+        "phase": "setup",
+        "value": 110.04731703102071
+      },
+      "stanceWidthRatio": {
+        "phase": "setup",
+        "value": 0.7073460390558094
+      },
+      "kneeBend": {
+        "phase": "dip",
+        "value": 165.9648767501494
+      },
+      "elbowFlare": {
+        "phase": "release",
+        "value": 54.04722834695367
+      },
+      "releaseElbowExtension": {
+        "phase": "release",
+        "value": 144.98511841689864
+      },
+      "followThroughHold": {
+        "phase": "followThrough",
+        "value": 0.3
+      }
+    }
+  },
+  "real-clip-free-throw-woman-left.json": {
+    "side": "left",
+    "phases": {
+      "setup": 79,
+      "dip": 79,
+      "release": 90,
+      "followThrough": 99
+    },
+    "metrics": {
+      "elbowAngle": {
+        "phase": "setup",
+        "value": 86.75438446796957
+      },
+      "stanceWidthRatio": {
+        "phase": "setup",
+        "value": 1.67602619092438
+      },
+      "kneeBend": {
+        "phase": "dip",
+        "value": 108.78915536125986
+      },
+      "elbowFlare": {
+        "phase": "release",
+        "value": 21.601068872226424
+      },
+      "releaseElbowExtension": {
+        "phase": "release",
+        "value": 133.53104890305295
+      },
+      "followThroughHold": {
+        "phase": "followThrough",
+        "value": 0.3
+      }
+    }
+  },
+  "real-clip-free-throw-woman-left2.json": {
+    "side": "right",
+    "phases": {
+      "setup": 50,
+      "dip": 50,
+      "release": 79,
+      "followThrough": 88
+    },
+    "metrics": {
+      "elbowAngle": {
+        "phase": "setup",
+        "value": 102.5803749196546
+      },
+      "stanceWidthRatio": {
+        "phase": "setup",
+        "value": 1.1899000954201706
+      },
+      "kneeBend": {
+        "phase": "dip",
+        "value": 168.74801969036153
+      },
+      "elbowFlare": {
+        "phase": "release",
+        "value": 66.51075402104107
+      },
+      "releaseElbowExtension": {
+        "phase": "release",
+        "value": 126.73075719598893
+      },
+      "followThroughHold": {
+        "phase": "followThrough",
+        "value": 0.16666666666666666
+      }
+    }
+  },
+  "real-clip-free-throw-woman-left3.json": {
+    "side": "left",
+    "phases": {
+      "setup": 56,
+      "dip": 75,
+      "release": 95,
+      "followThrough": 104
+    },
+    "metrics": {
+      "elbowAngle": {
+        "phase": "setup",
+        "value": 100.08161400859865
+      },
+      "stanceWidthRatio": {
+        "phase": "setup",
+        "value": 0.5785015612070712
+      },
+      "kneeBend": {
+        "phase": "dip",
+        "value": 112.38442547322786
+      },
+      "elbowFlare": {
+        "phase": "release",
+        "value": 92.92642784720988
+      },
+      "releaseElbowExtension": {
+        "phase": "release",
+        "value": 109.42655467473814
+      },
+      "followThroughHold": {
+        "phase": "followThrough",
+        "value": 0.23333333333333334
+      }
+    }
+  },
+  "real-clip-free-throw-woman-right.json": {
+    "side": "right",
+    "phases": {
+      "setup": 60,
+      "dip": 69,
+      "release": 87,
+      "followThrough": 96
+    },
+    "metrics": {
+      "elbowAngle": {
+        "phase": "setup",
+        "value": 98.14447894076893
+      },
+      "stanceWidthRatio": {
+        "phase": "setup",
+        "value": 1.112468604458169
+      },
+      "kneeBend": {
+        "phase": "dip",
+        "value": 135.64068017355677
+      },
+      "elbowFlare": {
+        "phase": "release",
+        "value": 57.595203145133475
+      },
+      "releaseElbowExtension": {
+        "phase": "release",
+        "value": 143.47687767129034
+      },
+      "followThroughHold": {
+        "phase": "followThrough",
+        "value": 0.1
+      }
+    }
+  },
+  "real-clip-free-throw-woman-top-right.json": {
+    "side": "right",
+    "phases": {
+      "setup": 26,
+      "dip": 26,
+      "release": 83,
+      "followThrough": 92
+    },
+    "metrics": {
+      "elbowAngle": {
+        "phase": "setup",
+        "value": 147.21583160614713
+      },
+      "stanceWidthRatio": {
+        "phase": "setup",
+        "value": 1.0523259435142585
+      },
+      "kneeBend": {
+        "phase": "dip",
+        "value": 154.7219838683848
+      },
+      "elbowFlare": {
+        "phase": "release",
+        "value": 49.87059240990397
+      },
+      "releaseElbowExtension": {
+        "phase": "release",
+        "value": 139.25666709422347
+      },
+      "followThroughHold": {
+        "phase": "followThrough",
+        "value": 2.033333333333333
+      }
+    }
+  }
+}
