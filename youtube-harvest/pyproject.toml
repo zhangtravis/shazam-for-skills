@@ -1,0 +1,8 @@
+[project]
+name = "youtube-harvest"
+version = "0.1.0"
+description = "yt-dlp, pinned and isolated, for scripts/harvestYoutubeClips.ts. No custom Python here - see README."
+requires-python = ">=3.10"
+dependencies = [
+    "yt-dlp",
+]

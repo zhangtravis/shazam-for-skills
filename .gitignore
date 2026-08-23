@@ -23,8 +23,15 @@ node_modules/
 /scripts/reference-inbox/*/
 /scripts/reference-archive/*/
 
-# python extractor (the only Python in the repo - see ADR 0002)
+# raw, UNREVIEWED yt-dlp downloads (scripts/harvestYoutubeClips.ts, issue #36)
+# awaiting human review - never point ingest-references-ios at this folder.
+/scripts/harvest-inbox/*/
+
+# python - extractor/ (see ADR 0002) and youtube-harvest/ (yt-dlp only, no
+# custom Python - see youtube-harvest/README.md) both keep their venvs local.
 /extractor/.venv/
+/youtube-harvest/.venv/
+*.egg-info/
 __pycache__/
 .pytest_cache/
 

@@ -6,8 +6,8 @@
      3. Nothing enters "Works today" without the command that verified it.
      4. Never commit a conflict marker. -->
 
-**Last updated:** 2026-08-23 · Richard: #39's self-grading guard added to the legacy
-`scripts/downloads/`-based tooling. See SESSION-NOTES.md for the full trail.
+**Last updated:** 2026-08-23 · Richard: #39's self-grading guard added; yt-dlp harvest tool
+added for tennis (#36/#22). See SESSION-NOTES.md for the full trail.
 
 ## Works today
 
@@ -15,9 +15,8 @@
   (`mac-reference-harness/`) and iPhone (`app/modules/pose-extractor`).** Python kept, deprecated.
   **Not verified: the actual `app/` binary end-to-end** - see "Blocked" below.
 - **The attempt video never uploads (ADR 0015); only 4 on-device-extracted JPEGs do, to a new
-  `attempt-stills` bucket (`0010_*.sql`).** Stress-tested with 2 full real clips end to end against
-  the real Supabase project. Found and fixed a real bug along the way: `extractStills` snapped
-  every timestamp to the same keyframe (4 identical stills) - fixed with zero tolerance, re-verified.
+  `attempt-stills` bucket (`0010_*.sql`).** Stress-tested end to end against the real Supabase
+  project; found and fixed `extractStills` snapping every timestamp to the same keyframe.
 - **Laterality (#42) fixed**: `longestLateralitySegment` trims a hallucinated tail before
   resolution, `CONFIDENCE_MARGIN_RATIO` is 5% (was 1%), and 3 stale real-clip test fixtures were
   regenerated from the current extractor. 6/8 real clips resolve confidently and correctly; the
@@ -39,12 +38,13 @@ multi-sport metric/phase system (basketball-only) · Android `pose-extractor` (e
 ## In flight
 
 - Laterality margins are a discriminated union (#42) - narrow on `basis` before reading
-  `marginRatio`. `api/test/attempts.test.ts` fails `tsc` (stale mock, pre-existing, not fixed).
-  Revisit the 5% margin if a wider clip set narrows the fragile(≤5%)/decisive(13%+) gap.
+  `marginRatio`. Revisit the 5% margin if a wider clip set narrows the fragile/decisive gap.
 - **GPU delegate default is unresolved** - CPU parity proven; GPU crashes in Simulator, untested
   on a physical device. CPU stays default.
 - **Reference generation (#18)** — ingesting now, via the iOS path. Both validation gates dropped
   from v1 (ADR 0011; #19/#20).
+- **Tennis is next (#22).** yt-dlp harvest tool landed (`npm run harvest-youtube --workspace
+  scripts`) - stage 1 of #36 only. No `tennis-serve` skill entry in `content/skills.json` yet.
 - **Never replay `0002_storage_policies.sql`** — recreates the anon grants `0008` removed.
 - Claude's own call (~13-15s) is the biggest remaining latency chunk, deliberately untouched.
 

@@ -18,6 +18,7 @@
     "laterality-report": "tsx lateralitySignalReport.ts",
     "ingest-references": "tsx ingestReferences.ts",
     "ingest-references-ios": "tsx ingestReferencesIOS.ts",
+    "harvest-youtube": "tsx harvestYoutubeClips.ts",
     "rebuild-band": "tsx rebuildBand.ts",
     "inspect": "tsx inspectSupabase.ts"
   },

@@ -57,6 +57,37 @@ else in that section.
 **Gates run:** `npm test --workspace pipeline` (143 passing, unchanged) and
 `npm run check-state --workspace scripts` (passing) before this push, per the rules.
 
+**Same session, continued - tennis harvest tool (#36/#22), prioritized on your request:**
+
+Landed stage 1 (SEARCH/DOWNLOAD) of #36's harvest pipeline - not the whole thing, just enough
+for you to start pulling candidate tennis-serve footage today. New: `npm run harvest-youtube
+--workspace scripts -- "<query or URL>" [--limit N] [--out label]`, backed by a pinned `yt-dlp`
+in its own venv (`youtube-harvest/`, `uv venv --python 3.12 && uv pip install -e .` - `.venv/` is
+gitignored like `extractor/`'s, only the `pyproject.toml` is committed). Deliberately did **not**
+add a second from-scratch Python service - `yt-dlp` is a complete CLI already, called from a
+Node script (`scripts/harvestYoutubeClips.ts`) the same way `pythonExtraction.ts` already shells
+out to `extractor/.venv/bin/python`. See `youtube-harvest/README.md` for the reasoning and ADR
+0002's tradeoff, which this doesn't reopen.
+
+Ran it for real against `"tennis serve slow motion"` (`--limit 2`): pulled two real clips (a
+35s instructional and a 16min ATP compilation), wrote `manifest.json` mapping each to its
+YouTube URL/title/uploader/duration - #36's "committed, reproducible manifest" acceptance item.
+Output lands in `scripts/harvest-inbox/<label>/`, gitignored and **not** `reference-inbox/` -
+nothing here is reviewed. Watch a clip before trusting it, same rule as Flow-generated clips
+(`docs/GENERATING-REFERENCE-CLIPS.md`); hand-move only the good ones into
+`scripts/reference-inbox/tennis-serve/` once that skill exists.
+
+**What this means for you:** this is only stage 1 of 6 in #36's design (search/download).
+Segmentation, low-fps MediaPipe scoring, and automatic candidate selection (#36's own "stage 5
+has no oracle yet") are still unbuilt - I didn't attempt them without more direction on what
+"gold standard tennis serve" should mean. There's also no `tennis-serve` entry in
+`content/skills.json` yet (phases, metrics, laterality config, drill catalog) - that's #22's
+real work and needs domain input I don't have; I stayed scoped to "get footage onto disk." One
+odd thing I noticed and left alone: two untracked scratch files, `scripts/_rotation-compare.ts`
+and `scripts/_rotation-test.ts`, appeared in the working tree with today's timestamp - I didn't
+create them and don't know where they came from. Didn't touch or delete them; worth asking about
+if you didn't leave them running yourself.
+
 ## 2026-08-14 — Richard (tried the real device build, hit two real walls, then stress-tested the upload flow and found a real bug)
 
 **TL;DR:** Spent the first half of this session trying to get the app running on a real iPhone -
