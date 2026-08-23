@@ -21,7 +21,17 @@
 //   npx tsx analyzeAttempt.ts                      # all reference clips, as attempts
 //   npx tsx analyzeAttempt.ts free-throw-right     # one clip
 //   npx tsx analyzeAttempt.ts --dry-run            # no DB/storage writes
+//   npx tsx analyzeAttempt.ts --force ...          # run a label even if it has a
+//                                                     role='reference' row (see #39 below)
 //
+// Refuses, by default, to run a label that already has a role='reference' row for this
+// skill - registering it as an attempt would grade it against a band it may itself
+// contribute to (issue #39: exactly this happened with free-throw-woman-left2). Since the
+// no-args default is "every reference clip, as an attempt", that means the no-args
+// invocation now does nothing without --force. Pass explicit labels for real attempt
+// clips instead, or --force when deliberately re-checking a reference clip's own coaching
+// output (e.g. for the "clip not in the band" cross-check #39 also asks for).
+
 // Requires SUPABASE_URL/SUPABASE_SECRET_KEY in scripts/.env and the Python
 // extractor installed (`cd extractor && uv venv --python 3.12 && uv pip
 // install -e ".[dev]"`). No static server any more - the extractor reads the
@@ -42,6 +52,7 @@ const STILLS_WORK_DIR = path.join('output', 'rendered_frames');
 
 const SKILL_ID = 'basketball-free-throw';
 const DRY_RUN = process.argv.includes('--dry-run');
+const FORCE = process.argv.includes('--force');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ARTIFACT_DIR = path.join(HERE, 'output', 'attempts');
 
@@ -96,8 +107,9 @@ async function main() {
   console.log(`reference band loaded: ${band.source_extraction_ids.length} contributing clip(s)`);
 
   const clipRows = await store.getVideoClips(SKILL_ID, 'reference');
+  const referenceLabels = new Set(clipRows.map((c) => c.label).filter((l): l is string => !!l));
   const targets = labels.length ? labels : clipRows.map((c) => c.label!).sort();
-  console.log(`\nclips to analyze: ${targets.join(', ')}${DRY_RUN ? '  (DRY RUN - no DB/storage writes)' : ''}`);
+  console.log(`\nclips to analyze: ${targets.join(', ')}${DRY_RUN ? '  (DRY RUN - no DB/storage writes)' : ''}${FORCE ? '  (--force: self-grading refusal disabled)' : ''}`);
   console.log(process.env.ANTHROPIC_API_KEY ? 'coach: ANTHROPIC_API_KEY set - real Claude calls' : 'coach: no ANTHROPIC_API_KEY - deterministic fallback only');
 
   fs.mkdirSync(ARTIFACT_DIR, { recursive: true });
@@ -106,6 +118,14 @@ async function main() {
 
   for (const label of targets) {
     console.log(`\n${'='.repeat(70)}\n${label}\n${'='.repeat(70)}`);
+
+    // #39: a clip registered as role='reference' for this skill may have contributed to
+    // the band it would now be diffed against - refuse rather than silently self-grade.
+    if (referenceLabels.has(label) && !FORCE) {
+      console.warn(`  REFUSING: "${label}" has a role='reference' row for ${SKILL_ID} - running it as an attempt risks grading it against a band it helped define (issue #39). Pass --force to override.`);
+      summaries.push({ label, status: 'invalid', failure: 'self_grading_refused' });
+      continue;
+    }
     // Real attempts come off an iPhone as ".MOV" - staticServer.ts already
     // carries a '.mov' MIME entry for exactly this reason, but resolving only
     // ".mp4" here meant a real phone clip was reported as "not found" rather

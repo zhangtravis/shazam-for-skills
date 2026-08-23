@@ -5,18 +5,34 @@
 // are skipped, not duplicated.
 //
 // Usage: npx tsx seedReferenceClips.ts [skillId] [label ...]
-// With no labels, registers every .mp4 found in downloads/.
+//        npx tsx seedReferenceClips.ts [skillId] --all
+//
+// Requires explicit labels, or --all to register every .mp4 in downloads/. "Every mp4 in
+// a folder" is not a curation policy (ADR 0011) - it's also the exact mechanism behind
+// issue #39 (a clip landed in downloads/, got seeded as a reference, then got run as an
+// attempt from that same folder and graded against a band it helped define). Prefer
+// `npm run ingest-references-ios` for new reference clips - see
+// scripts/reference-inbox/README.md.
 import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { SupabaseStore, VIDEO_CLIPS_BUCKET, videoClipPath } from 'supabase-client';
 
 const SKILL_ID = process.argv[2] || 'basketball-free-throw';
-const labels = process.argv.slice(3);
+const ALL = process.argv.includes('--all');
+const labels = process.argv.slice(3).filter((a) => !a.startsWith('--'));
 
 async function main() {
   const store = new SupabaseStore('service');
   await store.ensureBucket(VIDEO_CLIPS_BUCKET);
+
+  if (labels.length === 0 && !ALL) {
+    console.error(
+      'No labels given. Pass explicit labels, or --all to register every mp4 in downloads/ ' +
+        '(see the note at the top of this file - issue #39).',
+    );
+    process.exit(1);
+  }
 
   const targets = labels.length
     ? labels

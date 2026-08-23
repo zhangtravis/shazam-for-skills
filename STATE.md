@@ -6,8 +6,8 @@
      3. Nothing enters "Works today" without the command that verified it.
      4. Never commit a conflict marker. -->
 
-**Last updated:** 2026-08-14 · Richard: on-device MediaPipe (ADR 0015) is production; laterality
-(#42) fixed; attempt video never reaches Supabase now. See SESSION-NOTES.md for the full trail.
+**Last updated:** 2026-08-23 · Richard: #39's self-grading guard added to the legacy
+`scripts/downloads/`-based tooling. See SESSION-NOTES.md for the full trail.
 
 ## Works today
 
@@ -16,9 +16,8 @@
   **Not verified: the actual `app/` binary end-to-end** - see "Blocked" below.
 - **The attempt video never uploads (ADR 0015); only 4 on-device-extracted JPEGs do, to a new
   `attempt-stills` bucket (`0010_*.sql`).** Stress-tested with 2 full real clips end to end against
-  the real Supabase project. Found and fixed a real bug along the way: `extractStills`'s
-  `AVAssetImageGenerator` used default tolerance, snapping every requested timestamp to the same
-  keyframe (4 stills came back byte-identical) - fixed with zero tolerance, re-verified.
+  the real Supabase project. Found and fixed a real bug along the way: `extractStills` snapped
+  every timestamp to the same keyframe (4 identical stills) - fixed with zero tolerance, re-verified.
 - **Laterality (#42) fixed**: `longestLateralitySegment` trims a hallucinated tail before
   resolution, `CONFIDENCE_MARGIN_RATIO` is 5% (was 1%), and 3 stale real-clip test fixtures were
   regenerated from the current extractor. 6/8 real clips resolve confidently and correctly; the
@@ -63,7 +62,8 @@ multi-sport metric/phase system (basketball-only) · Android `pose-extractor` (e
   refusing to run on the mismatch, not assumed. Abandoned that project (no credentials on it) and
   made a fresh one under the team (`eas init --account rgu0114s-team`, new id in `app.config.js`).
   Untested against a real `eas build`; doesn't touch (2).
-- **The band is not trustworthy and attempts are self-graded (#39).**
+- **#39 self-grading guard added** to `analyzeAttempt.ts`/`seedReferenceClips.ts` (details in
+  issue comment); band still has no independent validation gate (ADR 0011).
 - **Camera angle is computed, stored, ignored (#40)** — settle with one Flow clip pair first.
 - **Generate more Flow clips** — 2 of 6, plus the 2 laterality-fragile ones above need replacing.
   `rlsIsolation.test.ts` needs `SUPABASE_PUBLISHABLE_KEY` in `scripts/.env`; not set.

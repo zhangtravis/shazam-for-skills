@@ -35,6 +35,7 @@ has zero context outside this repo.
 
 | Question | File |
 |---|---|
+| I'm new here, or picking this up cold — where do I start? | `docs/AGENT-ONBOARDING.md` |
 | What is true right now? | `STATE.md` |
 | What changed, and does it affect me? | `SESSION-NOTES.md` |
 | What is the architecture? | `docs/ARCHITECTURE.md` |

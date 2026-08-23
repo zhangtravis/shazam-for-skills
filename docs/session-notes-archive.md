@@ -6,6 +6,75 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-03/04 — Travis (debugger overlay fix; two pipeline bugs found and filed; band-width
+fix implemented and merged)
+
+**TL;DR:** The debugger was hiding half the skeleton — fixed. Chasing *why* turned up two real
+pipeline bugs (#40, #41) and a third, structural one in how the reference band is built. The band
+fix is now implemented and merged (commits `9d48c50`, `0b2dfb0`, `d6fee7a`, `ee85800`) — see
+"Band width" below, updated from this entry's original "specced, not built."
+
+**The overlay bug.** `devtools/review`'s skeleton overlay only ever drew one arm on side-view
+clips. The root cause was not the pose model: the renderer skipped any landmark with
+`visibility < 0.5`, having copied that threshold from `pipeline/src/metrics.ts`. But MediaPipe's
+`visibility` scores "is this joint unoccluded in the image", not "is this estimate any good". On
+a side view the far arm is occluded for the whole clip — on `real-clip-free-throw-right` the left
+elbow averages **0.16 and never once clears 0.5** — while the model keeps emitting stable
+coordinates for it (left/right upper-arm lengths agree within ~7%). Both far-arm edges need
+landmark 13, so the entire arm vanished. Now everything draws, with low-confidence joints dashed
+and dimmed, plus a checkbox to reproduce the old gated view.
+
+**Two bugs found while measuring, both filed:**
+
+- **#41 — phase detection.** `real-clip-free-throw-right2` returns `setup === dip` (both frame
+  25), which is structurally impossible, and reads the setup elbow at **158.6°** — a nearly
+  straight arm. Its real setup is around frames 39-45 at ~74-88°. This single clip is the
+  dominant cause of the band's `elbowAngle` width: SD 33 across three side-view clips, ~10
+  without it. Deterministic, reproduces offline from the fixture already in the repo.
+- **#40 — camera angle is measured, stored, then ignored.** `canonical_yaw_degrees` is computed
+  on every extraction and consulted by nothing. Canonicalization rotates clips into a shared
+  frame but cannot fix per-view depth noise — its own docstring says so. Scoring the back-view
+  fixture against a side-view band puts `elbowFlare` out by **9.4× the band width**. Confounded
+  by different shooters, so the issue proposes one Flow clip pair (same prompt, two angles) to
+  settle it before any code.
+
+**Band width — implemented.** The old `aggregateToleranceBand` used raw `[min, max]`, an extremum
+statistic: it collapsed to zero width at one clip and widened without limit as clips were added,
+so there was no n at which it was calibrated. Now each metric's band is
+`mean ± clamp(K × sampleSD, tolerance, ceiling)` (`K = 1.0`), clamped to a physical range, with
+`tolerance`/`ceiling` declared per metric in `content/skills.json`'s new `metricTolerances` block
+(`pipeline/` still never reads config from disk — it's a required parameter). Bands now also carry
+an informational `'ok'`/`'low'` `confidence` (low when clips disagree past `ceiling`, or fewer
+than 3 contribute), surfaced in `devtools/review`'s diff card. `buildToleranceProfile` and
+`rebuildReferenceBand` both gained the required tolerances parameter as part of this — see "What
+this means for you" below. On the three real side-view fixtures, 1 of 6 metrics (`elbowAngle`)
+reads `'low'`, entirely because of #41 below (still open, not fixed by this). Design, plan, and
+full docs: `docs/superpowers/specs/2026-08-03-tolerance-band-design.md`,
+`docs/superpowers/plans/2026-08-04-tolerance-band-width.md`, `docs/PIPELINE.md` §7.
+
+**Also:** `docs/PIPELINE.md` §0.2 was stale — it pointed at `pipeline/src/shootingSide.ts`, a file
+that no longer exists, and claimed only coaching assets were data. Laterality has lived in
+`content/skills.json` since `pickShootingSide` was retired. Replaced with a table of which
+declarations are data and which are still TypeScript.
+
+**What this means for you**
+
+- **`drawSkeleton` is now both of ours.** I moved the confidence rendering *into* the shared
+  function you extracted rather than leaving it inline in the scrub player. Your `emphasizeSide`
+  muting is preserved and the two compose (colour = chosen side, dashed = low confidence). Side
+  effect you may not want: your static stills now get dashed low-confidence limbs too. Say so and
+  I'll gate it to the scrub player.
+- **#41 is in shared pipeline code and is not cosmetic.** If you go near `keyEvents.ts`, that's
+  the bug, and it has a fixture that reproduces it without a network.
+- **The signature change happened.** `buildToleranceProfile` and `rebuildReferenceBand` both now
+  take a required tolerances parameter (`9d48c50`). If anything of yours calls either, it will not
+  compile until you pass one — `content/skills.json`'s `metricTolerances` is where it comes from.
+- A `git stash pop` left conflict markers in `STATE.md` and `app.js`; both resolved by merging
+  rather than picking a side. **Warning:** a second pop also duplicated a constant block in
+  `app.js` with *no* conflict marker — a syntax error `checkState` cannot see, since it only
+  greps for `<<<<<<<`. `node --check devtools/review/public/app.js` catches it; worth running
+  after any merge that touches `devtools/review/public/`.
+
 ## 2026-08-02 — Richard (fifth session, frontend app + api/workers, verified live; same-day
 follow-up: gallery-pick + devtools/review rebuilt into a stage-by-stage debugger)
 

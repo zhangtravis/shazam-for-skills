@@ -13,6 +13,50 @@ For "what is true right now" rather than "what changed", read `STATE.md` instead
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-23 — Richard (picked up cold via the new onboarding doc; closed most of #39's self-grading gap)
+
+**TL;DR:** Fresh session, no prior context - read `docs/AGENT-ONBOARDING.md`, `STATE.md`, this
+file, then `gh issue list` (had to `gh auth login` first, wasn't set up on this machine) and
+picked #39 with you: a clip could be registered as `role='reference'` and then run as an attempt
+from the same `scripts/downloads/` folder, silently grading it against a band it helped define.
+Landed the code-level guard the issue asked for; left one checklist item open on purpose. Full
+writeup is in the [issue #39 comment thread](https://github.com/zhangtravis/shazam-for-skills/issues/39) - this is the short version.
+
+**What changed**
+
+- `analyzeAttempt.ts` now refuses to run any label carrying a `role='reference'` row for the
+  skill unless you pass `--force` - fails loud (`self_grading_refused`) instead of quietly
+  self-grading. Since the old no-args default was "every reference clip, as an attempt," the
+  no-args invocation now does nothing without `--force`.
+- `seedReferenceClips.ts`'s "no labels = register every mp4 in downloads/" default now requires
+  an explicit `--all` flag.
+- Verified both by hand against `free-throw-woman-left2` - the exact clip from the issue's
+  repro, still sitting in `scripts/downloads/` today. Refuses by default; `--force` still
+  produces a real, differentiated Claude critique (5/6 metrics OUT OF BAND), not a rubber-stamp.
+
+**Found incidentally, worth knowing:** the live band (`776c9ec1-...`, same one named in #39) is
+already built via `rebuildReferenceBand({ source: 'synthetic' })`, which only pools
+`source='synthetic'` extractions - the 8 legacy `downloads/`-seeded reference clips (including
+`free-throw-woman-left2`) all carry `source=null`, so they can't contribute to *today's* band
+regardless of this fix. The exact repro can't reproduce against the current band. But
+`extractReferencePoses.ts` still pools regardless of source and is still runnable, so the
+underlying risk was real via that path - the new guard closes it for real rather than relying on
+which script someone happens to run.
+
+**What this means for you:** one #39 checklist item is deliberately still open - splitting
+`analyzeAttempt.ts`/`seedReferenceClips.ts` onto separate source directories from the reference
+side. I didn't do it because the guard above already prevents the actual harm regardless of
+directory, and both scripts are explicitly marked deprecated/comparison-only already (the
+production path - `ingest-references-ios` + the app/API attempt flow - already has full
+directory separation, no folder in common at all). Left the issue open with that call spelled
+out in case you'd rather it done anyway. Also noticed you (I'm guessing, based on the new
+"Separately fixed" EAS-project-ownership paragraph in STATE.md's Blocked section) were working
+in this file concurrently - I only touched the `#39` bullet and the "Last updated" line, nothing
+else in that section.
+
+**Gates run:** `npm test --workspace pipeline` (143 passing, unchanged) and
+`npm run check-state --workspace scripts` (passing) before this push, per the rules.
+
 ## 2026-08-14 — Richard (tried the real device build, hit two real walls, then stress-tested the upload flow and found a real bug)
 
 **TL;DR:** Spent the first half of this session trying to get the app running on a real iPhone -
@@ -915,72 +959,3 @@ Not filed yet — flagging rather than deciding.
   not compile; use `describeMargin()` for display. The compiler will point at every site.
 - `ReferenceClipAnalysis.lateralityMarginRatio` → `lateralityMargin: LateralityMargin`.
 - `dist/` is now gitignored — `npm run build --workspace pipeline` was leaving untracked output.
-
-## 2026-08-03/04 — Travis (debugger overlay fix; two pipeline bugs found and filed; band-width
-fix implemented and merged)
-
-**TL;DR:** The debugger was hiding half the skeleton — fixed. Chasing *why* turned up two real
-pipeline bugs (#40, #41) and a third, structural one in how the reference band is built. The band
-fix is now implemented and merged (commits `9d48c50`, `0b2dfb0`, `d6fee7a`, `ee85800`) — see
-"Band width" below, updated from this entry's original "specced, not built."
-
-**The overlay bug.** `devtools/review`'s skeleton overlay only ever drew one arm on side-view
-clips. The root cause was not the pose model: the renderer skipped any landmark with
-`visibility < 0.5`, having copied that threshold from `pipeline/src/metrics.ts`. But MediaPipe's
-`visibility` scores "is this joint unoccluded in the image", not "is this estimate any good". On
-a side view the far arm is occluded for the whole clip — on `real-clip-free-throw-right` the left
-elbow averages **0.16 and never once clears 0.5** — while the model keeps emitting stable
-coordinates for it (left/right upper-arm lengths agree within ~7%). Both far-arm edges need
-landmark 13, so the entire arm vanished. Now everything draws, with low-confidence joints dashed
-and dimmed, plus a checkbox to reproduce the old gated view.
-
-**Two bugs found while measuring, both filed:**
-
-- **#41 — phase detection.** `real-clip-free-throw-right2` returns `setup === dip` (both frame
-  25), which is structurally impossible, and reads the setup elbow at **158.6°** — a nearly
-  straight arm. Its real setup is around frames 39-45 at ~74-88°. This single clip is the
-  dominant cause of the band's `elbowAngle` width: SD 33 across three side-view clips, ~10
-  without it. Deterministic, reproduces offline from the fixture already in the repo.
-- **#40 — camera angle is measured, stored, then ignored.** `canonical_yaw_degrees` is computed
-  on every extraction and consulted by nothing. Canonicalization rotates clips into a shared
-  frame but cannot fix per-view depth noise — its own docstring says so. Scoring the back-view
-  fixture against a side-view band puts `elbowFlare` out by **9.4× the band width**. Confounded
-  by different shooters, so the issue proposes one Flow clip pair (same prompt, two angles) to
-  settle it before any code.
-
-**Band width — implemented.** The old `aggregateToleranceBand` used raw `[min, max]`, an extremum
-statistic: it collapsed to zero width at one clip and widened without limit as clips were added,
-so there was no n at which it was calibrated. Now each metric's band is
-`mean ± clamp(K × sampleSD, tolerance, ceiling)` (`K = 1.0`), clamped to a physical range, with
-`tolerance`/`ceiling` declared per metric in `content/skills.json`'s new `metricTolerances` block
-(`pipeline/` still never reads config from disk — it's a required parameter). Bands now also carry
-an informational `'ok'`/`'low'` `confidence` (low when clips disagree past `ceiling`, or fewer
-than 3 contribute), surfaced in `devtools/review`'s diff card. `buildToleranceProfile` and
-`rebuildReferenceBand` both gained the required tolerances parameter as part of this — see "What
-this means for you" below. On the three real side-view fixtures, 1 of 6 metrics (`elbowAngle`)
-reads `'low'`, entirely because of #41 below (still open, not fixed by this). Design, plan, and
-full docs: `docs/superpowers/specs/2026-08-03-tolerance-band-design.md`,
-`docs/superpowers/plans/2026-08-04-tolerance-band-width.md`, `docs/PIPELINE.md` §7.
-
-**Also:** `docs/PIPELINE.md` §0.2 was stale — it pointed at `pipeline/src/shootingSide.ts`, a file
-that no longer exists, and claimed only coaching assets were data. Laterality has lived in
-`content/skills.json` since `pickShootingSide` was retired. Replaced with a table of which
-declarations are data and which are still TypeScript.
-
-**What this means for you**
-
-- **`drawSkeleton` is now both of ours.** I moved the confidence rendering *into* the shared
-  function you extracted rather than leaving it inline in the scrub player. Your `emphasizeSide`
-  muting is preserved and the two compose (colour = chosen side, dashed = low confidence). Side
-  effect you may not want: your static stills now get dashed low-confidence limbs too. Say so and
-  I'll gate it to the scrub player.
-- **#41 is in shared pipeline code and is not cosmetic.** If you go near `keyEvents.ts`, that's
-  the bug, and it has a fixture that reproduces it without a network.
-- **The signature change happened.** `buildToleranceProfile` and `rebuildReferenceBand` both now
-  take a required tolerances parameter (`9d48c50`). If anything of yours calls either, it will not
-  compile until you pass one — `content/skills.json`'s `metricTolerances` is where it comes from.
-- A `git stash pop` left conflict markers in `STATE.md` and `app.js`; both resolved by merging
-  rather than picking a side. **Warning:** a second pop also duplicated a constant block in
-  `app.js` with *no* conflict marker — a syntax error `checkState` cannot see, since it only
-  greps for `<<<<<<<`. `node --check devtools/review/public/app.js` catches it; worth running
-  after any merge that touches `devtools/review/public/`.
