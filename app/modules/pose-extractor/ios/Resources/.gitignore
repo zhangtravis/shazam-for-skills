@@ -1,1 +1,8 @@
-*.task
+# pose_landmarker_full.task is intentionally NOT ignored here, unlike every
+# other copy of this file in the repo (scripts/models/,
+# mac-reference-harness/Resources/) - see this directory's README.md for
+# why: this is the one copy that has to survive an opaque remote build
+# (EAS), where an npm lifecycle hook staging it just-in-time turned out to
+# depend on monorepo hook-resolution behavior Expo's own docs don't fully
+# specify and that a real build hit in practice. Committing it removes that
+# whole category of risk - whatever EAS checks out from git already has it.
