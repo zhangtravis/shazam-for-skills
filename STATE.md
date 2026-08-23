@@ -58,9 +58,11 @@ multi-sport metric/phase system (basketball-only) · Android `pose-extractor` (e
   (2) `eas build` needs interactive Apple ID/2FA that stalled on a stale Keychain password - moot
   anyway, since EAS's remote-build flow needs a paid account regardless. Untested: an actual
   device run; everything short of that was tested for real, including against live Supabase.
-  **Separately fixed:** `app.config.js`'s `owner` said `rgu0114` while the project itself has
-  always lived under `rgu0114s-team` - just a wrong string, invisible to Travis's team invite.
-  Now the team slug, same `projectId`, no re-init needed - untested, doesn't touch (2).
+  **Separately fixed:** the real project (id `9b379ace-...`) was owned by personal account
+  `rgu0114`, invisible to Travis's `rgu0114s-team` invite - confirmed via `eas project:info`
+  refusing to run on the mismatch, not assumed. Abandoned that project (no credentials on it) and
+  made a fresh one under the team (`eas init --account rgu0114s-team`, new id in `app.config.js`).
+  Untested against a real `eas build`; doesn't touch (2).
 - **The band is not trustworthy and attempts are self-graded (#39).**
 - **Camera angle is computed, stored, ignored (#40)** — settle with one Flow clip pair first.
 - **Generate more Flow clips** — 2 of 6, plus the 2 laterality-fragile ones above need replacing.

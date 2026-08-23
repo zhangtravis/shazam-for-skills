@@ -11,11 +11,21 @@ require('dotenv/config');
 module.exports = {
   name: 'Shazam for Skills',
   slug: 'shazam-for-skills',
-  // Was `rgu0114` - the project itself (id in extra.eas.projectId below) has
-  // always lived under the `rgu0114s-team` org on expo.dev, so this `owner`
-  // string was just wrong, not out of date. That mismatch was the whole bug:
-  // Travis's invite to the team never mattered because this file pointed
-  // eas-cli at a personal-account owner that doesn't have the project.
+  // EAS project is `@rgu0114s-team/shazam-for-skills` - created in the org,
+  // not either personal account, so both humans reach one project through
+  // org membership rather than through an invite to someone's personal
+  // account. Supersedes `@rgu0114/shazam-for-skills` (9b379ace-...), the
+  // hackathon-era "insurance scaffold build" that was never used and that
+  // only Richard's personal account could read.
+  //
+  // Changing `owner` alone does NOT re-point the project: when
+  // `extra.eas.projectId` is present it IS the lookup, and it must agree
+  // with `owner`/`slug` - confirmed live, twice, that eas-cli refuses to
+  // run at all on a mismatch (`eas project:info` and `eas build` both
+  // throw "Owner of project identified by extra.eas.projectId does not
+  // match owner specified in the owner field" rather than silently
+  // resolving to whichever one wins). eas-cli cannot write a dynamic
+  // app.config.js, so both fields are maintained by hand here.
   owner: 'rgu0114s-team',
   scheme: 'shazamforskills',
   version: '1.0.0',
@@ -76,7 +86,7 @@ module.exports = {
     // simulator/Expo-web running on the same machine as the API.
     apiUrl: process.env.EXPO_PUBLIC_API_URL,
     eas: {
-      projectId: '9b379ace-3269-4c8a-86cd-1f818d5ce5aa',
+      projectId: '66a80b84-275c-4ef7-9f7c-3edd6048d7eb',
     },
   },
 };
