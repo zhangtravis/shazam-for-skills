@@ -18,6 +18,12 @@ export interface MetricDecl {
   unit: 'deg' | 's' | 'ratio';
   phase: string;                               // must match a PhaseDecl.name
   signal: string;                              // must match a FrameSignalDecl.name
+  // Frame-signal name (must match a FrameSignalDecl.name) used to pick the
+  // best nearby frame when the phase frame's relevant landmarks are poorly
+  // tracked - mirrors metrics.ts's bestVisibleFrameNear(features, phase, key).
+  // Absent means "sample the phase frame directly" (e.g. followThroughHold,
+  // which reads the release frame straight through followThroughHoldSeconds).
+  visibility?: string;
   tolerance: { tolerance: number; ceiling: number; min: number; max?: number };
 }
 

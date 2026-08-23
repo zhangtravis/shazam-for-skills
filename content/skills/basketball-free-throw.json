@@ -16,7 +16,10 @@
     { "name": "kneeAngle",        "fn": "kneeAngle" },
     { "name": "elbowFlare",       "fn": "elbowFlare" },
     { "name": "stanceWidthRatio", "fn": "stanceWidthRatio" },
-    { "name": "wristY",           "fn": "wristYImage" }
+    { "name": "wristY",           "fn": "wristYImage" },
+    { "name": "armVisibility",    "fn": "armVisibility" },
+    { "name": "legVisibility",    "fn": "legVisibility" },
+    { "name": "stanceVisibility", "fn": "stanceVisibility" }
   ],
   "phases": [
     { "name": "release",       "strategy": "global_extremum",             "params": { "signal": "wristY",    "extremum": "min" } },
@@ -26,11 +29,11 @@
   ],
   "phaseOrder": ["setup", "dip", "release", "followThrough"],
   "metrics": [
-    { "name": "elbowAngle",            "label": "Elbow angle",                "unit": "deg",   "phase": "setup",         "signal": "elbowAngle",       "tolerance": { "tolerance": 10, "ceiling": 25, "min": 0, "max": 180 } },
-    { "name": "stanceWidthRatio",      "label": "Stance width vs shoulders",  "unit": "ratio", "phase": "setup",         "signal": "stanceWidthRatio", "tolerance": { "tolerance": 0.15, "ceiling": 0.35, "min": 0 } },
-    { "name": "kneeBend",              "label": "Knee bend",                  "unit": "deg",   "phase": "dip",           "signal": "kneeAngle",        "tolerance": { "tolerance": 10, "ceiling": 25, "min": 0, "max": 180 } },
-    { "name": "elbowFlare",            "label": "Elbow flare from vertical",  "unit": "deg",   "phase": "release",       "signal": "elbowFlare",       "tolerance": { "tolerance": 5, "ceiling": 12, "min": 0, "max": 180 } },
-    { "name": "releaseElbowExtension", "label": "Elbow extension",            "unit": "deg",   "phase": "release",       "signal": "elbowAngle",       "tolerance": { "tolerance": 8, "ceiling": 20, "min": 0, "max": 180 } },
+    { "name": "elbowAngle",            "label": "Elbow angle",                "unit": "deg",   "phase": "setup",         "signal": "elbowAngle",       "visibility": "armVisibility",    "tolerance": { "tolerance": 10, "ceiling": 25, "min": 0, "max": 180 } },
+    { "name": "stanceWidthRatio",      "label": "Stance width vs shoulders",  "unit": "ratio", "phase": "setup",         "signal": "stanceWidthRatio", "visibility": "stanceVisibility", "tolerance": { "tolerance": 0.15, "ceiling": 0.35, "min": 0 } },
+    { "name": "kneeBend",              "label": "Knee bend",                  "unit": "deg",   "phase": "dip",           "signal": "kneeAngle",        "visibility": "legVisibility",    "tolerance": { "tolerance": 10, "ceiling": 25, "min": 0, "max": 180 } },
+    { "name": "elbowFlare",            "label": "Elbow flare from vertical",  "unit": "deg",   "phase": "release",       "signal": "elbowFlare",       "visibility": "armVisibility",    "tolerance": { "tolerance": 5, "ceiling": 12, "min": 0, "max": 180 } },
+    { "name": "releaseElbowExtension", "label": "Elbow extension",            "unit": "deg",   "phase": "release",       "signal": "elbowAngle",       "visibility": "armVisibility",    "tolerance": { "tolerance": 8, "ceiling": 20, "min": 0, "max": 180 } },
     { "name": "followThroughHold",     "label": "Follow-through hold",        "unit": "s",     "phase": "followThrough", "signal": "wristY",           "tolerance": { "tolerance": 0.15, "ceiling": 0.35, "min": 0 } }
   ],
   "alignmentSignal": ["elbowAngle", "kneeAngle", "elbowFlare"],

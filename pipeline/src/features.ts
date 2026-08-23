@@ -6,7 +6,13 @@ function visibilityOf(image: Landmark[], idx: number): number {
   return image[idx][3];
 }
 
-function minVisibility(image: Landmark[], idxs: number[]): number {
+/** Minimum visibility among a set of image-space landmark indices - the
+ * per-metric-group visibility confidence used both here (per-frame feature
+ * extraction) and by measurements.ts's armVisibility/legVisibility/
+ * stanceVisibility (metrics.ts's bestVisibleFrameNear). Exported rather than
+ * duplicated so there is exactly one implementation of "min visibility over
+ * a landmark set" (see measurements.ts's module doc). */
+export function minVisibility(image: Landmark[], idxs: number[]): number {
   return Math.min(...idxs.map((idx) => visibilityOf(image, idx)));
 }
 
