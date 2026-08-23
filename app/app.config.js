@@ -11,14 +11,11 @@ require('dotenv/config');
 module.exports = {
   name: 'Shazam for Skills',
   slug: 'shazam-for-skills',
-  // Was `rgu0114` (personal account) - moved to the shared org so Travis's
-  // invite to `rgu0114s-team` (https://expo.dev/accounts/rgu0114s-team)
-  // actually grants him access. The old personal-account project
-  // (`@rgu0114/shazam-for-skills`, id 9b379ace-3269-4c8a-86cd-1f818d5ce5aa,
-  // likely the original hackathon's unused "insurance scaffold build") had
-  // no credentials on it yet, so there's nothing worth transferring -
-  // `extra.eas.projectId` below is intentionally cleared rather than kept
-  // pointed at a project this owner can't see.
+  // Was `rgu0114` - the project itself (id in extra.eas.projectId below) has
+  // always lived under the `rgu0114s-team` org on expo.dev, so this `owner`
+  // string was just wrong, not out of date. That mismatch was the whole bug:
+  // Travis's invite to the team never mattered because this file pointed
+  // eas-cli at a personal-account owner that doesn't have the project.
   owner: 'rgu0114s-team',
   scheme: 'shazamforskills',
   version: '1.0.0',
@@ -78,8 +75,8 @@ module.exports = {
     // covers finding your laptop's LAN IP. localhost only works from a
     // simulator/Expo-web running on the same machine as the API.
     apiUrl: process.env.EXPO_PUBLIC_API_URL,
-    // No projectId yet - run `eas init` (or `eas build:configure`) once,
-    // logged in as a member of rgu0114s-team, to create a new project under
-    // that account and have eas-cli write the id back here.
+    eas: {
+      projectId: '9b379ace-3269-4c8a-86cd-1f818d5ce5aa',
+    },
   },
 };
