@@ -6,6 +6,53 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-05 — Richard (fifth session, fixed 2 bugs from Travis's review)
+
+**TL;DR:** Travis's Claude reviewed the last pull and flagged two things for me. Both were real.
+Fixed both, verified each by actually reproducing the failure first, not just reading the code
+and trusting the diagnosis.
+
+**Bug 1: `workers` was 7/15 red on a fresh clone.** `mocapWorker.ts`/`coachWorker.ts`'s exported
+job processors (`processExtractJob`/`processEvaluateJob` - the actual unit-tested surface, per
+their own doc comments) write into `TMP_DIR` before ever calling anything that creates it.
+`mkdirSync(TMP_DIR)` only lived in `main()`, so on a machine where a worker had never been
+started for real, the tests hit `ENOENT`. Reproduced by moving `scripts/downloads/_worker_tmp`
+out of the way (7/15 red, exact ENOENT), fixed by making each processor function create the
+directory itself (`recursive: true`, so it's a cheap no-op otherwise), reproduced again to
+confirm 15/15 green. Removed the now-redundant `mkdirSync` from both `main()`s.
+
+**Bug 2: the reference-band rebuild had a real gap, not related to bug 1.** Caught up on
+Travis's earlier pull last session and found `rebuildReferenceBand` only filtered contributing
+clips by `source`, not by laterality confidence - the confidence check `extractReferencePoses.ts`
+(legacy) had never made it into the new `ingestReferences.ts`/`rebuildReferenceBand` path. Fixed
+in `reference-bands/src/rebuildBand.ts`: it now re-derives each extraction's confidence from its
+own stored `landmarks` and excludes an ambiguous one, so every caller gets this for free instead
+of each ingest script needing to remember to check `analyzeReferenceClip`'s `lateralityConfident`
+field itself. 2 new tests in `reference-bands/test/rebuildBand.test.ts` (hand-built synthetic
+landmarks for a clearly-confident vs. a deliberately-ambiguous clip, ~0.07% margin, well under
+the 1% bar) prove it actually excludes the right one, not just that the count changed.
+
+**Then pulled and had to reconcile with real conflicts, not just a fast-forward.** Travis's
+Claude had already fixed a THIRD bug independently (issue #42: `LateralityResult`'s margin used
+`Infinity`/`-Infinity`/`0` sentinels that `JSON.stringify` silently turns into `null`, inverting
+"maximally confident" into "not confident at all" for anything reading it back over JSON/SSE -
+now a discriminated union on `basis`, see his entry below). That broke `scripts/rebuildBand.ts`
+(new from his pull, didn't pass `laterality` into my now-required option) and my own
+`ingestReferences.ts` log line (`lateralityMarginRatio` renamed to `lateralityMargin`) - both
+fixed, both re-typechecked clean. `STATE.md` had a real merge conflict (both of us rewrote it);
+resolved by hand rather than picking a side.
+
+**What this means for you**
+
+1. **Both bugs are fixed and verified, not just patched-and-hoped.** Full suite green across all
+   6 real workspaces (135/18/13/7/7/15 = 195 tests), everything typechecks except the
+   pre-existing `api/test/attempts.test.ts` gap (unrelated, noted in STATE.md, not touched).
+2. **If you're about to write a new caller of `rebuildReferenceBand`, `laterality` is now a
+   required option** - same reasoning as `tolerances` already being required: this package
+   composes `pipeline` and never reads config from disk itself.
+3. **The live band still needs a rerun** (`npm run rebuild-band --workspace scripts`) to actually
+   pick up both the confidence fix and #42's serialization fix - nothing auto-reruns it.
+
 ## 2026-08-05 — Travis (laterality margin serialization fix #42; side-by-side Compare tab;
 `rebuild-band`; two real attempts uploaded)
 

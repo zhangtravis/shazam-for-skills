@@ -13,6 +13,51 @@ For "what is true right now" rather than "what changed", read `STATE.md` instead
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-23 — Travis (skill-registry design for #11, grounded against real golf clips)
+
+**TL;DR:** Approved design for #11 (skills as data) is now in
+`docs/superpowers/specs/2026-08-23-skill-registry-design.md`. **It is a design, not code — nothing
+is implemented.** Richard: if you're doing tennis, read it before building, because steps 1-5 of
+its sequencing are the part tennis and golf share, and they need no footage at all.
+
+**The decisions that matter**
+
+- Metrics stop being a closed TypeScript union and become **data**: a skill declares each metric by
+  selecting and parameterising a named function from a fixed measurement library in `pipeline/`.
+  Adding a sport is JSON; adding a *kind of* measurement is one tested library function.
+- Phases likewise, via the four strategies #11 names. These must be **extracted** from
+  `keyEvents.ts`, never reimplemented from its comments — that file's smoothing-window reasoning
+  was paid for in debugging. `keyEvents.test.ts` and `keyEventsSmoothingBoundary.test.ts` stay
+  unedited as the proof.
+- `content/skills.json` becomes `content/skills/<id>.json`, one file per skill, so two people
+  editing two sports never conflict.
+- **No DB migration.** No metric name appears anywhere in `supabase/migrations/`.
+- Basketball output must stay byte-identical. That is the regression oracle for the whole refactor.
+
+**Findings from real clips that probably hit tennis too**
+
+Three golf clips were extracted and measured, and two of these are not golf-specific:
+
+1. **`computeCameraOrientation` is invalid for a sport that rotates.** It averages the shoulder
+   vector over every frame, justified in its own docstring by free throws having little yaw
+   rotation. A golf swing rotates ~356 deg, so the average is meaningless and one clip classified
+   CORONAL whole-clip but SAGITTAL at address. **A tennis serve rotates too** — classify view at
+   the setup/address phase, not whole-clip. `canonical_yaw_degrees` inherits this.
+2. **Duration metrics die on broadcast footage.** Reference clips ran at ~1x, ~4x and ~12x slow
+   motion. Anything measured in seconds compares video-time to wall-time. Golf drops its hold
+   metric entirely; a tennis equivalent would have the same problem.
+3. Side-on views occlude the lead limbs badly (lead wrist visibility 0.34-0.64), while nose,
+   shoulders and hips track at ~1.00. Build metrics on the torso, not the limbs, for side views.
+4. A reference clip must contain **exactly one attempt, including the setup phase**. Two of three
+   candidate clips failed this and it is invisible until you measure.
+
+**What this means for you:** nothing you have already built breaks — this is design only. But if
+you are about to write per-sport TypeScript for tennis, that is the thing #11 exists to prevent,
+so the spec is worth twenty minutes first. Finding 1 is the one most likely to bite you directly.
+
+**Verified:** `npm test --workspace pipeline` 143 pass / 19 files ·
+`npm run check-state --workspace scripts` ok.
+
 ## 2026-08-23 — Travis (harvest tool was downloading AV1; now pinned to H.264)
 
 **TL;DR:** Set up the `youtube-harvest` venv, downloaded one golf video by URL to clip by hand,
@@ -978,50 +1023,3 @@ the dark "Film Room" design), a restructured attempt-history list, and honest er
 4. `shazam-planning/docs/ui-design.md` is now stale (still describes the dark theme) and was left
    that way on purpose - it's the other repo's historical planning record, not live source of
    truth here.
-
-## 2026-08-05 — Richard (fifth session, fixed 2 bugs from Travis's review)
-
-**TL;DR:** Travis's Claude reviewed the last pull and flagged two things for me. Both were real.
-Fixed both, verified each by actually reproducing the failure first, not just reading the code
-and trusting the diagnosis.
-
-**Bug 1: `workers` was 7/15 red on a fresh clone.** `mocapWorker.ts`/`coachWorker.ts`'s exported
-job processors (`processExtractJob`/`processEvaluateJob` - the actual unit-tested surface, per
-their own doc comments) write into `TMP_DIR` before ever calling anything that creates it.
-`mkdirSync(TMP_DIR)` only lived in `main()`, so on a machine where a worker had never been
-started for real, the tests hit `ENOENT`. Reproduced by moving `scripts/downloads/_worker_tmp`
-out of the way (7/15 red, exact ENOENT), fixed by making each processor function create the
-directory itself (`recursive: true`, so it's a cheap no-op otherwise), reproduced again to
-confirm 15/15 green. Removed the now-redundant `mkdirSync` from both `main()`s.
-
-**Bug 2: the reference-band rebuild had a real gap, not related to bug 1.** Caught up on
-Travis's earlier pull last session and found `rebuildReferenceBand` only filtered contributing
-clips by `source`, not by laterality confidence - the confidence check `extractReferencePoses.ts`
-(legacy) had never made it into the new `ingestReferences.ts`/`rebuildReferenceBand` path. Fixed
-in `reference-bands/src/rebuildBand.ts`: it now re-derives each extraction's confidence from its
-own stored `landmarks` and excludes an ambiguous one, so every caller gets this for free instead
-of each ingest script needing to remember to check `analyzeReferenceClip`'s `lateralityConfident`
-field itself. 2 new tests in `reference-bands/test/rebuildBand.test.ts` (hand-built synthetic
-landmarks for a clearly-confident vs. a deliberately-ambiguous clip, ~0.07% margin, well under
-the 1% bar) prove it actually excludes the right one, not just that the count changed.
-
-**Then pulled and had to reconcile with real conflicts, not just a fast-forward.** Travis's
-Claude had already fixed a THIRD bug independently (issue #42: `LateralityResult`'s margin used
-`Infinity`/`-Infinity`/`0` sentinels that `JSON.stringify` silently turns into `null`, inverting
-"maximally confident" into "not confident at all" for anything reading it back over JSON/SSE -
-now a discriminated union on `basis`, see his entry below). That broke `scripts/rebuildBand.ts`
-(new from his pull, didn't pass `laterality` into my now-required option) and my own
-`ingestReferences.ts` log line (`lateralityMarginRatio` renamed to `lateralityMargin`) - both
-fixed, both re-typechecked clean. `STATE.md` had a real merge conflict (both of us rewrote it);
-resolved by hand rather than picking a side.
-
-**What this means for you**
-
-1. **Both bugs are fixed and verified, not just patched-and-hoped.** Full suite green across all
-   6 real workspaces (135/18/13/7/7/15 = 195 tests), everything typechecks except the
-   pre-existing `api/test/attempts.test.ts` gap (unrelated, noted in STATE.md, not touched).
-2. **If you're about to write a new caller of `rebuildReferenceBand`, `laterality` is now a
-   required option** - same reasoning as `tolerances` already being required: this package
-   composes `pipeline` and never reads config from disk itself.
-3. **The live band still needs a rerun** (`npm run rebuild-band --workspace scripts`) to actually
-   pick up both the confidence fix and #42's serialization fix - nothing auto-reruns it.

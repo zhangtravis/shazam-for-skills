@@ -41,10 +41,10 @@ multi-sport metric/phase system (basketball-only) · Android `pose-extractor` (e
   on a physical device. CPU stays default.
 - **Reference generation (#18)** — ingesting now, via the iOS path. Both validation gates dropped
   from v1 (ADR 0011; #19/#20).
-- **Tennis is next (#22).** yt-dlp harvest tool landed (#36 stage 1), selector now pins H.264
-  (was silently AV1, see SESSION-NOTES.md); 21 source videos hand-trimmed into 20 stroke clips
-  in `scripts/harvest-clips/` (gitignored, UNREVIEWED, harvested pre-fix - verify codec first).
-  No `tennis-serve` entry in skills.json yet.
+- **Tennis is next (#22).** Harvest tool landed (#36 stage 1); selector pins H.264 (was AV1).
+  21 source videos hand-trimmed into 20 stroke clips in `scripts/harvest-clips/` (gitignored,
+  UNREVIEWED, harvested pre-fix - verify codec). No `tennis-serve` entry in skills.json yet.
+- **Skill registry (#11): approved design, NO code** - `docs/superpowers/specs/2026-08-23-skill-registry-design.md`.
 - **Never replay `0002_storage_policies.sql`** — recreates the anon grants `0008` removed.
 - Claude's own call (~13-15s) is the biggest remaining latency chunk, deliberately untouched.
 
