@@ -1,0 +1,82 @@
+{
+  "id": "basketball-free-throw",
+  "name": "Basketball Free Throw",
+  "estimator": "body",
+  "referenceView": "coronal",
+  "laterality": {
+    "model": "dominant_limb", "limbSet": "arms", "signal": "excursion", "landmark": "wrist",
+    "validatedAgainstFixtures": [
+      "real-clip-free-throw-right.json", "real-clip-free-throw-right2.json",
+      "real-clip-free-throw-back.json", "real-clip-free-throw-woman-right.json"
+    ],
+    "worstMarginRatio": 0.004854488971701219
+  },
+  "frameSignals": [
+    { "name": "elbowAngle",       "fn": "elbowAngle" },
+    { "name": "kneeAngle",        "fn": "kneeAngle" },
+    { "name": "elbowFlare",       "fn": "elbowFlare" },
+    { "name": "stanceWidthRatio", "fn": "stanceWidthRatio" },
+    { "name": "wristY",           "fn": "wristYImage" }
+  ],
+  "phases": [
+    { "name": "release",       "strategy": "global_extremum",             "params": { "signal": "wristY",    "extremum": "min" } },
+    { "name": "dip",           "strategy": "nearest_local_extremum_back", "params": { "signal": "wristY",    "from": "release", "extremum": "max" } },
+    { "name": "setup",         "strategy": "nearest_local_extremum_back", "params": { "signal": "kneeAngle", "from": "dip",     "extremum": "max" } },
+    { "name": "followThrough", "strategy": "fixed_offset_after",          "params": { "from": "release", "seconds": 0.3 } }
+  ],
+  "phaseOrder": ["setup", "dip", "release", "followThrough"],
+  "metrics": [
+    { "name": "elbowAngle",            "label": "Elbow angle",                "unit": "deg",   "phase": "setup",         "signal": "elbowAngle",       "tolerance": { "tolerance": 10, "ceiling": 25, "min": 0, "max": 180 } },
+    { "name": "stanceWidthRatio",      "label": "Stance width vs shoulders",  "unit": "ratio", "phase": "setup",         "signal": "stanceWidthRatio", "tolerance": { "tolerance": 0.15, "ceiling": 0.35, "min": 0 } },
+    { "name": "kneeBend",              "label": "Knee bend",                  "unit": "deg",   "phase": "dip",           "signal": "kneeAngle",        "tolerance": { "tolerance": 10, "ceiling": 25, "min": 0, "max": 180 } },
+    { "name": "elbowFlare",            "label": "Elbow flare from vertical",  "unit": "deg",   "phase": "release",       "signal": "elbowFlare",       "tolerance": { "tolerance": 5, "ceiling": 12, "min": 0, "max": 180 } },
+    { "name": "releaseElbowExtension", "label": "Elbow extension",            "unit": "deg",   "phase": "release",       "signal": "elbowAngle",       "tolerance": { "tolerance": 8, "ceiling": 20, "min": 0, "max": 180 } },
+    { "name": "followThroughHold",     "label": "Follow-through hold",        "unit": "s",     "phase": "followThrough", "signal": "wristY",           "tolerance": { "tolerance": 0.15, "ceiling": 0.35, "min": 0 } }
+  ],
+  "alignmentSignal": ["elbowAngle", "kneeAngle", "elbowFlare"],
+  "instructions": [
+    "Feet shoulder-width, shooting foot slightly ahead",
+    "Ball in the shot pocket, shooting elbow under the ball",
+    "Dip and rise in one motion; elbow drives up, not out",
+    "Release at the top with full elbow extension",
+    "Hold the follow-through - wrist relaxed, fingers down"
+  ],
+  "drillCatalog": [
+    {
+      "name": "Wall form shooting",
+      "why": "Trains the elbow to travel straight up instead of flaring out to the side.",
+      "how": "Stand a foot from a wall, shoot the ball straight up along the wall surface 20 times. If your elbow flares, the ball drifts sideways off the wall.",
+      "fixes": ["elbowFlare", "elbowAngle"]
+    },
+    {
+      "name": "One-hand form shots",
+      "why": "Isolates release and follow-through mechanics close to the basket, without the guide hand masking a weak finish.",
+      "how": "From 3 feet, shoot with only your shooting hand, freeze the follow-through until the ball hits the floor. 25 makes.",
+      "fixes": ["releaseElbowExtension", "followThroughHold"]
+    },
+    {
+      "name": "Chair shooting",
+      "why": "Removes the legs so the upper-body groove - elbow path and release - is isolated and repeatable.",
+      "how": "Sit on a chair facing the basket, shoot free throws focusing only on elbow path. 20 makes.",
+      "fixes": ["elbowAngle", "elbowFlare"]
+    },
+    {
+      "name": "Balance-hold free throws",
+      "why": "Forces a controlled, consistent base before the shot, instead of a rushed or uneven stance.",
+      "how": "Shoot a free throw, hold your landing position for 2 seconds after release. 15 reps.",
+      "fixes": ["stanceWidthRatio", "kneeBend"]
+    },
+    {
+      "name": "Knee-bend rhythm shooting",
+      "why": "Builds a consistent, adequate dip depth so the legs (not just the arm) power the shot.",
+      "how": "Shoot 15 free throws exaggerating the knee bend at the dip, saying 'down-up' out loud on each rep to lock in the rhythm.",
+      "fixes": ["kneeBend"]
+    },
+    {
+      "name": "Freeze follow-through",
+      "why": "Trains the wrist to hold its finish instead of snapping down early, which is what gives the shot consistent backspin.",
+      "how": "Shoot 15 free throws and hold your follow-through (wrist relaxed, fingers down) until the ball hits the rim or net.",
+      "fixes": ["followThroughHold"]
+    }
+  ]
+}
