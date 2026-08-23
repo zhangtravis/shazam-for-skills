@@ -16,14 +16,9 @@
   **Not verified: the actual `app/` binary end-to-end** - see "Blocked" below.
 - **The attempt video never uploads (ADR 0015); only 4 on-device-extracted JPEGs do, to a new
   `attempt-stills` bucket (`0010_*.sql`).** Stress-tested with 2 full real clips end to end against
-  the real Supabase project (real extraction, real stills, both workers, a real Claude call,
-  correct rendered output, cleaned up after). Found and fixed a real bug along the way, in code
-  never executed before this session: `extractStills`'s `AVAssetImageGenerator` used default
-  tolerance (`.positiveInfinity`), which snapped every requested timestamp to the same nearby
-  keyframe - 4 phase stills spanning 3+ seconds came back byte-identical. Fixed with
-  `requestedTimeToleranceBefore/After = .zero`, confirmed via `docs/ondevice-parity/
-  verify-extract-stills.swift` (plain `swift` script, no Xcode project - immune to the toolchain
-  wall below) - distinct hashes, correct poses per phase, re-verified through the full pipeline.
+  the real Supabase project. Found and fixed a real bug along the way: `extractStills`'s
+  `AVAssetImageGenerator` used default tolerance, snapping every requested timestamp to the same
+  keyframe (4 stills came back byte-identical) - fixed with zero tolerance, re-verified.
 - **Laterality (#42) fixed**: `longestLateralitySegment` trims a hallucinated tail before
   resolution, `CONFIDENCE_MARGIN_RATIO` is 5% (was 1%), and 3 stale real-clip test fixtures were
   regenerated from the current extractor. 6/8 real clips resolve confidently and correctly; the
@@ -63,6 +58,9 @@ multi-sport metric/phase system (basketball-only) · Android `pose-extractor` (e
   (2) `eas build` needs interactive Apple ID/2FA that stalled on a stale Keychain password - moot
   anyway, since EAS's remote-build flow needs a paid account regardless. Untested: an actual
   device run; everything short of that was tested for real, including against live Supabase.
+  **Separately fixed:** `app.config.js`'s `owner` was `rgu0114` (personal account, invisible to
+  Travis's `rgu0114s-team` invite) - now the team slug; `projectId` cleared, needs one interactive
+  `eas init` under the team account before any `eas build` works - untested, doesn't touch (2).
 - **The band is not trustworthy and attempts are self-graded (#39).**
 - **Camera angle is computed, stored, ignored (#40)** — settle with one Flow clip pair first.
 - **Generate more Flow clips** — 2 of 6, plus the 2 laterality-fragile ones above need replacing.

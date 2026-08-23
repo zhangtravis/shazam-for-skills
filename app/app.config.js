@@ -11,15 +11,15 @@ require('dotenv/config');
 module.exports = {
   name: 'Shazam for Skills',
   slug: 'shazam-for-skills',
-  // An EAS project already existed for this slug under this account
-  // (`@rgu0114/shazam-for-skills`, id 9b379ace-3269-4c8a-86cd-1f818d5ce5aa) -
-  // likely the "insurance scaffold build" from the original hackathon plan,
-  // never actually used since the app went the plain-Expo-Go route instead.
-  // `eas build:configure` found and named it but couldn't finish linking
-  // non-interactively (no readable stdin in this environment) - writing
-  // `owner`/`extra.eas.projectId` by hand is exactly what that command
-  // would have written, using the id it already reported.
-  owner: 'rgu0114',
+  // Was `rgu0114` (personal account) - moved to the shared org so Travis's
+  // invite to `rgu0114s-team` (https://expo.dev/accounts/rgu0114s-team)
+  // actually grants him access. The old personal-account project
+  // (`@rgu0114/shazam-for-skills`, id 9b379ace-3269-4c8a-86cd-1f818d5ce5aa,
+  // likely the original hackathon's unused "insurance scaffold build") had
+  // no credentials on it yet, so there's nothing worth transferring -
+  // `extra.eas.projectId` below is intentionally cleared rather than kept
+  // pointed at a project this owner can't see.
+  owner: 'rgu0114s-team',
   scheme: 'shazamforskills',
   version: '1.0.0',
   orientation: 'portrait',
@@ -78,8 +78,8 @@ module.exports = {
     // covers finding your laptop's LAN IP. localhost only works from a
     // simulator/Expo-web running on the same machine as the API.
     apiUrl: process.env.EXPO_PUBLIC_API_URL,
-    eas: {
-      projectId: '9b379ace-3269-4c8a-86cd-1f818d5ce5aa',
-    },
+    // No projectId yet - run `eas init` (or `eas build:configure`) once,
+    // logged in as a member of rgu0114s-team, to create a new project under
+    // that account and have eas-cli write the id back here.
   },
 };
