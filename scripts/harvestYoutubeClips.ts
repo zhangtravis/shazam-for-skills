@@ -97,6 +97,9 @@ async function main() {
   const ytArgs = [
     source,
     '--no-playlist',
+    '--ignore-errors', // one unavailable/region-locked result in a search batch shouldn't
+                        // sink the rest - see the manifest-write guard below for the other
+                        // half of this: even a hard exec failure must not skip it either.
     '-f', 'bv*[ext=mp4][height<=720]+ba[ext=m4a]/b[ext=mp4][height<=720]/b',
     '--merge-output-format', 'mp4',
     '--write-info-json',
@@ -108,9 +111,18 @@ async function main() {
     ytArgs.push('--max-downloads', String(LIMIT));
   }
 
-  const { stdout, stderr } = await execFileAsync(YT_DLP, ytArgs, { maxBuffer: 1024 * 1024 * 64 });
-  console.log(stdout);
-  if (stderr) console.error(stderr);
+  // yt-dlp can still exit non-zero on things --ignore-errors doesn't cover (e.g. a genuinely
+  // malformed query). Whatever DID land on disk before that point is real and should still
+  // make it into the manifest, so a hard failure here is logged, not thrown.
+  try {
+    const { stdout, stderr } = await execFileAsync(YT_DLP, ytArgs, { maxBuffer: 1024 * 1024 * 64 });
+    console.log(stdout);
+    if (stderr) console.error(stderr);
+  } catch (e) {
+    const err = e as { stdout?: string; stderr?: string; message: string };
+    if (err.stdout) console.log(err.stdout);
+    console.error(`yt-dlp exited with an error (continuing to salvage whatever downloaded) - ${err.message.split('\n')[0]}`);
+  }
 
   const infoFiles = fs.readdirSync(outDir).filter((f) => f.endsWith('.info.json'));
   const manifest: HarvestManifestEntry[] = [];

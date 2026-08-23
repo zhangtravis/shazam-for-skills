@@ -18,10 +18,8 @@ added for tennis (#36/#22). See SESSION-NOTES.md for the full trail.
   `attempt-stills` bucket (`0010_*.sql`).** Stress-tested end to end against the real Supabase
   project; found and fixed `extractStills` snapping every timestamp to the same keyframe.
 - **Laterality (#42) fixed**: `longestLateralitySegment` trims a hallucinated tail before
-  resolution, `CONFIDENCE_MARGIN_RATIO` is 5% (was 1%), and 3 stale real-clip test fixtures were
-  regenerated from the current extractor. 6/8 real clips resolve confidently and correctly; the
-  other 2 deterministically abstain - traced to thin/occluded source footage, not an algorithm
-  gap. Fix: replace those 2 reference clips.
+  resolution, `CONFIDENCE_MARGIN_RATIO` is 5% (was 1%), fixtures regenerated. 6/8 real clips
+  resolve confidently; other 2 abstain (thin/occluded footage) - fix is to replace those 2 clips.
 - Server never trusts client-computed diffs (re-derives via `pipeline` in submit-extraction).
   Also still true: progressive rendering (ADR 0013), one Python extractor for legacy callers
   (#38/ADR 0012), RLS reasserted (#3), #41 phase detection fixed. Migrations `0001`-`0010` applied.
@@ -44,7 +42,9 @@ multi-sport metric/phase system (basketball-only) · Android `pose-extractor` (e
 - **Reference generation (#18)** — ingesting now, via the iOS path. Both validation gates dropped
   from v1 (ADR 0011; #19/#20).
 - **Tennis is next (#22).** yt-dlp harvest tool landed (`npm run harvest-youtube --workspace
-  scripts`) - stage 1 of #36 only. No `tennis-serve` skill entry in `content/skills.json` yet.
+  scripts`, stage 1 of #36 only); fixed a real bug where one unavailable search result aborted
+  the whole run before the manifest was written. 21 forehand/backhand clips sit in
+  `scripts/harvest-inbox/` awaiting Richard's manual review. No `tennis-serve` skill entry yet.
 - **Never replay `0002_storage_policies.sql`** — recreates the anon grants `0008` removed.
 - Claude's own call (~13-15s) is the biggest remaining latency chunk, deliberately untouched.
 

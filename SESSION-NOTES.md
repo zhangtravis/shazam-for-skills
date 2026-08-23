@@ -86,7 +86,24 @@ real work and needs domain input I don't have; I stayed scoped to "get footage o
 odd thing I noticed and left alone: two untracked scratch files, `scripts/_rotation-compare.ts`
 and `scripts/_rotation-test.ts`, appeared in the working tree with today's timestamp - I didn't
 create them and don't know where they came from. Didn't touch or delete them; worth asking about
-if you didn't leave them running yourself.
+if you didn't leave them running yourself. Same for an uncommitted change to
+`app/modules/pose-extractor/ios/PoseExtractionHarness.swift` (adding `imageOrientation(forTransform:)`
+- a real portrait-video rotation fix, mid-flight) - left untouched, not mine.
+
+**Same session, continued again - actually collecting the review batch you asked for:** ran the
+harvest tool for real against `"tennis forehand slow motion"` / `"tennis forehand technique
+atp"` (→ `scripts/harvest-inbox/tennis-forehand/`, 11 clips) and `"tennis backhand slow motion"`
+/ `"two handed backhand technique atp slow motion"` (→ `.../tennis-backhand/`, 10 clips) - 21
+total, mostly ATP/WTA slow-motion singles and compilations, ~1.2GB on disk, gitignored. Found a
+real bug doing this: one unavailable video in a search batch made yt-dlp exit non-zero, which
+made the script throw *before* writing the manifest - so every clip that HAD already downloaded
+in that run vanished from `manifest.json` even though the files themselves were fine on disk.
+Fixed with `--ignore-errors` on the yt-dlp call plus a try/catch around it so a hard failure logs
+and still salvages whatever's on disk, rather than losing the manifest; re-ran the query that hit
+this and confirmed all 4 previously-orphaned entries came back. **What this means for you:** the
+21 clips in `harvest-inbox/tennis-forehand/` and `.../tennis-backhand/` are ready for you to
+watch - nothing curated yet, that's the next step together. Gates re-run clean after the fix
+(`npm test --workspace pipeline`, `npm run check-state --workspace scripts`).
 
 ## 2026-08-14 — Richard (tried the real device build, hit two real walls, then stress-tested the upload flow and found a real bug)
 
