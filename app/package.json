@@ -34,7 +34,8 @@
     "web": "expo start --web",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "test": "vitest run"
+    "test": "vitest run",
+    "eas-build-pre-install": "node ./eas-hooks/stage-pose-model.js"
   },
   "private": true
 }
