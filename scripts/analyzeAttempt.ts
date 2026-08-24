@@ -42,6 +42,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyzeAttempt as runAnalyzeAttempt, type LateralityConfig, type Phase } from 'pipeline';
+import { loadSkill } from 'skill-registry';
 import { generateFeedback, type DrillSpec, type SkillConfig } from 'coach';
 import { SupabaseStore, VIDEO_CLIPS_BUCKET, videoClipPath, type AttemptEvaluationRow } from 'supabase-client';
 import { probeVideo } from './probeVideo';
@@ -58,18 +59,14 @@ const ARTIFACT_DIR = path.join(HERE, 'output', 'attempts');
 
 const labels = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 
-const skillEntry = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'content', 'skills.json'), 'utf8')) as {
-  id: string;
-  name: string;
-  instructions: string[];
-  laterality: LateralityConfig;
-  drillCatalog: DrillSpec[];
-};
+// Task 7 (#11 R6/content/skills.json migration): loadSkill replaces the old
+// content/skills.json read.
+const skillEntry = loadSkill(SKILL_ID);
 const skillConfig: SkillConfig = {
   id: skillEntry.id,
   name: skillEntry.name,
   instructions: skillEntry.instructions,
-  drills: skillEntry.drillCatalog,
+  drills: skillEntry.drillCatalog as DrillSpec[],
 };
 
 function fmt(n: unknown, d = 1): string {
@@ -79,7 +76,7 @@ function fmt(n: unknown, d = 1): string {
 /** Resolves the coach's drillNames back to full catalog objects. */
 function resolveDrills(drillNames: string[]) {
   return drillNames
-    .map((name) => skillEntry.drillCatalog.find((d) => d.name === name))
+    .map((name) => (skillEntry.drillCatalog as DrillSpec[]).find((d) => d.name === name))
     .filter((d): d is DrillSpec => !!d)
     .map(({ name, why, how }) => ({ name, why, how }));
 }
@@ -146,7 +143,7 @@ async function main() {
     const detected = frames.filter((f) => f.detected).length;
     console.log(`  landmarks: ${detected}/${frames.length} detected (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
 
-    const result = runAnalyzeAttempt(frames, band.metrics, skillEntry.laterality);
+    const result = runAnalyzeAttempt(frames, band.metrics, skillEntry.laterality as LateralityConfig);
     if (!result.valid) {
       console.error(`  INVALID ATTEMPT: ${result.validity.failure} - ${result.validity.message}`);
       summaries.push({ label, status: 'invalid', failure: result.validity.failure });

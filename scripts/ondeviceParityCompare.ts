@@ -28,7 +28,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deriveRenderableClip, computePhaseMetrics, type FrameLandmarks, type LateralityConfig, type ContractMetrics, type ToleranceProfile } from 'pipeline';
+import { deriveRenderableClip, computePhaseMetrics, type FrameLandmarks, type LateralityConfig, type ContractMetrics, type SkillDefinition, type ToleranceProfile } from 'pipeline';
+import { loadSkill } from 'skill-registry';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = path.join(HERE, 'output', 'ondevice-parity');
@@ -98,9 +99,9 @@ function compareLandmarks(pyFrames: FrameLandmarks[], iosFrames: FrameLandmarks[
 
 interface RenderableMetrics { metrics: ContractMetrics; side: string; confident: boolean; marginDescription: string }
 
-function metricsFor(frames: FrameLandmarks[], laterality: LateralityConfig): RenderableMetrics {
-  const renderable = deriveRenderableClip(frames, laterality);
-  const metrics = computePhaseMetrics(renderable.features, renderable.phases, renderable.fps);
+function metricsFor(frames: FrameLandmarks[], laterality: LateralityConfig, skill: SkillDefinition): RenderableMetrics {
+  const renderable = deriveRenderableClip(frames, laterality, skill);
+  const metrics = computePhaseMetrics(renderable.features, renderable.phases, renderable.fps, skill);
   const marginDescription = renderable.lateralityMargin.basis === 'both_limbs'
     ? `${(renderable.lateralityMargin.marginRatio * 100).toFixed(2)}%`
     : renderable.lateralityMargin.basis;
@@ -110,9 +111,11 @@ function metricsFor(frames: FrameLandmarks[], laterality: LateralityConfig): Ren
 interface Row { clip: string; metric: string; phase: string; pythonValue: number; iosValue: number; absDiff: number; bandWidth: number | null; pctOfBand: number | null; verdict: string; }
 
 function main() {
-  const skillsPath = path.join(HERE, '..', 'content', 'skills.json');
-  const skillEntry = JSON.parse(fs.readFileSync(skillsPath, 'utf8')) as { laterality: LateralityConfig };
-  const laterality = skillEntry.laterality;
+  // Task 7 (#11 R6/content/skills.json migration): loaded once via
+  // skill-registry, threaded through both metricsFor calls below (not just
+  // laterality) - see rnBridgeCompare.ts's identical comment for why.
+  const skill = loadSkill('basketball-free-throw');
+  const laterality: LateralityConfig = skill.laterality as LateralityConfig;
 
   const bandPath = path.join(OUT_DIR, 'reference_band.json');
   const band: ToleranceProfile | null = fs.existsSync(bandPath) ? JSON.parse(fs.readFileSync(bandPath, 'utf8')) : null;
@@ -140,8 +143,8 @@ function main() {
 
     compareLandmarks(pyFrames, iosFrames);
 
-    const py = metricsFor(pyFrames, laterality);
-    const ios = metricsFor(iosFrames, laterality);
+    const py = metricsFor(pyFrames, laterality, skill);
+    const ios = metricsFor(iosFrames, laterality, skill);
 
     // Both platforms run through the SAME production laterality-confidence
     // gate a real caller would apply (checkLateralityConfidence for a live

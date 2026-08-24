@@ -1,4 +1,5 @@
 import type { FrameLandmarks, FrameFeatures, Side, Phases } from './types';
+import type { SkillDefinition } from './skill';
 import { canonicalizeFrames } from './canonicalize';
 import { resolveLaterality, type LateralityConfig, type LateralityMargin } from './laterality';
 import { extractFeatureSeries } from './features';
@@ -67,8 +68,24 @@ export interface RenderableClip {
  * rows can't disagree about the result if it's the same code computing it
  * fresh every time, and `landmarks` stays the raw, unmodified extraction
  * output.
+ *
+ * `skill` is optional and additive (Task 7, #11 R6): omitted, `features`/
+ * `phases` fall through to `extractFeatureSeries`/`detectPhases`'s own
+ * protected-test-only default (unchanged behaviour - this is what
+ * `analyzeAttempt.ts`/`analyzeReferenceClip.ts` and the two protected
+ * regression tests still rely on; widening THEIR signatures is separate,
+ * out-of-scope work, see metrics.ts's doc comment). Passed, it flows to
+ * both - a caller MUST pass the same skill to whatever it does with
+ * `features`/`phases` afterward (e.g. `computePhaseMetrics`), since a real
+ * skill's `frameSignals[].name` (e.g. "wristY") differs from the default's
+ * (e.g. "wristYImage") - mixing a skill-driven `computePhaseMetrics` call
+ * with default-driven `features` would silently look up the wrong key.
  */
-export function deriveRenderableClip(frames: FrameLandmarks[], lateralityConfig: LateralityConfig): RenderableClip {
+export function deriveRenderableClip(
+  frames: FrameLandmarks[],
+  lateralityConfig: LateralityConfig,
+  skill?: Pick<SkillDefinition, 'frameSignals' | 'phases'>,
+): RenderableClip {
   const fps = inferFpsFromFrames(frames);
   const { frames: canonicalFrames, yawDegrees } = canonicalizeFrames(frames);
   // Resolved from the trimmed segment, not the full clip - see
@@ -76,8 +93,8 @@ export function deriveRenderableClip(frames: FrameLandmarks[], lateralityConfig:
   // ondevice-parity-findings.md's "Case 1". features/phases below still use
   // the full `canonicalFrames` - only the side decision is scoped down.
   const laterality = resolveLaterality(longestLateralitySegment(canonicalFrames), lateralityConfig);
-  const features = extractFeatureSeries(canonicalFrames, laterality.side);
-  const phases = detectPhases(features, fps);
+  const features = extractFeatureSeries(canonicalFrames, laterality.side, skill);
+  const phases = detectPhases(features, fps, skill);
   return {
     side: laterality.side,
     fps,

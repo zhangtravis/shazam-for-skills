@@ -29,6 +29,7 @@ import {
   inferFpsFromFrames,
   type FrameLandmarks,
   type LateralityConfig,
+  type SkillDefinition,
   type ToleranceProfile,
   type Side,
   type Phases,
@@ -52,6 +53,12 @@ export interface StageResult {
 
 export interface RunStagesOptions {
   lateralityConfig: LateralityConfig;
+  /** Task 7 (#11 R6): the skill driving feature/phase/metric extraction -
+   * this devtool used to call `extractFeatureSeries`/`detectPhases`/
+   * `computePhaseMetrics` with no third argument at all, relying on their
+   * pre-skill-parameter default. Every caller now loads the real skill
+   * (`loadSkill` in server.ts) and passes it here instead. */
+  skill: Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics'>;
   /** Omit for a reference clip being analyzed on its own (it IS a
    * contributor to the band, not something diffed against one). */
   referenceBand?: { metrics: ToleranceProfile } | null;
@@ -160,7 +167,7 @@ export function runStages(frames: FrameLandmarks[], opts: RunStagesOptions, onSt
 
   const fps = inferFpsFromFrames(canonicalFrames);
   result.fps = fps;
-  const features = extractFeatureSeries(canonicalFrames, laterality.side);
+  const features = extractFeatureSeries(canonicalFrames, laterality.side, opts.skill);
   const featuredCount = features.filter((f) => f !== null).length;
   push({
     name: 'features',
@@ -170,7 +177,7 @@ export function runStages(frames: FrameLandmarks[], opts: RunStagesOptions, onSt
     data: { fps, features },
   });
 
-  const phases = detectPhases(features, fps);
+  const phases = detectPhases(features, fps, opts.skill);
   result.phases = phases;
   push({
     name: 'phases',
@@ -192,7 +199,7 @@ export function runStages(frames: FrameLandmarks[], opts: RunStagesOptions, onSt
     if (!releaseCheck.valid) return result;
   }
 
-  const metrics = computePhaseMetrics(features, phases, fps);
+  const metrics = computePhaseMetrics(features, phases, fps, opts.skill);
   result.metrics = metrics;
   push({
     name: 'metrics',

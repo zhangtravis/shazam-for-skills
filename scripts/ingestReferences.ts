@@ -26,6 +26,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyzeReferenceClip, describeMargin, type LateralityConfig, type MetricToleranceProfile } from 'pipeline';
+import { loadSkill } from 'skill-registry';
 import { rebuildReferenceBand } from 'reference-bands';
 import { SupabaseStore, VIDEO_CLIPS_BUCKET, videoClipPath, type GenerationMetadata } from 'supabase-client';
 import { extractClipLandmarks } from './pythonExtraction';
@@ -93,12 +94,17 @@ async function main() {
     return;
   }
 
-  const skillsRaw = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'content', 'skills.json'), 'utf8'));
-  const skill = (Array.isArray(skillsRaw) ? skillsRaw : [skillsRaw]).find((s: any) => s.id === SKILL_ID);
-  if (!skill) throw new Error(`skills.json has no entry for "${SKILL_ID}"`);
-  const laterality: LateralityConfig = skill.laterality;
-  const tolerances: MetricToleranceProfile = skill.metricTolerances;
-  if (!tolerances) throw new Error(`skills.json entry "${SKILL_ID}" has no metricTolerances block`);
+  // Task 7 (#11 R6/content/skills.json migration): loadSkill replaces the
+  // old content/skills.json read and validates the file itself, so no
+  // "no entry" check is needed. metricTolerances is derived from
+  // skill.metrics (same derivation as scripts/ingestReferencesIOS.ts's
+  // identical comment) since the new per-skill file inlines tolerance per
+  // metric instead of a separate top-level block.
+  const skill = loadSkill(SKILL_ID);
+  const laterality: LateralityConfig = skill.laterality as LateralityConfig;
+  const tolerances: MetricToleranceProfile = Object.fromEntries(
+    skill.metrics.map((m) => [m.name, m.tolerance]),
+  );
 
   const store = new SupabaseStore('service');
   await store.ensureBucket(VIDEO_CLIPS_BUCKET);

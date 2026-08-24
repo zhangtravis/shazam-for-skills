@@ -7,7 +7,8 @@
      4. Never commit a conflict marker. -->
 
 **Last updated:** 2026-08-23 · Richard: #39 self-grading guard, tennis harvest tool (#36/#22),
-pose model now committed not hook-staged. Travis: harvest tool forces H.264. See SESSION-NOTES.md.
+pose model now committed not hook-staged. Travis (agent): skill registry #11 steps 1-5 shipped.
+See SESSION-NOTES.md.
 
 ## Works today
 
@@ -23,15 +24,15 @@ pose model now committed not hook-staged. Travis: harvest tool forces H.264. See
 - Server never trusts client-computed diffs (re-derives via `pipeline` in submit-extraction).
   Also still true: progressive rendering (ADR 0013), one Python extractor for legacy callers
   (#38/ADR 0012), RLS reasserted (#3), #41 phase detection fixed. Migrations `0001`-`0010` applied.
-- `pipeline` 143, `coach` 18, `supabase-client` 7, `reference-bands` 7, `api` 19, `workers` 16,
-  `app` 12 - all passing. `scripts`/Python also pass (RLS suite skipped, pre-existing env gap).
-  `tsc` clean except `api/test/attempts.test.ts` (pre-existing stale mock, below).
+- `pipeline` 180, `skill-registry` 10, `coach` 18, `supabase-client` 7, `reference-bands` 7,
+  `api` 19, `workers` 16, `app` 12, `scripts` 31 (incl. live-Supabase RLS) - all passing. `tsc`
+  clean except `api/test/attempts.test.ts` (pre-existing stale mock, below).
 
 ## Not built yet
 
 Auth · real Realtime push (app polls) · horizontal worker scaling · on-device SKELETON drawing
-(stills upload raw, overlay still drawn server-side) · `bilateral_symmetric`/`stance_handedness` ·
-multi-sport metric/phase system (basketball-only) · Android `pose-extractor` (empty stub)
+(stills upload raw, overlay still drawn server-side) · Android `pose-extractor` (empty stub) ·
+skill content beyond basketball (`bilateral_symmetric`/`stance_handedness`, golf, tennis)
 
 ## In flight
 
@@ -43,8 +44,9 @@ multi-sport metric/phase system (basketball-only) · Android `pose-extractor` (e
   from v1 (ADR 0011; #19/#20).
 - **Tennis is next (#22).** Harvest tool landed (#36 stage 1); selector pins H.264 (was AV1).
   21 source videos hand-trimmed into 20 stroke clips in `scripts/harvest-clips/` (gitignored,
-  UNREVIEWED, harvested pre-fix - verify codec). No `tennis-serve` entry in skills.json yet.
-- **Skill registry (#11): approved design, NO code** - `docs/superpowers/specs/2026-08-23-skill-registry-design.md`.
+  UNREVIEWED, harvested pre-fix - verify codec). No `tennis-serve` entry in content/skills/ yet.
+- **Skill registry (#11) steps 1-5 done** (`content/skills.json` deleted); steps 6-8 (golf,
+  `referenceView` band-warning, laterality variants) need 2 spec fixes first - see SESSION-NOTES.
 - **Never replay `0002_storage_policies.sql`** — recreates the anon grants `0008` removed.
 - Claude's own call (~13-15s) is the biggest remaining latency chunk, deliberately untouched.
 
@@ -52,16 +54,15 @@ multi-sport metric/phase system (basketball-only) · Android `pose-extractor` (e
 
 - **Building the real app is blocked two independent ways, both confirmed, neither fixed.**
   (1) Local Xcode: Expo SDK 57 needs Swift tools 6.2 via SPM, this Mac's Xcode 16.2/macOS 15.1.1
-  only has 6.0 - hits for both Simulator and device (needs macOS Tahoe 26 + Xcode 26, a full OS
-  upgrade, not attempted). A personal Apple Team CAN sign local builds otherwise (confirmed).
-  (2) `eas build` needs interactive Apple ID/2FA that stalled on a stale Keychain password - moot
-  anyway, since EAS's remote-build flow needs a paid account regardless. Untested: an actual
-  device run; everything short of that was tested for real, including against live Supabase.
-  **Separately fixed:** the real project (id `9b379ace-...`) was owned by personal account
-  `rgu0114`, invisible to Travis's `rgu0114s-team` invite - confirmed via `eas project:info`
-  refusing to run on the mismatch, not assumed. Abandoned that project (no credentials on it) and
-  made a fresh one under the team (`eas init --account rgu0114s-team`, new id in `app.config.js`).
-  Untested against a real `eas build`; doesn't touch (2).
+  only has 6.0 - hits both Simulator and device (needs macOS Tahoe 26 + Xcode 26, not attempted).
+  A personal Apple Team CAN sign local builds otherwise (confirmed). (2) `eas build` needs
+  interactive Apple ID/2FA that stalled on a stale Keychain password - moot anyway, since EAS's
+  remote-build flow needs a paid account regardless. Untested: an actual device run; everything
+  short of that was tested for real, including against live Supabase. **Separately fixed:** the
+  real project (id `9b379ace-...`) was owned by personal account `rgu0114`, invisible to Travis's
+  `rgu0114s-team` invite - confirmed via `eas project:info` refusing on the mismatch, not assumed.
+  Made a fresh project under the team instead (`eas init --account rgu0114s-team`, new id in
+  `app.config.js`) - untested against a real `eas build`; doesn't touch (2).
 - **#39 self-grading guard added** to `analyzeAttempt.ts`/`seedReferenceClips.ts` (details in
   issue comment); band still has no independent validation gate (ADR 0011).
 - **Camera angle is computed, stored, ignored (#40)** — settle with one Flow clip pair first.
@@ -71,8 +72,7 @@ multi-sport metric/phase system (basketball-only) · Android `pose-extractor` (e
 
 ## Process
 
-Work lands on `main` directly (ADR 0008). CI is disabled — `npm test --workspace pipeline` and
-`npm run check-state --workspace scripts` are the only gates.
+Work lands on `main` directly (ADR 0008). CI is disabled — `npm test --workspace pipeline` and `npm run check-state --workspace scripts` are the only gates.
 
 ## Where truth lives
 

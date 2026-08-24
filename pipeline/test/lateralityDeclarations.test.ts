@@ -57,12 +57,17 @@ function loadFixture(filename: string): FrameLandmarks[] {
 }
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-// content/skills.json today declares exactly one skill - see issue #11
-// (skill registry) for where multi-skill declarations will eventually
-// live. Until then this is the one place a real declaration is read from;
-// a ground-truth entry whose skillId has no match here is simply skipped
-// below (there is nothing yet to validate it against), not a failure.
-const skillsJsonPath = path.join(HERE, '..', '..', 'content', 'skills.json');
+// Task 7 (#11 R6): content/skills.json (the old single-skill file) is
+// deleted; this now points at content/skills/basketball-free-throw.json,
+// the one real per-skill declaration file that replaced it (skill-registry,
+// #11) - a ground-truth entry whose skillId has no match here is simply
+// skipped below (there is nothing yet to validate it against), not a
+// failure. Read with plain `fs`, not skill-registry's `loadSkill` -
+// `pipeline/` stays pure (no fs/network/Node-only imports in `src/`), and
+// that purity is the whole reason the registry workspace exists instead of
+// pipeline importing it. Only the path changed; the file's `laterality`
+// shape is unchanged (a plain data file, not run through validateSkill).
+const skillsJsonPath = path.join(HERE, '..', '..', 'content', 'skills', 'basketball-free-throw.json');
 const declaredSkill = JSON.parse(fs.readFileSync(skillsJsonPath, 'utf8')) as { id: string; laterality: LateralityDeclaration };
 
 describe('per-skill laterality signal declarations (GitHub issue #37)', () => {

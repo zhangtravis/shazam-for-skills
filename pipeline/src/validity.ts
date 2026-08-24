@@ -191,9 +191,10 @@ export function checkReleaseIsRaise(
   }
   // smaller image-y = higher up. Require release meaningfully above setup.
   // `wristYImage` here is the pre-Task-5 default frame-signal name (see
-  // features.ts's LEGACY_DEFAULT_FRAME_SIGNALS) - this function is only ever
-  // called with features extracted via that default (analyzeAttempt.ts calls
-  // extractFeatureSeries without a skill), never via an explicit skill.
+  // features.ts's PROTECTED_TEST_DEFAULT_FRAME_SIGNALS) - this function is
+  // only ever called with features extracted via that default
+  // (analyzeAttempt.ts calls extractFeatureSeries without a skill), never
+  // via an explicit skill.
   if (release.values.wristYImage >= setup.values.wristYImage) {
     return {
       valid: false,

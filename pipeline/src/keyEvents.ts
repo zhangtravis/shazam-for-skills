@@ -3,33 +3,36 @@ import type { SkillDefinition, PhaseDecl } from './skill';
 import { resolveStrategy } from './strategies';
 
 /**
- * Pre-Task-5 default, kept ONLY as `detectPhases`'s fallback for callers
- * that don't pass a skill: `renderable.ts`'s `deriveRenderableClip` (which
- * every one of `analyzeAttempt`/`analyzeReferenceClip` still calls without
- * one), and two pre-refactor regression tests -
- * `pipeline/test/keyEvents.test.ts` and
- * `pipeline/test/keyEventsSmoothingBoundary.test.ts` - which predate the
- * skill parameter and are deliberately NOT edited by this task (their
- * numeric pins are the byte-identity proof). Those two tests build
- * `FrameFeatures` objects directly, bypassing `extractFeatureSeries`
- * entirely, so their objects have no `values` bag - see `signalValue`
- * below, whose flat-object fallback is what makes that still work. Every
- * signal name here is chosen to equal the pre-refactor flat field name
- * (`wristYImage`, not the real skill file's `wristY`) for exactly that
- * reason.
+ * Task 7 (#11 R6): the old LEGACY_DEFAULT_PHASES shim was deleted from
+ * every call site that could take a real skill - see the 5 sites Task 7
+ * migrated (devtools/review/stages.ts, scripts/rnBridgeCompare.ts,
+ * scripts/deviceConsistencyCompare.ts, scripts/ondeviceParityCompare.ts,
+ * scripts/ondeviceParityTest.ts) and `renderable.ts`'s now-optional `skill`
+ * parameter. What's declared here is NOT that shim restored - it is the
+ * narrower residue Task 7's brief explicitly allowed to remain: "if [the
+ * two protected tests] call detectPhases without a skill, keep exactly
+ * enough of the default to serve them."
  *
- * NOT exported, NOT the primary path, and NOT the same thing PHASE_DECLS
- * was: PHASE_DECLS drove every call before this task (there was no
- * alternative) and was verified byte-identical to the skill file's
- * `phases[]` by strategies.test.ts. This is a narrower, one-directional
- * compatibility shim for callers that predate the skill parameter; a caller
- * that passes a real skill (golden.test.ts, and eventually every runtime
- * path) bypasses it entirely, and nothing checks it against the skill file
- * because it isn't meant to match one - it only has to keep reproducing
- * basketball's own numbers, which the two pinned regression tests already
- * verify directly.
+ * `pipeline/test/keyEvents.test.ts` and
+ * `pipeline/test/keyEventsSmoothingBoundary.test.ts` are pre-refactor
+ * regression tests (their numeric pins are this refactor's byte-identity
+ * proof) that predate the skill parameter and may NOT be edited. Both call
+ * `detectPhases` with no third argument; `keyEventsSmoothingBoundary.test.ts`
+ * additionally calls `analyzeReferenceClip` (2 args, no skill), which
+ * reaches this same default transitively via `renderable.ts`. Removing this
+ * constant outright would not delete dead code - it would break those two
+ * files, which this task is forbidden to edit. Its ONLY remaining reason to
+ * exist is serving them; deleting it is gated on those two files someday
+ * being rewritten to pass a skill, not on anything else.
+ *
+ * Those two tests build `FrameFeatures` objects directly, bypassing
+ * `extractFeatureSeries` entirely, so their objects have no `values` bag -
+ * see `signalValue` below, whose flat-object fallback is what makes that
+ * still work. Every signal name here is chosen to equal the pre-refactor
+ * flat field name (`wristYImage`, not the real skill file's `wristY`) for
+ * exactly that reason.
  */
-const LEGACY_DEFAULT_PHASES: PhaseDecl[] = [
+const PROTECTED_TEST_DEFAULT_PHASES: PhaseDecl[] = [
   { name: 'release', strategy: 'global_extremum', params: { signal: 'wristYImage', extremum: 'min' } },
   { name: 'dip', strategy: 'nearest_local_extremum_back', params: { signal: 'wristYImage', from: 'release', extremum: 'max' } },
   { name: 'setup', strategy: 'nearest_local_extremum_back', params: { signal: 'kneeAngle', from: 'dip', extremum: 'max' } },
@@ -38,10 +41,11 @@ const LEGACY_DEFAULT_PHASES: PhaseDecl[] = [
 
 /** Reads one declared frame signal's value off a frame. Frames produced by
  * `extractFeatureSeries` always carry every signal under `values`; the two
- * pre-Task-5 tests named above construct raw `FrameFeatures`-shaped objects
+ * protected tests named above construct raw `FrameFeatures`-shaped objects
  * directly and have no `values` bag, so this falls back to reading the flat
- * field of the same name off the frame itself - see `LEGACY_DEFAULT_PHASES`
- * above for why that fallback's signal names were chosen to match. */
+ * field of the same name off the frame itself - see
+ * `PROTECTED_TEST_DEFAULT_PHASES` above for why that fallback's signal
+ * names were chosen to match. */
 function signalValue(f: FrameFeatures, name: string): number {
   const v = f.values ? f.values[name] : (f as unknown as Record<string, number>)[name];
   if (v === undefined) {
@@ -106,7 +110,7 @@ function signalValues(
 export function detectPhases(
   features: (FrameFeatures | null)[],
   fps: number,
-  skill: Pick<SkillDefinition, 'phases'> = { phases: LEGACY_DEFAULT_PHASES },
+  skill: Pick<SkillDefinition, 'phases'> = { phases: PROTECTED_TEST_DEFAULT_PHASES },
 ): Phases {
   const idxs: number[] = [];
   features.forEach((f, i) => {

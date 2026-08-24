@@ -1,12 +1,8 @@
-import path from 'node:path';
-import fs from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { SupabaseStore, QueueStore, ATTEMPT_STILLS_BUCKET, videoClipPath, attemptStillPath, type AttemptEvaluationRow, type VideoClipRow } from 'supabase-client';
 import { analyzeAttempt, type FrameLandmarks, type LateralityConfig, type Phase } from 'pipeline';
+import { loadSkill } from 'skill-registry';
 import { stillUrlsFor, videoUrlFor } from '../media.js';
-
-const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 const EVALUATE_JOBS_QUEUE = 'evaluate_jobs';
 const RENDER_STILLS_JOBS_QUEUE = 'render_stills_jobs';
@@ -24,20 +20,13 @@ async function mintStillUploadUrls(store: SupabaseStore, skill: string, clipId: 
   return Object.fromEntries(entries) as Record<Phase, string>;
 }
 
-// See docs/decisions/0015-on-device-ios-extraction.md. content/skills.json is
-// a single object today (one skill), not a list - same map-cached-by-first-
-// read pattern workers/src/mocapWorker.ts already uses, so the day a second
-// skill's file is added, only this function's read needs to change.
-const skillsPath = path.join(HERE, '..', '..', '..', 'content', 'skills.json');
-const lateralityConfigs = new Map<string, LateralityConfig>();
+// Task 7 (#11 R6/content/skills.json migration): moved off the old
+// content/skills.json single-file read onto skill-registry's loadSkill -
+// same simplification workers/src/coachWorker.ts's own `loadSkillConfig`
+// already made. loadSkill reads fresh per call and throws its own pointed
+// error for an unknown id, so no local cache is needed here either.
 function lateralityConfigFor(skill: string): LateralityConfig {
-  if (!lateralityConfigs.has(skill)) {
-    const all = JSON.parse(fs.readFileSync(skillsPath, 'utf8')) as { id: string; laterality: LateralityConfig };
-    lateralityConfigs.set(all.id, all.laterality);
-  }
-  const config = lateralityConfigs.get(skill);
-  if (!config) throw new Error(`no laterality config for skill "${skill}"`);
-  return config;
+  return loadSkill(skill).laterality as LateralityConfig;
 }
 
 interface AttemptView {

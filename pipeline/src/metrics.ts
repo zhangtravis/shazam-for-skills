@@ -75,17 +75,27 @@ export function followThroughHoldSeconds(
 }
 
 /**
- * Pre-Task-5 default, kept ONLY as `computePhaseMetrics`'s fallback for
- * callers that don't pass a skill: `analyzeAttempt.ts` and
- * `analyzeReferenceClip.ts` both still call it without one, and several
- * pipeline tests do too. Tolerances copied verbatim from
+ * Task 7 (#11 R6): kept ONLY as `computePhaseMetrics`'s fallback for the two
+ * pre-refactor regression tests that predate the skill parameter and may
+ * NOT be edited - `pipeline/test/keyEvents.test.ts` (direct calls) and,
+ * transitively via `renderable.ts` -> `analyzeReferenceClip`,
+ * `pipeline/test/keyEventsSmoothingBoundary.test.ts`. `analyzeAttempt.ts`
+ * and `analyzeReferenceClip.ts` (pipeline/src) also still call this
+ * without a skill - that is a pre-existing, already-flagged gap (Task 5's
+ * concern (b): "to be deleted once renderable/analyzeAttempt/
+ * analyzeReferenceClip pass a real skill"), NOT something Task 7's brief
+ * scoped in (its 5 named call sites are all in devtools/scripts, none of
+ * them call analyzeAttempt/analyzeReferenceClip). Widening those two
+ * functions' signatures and rewiring every one of THEIR callers
+ * (workers, api, devtools, scripts, app) is real, separate scope - see
+ * Task 7's report. Tolerances copied verbatim from
  * `content/skills/basketball-free-throw.json` for fidelity, though
  * `computePhaseMetrics` itself never reads `.tolerance` - only
  * `diff.ts`/`reference-bands` do, from a caller-supplied
  * `MetricToleranceProfile`. NOT exported, NOT the primary path: a caller
  * that passes a real skill bypasses this entirely.
  */
-const LEGACY_DEFAULT_METRICS: MetricDecl[] = [
+const PROTECTED_TEST_DEFAULT_METRICS: MetricDecl[] = [
   { name: 'elbowAngle', label: 'Elbow angle', unit: 'deg', phase: 'setup', signal: 'elbowAngle', visibility: 'armVisibility', tolerance: { tolerance: 10, ceiling: 25, min: 0, max: 180 } },
   { name: 'stanceWidthRatio', label: 'Stance width vs shoulders', unit: 'ratio', phase: 'setup', signal: 'stanceWidthRatio', visibility: 'stanceVisibility', tolerance: { tolerance: 0.15, ceiling: 0.35, min: 0 } },
   { name: 'kneeBend', label: 'Knee bend', unit: 'deg', phase: 'dip', signal: 'kneeAngle', visibility: 'legVisibility', tolerance: { tolerance: 10, ceiling: 25, min: 0, max: 180 } },
@@ -112,7 +122,7 @@ export function computePhaseMetrics(
   features: (FrameFeatures | null)[],
   phases: Phases,
   fps: number,
-  skill: Pick<SkillDefinition, 'metrics'> = { metrics: LEGACY_DEFAULT_METRICS },
+  skill: Pick<SkillDefinition, 'metrics'> = { metrics: PROTECTED_TEST_DEFAULT_METRICS },
 ): Metrics {
   const result: Metrics = {};
 

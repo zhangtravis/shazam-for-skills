@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { deriveRenderableClip, computePhaseMetrics, type FrameLandmarks, type LateralityConfig, type ContractMetrics } from 'pipeline';
+import { loadSkill } from 'skill-registry';
 
 const OUT_DIR = path.join(import.meta.dirname, 'output', 'ondevice-parity');
 const CLIPS = [
@@ -20,7 +21,11 @@ const CLIPS = [
   'free-throw-woman-right', 'free-throw-woman-top-right',
 ];
 
-const laterality: LateralityConfig = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'content', 'skills.json'), 'utf8')).laterality;
+// Task 7 (#11 R6/content/skills.json migration): loaded once via
+// skill-registry - see rnBridgeCompare.ts's identical comment for why it's
+// threaded through deriveRenderableClip too, not just computePhaseMetrics.
+const skill = loadSkill('basketball-free-throw');
+const laterality: LateralityConfig = skill.laterality as LateralityConfig;
 
 function load(dir: string, clip: string): FrameLandmarks[] {
   const raw = JSON.parse(fs.readFileSync(path.join(OUT_DIR, dir, `${clip}.ios.landmarks.json`), 'utf8'));
@@ -28,8 +33,8 @@ function load(dir: string, clip: string): FrameLandmarks[] {
 }
 
 function metricsFor(frames: FrameLandmarks[]): { metrics: ContractMetrics; side: string; confident: boolean } {
-  const r = deriveRenderableClip(frames, laterality);
-  return { metrics: computePhaseMetrics(r.features, r.phases, r.fps), side: r.side, confident: r.lateralityConfident };
+  const r = deriveRenderableClip(frames, laterality, skill);
+  return { metrics: computePhaseMetrics(r.features, r.phases, r.fps, skill), side: r.side, confident: r.lateralityConfident };
 }
 
 console.log('iPhone 15 (A16) vs iPhone SE 3rd gen (A15) - same SDK/pod version, different chip\n');

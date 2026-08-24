@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import type { Phase, LateralityConfig } from 'pipeline';
+import { loadSkill } from 'skill-registry';
 import { generateFeedback, type DrillSpec, type SkillConfig } from 'coach';
 import {
   SupabaseStore,
@@ -50,36 +51,19 @@ const PHASES: Phase[] = ['setup', 'dip', 'release', 'followThrough'];
 
 const store = new SupabaseStore('service');
 
-// Same read-content/skills.json-once pattern as workers/src/mocapWorker.ts's
-// own `lateralityConfigFor` - kept as a small duplicate rather than a shared
-// import, since that file's copy lives next to worker-only concerns.
-const skillsPath = path.join(HERE, '..', '..', 'content', 'skills.json');
-const lateralityConfigs = new Map<string, LateralityConfig>();
+// Task 7 (#11 R6): migrated off the old content/skills.json single-file read
+// onto skill-registry's loadSkill - same simplification workers/src/
+// coachWorker.ts's own `loadSkillConfig` already made. loadSkill reads
+// fresh per call and throws its own pointed error for an unknown id, so no
+// local cache is needed here either.
 function lateralityConfigFor(skill: string): LateralityConfig {
-  if (!lateralityConfigs.has(skill)) {
-    const all = JSON.parse(fs.readFileSync(skillsPath, 'utf8')) as { id: string; laterality: LateralityConfig };
-    lateralityConfigs.set(all.id, all.laterality);
-  }
-  const config = lateralityConfigs.get(skill);
-  if (!config) throw new Error(`devtools/review: no laterality config for skill "${skill}"`);
-  return config;
+  return loadSkill(skill).laterality as LateralityConfig;
 }
 
-// Same pattern as workers/src/coachWorker.ts's own `loadSkillConfig`.
-const skillConfigs = new Map<string, SkillConfig>();
+// Same shape-rebuild as workers/src/coachWorker.ts's own `loadSkillConfig`.
 function skillConfigFor(skill: string): SkillConfig {
-  if (!skillConfigs.has(skill)) {
-    const entry = JSON.parse(fs.readFileSync(skillsPath, 'utf8')) as {
-      id: string;
-      name: string;
-      instructions: string[];
-      drillCatalog: DrillSpec[];
-    };
-    skillConfigs.set(entry.id, { id: entry.id, name: entry.name, instructions: entry.instructions, drills: entry.drillCatalog });
-  }
-  const config = skillConfigs.get(skill);
-  if (!config) throw new Error(`devtools/review: no content/skills.json entry for skill "${skill}"`);
-  return config;
+  const entry = loadSkill(skill);
+  return { id: entry.id, name: entry.name, instructions: entry.instructions, drills: entry.drillCatalog as DrillSpec[] };
 }
 
 /** Same logic as scripts/analyzeAttempt.ts's/workers/src/coachWorker.ts's
@@ -252,7 +236,7 @@ async function getReferenceClipStages(skill: SkillId, clipId: string) {
   if (!extraction) return null;
   const clip = await store.getVideoClipById(clipId);
   const videoUrl = clip ? await trySignedUrl(VIDEO_CLIPS_BUCKET, clip.storage_path) : null;
-  const { stages } = runStages(extraction.landmarks, { lateralityConfig: lateralityConfigFor(skill), referenceBand: null, isReference: true });
+  const { stages } = runStages(extraction.landmarks, { lateralityConfig: lateralityConfigFor(skill), skill: loadSkill(skill), referenceBand: null, isReference: true });
   // Reference clips get base skeleton stills too (renderExtractionStills.ts,
   // no priorityJointFor - a reference has nothing to flag) - append the same
   // "rendering" stage attempts get, so the already-rendered artifact shows
@@ -272,6 +256,7 @@ async function getAttemptStages(skill: SkillId, evaluationId: string) {
 
   const { stages } = runStages(extraction.landmarks, {
     lateralityConfig: lateralityConfigFor(skill),
+    skill: loadSkill(skill),
     referenceBand: band ? { metrics: band.metrics } : null,
     isReference: false,
   });
@@ -355,7 +340,7 @@ async function handleLiveRun(req: http.IncomingMessage, res: http.ServerResponse
 
     const run = runStages(
       frames,
-      { lateralityConfig: lateralityConfigFor(skill), referenceBand: { metrics: band.metrics }, isReference: false },
+      { lateralityConfig: lateralityConfigFor(skill), skill: loadSkill(skill), referenceBand: { metrics: band.metrics }, isReference: false },
       emit,
     );
 

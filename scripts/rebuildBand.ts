@@ -7,7 +7,7 @@
 // early when the inbox is empty (ingestReferences.ts's "Nothing to ingest"
 // path), which is exactly the situation you are in whenever you want to
 // rebuild WITHOUT adding clips - after changing the band formula, after
-// editing `metricTolerances` in content/skills.json, or after deleting a bad
+// editing a metric's tolerance in content/skills/<id>.json, or after deleting a bad
 // extraction. Before this script that combination had no entry point at all,
 // and the live band silently kept whatever shape the code had when it was
 // last written.
@@ -17,15 +17,10 @@
 // idempotent and safe to re-run. Deleting a bad clip's extraction row and
 // re-running is the complete fix.
 import 'dotenv/config';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { LateralityConfig, MetricToleranceProfile } from 'pipeline';
+import { loadSkill } from 'skill-registry';
 import { rebuildReferenceBand } from 'reference-bands';
 import { SupabaseStore, type ClipSource } from 'supabase-client';
-
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.join(HERE, '..');
 
 const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const SKILL_ID = args[0] || 'basketball-free-throw';
@@ -40,18 +35,20 @@ const sourceArg = sourceFlagIndex === -1 ? 'synthetic' : process.argv[sourceFlag
 const source: ClipSource | undefined = sourceArg === 'all' ? undefined : (sourceArg as ClipSource);
 
 async function main() {
-  const skillsRaw = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'content', 'skills.json'), 'utf8'));
-  const skill = (Array.isArray(skillsRaw) ? skillsRaw : [skillsRaw]).find((s: { id: string }) => s.id === SKILL_ID);
-  if (!skill) throw new Error(`skills.json has no entry for "${SKILL_ID}"`);
-
-  const tolerances: MetricToleranceProfile = skill.metricTolerances;
-  if (!tolerances) {
-    throw new Error(
-      `skills.json entry "${SKILL_ID}" has no metricTolerances block - the band's per-metric ` +
-        `widths are declared there, and there is no default to fall back on.`,
-    );
-  }
-  const laterality: LateralityConfig = skill.laterality;
+  // Task 7 (#11 R6/content/skills.json migration): loadSkill validates the
+  // file (phases/signals/fns/strategies/tolerance invariants) and throws its
+  // own pointed error for an unknown id, so no Array.isArray/"no entry"
+  // check is needed any more. MetricDecl.tolerance is structurally a
+  // MetricTolerance ({tolerance, ceiling, min, max?}) - the old skills.json
+  // kept these in a separate top-level `metricTolerances` map; the new
+  // format inlines one per metric, so this rebuilds that same shape from
+  // skill.metrics (same derivation as scripts/ingestReferencesIOS.ts's
+  // identical comment).
+  const skill = loadSkill(SKILL_ID);
+  const tolerances: MetricToleranceProfile = Object.fromEntries(
+    skill.metrics.map((m) => [m.name, m.tolerance]),
+  );
+  const laterality: LateralityConfig = skill.laterality as LateralityConfig;
 
   const store = new SupabaseStore('service');
   const result = await rebuildReferenceBand(store, SKILL_ID, { source, minClips: MIN_CLIPS, tolerances, laterality });

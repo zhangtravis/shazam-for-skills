@@ -30,24 +30,27 @@
 import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   analyzeReferenceClip, buildToleranceProfile, type LateralityConfig, type MetricToleranceProfile,
   describeMargin,
 } from 'pipeline';
+import { loadSkill } from 'skill-registry';
 import { SupabaseStore } from 'supabase-client';
 import { probeVideo } from './probeVideo';
 import { extractClipLandmarks } from './pythonExtraction';
 
 const SKILL_ID = process.argv[2] || 'basketball-free-throw';
 const DOWNLOADS_DIR = 'downloads';
-const HERE = path.dirname(fileURLToPath(import.meta.url));
 
-const skillEntry = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'content', 'skills.json'), 'utf8')) as {
-  id: string;
-  laterality: LateralityConfig;
-  metricTolerances: MetricToleranceProfile;
-};
+// Task 7 (#11 R6/content/skills.json migration): loadSkill replaces the old
+// content/skills.json read. `metricTolerances` is derived from
+// skill.metrics below (same derivation as scripts/ingestReferencesIOS.ts's
+// identical comment) since the new per-skill file inlines tolerance per
+// metric instead of a separate top-level block.
+const skillEntry = loadSkill(SKILL_ID);
+const metricTolerances: MetricToleranceProfile = Object.fromEntries(
+  skillEntry.metrics.map((m) => [m.name, m.tolerance]),
+);
 
 async function main() {
   const store = new SupabaseStore('service');
@@ -79,7 +82,7 @@ async function main() {
     const detectedCount = frames.filter((f) => f.detected).length;
     console.log(`  ${detectedCount}/${frames.length} detected, ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 
-    const analysis = analyzeReferenceClip(frames, skillEntry.laterality);
+    const analysis = analyzeReferenceClip(frames, skillEntry.laterality as LateralityConfig);
     console.log(`  side=${analysis.side} phases=${JSON.stringify(analysis.phases)} yaw=${analysis.canonicalYawDegrees.toFixed(1)}deg`);
     console.log(`  metrics=${JSON.stringify(analysis.metrics)}`);
     console.log(`  lateralityConfident=${analysis.lateralityConfident} ${describeMargin(analysis.lateralityMargin)}`);
@@ -122,7 +125,7 @@ async function main() {
     console.warn(`\n${skipped} of ${extractionIds.length} clip(s) excluded from the reference band on laterality confidence - see SKIPPING lines above.`);
   }
 
-  const profile = buildToleranceProfile(allMetrics, skillEntry.metricTolerances);
+  const profile = buildToleranceProfile(allMetrics, metricTolerances);
   const band = await store.upsertReferenceBand({ skill: SKILL_ID, metrics: profile, sourceExtractionIds: confidentExtractionIds });
   console.log(`\nwrote reference_bands.id=${band.id} from ${confidentExtractionIds.length} clip(s) (of ${extractionIds.length} extracted)`);
 

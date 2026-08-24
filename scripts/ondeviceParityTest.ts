@@ -13,7 +13,8 @@ import dotenv from 'dotenv';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deriveRenderableClip, type LateralityConfig } from 'pipeline';
+import { deriveRenderableClip, computePhaseMetrics, type LateralityConfig } from 'pipeline';
+import { loadSkill } from 'skill-registry';
 import { SupabaseStore } from 'supabase-client';
 import { probeVideo } from './probeVideo';
 import { extractClipLandmarks } from './pythonExtraction';
@@ -46,9 +47,11 @@ const CLIPS: Array<{ label: string; path: string; role: 'reference' | 'attempt' 
 
 async function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
-  const skillsPath = path.join(HERE, '..', 'content', 'skills.json');
-  const skillEntry = JSON.parse(fs.readFileSync(skillsPath, 'utf8')) as { laterality: LateralityConfig };
-  const laterality = skillEntry.laterality;
+  // Task 7 (#11 R6/content/skills.json migration): loaded once via
+  // skill-registry, threaded through deriveRenderableClip/computePhaseMetrics
+  // below too - see rnBridgeCompare.ts's identical comment for why.
+  const skill = loadSkill('basketball-free-throw');
+  const laterality: LateralityConfig = skill.laterality as LateralityConfig;
 
   const store = new SupabaseStore('service');
   const band = await store.getReferenceBand('basketball-free-throw');
@@ -71,11 +74,11 @@ async function main() {
 
     fs.writeFileSync(path.join(OUT_DIR, `${clip.label}.python.landmarks.json`), JSON.stringify(frames));
 
-    const renderable = deriveRenderableClip(frames, laterality);
+    const renderable = deriveRenderableClip(frames, laterality, skill);
     console.log(`  side=${renderable.side} confident=${renderable.lateralityConfident} phases=${JSON.stringify(renderable.phases)}`);
     console.log(`  metrics:`, Object.fromEntries(Object.entries(renderable.features[renderable.phases.release]! as object)));
 
-    const metrics = (await import('pipeline')).computePhaseMetrics(renderable.features, renderable.phases, renderable.fps);
+    const metrics = computePhaseMetrics(renderable.features, renderable.phases, renderable.fps, skill);
     console.log(`  contract metrics:`);
     for (const [name, m] of Object.entries(metrics)) {
       console.log(`    ${name.padEnd(24)} phase=${m.phase.padEnd(15)} value=${m.value.toFixed(2)}`);
