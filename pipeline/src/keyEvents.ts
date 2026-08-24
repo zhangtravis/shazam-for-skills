@@ -3,27 +3,32 @@ import type { SkillDefinition, PhaseDecl } from './skill';
 import { resolveStrategy } from './strategies';
 
 /**
- * Task 7 (#11 R6): the old LEGACY_DEFAULT_PHASES shim was deleted from
- * every call site that could take a real skill - see the 5 sites Task 7
- * migrated (devtools/review/stages.ts, scripts/rnBridgeCompare.ts,
+ * Task 7 (#11 R6): kept ONLY as `detectPhases`'s fallback for the two
+ * pre-refactor regression tests that predate the skill parameter and may
+ * NOT be edited - `pipeline/test/keyEvents.test.ts` (direct 2-arg call) and,
+ * transitively via `renderable.ts` -> `analyzeReferenceClip`,
+ * `pipeline/test/keyEventsSmoothingBoundary.test.ts` (which additionally
+ * calls `analyzeReferenceClip` directly, 2 args, no skill). `analyzeAttempt.ts`
+ * and `analyzeReferenceClip.ts` (pipeline/src) also still call this without
+ * a skill - that is a pre-existing, already-flagged gap (Task 5's concern
+ * (b): "to be deleted once renderable/analyzeAttempt/analyzeReferenceClip
+ * pass a real skill"), NOT something Task 7's brief scoped in (its 5 named
+ * call sites are all in devtools/scripts, none of them call
+ * analyzeAttempt/analyzeReferenceClip). Widening those two functions'
+ * signatures and rewiring every one of THEIR callers (workers, api,
+ * devtools, scripts, app) is real, separate scope - see Task 7's report.
+ * Every other real call site this task could migrate now passes
+ * `loadSkill(...)` explicitly (the 5 sites Task 7 migrated:
+ * devtools/review/stages.ts, scripts/rnBridgeCompare.ts,
  * scripts/deviceConsistencyCompare.ts, scripts/ondeviceParityCompare.ts,
- * scripts/ondeviceParityTest.ts) and `renderable.ts`'s now-optional `skill`
- * parameter. What's declared here is NOT that shim restored - it is the
- * narrower residue Task 7's brief explicitly allowed to remain: "if [the
- * two protected tests] call detectPhases without a skill, keep exactly
- * enough of the default to serve them."
- *
- * `pipeline/test/keyEvents.test.ts` and
- * `pipeline/test/keyEventsSmoothingBoundary.test.ts` are pre-refactor
- * regression tests (their numeric pins are this refactor's byte-identity
- * proof) that predate the skill parameter and may NOT be edited. Both call
- * `detectPhases` with no third argument; `keyEventsSmoothingBoundary.test.ts`
- * additionally calls `analyzeReferenceClip` (2 args, no skill), which
- * reaches this same default transitively via `renderable.ts`. Removing this
- * constant outright would not delete dead code - it would break those two
- * files, which this task is forbidden to edit. Its ONLY remaining reason to
- * exist is serving them; deleting it is gated on those two files someday
- * being rewritten to pass a skill, not on anything else.
+ * scripts/ondeviceParityTest.ts, via `renderable.ts`'s now-optional `skill`
+ * parameter). Removing this constant outright would not delete dead code -
+ * it would break the two protected test files above AND every live
+ * attempt/reference-clip analysis that still goes through
+ * `analyzeAttempt.ts`/`analyzeReferenceClip.ts`. Deleting it is gated on
+ * BOTH: those two test files being rewritten to pass a skill, and
+ * `analyzeAttempt.ts`/`analyzeReferenceClip.ts` being widened to accept and
+ * thread one through - not on the tests alone.
  *
  * Those two tests build `FrameFeatures` objects directly, bypassing
  * `extractFeatureSeries` entirely, so their objects have no `values` bag -

@@ -17,18 +17,24 @@ export function minVisibility(image: Landmark[], idxs: number[]): number {
 }
 
 /**
- * Task 7 (#11 R6): kept ONLY as `extractFeatureSeries`'s fallback for the
+ * Task 7 (#11 R6): kept ONLY as `extractFeatureSeries`'s fallback for the two
  * pre-refactor regression tests that predate the skill parameter and may
  * NOT be edited - `pipeline/test/keyEvents.test.ts` (direct 2-arg call) and,
  * transitively via `renderable.ts` -> `analyzeReferenceClip`,
- * `pipeline/test/keyEventsSmoothingBoundary.test.ts`. Every real runtime
- * call site this task could migrate now passes `loadSkill(...)` explicitly
- * (see keyEvents.ts's `PROTECTED_TEST_DEFAULT_PHASES` doc comment for the
- * full list and reasoning - the same reasoning applies here). Every `name`
- * intentionally equals its `fn` - unlike a real skill file's `frameSignals`
- * (e.g. basketball's `wristY` -> `wristYImage`), this default has no
- * display-name/measurement-key distinction to preserve, only byte-identical
- * output for those two protected tests. NOT exported, NOT the primary path.
+ * `pipeline/test/keyEventsSmoothingBoundary.test.ts`. `analyzeAttempt.ts`
+ * and `analyzeReferenceClip.ts` (pipeline/src) also still call this without
+ * a skill - that is a pre-existing, already-flagged gap (Task 5's concern
+ * (b): "to be deleted once renderable/analyzeAttempt/analyzeReferenceClip
+ * pass a real skill"), NOT something Task 7's brief scoped in (its 5 named
+ * call sites are all in devtools/scripts, none of them call
+ * analyzeAttempt/analyzeReferenceClip). Widening those two functions'
+ * signatures and rewiring every one of THEIR callers (workers, api,
+ * devtools, scripts, app) is real, separate scope - see Task 7's report.
+ * Every `name` intentionally equals its `fn` - unlike a real skill file's
+ * `frameSignals` (e.g. basketball's `wristY` -> `wristYImage`), this
+ * default has no display-name/measurement-key distinction to preserve,
+ * only byte-identical output for those callers. NOT exported, NOT the
+ * primary path.
  */
 const PROTECTED_TEST_DEFAULT_FRAME_SIGNALS: FrameSignalDecl[] = [
   { name: 'elbowAngle', fn: 'elbowAngle' },
