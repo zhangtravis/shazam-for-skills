@@ -107,7 +107,20 @@ export const REAL_CLIP_FRAMES = realClipRight as unknown as FrameLandmarks[];
 export const REAL_CLIP_FPS = 24;
 export const REAL_CLIP_SIDE: Side = 'right';
 
-export function makeContractMetrics(overrides: Partial<Record<keyof ContractMetrics, number>> = {}): ContractMetrics {
+/**
+ * Ruling R3: `ContractMetrics` is now `Record<string, MetricValue>` (types.ts),
+ * so `keyof ContractMetrics` widens to `string` and stops catching a
+ * misspelled metric name in `overrides` below. Pinning the six basketball
+ * metric names here explicitly keeps that typo protection - a name not in
+ * this list is now a compile error again, same as it was against the old
+ * six-key interface.
+ */
+const CONTRACT_METRIC_NAMES = [
+  'elbowAngle', 'stanceWidthRatio', 'kneeBend', 'elbowFlare', 'releaseElbowExtension', 'followThroughHold',
+] as const;
+type ContractMetricName = (typeof CONTRACT_METRIC_NAMES)[number];
+
+export function makeContractMetrics(overrides: Partial<Record<ContractMetricName, number>> = {}): ContractMetrics {
   return {
     elbowAngle: { phase: 'setup', value: overrides.elbowAngle ?? 100 },
     stanceWidthRatio: { phase: 'setup', value: overrides.stanceWidthRatio ?? 1.0 },

@@ -115,7 +115,15 @@ export async function processRenderStillsJob({ store }: RenderStillsJobDeps, { c
   } catch (err) {
     console.error(`mocapWorker: stills render failed for clip ${clipId} (non-fatal - attempt's own status is unaffected):`, err);
   } finally {
-    for (const p of Object.values(stillPaths)) fs.rmSync(p, { force: true });
+    // pipeline's `Phase` is now `string` (skill-registry refactor, #11), so
+    // `Partial<Record<Phase, string>>` is an index signature and
+    // Object.values() types its elements `string | undefined` even though
+    // this map is only ever built from downloadRawStills's own literal keys -
+    // filter rather than assert, so a real future gap fails loudly instead
+    // of being cast away.
+    for (const p of Object.values(stillPaths)) {
+      if (p !== undefined) fs.rmSync(p, { force: true });
+    }
   }
 }
 

@@ -56,18 +56,18 @@ describe('extractFeatureSeries - computed values match the underlying angles.ts 
 
   it('matches angles.ts directly for elbowAngle/kneeAngle/elbowFlare/stanceWidthRatio/wristYImage', () => {
     const [feature] = extractFeatureSeries([frame], 'right');
-    expect(feature!.elbowAngle).toBe(elbowAngle(frame.world!, 'right'));
-    expect(feature!.kneeAngle).toBe(kneeAngle(frame.world!, 'right'));
-    expect(feature!.elbowFlare).toBe(elbowFlare(frame.world!, 'right'));
-    expect(feature!.stanceWidthRatio).toBe(stanceWidthRatio(frame.world!));
-    expect(feature!.wristYImage).toBe(wristYImage(frame.image!, 'right'));
+    expect(feature!.values.elbowAngle).toBe(elbowAngle(frame.world!, 'right'));
+    expect(feature!.values.kneeAngle).toBe(kneeAngle(frame.world!, 'right'));
+    expect(feature!.values.elbowFlare).toBe(elbowFlare(frame.world!, 'right'));
+    expect(feature!.values.stanceWidthRatio).toBe(stanceWidthRatio(frame.world!));
+    expect(feature!.values.wristYImage).toBe(wristYImage(frame.image!, 'right'));
   });
 
   it('selects left-side landmarks when side="left"', () => {
     const leftWorld = { ...world, [L.LEFT_SHOULDER]: [-0.4, 0, 0] as [number, number, number], [L.LEFT_ELBOW]: [-0.3, -0.2, 0] as [number, number, number], [L.LEFT_WRIST]: [-0.5, -0.6, 0.1] as [number, number, number] };
     const leftFrame = detectedFrame({ world: leftWorld });
     const [feature] = extractFeatureSeries([leftFrame], 'left');
-    expect(feature!.elbowAngle).toBe(elbowAngle(leftFrame.world!, 'left'));
+    expect(feature!.values.elbowAngle).toBe(elbowAngle(leftFrame.world!, 'left'));
   });
 });
 
@@ -77,7 +77,7 @@ describe('extractFeatureSeries - per-group visibility is the MIN across that gro
       image: { [L.RIGHT_SHOULDER]: [0, 0, 0, 0.9], [L.RIGHT_ELBOW]: [0, 0, 0, 0.2], [L.RIGHT_WRIST]: [0, 0, 0, 0.8] },
     });
     const [feature] = extractFeatureSeries([frame], 'right');
-    expect(feature!.armVisibility).toBeCloseTo(0.2, 5);
+    expect(feature!.values.armVisibility).toBeCloseTo(0.2, 5);
   });
 
   it('legVisibility is the min of hip/knee/ankle visibility for the given side', () => {
@@ -85,7 +85,7 @@ describe('extractFeatureSeries - per-group visibility is the MIN across that gro
       image: { [L.RIGHT_HIP]: [0, 0, 0, 0.7], [L.RIGHT_KNEE]: [0, 0, 0, 0.6], [L.RIGHT_ANKLE]: [0, 0, 0, 0.1] },
     });
     const [feature] = extractFeatureSeries([frame], 'right');
-    expect(feature!.legVisibility).toBeCloseTo(0.1, 5);
+    expect(feature!.values.legVisibility).toBeCloseTo(0.1, 5);
   });
 
   it('stanceVisibility is the min across BOTH ankles and BOTH shoulders regardless of side', () => {
@@ -99,7 +99,7 @@ describe('extractFeatureSeries - per-group visibility is the MIN across that gro
     });
     const [rightFeature] = extractFeatureSeries([frame], 'right');
     const [leftFeature] = extractFeatureSeries([frame], 'left');
-    expect(rightFeature!.stanceVisibility).toBeCloseTo(0.15, 5);
-    expect(leftFeature!.stanceVisibility).toBeCloseTo(0.15, 5);
+    expect(rightFeature!.values.stanceVisibility).toBeCloseTo(0.15, 5);
+    expect(leftFeature!.values.stanceVisibility).toBeCloseTo(0.15, 5);
   });
 });

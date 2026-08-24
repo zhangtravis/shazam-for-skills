@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { STRATEGIES, resolveStrategy } from '../src/strategies';
-import { PHASE_DECLS, detectPhases } from '../src/keyEvents';
+import { detectPhases } from '../src/keyEvents';
 import { extractFeatureSeries } from '../src/features';
 import { resolveLaterality } from '../src/laterality';
 import type { SkillDefinition } from '../src/skill';
@@ -20,20 +20,12 @@ const skill = JSON.parse(fs.readFileSync(
   'utf8',
 )) as SkillDefinition;
 
-/**
- * Declared frame-signal name -> the FrameFeatures field it names today.
- * Deliberately re-derived here rather than imported from keyEvents.ts: this
- * test's whole job is to drive the strategies from the skill FILE, along a
- * path independent of detectPhases's own wiring, and compare the results.
- * Task 5 deletes both copies when FrameFeatures becomes `values[name]`.
- */
-const SIGNAL_FIELD: Record<string, (f: FrameFeatures) => number> = {
-  wristY: (f) => f.wristYImage,
-  kneeAngle: (f) => f.kneeAngle,
-};
-
 /** A minimal driver over `skill.phases`, in declared (resolution) order -
- * the same walk Task 5 moves into detectPhases itself. */
+ * the same walk Task 5 moved into detectPhases itself. Reads each declared
+ * signal straight off `FrameFeatures.values` (populated by
+ * `extractFeatureSeries` from the same `skill`), independent of
+ * detectPhases's own wiring, so this and detectPhases agreeing is a real
+ * cross-check rather than two callers of the same internal helper. */
 function locatePhasesFromDeclaration(
   phases: SkillDefinition['phases'],
   features: (FrameFeatures | null)[],
@@ -48,8 +40,7 @@ function locatePhasesFromDeclaration(
     const params = decl.params ?? {};
     const signalMap = new Map<number, number>();
     if (typeof params.signal === 'string') {
-      const read = SIGNAL_FIELD[params.signal]!;
-      for (const i of idxs) signalMap.set(i, read(features[i]!));
+      for (const i of idxs) signalMap.set(i, features[i]!.values[params.signal]!);
     }
     resolved[decl.name] = resolveStrategy(decl.strategy)({
       features, idxs, signalMap, signalOf: (i) => signalMap.get(i)!, fps, params, resolved,
@@ -75,15 +66,15 @@ describe('phase strategies', () => {
     expect(() => resolveStrategy('nope')).toThrow(/unknown phase strategy "nope"/);
   });
 
-  // keyEvents.ts's PHASE_DECLS is a hand transcription of the JSON's phases[],
-  // and pipeline/ may not read the filesystem, so the two copies can only be
-  // held together from a test. STRUCTURAL on purpose: comparing detected frames
-  // instead would miss a drift that rounds to the same index (seconds 0.31 vs
-  // 0.3 at 24fps is the same followThrough frame). Task 5 deletes PHASE_DECLS
-  // and this assertion is its deletion proof.
-  it('keyEvents.ts PHASE_DECLS is identical to the skill file phases[]', () => {
-    expect(PHASE_DECLS).toEqual(skill.phases);
-  });
+  // PHASE_DECLS (keyEvents.ts's pre-Task-5 hand transcription of the skill
+  // file's phases[]) is gone as of this task: detectPhases now takes a skill
+  // parameter and walks skill.phases directly, so there is no second copy
+  // left to drift and nothing left to assert here. The "reproduces
+  // detectPhases exactly on real clips" describe block below is this task's
+  // replacement cross-check - it drives the strategies from the skill FILE
+  // via locatePhasesFromDeclaration and compares the result against
+  // detectPhases's own output on real clips, which a signal-name or
+  // seconds-vs-frame-rounding drift would fail just as surely.
 });
 
 // R4: nearestLocalMaxBackward only ever searches for a MAX. A skill declaring
@@ -122,9 +113,9 @@ describe('nearest_local_extremum_back - declared extremum must be honoured', () 
 // (CLAUDE.md: a real-clip assertion beats a synthetic one).
 describe('reproduces detectPhases exactly on real clips', () => {
   it('free-throw-right', () => {
-    const features = extractFeatureSeries(REAL_CLIP_FRAMES, REAL_CLIP_SIDE);
+    const features = extractFeatureSeries(REAL_CLIP_FRAMES, REAL_CLIP_SIDE, skill);
     const fromDeclaration = locatePhasesFromDeclaration(skill.phases, features, REAL_CLIP_FPS);
-    const fromDetectPhases = detectPhases(features, REAL_CLIP_FPS);
+    const fromDetectPhases = detectPhases(features, REAL_CLIP_FPS, skill);
 
     expect(fromDeclaration).toEqual({ ...fromDetectPhases });
     // Pinned so the equality above cannot pass by both sides degenerating.
@@ -138,9 +129,9 @@ describe('reproduces detectPhases exactly on real clips', () => {
   it('free-throw-woman-right (sharp-minimum release)', () => {
     const frames = realWomanRight as unknown as FrameLandmarks[];
     const { side } = resolveLaterality(frames, BASKETBALL_LATERALITY_CONFIG);
-    const features = extractFeatureSeries(frames, side);
+    const features = extractFeatureSeries(frames, side, skill);
     const fromDeclaration = locatePhasesFromDeclaration(skill.phases, features, 30);
-    const fromDetectPhases = detectPhases(features, 30);
+    const fromDetectPhases = detectPhases(features, 30, skill);
 
     expect(fromDeclaration).toEqual({ ...fromDetectPhases });
     expect(fromDetectPhases.dip).not.toBe(fromDetectPhases.release);
@@ -149,12 +140,12 @@ describe('reproduces detectPhases exactly on real clips', () => {
 });
 
 describe('individual strategies on real-clip signals', () => {
-  const features = extractFeatureSeries(REAL_CLIP_FRAMES, REAL_CLIP_SIDE);
+  const features = extractFeatureSeries(REAL_CLIP_FRAMES, REAL_CLIP_SIDE, skill);
   const idxs: number[] = [];
   features.forEach((f, i) => {
     if (f) idxs.push(i);
   });
-  const wristY = new Map<number, number>(idxs.map((i) => [i, features[i]!.wristYImage]));
+  const wristY = new Map<number, number>(idxs.map((i) => [i, features[i]!.values.wristY!]));
   const base = {
     features, idxs, signalMap: wristY, signalOf: (i: number) => wristY.get(i)!, fps: REAL_CLIP_FPS,
   };

@@ -10,26 +10,30 @@ import {
 } from '../src/dtw';
 import type { FrameFeatures } from '../src/types';
 
-function makeFeatures(overrides: Partial<FrameFeatures> = {}): FrameFeatures {
+const ALIGNMENT_SKILL = { alignmentSignal: ['elbowAngle', 'kneeAngle', 'elbowFlare'] };
+
+function makeFeatures(overrides: Partial<Record<string, number>> = {}): FrameFeatures {
   return {
     frameIdx: 0,
     timestampMs: 0,
-    elbowAngle: 90,
-    kneeAngle: 150,
-    elbowFlare: 10,
-    stanceWidthRatio: 1,
-    wristYImage: 0.5,
-    armVisibility: 1,
-    legVisibility: 1,
-    stanceVisibility: 1,
-    ...overrides,
+    values: {
+      elbowAngle: 90,
+      kneeAngle: 150,
+      elbowFlare: 10,
+      stanceWidthRatio: 1,
+      wristYImage: 0.5,
+      armVisibility: 1,
+      legVisibility: 1,
+      stanceVisibility: 1,
+      ...overrides,
+    },
   };
 }
 
 describe('toDtwFeatureVectors', () => {
   it('drops undetected (null) frames entirely rather than padding them', () => {
     const features = [makeFeatures({ elbowAngle: 91 }), null, makeFeatures({ elbowAngle: 92 })];
-    expect(toDtwFeatureVectors(features)).toEqual([
+    expect(toDtwFeatureVectors(features, ALIGNMENT_SKILL)).toEqual([
       [91, 150, 10],
       [92, 150, 10],
     ]);
@@ -37,11 +41,11 @@ describe('toDtwFeatureVectors', () => {
 
   it('extracts exactly [elbowAngle, kneeAngle, elbowFlare] in that order, discarding other feature fields', () => {
     const features = [makeFeatures({ elbowAngle: 100, kneeAngle: 160, elbowFlare: 20, stanceWidthRatio: 99, wristYImage: 99 })];
-    expect(toDtwFeatureVectors(features)).toEqual([[100, 160, 20]]);
+    expect(toDtwFeatureVectors(features, ALIGNMENT_SKILL)).toEqual([[100, 160, 20]]);
   });
 
   it('returns an empty array when every frame is undetected', () => {
-    expect(toDtwFeatureVectors([null, null])).toEqual([]);
+    expect(toDtwFeatureVectors([null, null], ALIGNMENT_SKILL)).toEqual([]);
   });
 });
 

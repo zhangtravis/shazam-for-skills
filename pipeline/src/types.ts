@@ -19,28 +19,28 @@ export interface FrameLandmarks {
   world?: WorldLandmark[];
 }
 
+/** One frame's worth of per-signal scalars, keyed by a skill's declared
+ * `frameSignals[].name` (see skill.ts) - e.g. `values.elbowAngle`,
+ * `values.armVisibility`. Replaces a fixed set of named fields (elbowAngle,
+ * kneeAngle, ... armVisibility, legVisibility, stanceVisibility) now that
+ * WHICH signals exist is a per-skill declaration rather than a basketball-
+ * shaped constant - see docs/decisions on the skill-registry refactor (#11).
+ * Every reader of a specific signal goes through this bag rather than a
+ * named property; "detected" only means the model found *a* pose in this
+ * frame - it says nothing about whether the SPECIFIC joints a given metric
+ * needs were confidently tracked, which is why metrics.ts's
+ * `bestVisibleFrameNear` searches nearby frames using a visibility signal
+ * from this same bag. */
 export interface FrameFeatures {
   frameIdx: number;
   timestampMs: number;
-  elbowAngle: number;
-  kneeAngle: number;
-  elbowFlare: number;
-  stanceWidthRatio: number;
-  wristYImage: number;
-  // Per-metric-group visibility confidence (min visibility among the
-  // specific landmarks that metric group depends on, image-space
-  // visibility used as a proxy since world-space landmarks carry no
-  // visibility of their own). "detected" only means the model found *a*
-  // pose in this frame - it says nothing about whether the SPECIFIC joints
-  // a given metric needs were confidently tracked. User footage (occlusion,
-  // motion blur at release, poor lighting) makes this gap matter far more
-  // than it did on curated reference clips. See metrics.ts.
-  armVisibility: number;
-  legVisibility: number;
-  stanceVisibility: number;
+  values: Record<string, number>;
 }
 
-export type Phase = 'setup' | 'dip' | 'release' | 'followThrough';
+/** Now a skill-declared name (`PhaseDecl.name`, e.g. "setup"/"dip"/"release"/
+ * "followThrough" for basketball), not a fixed union - a future skill can
+ * declare different phase names entirely. */
+export type Phase = string;
 export type Phases = Record<Phase, number>;
 
 export interface MetricValue {
@@ -48,16 +48,20 @@ export interface MetricValue {
   value: number;
 }
 
-export interface ContractMetrics {
-  elbowAngle: MetricValue;
-  stanceWidthRatio: MetricValue;
-  kneeBend: MetricValue;
-  elbowFlare: MetricValue;
-  releaseElbowExtension: MetricValue;
-  followThroughHold: MetricValue;
-}
+/** A skill's computed metrics, keyed by `MetricDecl.name` (see skill.ts).
+ * Replaces a fixed six-key interface now that WHICH metrics exist is a
+ * per-skill declaration. */
+export type Metrics = Record<string, MetricValue>;
+/** @deprecated basketball-shaped alias kept until every consumer migrates -
+ * see task-5-brief.md. Structurally identical to `Metrics`; kept as a
+ * separate name only so existing imports (`coach`, `supabase-client`,
+ * `reference-bands`, `scripts`) keep resolving without a rename across every
+ * workspace in this one task. */
+export type ContractMetrics = Metrics;
 
-export type MetricName = keyof ContractMetrics;
+/** Now a skill-declared metric name (`MetricDecl.name`), not a fixed union -
+ * see the `ContractMetrics` note above. */
+export type MetricName = string;
 
 /** Per-metric band-width bounds, declared per skill in
  * content/skills.json's `metricTolerances` and passed in as a parameter -

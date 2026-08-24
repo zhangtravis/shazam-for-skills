@@ -1,4 +1,5 @@
 import type { FrameFeatures } from './types';
+import type { SkillDefinition } from './skill';
 
 export type FeatureVector = number[];
 
@@ -8,15 +9,22 @@ export interface DtwResult {
   totalCost: number;
 }
 
-/** Builds the world-space angle-feature series DTW aligns on (elbowAngle,
- * kneeAngle, elbowFlare per frame - see docs/PIPELINE.md §9.1 for why these
- * three and why world-space), dropping undetected frames entirely rather
+/** Builds the world-space angle-feature series DTW aligns on - per frame, one
+ * value per `skill.alignmentSignal` entry, in that declared order (basketball:
+ * elbowAngle, kneeAngle, elbowFlare - see docs/PIPELINE.md §9.1 for why these
+ * three and why world-space) - dropping undetected frames entirely rather
  * than padding them - DTW's dynamic-programming alignment has no notion of
- * a "missing" frame, only sequence position. */
-export function toDtwFeatureVectors(features: (FrameFeatures | null)[]): FeatureVector[] {
+ * a "missing" frame, only sequence position. No legacy default: unlike
+ * `extractFeatureSeries`/`detectPhases`/`computePhaseMetrics`, nothing calls
+ * this without a skill today (it has no runtime caller at all yet - see
+ * dtw.test.ts), so there is no pre-Task-5 behaviour to preserve. */
+export function toDtwFeatureVectors(
+  features: (FrameFeatures | null)[],
+  skill: Pick<SkillDefinition, 'alignmentSignal'>,
+): FeatureVector[] {
   return features
     .filter((f): f is FrameFeatures => f !== null)
-    .map((f) => [f.elbowAngle, f.kneeAngle, f.elbowFlare]);
+    .map((f) => skill.alignmentSignal.map((name) => f.values[name]));
 }
 
 function euclidean(a: FeatureVector, b: FeatureVector): number {

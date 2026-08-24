@@ -191,7 +191,15 @@ export async function processEvaluateJob(store: SupabaseStore, { extractionId, c
     console.error(`coachWorker: extraction ${extractionId} failed:`, err);
     await store.updateProcessingStatus(clipId, 'error', err instanceof Error ? err.message : String(err));
   } finally {
-    for (const p of Object.values(stillPaths)) fs.rmSync(p, { force: true });
+    // pipeline's `Phase` is now `string` (skill-registry refactor, #11), so
+    // `Partial<Record<Phase, string>>` is an index signature and
+    // Object.values() types its elements `string | undefined` even though
+    // this map is only ever built from PHASES's own literal keys - filter
+    // rather than assert, so a real future gap fails loudly instead of
+    // being cast away.
+    for (const p of Object.values(stillPaths)) {
+      if (p !== undefined) fs.rmSync(p, { force: true });
+    }
   }
 }
 

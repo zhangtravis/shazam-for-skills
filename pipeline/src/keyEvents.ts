@@ -1,36 +1,58 @@
 import type { FrameFeatures, Phases } from './types';
-import type { PhaseDecl } from './skill';
+import type { SkillDefinition, PhaseDecl } from './skill';
 import { resolveStrategy } from './strategies';
 
 /**
- * Basketball's `phases[]` in RESOLUTION order - a hand transcription of
- * content/skills/basketball-free-throw.json's `phases` block.
+ * Pre-Task-5 default, kept ONLY as `detectPhases`'s fallback for callers
+ * that don't pass a skill: `renderable.ts`'s `deriveRenderableClip` (which
+ * every one of `analyzeAttempt`/`analyzeReferenceClip` still calls without
+ * one), and two pre-refactor regression tests -
+ * `pipeline/test/keyEvents.test.ts` and
+ * `pipeline/test/keyEventsSmoothingBoundary.test.ts` - which predate the
+ * skill parameter and are deliberately NOT edited by this task (their
+ * numeric pins are the byte-identity proof). Those two tests build
+ * `FrameFeatures` objects directly, bypassing `extractFeatureSeries`
+ * entirely, so their objects have no `values` bag - see `signalValue`
+ * below, whose flat-object fallback is what makes that still work. Every
+ * signal name here is chosen to equal the pre-refactor flat field name
+ * (`wristYImage`, not the real skill file's `wristY`) for exactly that
+ * reason.
  *
- * It is a second source of truth, on purpose and only until Task 5:
- * `pipeline/` may not read the filesystem (CLAUDE.md), so `detectPhases`
- * cannot load the skill file until it takes a `skill` argument.
- *
- * Exported ONLY so test/strategies.test.ts can assert this array is deeply
- * equal to the JSON's `phases[]`. That is a structural check on purpose:
- * comparing detected frames instead would miss a drift that happens to round
- * to the same index (`seconds: 0.31` vs `0.3` at 24fps is the same frame).
- * Task 5 deletes this array, and that assertion is its deletion proof.
+ * NOT exported, NOT the primary path, and NOT the same thing PHASE_DECLS
+ * was: PHASE_DECLS drove every call before this task (there was no
+ * alternative) and was verified byte-identical to the skill file's
+ * `phases[]` by strategies.test.ts. This is a narrower, one-directional
+ * compatibility shim for callers that predate the skill parameter; a caller
+ * that passes a real skill (golden.test.ts, and eventually every runtime
+ * path) bypasses it entirely, and nothing checks it against the skill file
+ * because it isn't meant to match one - it only has to keep reproducing
+ * basketball's own numbers, which the two pinned regression tests already
+ * verify directly.
  */
-export const PHASE_DECLS: PhaseDecl[] = [
-  { name: 'release', strategy: 'global_extremum', params: { signal: 'wristY', extremum: 'min' } },
-  { name: 'dip', strategy: 'nearest_local_extremum_back', params: { signal: 'wristY', from: 'release', extremum: 'max' } },
+const LEGACY_DEFAULT_PHASES: PhaseDecl[] = [
+  { name: 'release', strategy: 'global_extremum', params: { signal: 'wristYImage', extremum: 'min' } },
+  { name: 'dip', strategy: 'nearest_local_extremum_back', params: { signal: 'wristYImage', from: 'release', extremum: 'max' } },
   { name: 'setup', strategy: 'nearest_local_extremum_back', params: { signal: 'kneeAngle', from: 'dip', extremum: 'max' } },
   { name: 'followThrough', strategy: 'fixed_offset_after', params: { from: 'release', seconds: 0.3 } },
 ];
 
-/** Declared frame-signal name -> the FrameFeatures field it names today. Same
- * transcription caveat as PHASE_DECLS: Task 5 replaces this with
- * `FrameFeatures.values[name]`, computed from `skill.frameSignals` through
- * MEASUREMENTS. */
-const SIGNAL_FIELD: Record<string, (f: FrameFeatures) => number> = {
-  wristY: (f) => f.wristYImage,
-  kneeAngle: (f) => f.kneeAngle,
-};
+/** Reads one declared frame signal's value off a frame. Frames produced by
+ * `extractFeatureSeries` always carry every signal under `values`; the two
+ * pre-Task-5 tests named above construct raw `FrameFeatures`-shaped objects
+ * directly and have no `values` bag, so this falls back to reading the flat
+ * field of the same name off the frame itself - see `LEGACY_DEFAULT_PHASES`
+ * above for why that fallback's signal names were chosen to match. */
+function signalValue(f: FrameFeatures, name: string): number {
+  const v = f.values ? f.values[name] : (f as unknown as Record<string, number>)[name];
+  if (v === undefined) {
+    throw new Error(
+      `detectPhases: frame signal "${name}" was not found on this frame's features - declared in a ` +
+        'phase but never computed (check the skill\'s frameSignals[], or extractFeatureSeries was ' +
+        'called with a different skill than detectPhases).',
+    );
+  }
+  return v;
+}
 
 /** Values of one declared frame signal over the detected frames. A phase that
  * declares no signal (followThrough is located from time alone) gets an empty
@@ -42,24 +64,19 @@ function signalValues(
 ): Map<number, number> {
   const out = new Map<number, number>();
   if (signal === undefined) return out;
-  const read = SIGNAL_FIELD[String(signal)];
-  if (!read) {
-    throw new Error(
-      `detectPhases: a phase declares frame signal "${signal}", which is not computed here ` +
-        `(pipeline/src/keyEvents.ts). Available: ${Object.keys(SIGNAL_FIELD).join(', ')}`,
-    );
-  }
-  for (const i of idxs) out.set(i, read(features[i]!));
+  const name = String(signal);
+  for (const i of idxs) out.set(i, signalValue(features[i]!, name));
   return out;
 }
 
 /**
- * Detects setup/dip/release/followThrough frame indices.
+ * Detects phase frame indices, walking `skill.phases` in RESOLUTION order
+ * (later phases may reference earlier ones via `params.from`).
  *
- * `release` is the single GLOBAL extremum of wrist height across the entire
- * clip (highest physical wrist point = smallest image-space y) - reliable
- * even when the clip contains an earlier, lower-magnitude false peak (a
- * pump-fake, an early partial raise, a dribble): the true release
+ * For basketball: `release` is the single GLOBAL extremum of wrist height
+ * across the entire clip (highest physical wrist point = smallest image-space
+ * y) - reliable even when the clip contains an earlier, lower-magnitude false
+ * peak (a pump-fake, an early partial raise, a dribble): the true release
  * consistently reaches a higher point than any such false peak.
  *
  * `dip` and `setup` walk backward from a known point using
@@ -82,11 +99,15 @@ function signalValues(
  * turnaround - and whether the metric read there is in family with the other
  * clips. #41's was 158.6 deg against 97.5 and 99.7, which is what gave it away.
  *
- * The locating logic itself now lives in strategies.ts, moved there unchanged;
- * this function is the driver that feeds each declaration its signal and the
- * phases already located.
+ * The locating logic itself lives in strategies.ts; this function is the
+ * driver that feeds each declaration its signal and the phases already
+ * located.
  */
-export function detectPhases(features: (FrameFeatures | null)[], fps: number): Phases {
+export function detectPhases(
+  features: (FrameFeatures | null)[],
+  fps: number,
+  skill: Pick<SkillDefinition, 'phases'> = { phases: LEGACY_DEFAULT_PHASES },
+): Phases {
   const idxs: number[] = [];
   features.forEach((f, i) => {
     if (f) idxs.push(i);
@@ -96,7 +117,7 @@ export function detectPhases(features: (FrameFeatures | null)[], fps: number): P
   }
 
   const resolved: Record<string, number> = {};
-  for (const decl of PHASE_DECLS) {
+  for (const decl of skill.phases) {
     const params = decl.params ?? {};
     const signalMap = signalValues(features, idxs, params.signal);
     resolved[decl.name] = resolveStrategy(decl.strategy)({
@@ -110,10 +131,5 @@ export function detectPhases(features: (FrameFeatures | null)[], fps: number): P
     });
   }
 
-  return {
-    setup: resolved.setup!,
-    dip: resolved.dip!,
-    release: resolved.release!,
-    followThrough: resolved.followThrough!,
-  };
+  return resolved;
 }

@@ -2,19 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { computePhaseMetrics, followThroughHoldSeconds } from '../src/metrics';
 import type { FrameFeatures, Phases } from '../src/types';
 
-function baseFrame(overrides: Partial<FrameFeatures> = {}, frameIdx = 0): FrameFeatures {
+function baseFrame(overrides: Partial<Record<string, number>> = {}, frameIdx = 0): FrameFeatures {
   return {
     frameIdx,
     timestampMs: (frameIdx / 24) * 1000,
-    elbowAngle: 100,
-    kneeAngle: 150,
-    elbowFlare: 10,
-    stanceWidthRatio: 1,
-    wristYImage: 0.5,
-    armVisibility: 1,
-    legVisibility: 1,
-    stanceVisibility: 1,
-    ...overrides,
+    values: {
+      elbowAngle: 100,
+      kneeAngle: 150,
+      elbowFlare: 10,
+      stanceWidthRatio: 1,
+      wristYImage: 0.5,
+      armVisibility: 1,
+      legVisibility: 1,
+      stanceVisibility: 1,
+      ...overrides,
+    },
   };
 }
 
@@ -24,7 +26,7 @@ describe('computePhaseMetrics - visibility-gated frame selection', () => {
   it('uses the literal phase frame when its visibility is already good', () => {
     const features: (FrameFeatures | null)[] = Array.from({ length: 25 }, (_, i) => baseFrame({ elbowAngle: 100 + i }, i));
     const metrics = computePhaseMetrics(features, PHASES, 24);
-    expect(metrics.elbowAngle.value).toBe(100 + PHASES.setup);
+    expect(metrics.elbowAngle!.value).toBe(100 + PHASES.setup!);
   });
 
   it('substitutes a nearby, better-visible frame when the exact phase frame is occluded/blurred', () => {
@@ -37,8 +39,8 @@ describe('computePhaseMetrics - visibility-gated frame selection', () => {
     features[16] = baseFrame({ elbowAngle: 123, armVisibility: 0.95 }, 16);
 
     const metrics = computePhaseMetrics(features, PHASES, 24);
-    expect(metrics.releaseElbowExtension.value).toBe(123);
-    expect(metrics.releaseElbowExtension.value).not.toBe(999);
+    expect(metrics.releaseElbowExtension!.value).toBe(123);
+    expect(metrics.releaseElbowExtension!.value).not.toBe(999);
   });
 
   it('prefers the closer of two acceptable frames, not just the first one scanned', () => {
@@ -49,14 +51,14 @@ describe('computePhaseMetrics - visibility-gated frame selection', () => {
 
     const metrics = computePhaseMetrics(features, PHASES, 24);
     // nearest acceptable frame wins over a farther, marginally-more-visible one
-    expect(metrics.kneeBend.value).toBe(111);
+    expect(metrics.kneeBend!.value).toBe(111);
   });
 
   it('falls back to the best available frame in the search window rather than failing outright if nothing clears the threshold', () => {
     const features: (FrameFeatures | null)[] = Array.from({ length: 25 }, (_, i) => baseFrame({ kneeAngle: 100 + i, legVisibility: 0.2 }, i));
     features[12] = baseFrame({ kneeAngle: 777, legVisibility: 0.4 }, 12); // best of a bad bunch, within radius 3 of dip=10
     const metrics = computePhaseMetrics(features, PHASES, 24);
-    expect(metrics.kneeBend.value).toBe(777);
+    expect(metrics.kneeBend!.value).toBe(777);
   });
 
   it('lets independent metrics at the same nominal phase resolve to different source frames', () => {
@@ -72,13 +74,13 @@ describe('computePhaseMetrics - visibility-gated frame selection', () => {
     features[6] = baseFrame({ elbowAngle: 106, armVisibility: 0.9, stanceWidthRatio: 1.06, stanceVisibility: 0.9 }, 6);
 
     const metrics = computePhaseMetrics(features, PHASES, 24);
-    expect(metrics.elbowAngle.value).toBe(106); // substituted, arm was occluded at 4 and 5
-    expect(metrics.stanceWidthRatio.value).toBeCloseTo(1.05, 5); // kept frame 5, stance was fine there
+    expect(metrics.elbowAngle!.value).toBe(106); // substituted, arm was occluded at 4 and 5
+    expect(metrics.stanceWidthRatio!.value).toBeCloseTo(1.05, 5); // kept frame 5, stance was fine there
   });
 
   it('throws if the phase frame itself has no detection at all (not just poor visibility)', () => {
     const features: (FrameFeatures | null)[] = Array.from({ length: 25 }, (_, i) => baseFrame({}, i));
-    features[PHASES.dip] = null;
+    features[PHASES.dip!] = null;
     expect(() => computePhaseMetrics(features, PHASES, 24)).toThrow();
   });
 });
@@ -91,6 +93,6 @@ describe('followThroughHoldSeconds', () => {
       baseFrame({ wristYImage: 0.22 }, 2),
       baseFrame({ wristYImage: 0.4 }, 3), // drops well past margin
     ];
-    expect(followThroughHoldSeconds(features, 0, 24, 0.05)).toBeCloseTo(3 / 24, 5);
+    expect(followThroughHoldSeconds(features, 0, 24, 'wristYImage', 0.05)).toBeCloseTo(3 / 24, 5);
   });
 });

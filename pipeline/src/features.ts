@@ -1,6 +1,6 @@
 import type { FrameLandmarks, FrameFeatures, Side, Landmark } from './types';
-import { elbowAngle, kneeAngle, elbowFlare, stanceWidthRatio, wristYImage } from './angles';
-import * as Lm from './landmarks';
+import type { SkillDefinition, FrameSignalDecl } from './skill';
+import { resolveMeasurement } from './measurements';
 
 function visibilityOf(image: Landmark[], idx: number): number {
   return image[idx][3];
@@ -16,30 +16,49 @@ export function minVisibility(image: Landmark[], idxs: number[]): number {
   return Math.min(...idxs.map((idx) => visibilityOf(image, idx)));
 }
 
+/**
+ * Pre-Task-5 default, kept ONLY as `extractFeatureSeries`'s fallback for
+ * callers that don't pass a skill - `renderable.ts`'s `deriveRenderableClip`
+ * (which every one of `analyzeAttempt`/`analyzeReferenceClip` still calls
+ * without one) and a couple of pre-refactor pipeline tests
+ * (`keyEvents.test.ts`, `validity.test.ts`) that predate the skill
+ * parameter. Every `name` intentionally equals its `fn` - unlike a real
+ * skill file's `frameSignals` (e.g. basketball's `wristY` -> `wristYImage`),
+ * this default has no display-name/measurement-key distinction to preserve,
+ * only byte-identical output. NOT exported, NOT the primary path: a caller
+ * that passes a real skill (golden.test.ts, eventually every runtime path)
+ * bypasses this entirely.
+ */
+const LEGACY_DEFAULT_FRAME_SIGNALS: FrameSignalDecl[] = [
+  { name: 'elbowAngle', fn: 'elbowAngle' },
+  { name: 'kneeAngle', fn: 'kneeAngle' },
+  { name: 'elbowFlare', fn: 'elbowFlare' },
+  { name: 'stanceWidthRatio', fn: 'stanceWidthRatio' },
+  { name: 'wristYImage', fn: 'wristYImage' },
+  { name: 'armVisibility', fn: 'armVisibility' },
+  { name: 'legVisibility', fn: 'legVisibility' },
+  { name: 'stanceVisibility', fn: 'stanceVisibility' },
+];
+
 /** Per-frame feature extraction, world-space only (except wristYImage - see
- * angles.ts). Frames with no detection map to null. */
-export function extractFeatureSeries(frames: FrameLandmarks[], side: Side): (FrameFeatures | null)[] {
+ * angles.ts). Frames with no detection map to null. One entry in `values`
+ * per `skill.frameSignals`, computed via `resolveMeasurement` - see
+ * measurements.ts. `side` selects which limb's landmarks each measurement
+ * function reads; every MEASUREMENTS entry already branches on it. */
+export function extractFeatureSeries(
+  frames: FrameLandmarks[],
+  side: Side,
+  skill: Pick<SkillDefinition, 'frameSignals'> = { frameSignals: LEGACY_DEFAULT_FRAME_SIGNALS },
+): (FrameFeatures | null)[] {
   return frames.map((fl) => {
     if (!fl.detected || !fl.world || !fl.image) return null;
 
-    const [shoulder, elbowIdx, wrist] = side === 'right'
-      ? [Lm.RIGHT_SHOULDER, Lm.RIGHT_ELBOW, Lm.RIGHT_WRIST]
-      : [Lm.LEFT_SHOULDER, Lm.LEFT_ELBOW, Lm.LEFT_WRIST];
-    const [hip, knee, ankle] = side === 'right'
-      ? [Lm.RIGHT_HIP, Lm.RIGHT_KNEE, Lm.RIGHT_ANKLE]
-      : [Lm.LEFT_HIP, Lm.LEFT_KNEE, Lm.LEFT_ANKLE];
+    const values: Record<string, number> = {};
+    for (const decl of skill.frameSignals) {
+      const measure = resolveMeasurement(decl.fn);
+      values[decl.name] = measure({ world: fl.world, image: fl.image, side, params: decl.params ?? {} });
+    }
 
-    return {
-      frameIdx: fl.frameIdx,
-      timestampMs: fl.timestampMs,
-      elbowAngle: elbowAngle(fl.world, side),
-      kneeAngle: kneeAngle(fl.world, side),
-      elbowFlare: elbowFlare(fl.world, side),
-      stanceWidthRatio: stanceWidthRatio(fl.world),
-      wristYImage: wristYImage(fl.image, side),
-      armVisibility: minVisibility(fl.image, [shoulder, elbowIdx, wrist]),
-      legVisibility: minVisibility(fl.image, [hip, knee, ankle]),
-      stanceVisibility: minVisibility(fl.image, [Lm.LEFT_ANKLE, Lm.RIGHT_ANKLE, Lm.LEFT_SHOULDER, Lm.RIGHT_SHOULDER]),
-    };
+    return { frameIdx: fl.frameIdx, timestampMs: fl.timestampMs, values };
   });
 }
