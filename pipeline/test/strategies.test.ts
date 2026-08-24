@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { STRATEGIES, resolveStrategy } from '../src/strategies';
-import { detectPhases } from '../src/keyEvents';
+import { PHASE_DECLS, detectPhases } from '../src/keyEvents';
 import { extractFeatureSeries } from '../src/features';
 import { resolveLaterality } from '../src/laterality';
 import type { SkillDefinition } from '../src/skill';
@@ -73,6 +73,16 @@ describe('phase strategies', () => {
 
   it('resolveStrategy throws a pointed error for an unknown name', () => {
     expect(() => resolveStrategy('nope')).toThrow(/unknown phase strategy "nope"/);
+  });
+
+  // keyEvents.ts's PHASE_DECLS is a hand transcription of the JSON's phases[],
+  // and pipeline/ may not read the filesystem, so the two copies can only be
+  // held together from a test. STRUCTURAL on purpose: comparing detected frames
+  // instead would miss a drift that rounds to the same index (seconds 0.31 vs
+  // 0.3 at 24fps is the same followThrough frame). Task 5 deletes PHASE_DECLS
+  // and this assertion is its deletion proof.
+  it('keyEvents.ts PHASE_DECLS is identical to the skill file phases[]', () => {
+    expect(PHASE_DECLS).toEqual(skill.phases);
   });
 });
 

@@ -6,14 +6,17 @@ import { resolveStrategy } from './strategies';
  * Basketball's `phases[]` in RESOLUTION order - a hand transcription of
  * content/skills/basketball-free-throw.json's `phases` block.
  *
- * It is duplicated here on purpose and only until Task 5: `pipeline/` may not
- * read the filesystem (CLAUDE.md), so `detectPhases` cannot load the skill file
- * until it takes a `skill` argument. test/strategies.test.ts drives the same
- * strategies from the JSON file itself and asserts identical frame indices on
- * real clips, so a drift between the two copies fails a test rather than
- * quietly changing what basketball measures.
+ * It is a second source of truth, on purpose and only until Task 5:
+ * `pipeline/` may not read the filesystem (CLAUDE.md), so `detectPhases`
+ * cannot load the skill file until it takes a `skill` argument.
+ *
+ * Exported ONLY so test/strategies.test.ts can assert this array is deeply
+ * equal to the JSON's `phases[]`. That is a structural check on purpose:
+ * comparing detected frames instead would miss a drift that happens to round
+ * to the same index (`seconds: 0.31` vs `0.3` at 24fps is the same frame).
+ * Task 5 deletes this array, and that assertion is its deletion proof.
  */
-const PHASE_DECLS: PhaseDecl[] = [
+export const PHASE_DECLS: PhaseDecl[] = [
   { name: 'release', strategy: 'global_extremum', params: { signal: 'wristY', extremum: 'min' } },
   { name: 'dip', strategy: 'nearest_local_extremum_back', params: { signal: 'wristY', from: 'release', extremum: 'max' } },
   { name: 'setup', strategy: 'nearest_local_extremum_back', params: { signal: 'kneeAngle', from: 'dip', extremum: 'max' } },
