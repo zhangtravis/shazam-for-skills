@@ -4,6 +4,7 @@
 // below. Read those two first; drop into the specific util file only once
 // you need to change how a stage itself works.
 export * from './types';
+export * from './skill';
 export * from './landmarks';
 export * from './angles';
 export * from './canonicalize';
@@ -11,7 +12,9 @@ export * from './laterality';
 export * from './mirror';
 export * from './lateralityValidation';
 export * from './features';
+export * from './measurements';
 export * from './keyEvents';
+export * from './strategies';
 export * from './metrics';
 export * from './diff';
 export * from './cameraAngle';

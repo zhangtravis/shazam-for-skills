@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { alignAndDiff, type Phase } from 'pipeline';
+import { loadSkill } from 'skill-registry';
 import { generateFeedback, type DrillSpec, type SkillConfig } from 'coach';
 import { SupabaseStore, QueueStore, ATTEMPT_STILLS_BUCKET, attemptStillPath, type AttemptEvaluationRow } from 'supabase-client';
 import { renderKeyFrameStills } from 'scripts/renderKeyFrameStills.ts';
@@ -39,21 +40,12 @@ interface EvaluateJob {
   skill: string;
 }
 
-const skillsPath = path.join(HERE, '..', '..', 'content', 'skills.json');
-const skillCache = new Map<string, SkillConfig>();
+/** loadSkill (skill-registry) reads fresh per call and throws its own
+ * pointed error for an unknown id - no local cache needed here, and no
+ * need to re-check existence before reading it. */
 function loadSkillConfig(skill: string): SkillConfig {
-  if (!skillCache.has(skill)) {
-    const entry = JSON.parse(fs.readFileSync(skillsPath, 'utf8')) as {
-      id: string;
-      name: string;
-      instructions: string[];
-      drillCatalog: DrillSpec[];
-    };
-    skillCache.set(entry.id, { id: entry.id, name: entry.name, instructions: entry.instructions, drills: entry.drillCatalog });
-  }
-  const config = skillCache.get(skill);
-  if (!config) throw new Error(`coachWorker: no content/skills.json entry for skill "${skill}"`);
-  return config;
+  const entry = loadSkill(skill);
+  return { id: entry.id, name: entry.name, instructions: entry.instructions, drills: entry.drillCatalog as DrillSpec[] };
 }
 
 /** Same logic as scripts/analyzeAttempt.ts's own derivePriorFlaws - kept as

@@ -1,11 +1,6 @@
-import path from 'node:path';
-import fs from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import type { SupabaseStore } from 'supabase-client';
-import type { LateralityConfig } from 'pipeline';
-
-const HERE = path.dirname(fileURLToPath(import.meta.url));
+import { loadSkill, listSkillIds } from 'skill-registry';
 
 interface SkillContent {
   id: string;
@@ -15,17 +10,23 @@ interface SkillContent {
   /** ADR 0015: the app now runs `analyzeAttempt` on-device, which needs the
    * skill's laterality config locally - previously this was server-only
    * (mocapWorker.ts read it straight from content/skills.json). */
-  laterality: LateralityConfig;
+  laterality: import('pipeline').LateralityConfig;
 }
 
-/** content/skills.json is a single object today (one skill), not a list -
- * read fresh per request rather than cached at startup so editing the file
- * doesn't need a server restart during content iteration. Cheap: this file
- * is a few KB. */
+/** loadSkill (skill-registry) reads fresh per call, not cached - see its own
+ * doc comment - so editing content/skills/*.json doesn't need a server
+ * restart during content iteration, same as this route's old behaviour.
+ *
+ * Checks `listSkillIds()` first rather than catching loadSkill's throw: an
+ * unknown id and an invalid-but-present skill file are different problems -
+ * the former is this route's 404, the latter is a real bug in a skill file
+ * and should surface as a loud 500, not be swallowed into "no such skill". */
 function loadSkillContent(skill: string): SkillContent | null {
-  const skillsPath = path.join(HERE, '..', '..', '..', 'content', 'skills.json');
-  const entry = JSON.parse(fs.readFileSync(skillsPath, 'utf8')) as SkillContent;
-  return entry.id === skill ? entry : null;
+  if (!listSkillIds().includes(skill)) return null;
+  const entry = loadSkill(skill);
+  return { id: entry.id, name: entry.name, instructions: entry.instructions,
+            drillCatalog: entry.drillCatalog as SkillContent['drillCatalog'],
+            laterality: entry.laterality as SkillContent['laterality'] };
 }
 
 export function registerSkillRoutes(app: FastifyInstance, store: SupabaseStore): void {
@@ -37,7 +38,7 @@ export function registerSkillRoutes(app: FastifyInstance, store: SupabaseStore):
   });
 
   /** Instructions + full drill catalog (name/why/how) for one skill -
-   * content that lives only in content/skills.json, never persisted to
+   * content that lives only in content/skills/*.json, never persisted to
    * Supabase. coach_output only carries drillNames (see coach/src/types.ts);
    * the app resolves those back to full drill text via this endpoint,
    * mirroring what scripts/analyzeAttempt.ts's resolveDrills already does

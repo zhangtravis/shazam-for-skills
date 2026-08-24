@@ -14,6 +14,7 @@
     "dotenv": "^16.4.5",
     "pipeline": "0.1.0",
     "coach": "0.1.0",
+    "skill-registry": "0.1.0",
     "supabase-client": "0.1.0",
     "scripts": "0.1.0"
   },

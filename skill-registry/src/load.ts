@@ -1,0 +1,130 @@
+// The one place a skill file is read off disk and validated before a
+// runtime consumer (api, workers, scripts) uses it. pipeline/ stays pure -
+// no fs, no network - so this package is where that boundary is crossed.
+// Every runtime consumer of a SkillDefinition should go through loadSkill
+// rather than hand-rolling its own fs.readFileSync, so the validation below
+// runs exactly once, in exactly one place, for every path a skill can be
+// reached by.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { MEASUREMENTS, STRATEGIES, type SkillDefinition } from 'pipeline';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+// skill-registry/src/load.ts -> repo root -> content/skills
+const SKILLS_DIR = path.join(HERE, '..', '..', 'content', 'skills');
+
+function skillFilePath(id: string): string {
+  return path.join(SKILLS_DIR, `${id}.json`);
+}
+
+/**
+ * Every skill id present on disk (a skill file's basename, minus `.json`).
+ * Read fresh per call, not cached - same reasoning as `loadSkill` below.
+ */
+export function listSkillIds(): string[] {
+  return fs
+    .readdirSync(SKILLS_DIR)
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => f.slice(0, -'.json'.length));
+}
+
+/**
+ * Loads and validates one skill by id. Read fresh per request rather than
+ * cached at startup - matches the reasoning already written at
+ * api/src/routes/skills.ts:21-24 for the old single-skill file: a skill
+ * file is a few KB, and caching it would mean editing content mid-iteration
+ * needs a process restart to take effect.
+ */
+export function loadSkill(id: string): SkillDefinition {
+  const file = skillFilePath(id);
+  if (!fs.existsSync(file)) {
+    throw new Error(`skill-registry: no skill file for "${id}" (expected ${file})`);
+  }
+  const skill = JSON.parse(fs.readFileSync(file, 'utf8')) as SkillDefinition;
+  return validateSkill(skill);
+}
+
+function skillLabel(skill: SkillDefinition): string {
+  return `skill "${skill.id}" (${skillFilePath(skill.id)})`;
+}
+
+/**
+ * The boundary that replaces compile-time exhaustiveness now that a skill's
+ * metrics/phases are data rather than a hardcoded TS module (#11). Every
+ * failure below names the skill (via its id, which is also its filename)
+ * and the offending field, so a bad edit fails loudly at load time instead
+ * of producing a silently wrong number three pipeline stages downstream.
+ *
+ * Exported separately from `loadSkill` (rather than folded in privately) so
+ * a caller can validate a skill object it constructed in memory - see
+ * test/load.test.ts's last two cases, which spread a loaded skill and
+ * override `metrics` to exercise a single rule without writing a bad file
+ * to disk.
+ */
+export function validateSkill(skill: SkillDefinition): SkillDefinition {
+  const label = skillLabel(skill);
+  const declaredPhases = new Set(skill.phases.map((p) => p.name));
+  const declaredSignals = new Set(skill.frameSignals.map((s) => s.name));
+
+  for (const signal of skill.frameSignals) {
+    if (!(signal.fn in MEASUREMENTS)) {
+      throw new Error(
+        `${label}: frameSignal "${signal.name}" fn "${signal.fn}" is not a known measurement ` +
+          `(pipeline/src/measurements.ts). Available: ${Object.keys(MEASUREMENTS).join(', ')}`,
+      );
+    }
+  }
+
+  for (const phase of skill.phases) {
+    if (!(phase.strategy in STRATEGIES)) {
+      throw new Error(
+        `${label}: phase "${phase.name}" strategy "${phase.strategy}" is not a known strategy ` +
+          `(pipeline/src/strategies.ts). Available: ${Object.keys(STRATEGIES).join(', ')}`,
+      );
+    }
+  }
+
+  for (const metric of skill.metrics) {
+    if (!declaredPhases.has(metric.phase)) {
+      throw new Error(
+        `${label}: metric "${metric.name}" phase "${metric.phase}" is not declared ` +
+          `(declared phases: ${[...declaredPhases].join(', ') || '(none)'})`,
+      );
+    }
+    if (!declaredSignals.has(metric.signal)) {
+      throw new Error(
+        `${label}: metric "${metric.name}" signal "${metric.signal}" is not declared ` +
+          `(declared frame signals: ${[...declaredSignals].join(', ') || '(none)'})`,
+      );
+    }
+    // MetricDecl.visibility's own doc comment (pipeline/src/skill.ts) says it
+    // "must match a FrameSignalDecl.name" - enforce that, same as `signal`.
+    if (metric.visibility !== undefined && !declaredSignals.has(metric.visibility)) {
+      throw new Error(
+        `${label}: metric "${metric.name}" visibility "${metric.visibility}" is not declared ` +
+          `(declared frame signals: ${[...declaredSignals].join(', ') || '(none)'})`,
+      );
+    }
+    // Carried from Task 5's review: computePhaseMetrics (pipeline/src/metrics.ts)
+    // reads visibility with a non-null assertion for every non-"s" metric -
+    // an invariant nothing enforced until now. Made explicit here rather than
+    // left as a runtime crash three stages downstream.
+    if (metric.unit !== 's' && metric.visibility === undefined) {
+      throw new Error(
+        `${label}: metric "${metric.name}" has unit "${metric.unit}" but no visibility - ` +
+          `computePhaseMetrics (pipeline/src/metrics.ts) requires a visibility signal for every ` +
+          `metric whose unit is not "s".`,
+      );
+    }
+    if (metric.tolerance.ceiling < metric.tolerance.tolerance) {
+      throw new Error(
+        `${label}: metric "${metric.name}" tolerance ceiling (${metric.tolerance.ceiling}) is ` +
+          `below its tolerance (${metric.tolerance.tolerance}) - pipeline/src/diff.ts:46 enforces ` +
+          `ceiling >= tolerance at runtime; fix the skill file instead of letting it throw there.`,
+      );
+    }
+  }
+
+  return skill;
+}

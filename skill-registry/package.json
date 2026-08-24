@@ -1,0 +1,20 @@
+{
+  "name": "skill-registry",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Loads and validates a SkillDefinition from content/skills/ - the one place a skill file is read off disk and checked before any runtime consumer (api, workers, scripts) uses it. pipeline/ itself never touches the filesystem (see its own description); this package is where that boundary is deliberately crossed. Reads fresh per call rather than caching, same reasoning as api/src/routes/skills.ts's old loadSkillContent.",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "pipeline": "0.1.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.5",
+    "vitest": "^3.2.0"
+  }
+}

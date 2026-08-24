@@ -6,6 +6,7 @@
     "coach",
     "supabase-client",
     "reference-bands",
+    "skill-registry",
     "scripts",
     "devtools/*",
     "api",

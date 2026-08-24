@@ -30,6 +30,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyzeReferenceClip, describeMargin, type LateralityConfig, type MetricToleranceProfile } from 'pipeline';
+import { loadSkill } from 'skill-registry';
 import { rebuildReferenceBand } from 'reference-bands';
 import { SupabaseStore, VIDEO_CLIPS_BUCKET, videoClipPath, type GenerationMetadata } from 'supabase-client';
 import { extractClipLandmarksIOS } from './iosExtraction';
@@ -90,12 +91,20 @@ async function main() {
     return;
   }
 
-  const skillsRaw = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'content', 'skills.json'), 'utf8'));
-  const skill = (Array.isArray(skillsRaw) ? skillsRaw : [skillsRaw]).find((s: any) => s.id === SKILL_ID);
-  if (!skill) throw new Error(`skills.json has no entry for "${SKILL_ID}"`);
-  const laterality: LateralityConfig = skill.laterality;
-  const tolerances: MetricToleranceProfile = skill.metricTolerances;
-  if (!tolerances) throw new Error(`skills.json entry "${SKILL_ID}" has no metricTolerances block`);
+  // skill-registry validates the file (phases/signals/fns/strategies/tolerance
+  // invariants) and throws a pointed error itself for an unknown id, so no
+  // Array.isArray tolerance or "no entry" check is needed here any more -
+  // content/skills/*.json is one file per skill, not a single-object-or-list
+  // file the way content/skills.json (the old format) was.
+  const skill = loadSkill(SKILL_ID);
+  const laterality: LateralityConfig = skill.laterality as LateralityConfig;
+  // MetricDecl.tolerance is structurally a MetricTolerance ({tolerance,
+  // ceiling, min, max?}) - the old skills.json kept these in a separate
+  // top-level `metricTolerances` map; the new format inlines one per metric,
+  // so this rebuilds that same shape from skill.metrics.
+  const tolerances: MetricToleranceProfile = Object.fromEntries(
+    skill.metrics.map((m) => [m.name, m.tolerance]),
+  );
 
   const store = new SupabaseStore('service');
   await store.ensureBucket(VIDEO_CLIPS_BUCKET);
