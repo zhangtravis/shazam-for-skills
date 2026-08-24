@@ -29,4 +29,42 @@ describe('skill registry', () => {
       metrics: [{ ...s.metrics[0]!, tolerance: { tolerance: 25, ceiling: 10, min: 0 } }],
     })).toThrow(/ceiling .* below .* tolerance/);
   });
+
+  it('rejects a metric whose signal is not declared', () => {
+    expect(() => validateSkill({
+      ...loadSkill('basketball-free-throw'),
+      metrics: [{ name: 'x', label: 'X', unit: 'deg', phase: 'setup', signal: 'notASignal',
+                  tolerance: { tolerance: 1, ceiling: 2, min: 0 } }],
+    })).toThrow(/metric "x" signal "notASignal" is not declared/);
+  });
+
+  it('rejects a frame signal whose fn is not a known measurement', () => {
+    expect(() => validateSkill({
+      ...loadSkill('basketball-free-throw'),
+      frameSignals: [{ name: 'wristY', fn: 'notAKnownFn' }],
+    })).toThrow(/frameSignal "wristY" fn "notAKnownFn" is not a known measurement/);
+  });
+
+  it('rejects a phase whose strategy is not known', () => {
+    expect(() => validateSkill({
+      ...loadSkill('basketball-free-throw'),
+      phases: [{ name: 'release', strategy: 'notAKnownStrategy' }],
+    })).toThrow(/phase "release" strategy "notAKnownStrategy" is not a known strategy/);
+  });
+
+  it('rejects a non-"s"-unit metric with no visibility', () => {
+    expect(() => validateSkill({
+      ...loadSkill('basketball-free-throw'),
+      metrics: [{ name: 'x', label: 'X', unit: 'deg', phase: 'setup', signal: 'elbowAngle',
+                  tolerance: { tolerance: 1, ceiling: 2, min: 0 } }],
+    })).toThrow(/metric "x" has unit "deg" but no visibility/);
+  });
+
+  it('rejects a metric whose visibility is not a declared frame signal', () => {
+    expect(() => validateSkill({
+      ...loadSkill('basketball-free-throw'),
+      metrics: [{ name: 'x', label: 'X', unit: 'deg', phase: 'setup', signal: 'elbowAngle',
+                  visibility: 'notASignal', tolerance: { tolerance: 1, ceiling: 2, min: 0 } }],
+    })).toThrow(/metric "x" visibility "notASignal" is not declared/);
+  });
 });
