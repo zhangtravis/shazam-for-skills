@@ -1,8 +1,10 @@
 import type {
   WorldLandmark, Landmark, ContractMetrics, Phase, ToleranceBand, MetricToleranceProfile, BandConfidence,
+  FrameLandmarks, Side,
 } from '../src/types';
 import type { LateralityConfig } from '../src/laterality';
 import * as L from '../src/landmarks';
+import realClipRight from './fixtures/real-clip-free-throw-right.json';
 
 /** The real skill config (content/skills.json's `laterality` block) -
  * duplicated here rather than imported so pipeline/ stays free of a
@@ -90,6 +92,20 @@ export const REAL_WORLD_FRAME: WorldLandmark[] = [
   [0.13148927688598633, 0.8247056007385254, 0.29003334045410156],
   [0.12225411832332611, 0.8346450328826904, -0.02153158187866211],
 ];
+
+/**
+ * One WHOLE real clip - `fixtures/real-clip-free-throw-right.json` - for tests
+ * that need a full series rather than the single frame REAL_WORLD_FRAME gives
+ * (phase strategies only mean anything over a whole motion).
+ *
+ * FPS and side are the values keyEvents.test.ts's regression anchor uses for
+ * this same clip: 24fps, and `right` is what `resolveLaterality` returns for it
+ * (asserted there, so a drift in laterality fails loudly in that test rather
+ * than silently changing what these fixtures mean).
+ */
+export const REAL_CLIP_FRAMES = realClipRight as unknown as FrameLandmarks[];
+export const REAL_CLIP_FPS = 24;
+export const REAL_CLIP_SIDE: Side = 'right';
 
 export function makeContractMetrics(overrides: Partial<Record<keyof ContractMetrics, number>> = {}): ContractMetrics {
   return {

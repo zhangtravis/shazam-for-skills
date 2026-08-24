@@ -1,91 +1,53 @@
 import type { FrameFeatures, Phases } from './types';
+import type { PhaseDecl } from './skill';
+import { resolveStrategy } from './strategies';
 
 /**
- * Width of the moving average applied before any reversal search, in frames
- * (~0.38s at the ~24fps these clips run at).
+ * Basketball's `phases[]` in RESOLUTION order - a hand transcription of
+ * content/skills/basketball-free-throw.json's `phases` block.
  *
- * Sized from the two timescales it has to separate, NOT tuned to taste:
- *   - pose-estimation jitter is 1-2 deg of knee angle over 1-3 frames;
- *   - a real phase transition is 10-40 deg over 10-20 frames.
- * A window between those survives the second and erases the first.
- *
- * 5 was too narrow and caused #41: on real-clip-free-throw-right2 the shooter
- * holds a stance for ~20 frames, so kneeAngle is a flat noisy plateau, and a
- * 1.0 deg jitter at frame 25 survived smoothing as a "local max". The backward
- * walk committed to it immediately and setup collapsed onto dip, reading
- * elbowAngle at 158.6 deg instead of ~118 deg.
- *
- * Crucially, no *magnitude* threshold can fix that case: the CORRECT setup on
- * free-throw-right is itself only a 1.6 deg bump on its plateau, while the
- * WRONG one on right2 is a 1.0 deg bump. The two are not separable by
- * prominence - only by smoothing the plateau flat first.
- *
- * Measured elbowAngle SD across the three side-view fixtures, by window:
- * 5 -> 33.1 (broken), 7 -> 11.0, 9 -> 11.2, 11 -> 12.1, 15 -> 31.4 (the real
- * motion is smoothed away too). 9 is chosen over 7's marginally lower SD
- * because it sits mid-plateau rather than one step from the cliff at 5.
+ * It is duplicated here on purpose and only until Task 5: `pipeline/` may not
+ * read the filesystem (CLAUDE.md), so `detectPhases` cannot load the skill file
+ * until it takes a `skill` argument. test/strategies.test.ts drives the same
+ * strategies from the JSON file itself and asserts identical frame indices on
+ * real clips, so a drift between the two copies fails a test rather than
+ * quietly changing what basketball measures.
  */
-const SMOOTHING_WINDOW = 9;
+const PHASE_DECLS: PhaseDecl[] = [
+  { name: 'release', strategy: 'global_extremum', params: { signal: 'wristY', extremum: 'min' } },
+  { name: 'dip', strategy: 'nearest_local_extremum_back', params: { signal: 'wristY', from: 'release', extremum: 'max' } },
+  { name: 'setup', strategy: 'nearest_local_extremum_back', params: { signal: 'kneeAngle', from: 'dip', extremum: 'max' } },
+  { name: 'followThrough', strategy: 'fixed_offset_after', params: { from: 'release', seconds: 0.3 } },
+];
 
-/** Light moving average - removes single-frame jitter without erasing the
- * real multi-frame shape of the motion. */
-function smooth(values: Map<number, number>, idxs: number[], window = SMOOTHING_WINDOW): Map<number, number> {
+/** Declared frame-signal name -> the FrameFeatures field it names today. Same
+ * transcription caveat as PHASE_DECLS: Task 5 replaces this with
+ * `FrameFeatures.values[name]`, computed from `skill.frameSignals` through
+ * MEASUREMENTS. */
+const SIGNAL_FIELD: Record<string, (f: FrameFeatures) => number> = {
+  wristY: (f) => f.wristYImage,
+  kneeAngle: (f) => f.kneeAngle,
+};
+
+/** Values of one declared frame signal over the detected frames. A phase that
+ * declares no signal (followThrough is located from time alone) gets an empty
+ * map, which its strategy never reads. */
+function signalValues(
+  features: (FrameFeatures | null)[],
+  idxs: number[],
+  signal: string | number | undefined,
+): Map<number, number> {
   const out = new Map<number, number>();
-  const n = idxs.length;
-  const half = Math.floor(window / 2);
-  for (let pos = 0; pos < n; pos++) {
-    const lo = Math.max(0, pos - half);
-    const hi = Math.min(n, pos + half + 1);
-    let sum = 0;
-    for (let k = lo; k < hi; k++) sum += values.get(idxs[k])!;
-    out.set(idxs[pos], sum / (hi - lo));
+  if (signal === undefined) return out;
+  const read = SIGNAL_FIELD[String(signal)];
+  if (!read) {
+    throw new Error(
+      `detectPhases: a phase declares frame signal "${signal}", which is not computed here ` +
+        `(pipeline/src/keyEvents.ts). Available: ${Object.keys(SIGNAL_FIELD).join(', ')}`,
+    );
   }
+  for (const i of idxs) out.set(i, read(features[i]!));
   return out;
-}
-
-/**
- * Walk backward from startFrame; stop at the FIRST frame where the smoothed
- * value stops increasing further back - i.e. the nearest local max. Never
- * re-extends past a confirmed reversal, even if a more extreme value exists
- * further back.
- *
- * This is the validated fix for two approaches that look reasonable and are
- * both wrong (see docs/PIPELINE.md §6.1-6.2):
- *   - "argmax over a fixed window before the next known event" latches onto
- *     an unrelated dribble bounce if one falls inside the window.
- *   - "walk backward tracking a running best, break once prominence exceeded"
- *     can re-extend past a small dip onto an even more extreme, unrelated
- *     peak further back, because the check only ever triggers a break, never
- *     commits to a peak once descent has begun.
- * Smoothing + strict first-reversal stop avoids both failure modes.
- *
- * Smoothing is deliberately computed only over frames up to and including
- * startFrame, not the full series (regression: real-clip-free-throw-woman-right,
- * where startFrame = release lands exactly on a sharp V-shaped minimum in raw
- * wristY). A centered window evaluated AT that minimum blends in the post-release
- * rebound frames just after it, which can make smoothed(release) come out HIGHER
- * (less extreme) than smoothed(release - 1) even though raw release is the true
- * minimum. That inversion fails the walk's very first comparison and collapses
- * dip onto release before a single backward step is taken. Clipping the window
- * at startFrame is exactly how `smooth` already treats the true start/end of the
- * whole series - startFrame is the right edge of what this particular search is
- * allowed to see.
- */
-function nearestLocalMaxBackward(values: Map<number, number>, idxs: number[], startFrame: number): number {
-  const pos = idxs.indexOf(startFrame);
-  const searchIdxs = idxs.slice(0, pos + 1);
-  const smoothed = smooth(values, searchIdxs);
-  let bestIdx = startFrame;
-  for (let j = searchIdxs.length - 2; j >= 0; j--) {
-    const i = searchIdxs[j];
-    const iNext = searchIdxs[j + 1];
-    if (smoothed.get(i)! >= smoothed.get(iNext)!) {
-      bestIdx = i;
-    } else {
-      break;
-    }
-  }
-  return bestIdx;
 }
 
 /**
@@ -116,6 +78,10 @@ function nearestLocalMaxBackward(values: Map<number, number>, idxs: number[], st
  * real, check whether the signal between the two anchors actually lacks a
  * turnaround - and whether the metric read there is in family with the other
  * clips. #41's was 158.6 deg against 97.5 and 99.7, which is what gave it away.
+ *
+ * The locating logic itself now lives in strategies.ts, moved there unchanged;
+ * this function is the driver that feeds each declaration its signal and the
+ * phases already located.
  */
 export function detectPhases(features: (FrameFeatures | null)[], fps: number): Phases {
   const idxs: number[] = [];
@@ -126,23 +92,25 @@ export function detectPhases(features: (FrameFeatures | null)[], fps: number): P
     throw new Error('detectPhases: no detected frames in series');
   }
 
-  const wristY = new Map<number, number>();
-  const knee = new Map<number, number>();
-  for (const i of idxs) {
-    wristY.set(i, features[i]!.wristYImage);
-    knee.set(i, features[i]!.kneeAngle);
+  const resolved: Record<string, number> = {};
+  for (const decl of PHASE_DECLS) {
+    const params = decl.params ?? {};
+    const signalMap = signalValues(features, idxs, params.signal);
+    resolved[decl.name] = resolveStrategy(decl.strategy)({
+      features,
+      idxs,
+      signalMap,
+      signalOf: (i) => signalMap.get(i)!,
+      fps,
+      params,
+      resolved,
+    });
   }
 
-  let releaseFrame = idxs[0];
-  for (const i of idxs) {
-    if (wristY.get(i)! < wristY.get(releaseFrame)!) releaseFrame = i;
-  }
-
-  const dipFrame = nearestLocalMaxBackward(wristY, idxs, releaseFrame);
-  const setupFrame = nearestLocalMaxBackward(knee, idxs, dipFrame);
-
-  const lastIdx = idxs[idxs.length - 1];
-  const followThroughFrame = Math.min(releaseFrame + Math.round(0.3 * fps), lastIdx);
-
-  return { setup: setupFrame, dip: dipFrame, release: releaseFrame, followThrough: followThroughFrame };
+  return {
+    setup: resolved.setup!,
+    dip: resolved.dip!,
+    release: resolved.release!,
+    followThrough: resolved.followThrough!,
+  };
 }
