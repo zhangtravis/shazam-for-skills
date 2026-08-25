@@ -45,8 +45,8 @@ skill content beyond basketball (`bilateral_symmetric`/`stance_handedness`, golf
 - **Tennis is next (#22).** Harvest tool landed (#36 stage 1); selector pins H.264 (was AV1).
   21 source videos hand-trimmed into 20 stroke clips in `scripts/harvest-clips/` (gitignored,
   UNREVIEWED, harvested pre-fix - verify codec). No `tennis-serve` entry in content/skills/ yet.
-- **Skill registry (#11) steps 1-5 done** (`content/skills.json` deleted); steps 6-8 (golf,
-  `referenceView` band-warning, laterality variants) need 2 spec fixes first - see SESSION-NOTES.
+- **Skill registry (#11) steps 1-5 done** (`content/skills.json` deleted). **Live attempts are NOT
+  skill-driven**: analyzeAttempt/analyzeReferenceClip take no skill. Steps 6-8: see SESSION-NOTES.
 - **Never replay `0002_storage_policies.sql`** — recreates the anon grants `0008` removed.
 - Claude's own call (~13-15s) is the biggest remaining latency chunk, deliberately untouched.
 

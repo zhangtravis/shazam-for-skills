@@ -6,6 +6,68 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-07 — Richard (backend performance pass: attempt extraction moved off the browser
+harness, ~6.7x faster, plus a real race found and fixed along the way)
+
+**TL;DR:** Upload-to-feedback latency was flagged as unacceptable. Measured first rather than
+guessing: the browser-based per-frame-seeking extraction `mocapWorker.ts` used was overwhelmingly
+the dominant cost (20-35s of it), and the Python extractor already built for reference clips
+(`extractor/`, never wired into the live attempt path) was sitting right there. Swapped it in,
+measured 6.7x faster on real clips against the real project, and - the more important finding -
+confirmed this closes a live correctness bug: references were already being measured with Python
+while attempts were measured with the browser, two different instruments grading the same
+comparison. Two smaller wins landed alongside it once real concurrent runs (not just mocked unit
+tests) were exercised.
+
+**What changed**
+
+- New `scripts/pythonExtraction.ts` (mirrors `browserExtraction.ts`'s own factoring) wraps
+  `extractor/extract_poses.py`. `workers/src/mocapWorker.ts` and `scripts/analyzeAttempt.ts` now
+  use it instead of Playwright/`extract.html`; `workers/` drops its Playwright dependency
+  entirely. `scripts/ingestReferences.ts` was already on Python - it now imports the shared
+  helper instead of carrying its own inline copy.
+- Measured, not assumed: extracted all 8 real clips in `scripts/downloads/` with both extractors
+  and diffed the resulting `ContractMetrics` as a fraction of each metric's tolerance-band width.
+  Several clips showed differences exceeding a full band width (one flipped `side` outright, one
+  detected 70/144 frames via browser vs 144/144 via Python on the identical file) - not two valid
+  readings disagreeing slightly, a real accuracy gap on top of the speed one. Full numbers and
+  reasoning: `docs/decisions/0012-attempt-extraction-uses-python.md`.
+- **Found a real bug while verifying end to end, not in a mock:** parallelized
+  `renderKeyFrameStills.ts`'s four still-renders (`Promise.all`, was sequential) as a secondary
+  win, then hit a real, intermittent `ENOENT` on a real run. Root cause: `Promise.all` fails fast
+  on the first rejection without waiting for sibling in-flight work, so a failing phase could let
+  the caller's own cleanup (which deletes the shared source video) run while other phases were
+  still mid-render. Fixed at the root, not the symptom: `renderAnnotatedFrame.ts`'s intermediate
+  temp filename is now a random UUID (collision-proof by construction), and the render loop uses
+  `Promise.allSettled` so one phase failing can't race the others - consistent with this
+  function's existing "skip one bad phase, don't fail the whole clip" philosophy. Verified with 4
+  consecutive clean real end-to-end runs after the fix, where the same sequence had failed
+  roughly 1-in-2 before it.
+- `workers/src/coachWorker.ts` starts its (stateless-by-design) video re-download concurrently
+  with the Claude call instead of after it - they're independent until rendering actually needs
+  both. A `.then`/no-op-`.catch` pair tracks the resolved temp path as soon as it's ready so a
+  Claude failure can't orphan a download finishing in the background afterward.
+- Every change verified against the real, live project (not just mocked tests) - real uploads,
+  real Supabase writes, real Claude calls, cleaned up after each run. `npm test` green across all
+  6 real workspaces (195 tests) plus 4 repeated real end-to-end passes.
+
+**What this means for you**
+
+1. **A full attempt now takes ~23-25s end to end** (was substantially more - the browser
+   extraction step alone took 20-35s, before anything else). Try it yourself:
+   `npx tsx analyzeAttempt.ts <label> --dry-run` from `scripts/`, or a real upload through the app.
+2. **`extractReferencePoses.ts` (legacy) and `devtools/review`'s live-run path are still on the
+   browser harness** - deliberately not touched this pass (the first is already being retired,
+   the second's SSE-streaming server code deserves its own focused look). Not silently
+   inconsistent - flagged in STATE.md.
+3. **The Claude call itself (~13-15s) is now the biggest remaining chunk.** Didn't touch it -
+   model/prompt changes are a coaching-quality decision, not an infra one, and deserve their own
+   explicit call rather than riding in on a performance pass. Worth knowing if more speed is
+   wanted next.
+4. If you're adding a `rebuildReferenceBand`/`pythonExtraction` caller: `extractLandmarksPython`
+   is synchronous (`spawnSync`, matching the pattern `ingestReferences.ts` already established) -
+   fine for a single-job-at-a-time worker, worth knowing if that assumption ever changes.
+
 ## 2026-08-06 — Richard (first real phone testing session: 3 real bugs found and fixed getting
 Expo Go working, then a light-theme + attempt-history UI pass on direct feedback)
 

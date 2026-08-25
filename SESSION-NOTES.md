@@ -13,6 +13,56 @@ For "what is true right now" rather than "what changed", read `STATE.md` instead
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-24 — Travis via agent (final review of #11 steps 1-5: two Critical bugs found and fixed)
+
+**TL;DR:** A whole-branch review of all 10 commits found **two Critical defects the per-task
+reviews could not see**, because each of those only ever looked at one task's diff. Both are
+fixed (`959f01f`). If you pulled anything between yesterday and now, pull again.
+
+**What was broken, and why it was invisible**
+
+1. **A validity gate was silently passing everything.** `checkReleaseIsRaise` compared
+   `values.wristYImage`, but the real skill file names that signal `wristY`. Since the
+   `devtools/review` runner started passing skill-driven features, both sides were `undefined`,
+   and `undefined >= undefined` is `false` - so the check returned "valid" for every clip,
+   including ones it should reject. Proven by inverting its arguments: the case that *must*
+   fail passed.
+   **The root cause generalises and is worth internalising:** replacing named `FrameFeatures`
+   fields with `values: Record<string, number>` turned what used to be a TS2339 compile error
+   into a silent runtime `undefined`. We have no `noUncheckedIndexedAccess`. Any code reading a
+   signal by name can now miss silently. It now takes the signal name as a parameter and throws
+   if the key is absent.
+
+2. **The drift guard between the skill file and the in-code defaults had quietly expired.** The
+   `PROTECTED_TEST_DEFAULT_*` tables are hand copies of `content/skills/basketball-free-throw.json`.
+   An assertion pinning them together was added earlier, then removed when the constants were
+   renamed - so at branch head you could set `seconds: 0.31` **and** corrupt two tolerance blocks
+   and still get 180/180 green. Three structural `toEqual` assertions are back, and both
+   mutations were re-run to confirm they now fail.
+
+**Also fixed:** every stale pointer to the deleted `content/skills.json` in `README.md`,
+`docs/AGENT-ONBOARDING.md`, `docs/ARCHITECTURE.md`, `docs/PIPELINE.md` and a runtime error string
+in `pipeline/src/diff.ts`. Several of those needed rewriting, not repointing - the old top-level
+`metricTolerances` block does not exist in any form now; tolerances live per-metric inside
+`metrics[]`.
+
+**What this means for you:** if you are starting a session cold, the docs `CLAUDE.md` sends you
+to are accurate again - before this they pointed at a file this branch deleted. If you are
+writing tennis, read the honest scope note below before assuming a skill file is enough.
+
+**Honest scope, unchanged by this fix wave:** authoring a skill JSON is roughly 20% of adding a
+sport. `validateSkill` checks four things and will happily accept `estimator: "kangaroo"`, a
+nonsense `laterality` block, and a `phaseOrder` naming phases that do not exist. `phaseOrder` and
+`alignmentSignal` have **zero production readers** - phase order is hardcoded in nine modules
+across `coach`, `app`, `api`, `workers`, `devtools` and `scripts`. `computePhaseMetrics` hardcodes
+`phases.release` for any `unit: 's'` metric. And `analyzeAttempt`/`analyzeReferenceClip` still take
+no skill at all, so a skill-file edit does not reach a live attempt. Those are the first things
+the next slice should fix, before anyone writes a second skill file.
+
+**Verified:** `npm test --workspace pipeline` 186 pass / 23 files (was 180 - the 6 new tests are
+the two fixes above) - `npm run check-state --workspace scripts` ok - golden oracle 9/9 with its
+frozen fixture untouched across all 11 commits.
+
 ## 2026-08-23 — Travis via agent (skill-registry #11 steps 1-5 done: deleted `content/skills.json`, killed the LEGACY_DEFAULT_* shim)
 
 **TL;DR:** This closes out the plan Tasks 1-6 started. Every real caller now loads the skill
@@ -936,65 +986,3 @@ keyed off the literal string).
    time on long clips) was raised alongside the validity-gate ask and explicitly deferred - real
    idea, genuinely separate scope (needs a way to find the relevant window before extracting,
    which is its own two-pass design), not started.
-
-## 2026-08-07 — Richard (backend performance pass: attempt extraction moved off the browser
-harness, ~6.7x faster, plus a real race found and fixed along the way)
-
-**TL;DR:** Upload-to-feedback latency was flagged as unacceptable. Measured first rather than
-guessing: the browser-based per-frame-seeking extraction `mocapWorker.ts` used was overwhelmingly
-the dominant cost (20-35s of it), and the Python extractor already built for reference clips
-(`extractor/`, never wired into the live attempt path) was sitting right there. Swapped it in,
-measured 6.7x faster on real clips against the real project, and - the more important finding -
-confirmed this closes a live correctness bug: references were already being measured with Python
-while attempts were measured with the browser, two different instruments grading the same
-comparison. Two smaller wins landed alongside it once real concurrent runs (not just mocked unit
-tests) were exercised.
-
-**What changed**
-
-- New `scripts/pythonExtraction.ts` (mirrors `browserExtraction.ts`'s own factoring) wraps
-  `extractor/extract_poses.py`. `workers/src/mocapWorker.ts` and `scripts/analyzeAttempt.ts` now
-  use it instead of Playwright/`extract.html`; `workers/` drops its Playwright dependency
-  entirely. `scripts/ingestReferences.ts` was already on Python - it now imports the shared
-  helper instead of carrying its own inline copy.
-- Measured, not assumed: extracted all 8 real clips in `scripts/downloads/` with both extractors
-  and diffed the resulting `ContractMetrics` as a fraction of each metric's tolerance-band width.
-  Several clips showed differences exceeding a full band width (one flipped `side` outright, one
-  detected 70/144 frames via browser vs 144/144 via Python on the identical file) - not two valid
-  readings disagreeing slightly, a real accuracy gap on top of the speed one. Full numbers and
-  reasoning: `docs/decisions/0012-attempt-extraction-uses-python.md`.
-- **Found a real bug while verifying end to end, not in a mock:** parallelized
-  `renderKeyFrameStills.ts`'s four still-renders (`Promise.all`, was sequential) as a secondary
-  win, then hit a real, intermittent `ENOENT` on a real run. Root cause: `Promise.all` fails fast
-  on the first rejection without waiting for sibling in-flight work, so a failing phase could let
-  the caller's own cleanup (which deletes the shared source video) run while other phases were
-  still mid-render. Fixed at the root, not the symptom: `renderAnnotatedFrame.ts`'s intermediate
-  temp filename is now a random UUID (collision-proof by construction), and the render loop uses
-  `Promise.allSettled` so one phase failing can't race the others - consistent with this
-  function's existing "skip one bad phase, don't fail the whole clip" philosophy. Verified with 4
-  consecutive clean real end-to-end runs after the fix, where the same sequence had failed
-  roughly 1-in-2 before it.
-- `workers/src/coachWorker.ts` starts its (stateless-by-design) video re-download concurrently
-  with the Claude call instead of after it - they're independent until rendering actually needs
-  both. A `.then`/no-op-`.catch` pair tracks the resolved temp path as soon as it's ready so a
-  Claude failure can't orphan a download finishing in the background afterward.
-- Every change verified against the real, live project (not just mocked tests) - real uploads,
-  real Supabase writes, real Claude calls, cleaned up after each run. `npm test` green across all
-  6 real workspaces (195 tests) plus 4 repeated real end-to-end passes.
-
-**What this means for you**
-
-1. **A full attempt now takes ~23-25s end to end** (was substantially more - the browser
-   extraction step alone took 20-35s, before anything else). Try it yourself:
-   `npx tsx analyzeAttempt.ts <label> --dry-run` from `scripts/`, or a real upload through the app.
-2. **`extractReferencePoses.ts` (legacy) and `devtools/review`'s live-run path are still on the
-   browser harness** - deliberately not touched this pass (the first is already being retired,
-   the second's SSE-streaming server code deserves its own focused look). Not silently
-   inconsistent - flagged in STATE.md.
-3. **The Claude call itself (~13-15s) is now the biggest remaining chunk.** Didn't touch it -
-   model/prompt changes are a coaching-quality decision, not an infra one, and deserve their own
-   explicit call rather than riding in on a performance pass. Worth knowing if more speed is
-   wanted next.
-4. If you're adding a `rebuildReferenceBand`/`pythonExtraction` caller: `extractLandmarksPython`
-   is synchronous (`spawnSync`, matching the pattern `ingestReferences.ts` already established) -
-   fine for a single-job-at-a-time worker, worth knowing if that assumption ever changes.
