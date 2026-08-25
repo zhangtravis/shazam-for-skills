@@ -56,9 +56,9 @@ skill content beyond basketball (`bilateral_symmetric`/`stance_handedness`, golf
   (1) Local Xcode: Expo SDK 57 needs Swift tools 6.2 via SPM, this Mac's Xcode 16.2/macOS 15.1.1
   only has 6.0 - hits both Simulator and device (needs macOS Tahoe 26 + Xcode 26, not attempted).
   A personal Apple Team CAN sign local builds otherwise (confirmed). (2) `eas build` needs
-  interactive Apple ID/2FA that stalled on a stale Keychain password - moot anyway, since EAS's
-  remote-build flow needs a paid account regardless. Untested: an actual device run; everything
-  short of that was tested for real, including against live Supabase. **Separately fixed:** the
+  interactive Apple ID/2FA that stalled on a stale Keychain password. **We have never used a paid
+  EAS account** - remote builds are untried, not proven blocked. Untested: an actual device run;
+  everything short of that was tested for real, including against live Supabase. **Separately fixed:** the
   real project (id `9b379ace-...`) was owned by personal account `rgu0114`, invisible to Travis's
   `rgu0114s-team` invite - confirmed via `eas project:info` refusing on the mismatch, not assumed.
   Made a fresh project under the team instead (`eas init --account rgu0114s-team`, new id in
