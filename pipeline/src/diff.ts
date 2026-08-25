@@ -43,7 +43,8 @@ export function aggregateToleranceBand(
   if (tolerance.tolerance > tolerance.ceiling) {
     throw new Error(
       `aggregateToleranceBand: tolerance (${tolerance.tolerance}) exceeds ceiling ` +
-        `(${tolerance.ceiling}) - clamp would return the wrong bound. Fix content/skills.json.`,
+        `(${tolerance.ceiling}) - clamp would return the wrong bound. Fix this metric's ` +
+        'tolerance block in content/skills/basketball-free-throw.json\'s metrics[].',
     );
   }
 

@@ -1,6 +1,18 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { computePhaseMetrics, followThroughHoldSeconds } from '../src/metrics';
+import { computePhaseMetrics, followThroughHoldSeconds, PROTECTED_TEST_DEFAULT_METRICS } from '../src/metrics';
+import { PROTECTED_TEST_DEFAULT_FRAME_SIGNALS } from '../src/features';
 import type { FrameFeatures, Phases } from '../src/types';
+import type { SkillDefinition, MetricDecl, FrameSignalDecl } from '../src/skill';
+
+const skill = JSON.parse(fs.readFileSync(
+  path.join(
+    path.dirname(new URL(import.meta.url).pathname),
+    '..', '..', 'content', 'skills', 'basketball-free-throw.json',
+  ),
+  'utf8',
+)) as SkillDefinition;
 
 function baseFrame(overrides: Partial<Record<string, number>> = {}, frameIdx = 0): FrameFeatures {
   return {
@@ -82,6 +94,36 @@ describe('computePhaseMetrics - visibility-gated frame selection', () => {
     const features: (FrameFeatures | null)[] = Array.from({ length: 25 }, (_, i) => baseFrame({}, i));
     features[PHASES.dip!] = null;
     expect(() => computePhaseMetrics(features, PHASES, 24)).toThrow();
+  });
+});
+
+// metrics.ts's PROTECTED_TEST_DEFAULT_METRICS is STILL a hand transcription
+// of the skill file's metrics[] - nothing else asserts the two agree, and
+// `analyzeAttempt.ts`/`analyzeReferenceClip.ts` (every real user attempt)
+// go through THIS array in production, not the skill file. A behavioural
+// test alone cannot catch a corrupted tolerance block here: `diff.ts` reads
+// `.tolerance` from a caller-supplied `MetricToleranceProfile`, not from
+// this array, so nothing downstream of computePhaseMetrics would even
+// notice `{ tolerance: 999, ceiling: 9999 }` sneaking in.
+//
+// `signal`/`visibility` are normalized through each side's own
+// frameSignals[] before comparing, same reasoning as strategies.test.ts's
+// PROTECTED_TEST_DEFAULT_PHASES check: the skill names the wrist-height
+// signal "wristY" (only followThroughHold references it), the default
+// names it "wristYImage" - a by-design display-name difference, not drift.
+describe('metrics.ts PROTECTED_TEST_DEFAULT_METRICS vs. the skill file', () => {
+  const fnOf = (frameSignals: FrameSignalDecl[], name: unknown): unknown =>
+    typeof name === 'string' ? (frameSignals.find((d) => d.name === name)?.fn ?? name) : name;
+  const normalize = (metrics: MetricDecl[], frameSignals: FrameSignalDecl[]) =>
+    metrics.map((m) => ({
+      ...m,
+      signal: fnOf(frameSignals, m.signal),
+      visibility: fnOf(frameSignals, m.visibility),
+    }));
+
+  it('is structurally identical to the skill file metrics[]', () => {
+    expect(normalize(PROTECTED_TEST_DEFAULT_METRICS, PROTECTED_TEST_DEFAULT_FRAME_SIGNALS))
+      .toEqual(normalize(skill.metrics, skill.frameSignals));
   });
 });
 

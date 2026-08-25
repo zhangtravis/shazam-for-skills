@@ -36,8 +36,16 @@ import { resolveStrategy } from './strategies';
  * still work. Every signal name here is chosen to equal the pre-refactor
  * flat field name (`wristYImage`, not the real skill file's `wristY`) for
  * exactly that reason.
+ *
+ * Exported ONLY so `pipeline/test/strategies.test.ts` can assert this array
+ * agrees with `content/skills/basketball-free-throw.json`'s `phases[]`
+ * (signal names normalized through each side's `frameSignals[]`, since the
+ * two conventions legitimately differ there - see features.ts's
+ * PROTECTED_TEST_DEFAULT_FRAME_SIGNALS doc comment). Structural, not
+ * behavioural: `seconds: 0.31` vs `0.3` at 24fps rounds to the same
+ * `followThrough` frame index, so only a structural comparison catches it.
  */
-const PROTECTED_TEST_DEFAULT_PHASES: PhaseDecl[] = [
+export const PROTECTED_TEST_DEFAULT_PHASES: PhaseDecl[] = [
   { name: 'release', strategy: 'global_extremum', params: { signal: 'wristYImage', extremum: 'min' } },
   { name: 'dip', strategy: 'nearest_local_extremum_back', params: { signal: 'wristYImage', from: 'release', extremum: 'max' } },
   { name: 'setup', strategy: 'nearest_local_extremum_back', params: { signal: 'kneeAngle', from: 'dip', extremum: 'max' } },

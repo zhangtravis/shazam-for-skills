@@ -95,7 +95,7 @@ caveat at the top of that file): `docs/design/README.md`.
 | `api/src/` | Fastify routes. Thin on purpose — composes `SupabaseStore`/`QueueStore`, never touches pipeline math or the DB directly. |
 | `workers/src/mocapWorker.ts`, `coachWorker.ts` | The two queue consumers (`pgmq` via Supabase). Stateless by design — `coachWorker` re-downloads stills rather than assuming `mocapWorker`'s temp files exist. |
 | `app/modules/pose-extractor/ios/PoseExtractionHarness.swift` | The one canonical extraction implementation. `mac-reference-harness/` sources this exact file by path, not a copy. |
-| `content/skills.json` | The only skill declared today (`basketball-free-throw`): coaching instructions, drill catalog, laterality config, per-metric tolerance widths. |
+| `content/skills/basketball-free-throw.json`, loaded via `skill-registry` (`loadSkill`/`listSkillIds`) | The only skill declared today: frame signals, phases, metrics (each with its own inline tolerance width), laterality config, coaching instructions, drill catalog. |
 
 **Deliberately skip — kept for history or as a deprecated comparison path, not production:**
 

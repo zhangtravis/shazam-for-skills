@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { checkAttemptValidity, checkReleaseIsRaise } from '../src/validity';
 import { resolveLaterality } from '../src/laterality';
@@ -6,9 +8,24 @@ import { detectPhases } from '../src/keyEvents';
 import { makeImageLandmarks, makeWorldLandmarks, BASKETBALL_LATERALITY_CONFIG } from './fixtures';
 import * as L from '../src/landmarks';
 import type { FrameLandmarks } from '../src/types';
+import type { SkillDefinition } from '../src/skill';
 import realRight from './fixtures/real-clip-free-throw-right.json';
 
 const FPS = 24;
+
+// The real skill file - loaded from disk here (test-only; pipeline/ itself
+// stays filesystem-free per CLAUDE.md) so the skill-driven tests below
+// exercise checkReleaseIsRaise the same way devtools/review/stages.ts
+// actually does: through the skill's real frame-signal name ("wristY"),
+// not the pre-Task-5 default's ("wristYImage"). Same pattern as
+// skill.test.ts / strategies.test.ts.
+const basketballSkill = JSON.parse(fs.readFileSync(
+  path.join(
+    path.dirname(new URL(import.meta.url).pathname),
+    '..', '..', 'content', 'skills', 'basketball-free-throw.json',
+  ),
+  'utf8',
+)) as SkillDefinition;
 
 /** A frame with the shooting wrist at a given image-y, plus a fixed
  * shoulder/ankle so body-height scale is well-defined. */
@@ -124,7 +141,7 @@ describe('checkReleaseIsRaise', () => {
       [shotFrame(0.6, 0), shotFrame(0.2, 1)],
       'right',
     );
-    const r = checkReleaseIsRaise(features, 0, 1);
+    const r = checkReleaseIsRaise(features, 0, 1, 'wristYImage');
     expect(r.valid).toBe(true);
   });
 
@@ -133,9 +150,56 @@ describe('checkReleaseIsRaise', () => {
       [shotFrame(0.3, 0), shotFrame(0.6, 1)], // wrist went DOWN
       'right',
     );
-    const r = checkReleaseIsRaise(features, 0, 1);
+    const r = checkReleaseIsRaise(features, 0, 1, 'wristYImage');
     expect(r.valid).toBe(false);
     expect(r.failure).toBe('no_arm_raise');
+  });
+
+  it('throws a pointed error rather than silently comparing undefined when wristSignal is not a declared frame signal', () => {
+    // Regression for #11: devtools/review/stages.ts used to call this with
+    // no signal parameter at all, hardcoding the pre-Task-5 default name
+    // "wristYImage" inside checkReleaseIsRaise itself - wrong for a real
+    // skill file, which names the same signal "wristY". Both sides then
+    // evaluated to `undefined`, `undefined >= undefined` was `false`, and
+    // the gate passed every attempt regardless of whether an arm-raise
+    // actually happened. This asserts the fix: an unresolvable signal name
+    // fails loudly instead of silently comparing undefined.
+    const features = extractFeatureSeries(
+      [shotFrame(0.6, 0), shotFrame(0.2, 1)],
+      'right',
+    );
+    expect(() => checkReleaseIsRaise(features, 0, 1, 'wristY')).toThrow(/frame signal "wristY" was not found/);
+  });
+
+  describe('on the skill-driven path (real skill file, not the pre-Task-5 default)', () => {
+    // The real skill declares the wrist-height frame signal as "wristY"
+    // (content/skills/basketball-free-throw.json's frameSignals[]), not
+    // "wristYImage" - extract features through that skill, exactly like
+    // devtools/review/stages.ts does via Task 7's skill parameter.
+    it('rejects a skill-driven "release" that is not actually higher than setup', () => {
+      const features = extractFeatureSeries(
+        [shotFrame(0.3, 0), shotFrame(0.6, 1)], // wrist went DOWN
+        'right',
+        basketballSkill,
+      );
+      // Sanity: the real skill names the signal "wristY", not "wristYImage".
+      expect(features[0]!.values.wristY).toBeDefined();
+      expect(features[0]!.values.wristYImage).toBeUndefined();
+
+      const r = checkReleaseIsRaise(features, 0, 1, 'wristY');
+      expect(r.valid).toBe(false);
+      expect(r.failure).toBe('no_arm_raise');
+    });
+
+    it('accepts a skill-driven release that really is higher than setup', () => {
+      const features = extractFeatureSeries(
+        [shotFrame(0.6, 0), shotFrame(0.2, 1)],
+        'right',
+        basketballSkill,
+      );
+      const r = checkReleaseIsRaise(features, 0, 1, 'wristY');
+      expect(r.valid).toBe(true);
+    });
   });
 });
 
@@ -149,7 +213,7 @@ describe('validity gate on real captured data (must not reject good clips)', () 
 
     const features = extractFeatureSeries(frames, side);
     const phases = detectPhases(features, FPS);
-    const post = checkReleaseIsRaise(features, phases.setup, phases.release);
+    const post = checkReleaseIsRaise(features, phases.setup, phases.release, 'wristYImage');
     expect(post.valid).toBe(true);
   });
 });

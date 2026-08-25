@@ -92,10 +92,18 @@ export function followThroughHoldSeconds(
  * `content/skills/basketball-free-throw.json` for fidelity, though
  * `computePhaseMetrics` itself never reads `.tolerance` - only
  * `diff.ts`/`reference-bands` do, from a caller-supplied
- * `MetricToleranceProfile`. NOT exported, NOT the primary path: a caller
- * that passes a real skill bypasses this entirely.
+ * `MetricToleranceProfile`. NOT the primary path: a caller that passes a
+ * real skill bypasses this entirely.
+ *
+ * Exported ONLY so `pipeline/test/metrics.test.ts` can assert this array
+ * agrees with `content/skills/basketball-free-throw.json`'s `metrics[]`
+ * (signal/visibility names normalized through each side's `frameSignals[]`,
+ * same reasoning as keyEvents.ts's PROTECTED_TEST_DEFAULT_PHASES). Structural
+ * comparison, not behavioural - a behavioural test can pass on a corrupted
+ * tolerance block if nothing downstream of it actually asserts a value that
+ * tolerance would reject.
  */
-const PROTECTED_TEST_DEFAULT_METRICS: MetricDecl[] = [
+export const PROTECTED_TEST_DEFAULT_METRICS: MetricDecl[] = [
   { name: 'elbowAngle', label: 'Elbow angle', unit: 'deg', phase: 'setup', signal: 'elbowAngle', visibility: 'armVisibility', tolerance: { tolerance: 10, ceiling: 25, min: 0, max: 180 } },
   { name: 'stanceWidthRatio', label: 'Stance width vs shoulders', unit: 'ratio', phase: 'setup', signal: 'stanceWidthRatio', visibility: 'stanceVisibility', tolerance: { tolerance: 0.15, ceiling: 0.35, min: 0 } },
   { name: 'kneeBend', label: 'Knee bend', unit: 'deg', phase: 'dip', signal: 'kneeAngle', visibility: 'legVisibility', tolerance: { tolerance: 10, ceiling: 25, min: 0, max: 180 } },

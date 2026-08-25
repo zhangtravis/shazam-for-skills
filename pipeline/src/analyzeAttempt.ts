@@ -83,7 +83,12 @@ export function analyzeAttempt(
   const features = extractFeatureSeries(canonicalFrames, side);
   const phases = detectPhases(features, fps);
 
-  const releaseCheck = checkReleaseIsRaise(features, phases.setup, phases.release);
+  // No explicit skill is threaded through this function yet (Task 5's
+  // concern (b), still open - see keyEvents.ts's PROTECTED_TEST_DEFAULT_PHASES
+  // doc comment), so `features`/`phases` above came from the pre-Task-5
+  // default, whose wrist-height signal is named "wristYImage" (not the real
+  // skill file's "wristY" - see validity.ts's checkReleaseIsRaise doc comment).
+  const releaseCheck = checkReleaseIsRaise(features, phases.setup, phases.release, 'wristYImage');
   if (!releaseCheck.valid) return { valid: false, validity: releaseCheck };
 
   const metrics = computePhaseMetrics(features, phases, fps);

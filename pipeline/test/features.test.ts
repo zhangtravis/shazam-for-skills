@@ -1,9 +1,33 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { extractFeatureSeries } from '../src/features';
+import { extractFeatureSeries, PROTECTED_TEST_DEFAULT_FRAME_SIGNALS } from '../src/features';
 import { elbowAngle, kneeAngle, elbowFlare, stanceWidthRatio, wristYImage } from '../src/angles';
 import { makeWorldLandmarks, makeImageLandmarks } from './fixtures';
 import * as L from '../src/landmarks';
 import type { FrameLandmarks } from '../src/types';
+import type { SkillDefinition } from '../src/skill';
+
+const skill = JSON.parse(fs.readFileSync(
+  path.join(
+    path.dirname(new URL(import.meta.url).pathname),
+    '..', '..', 'content', 'skills', 'basketball-free-throw.json',
+  ),
+  'utf8',
+)) as SkillDefinition;
+
+// PROTECTED_TEST_DEFAULT_FRAME_SIGNALS (features.ts) is a hand transcription
+// of the skill file's frameSignals[] - nothing else asserts the two agree.
+// Compare the `fn` (measurement function) each entry resolves to, not the
+// raw `name`: the two conventions legitimately use different display names
+// for the same measurement (the skill names it "wristY", the pre-Task-5
+// default names it "wristYImage" - see PROTECTED_TEST_DEFAULT_FRAME_SIGNALS'
+// own doc comment), so comparing `name` directly would fail on a
+// non-drift, by-design difference. Comparing `fn`, in order, is what
+// actually determines what gets computed.
+it('features.ts PROTECTED_TEST_DEFAULT_FRAME_SIGNALS resolves the same measurement fns, in the same order, as the skill file', () => {
+  expect(PROTECTED_TEST_DEFAULT_FRAME_SIGNALS.map((d) => d.fn)).toEqual(skill.frameSignals.map((d) => d.fn));
+});
 
 function detectedFrame(overrides: {
   world?: Partial<Record<number, [number, number, number]>>;

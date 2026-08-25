@@ -63,8 +63,9 @@ devtools/           Standing local tools for human QA (e.g. devtools/review,
 supabase/           SQL migrations - the Supabase CLI's own expected layout,
                     and (as of this session) actually applied through it -
                     see `supabase migration list --db-url ...`.
-content/            skills.json - instructions + drill catalog + laterality
-                    config, read by scripts/, workers/, and api/.
+content/            skills/*.json - one file per skill (frame signals, phases,
+                    metrics, laterality config, instructions, drill catalog),
+                    loaded via skill-registry's loadSkill/listSkillIds.
 docs/               This file + PIPELINE.md (pose-analysis implementation
                     guide) + design/ (system diagrams) + decisions/ (ADRs).
 ```
@@ -93,7 +94,8 @@ workspaces.
 ## Two pipeline entrypoints
 
 Both take a skill's declared `LateralityConfig` (`pipeline/src/laterality.ts`
-- see `content/skills.json`'s `laterality` field) alongside the raw
+- see `content/skills/basketball-free-throw.json`'s `laterality` field)
+alongside the raw
 landmarks, since which side is the working limb is no longer a hardcoded
 function - see "Canonicalization and laterality" below.
 
@@ -389,7 +391,7 @@ test exist, both are expected:
   on real, noisy data.
 - **Declaration validation** - `lateralityDeclarations.test.ts` is a
   different kind of test from the two above: it doesn't check the pipeline's
-  CODE, it checks a skill's `content/skills.json` DATA against real
+  CODE, it checks a skill's `content/skills/basketball-free-throw.json` DATA against real
   ground-truth clips (real-clip fixtures plus their mirror images, via
   `pipeline/src/mirror.ts`) and fails if the declared `laterality.signal`
   is measurably wrong, or if the evidence it cites

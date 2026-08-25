@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { STRATEGIES, resolveStrategy } from '../src/strategies';
-import { detectPhases } from '../src/keyEvents';
-import { extractFeatureSeries } from '../src/features';
+import { detectPhases, PROTECTED_TEST_DEFAULT_PHASES } from '../src/keyEvents';
+import { extractFeatureSeries, PROTECTED_TEST_DEFAULT_FRAME_SIGNALS } from '../src/features';
 import { resolveLaterality } from '../src/laterality';
-import type { SkillDefinition } from '../src/skill';
+import type { SkillDefinition, PhaseDecl, FrameSignalDecl } from '../src/skill';
 import type { FrameFeatures, FrameLandmarks } from '../src/types';
 import {
   BASKETBALL_LATERALITY_CONFIG, REAL_CLIP_FRAMES, REAL_CLIP_FPS, REAL_CLIP_SIDE,
@@ -66,15 +66,32 @@ describe('phase strategies', () => {
     expect(() => resolveStrategy('nope')).toThrow(/unknown phase strategy "nope"/);
   });
 
-  // PHASE_DECLS (keyEvents.ts's pre-Task-5 hand transcription of the skill
-  // file's phases[]) is gone as of this task: detectPhases now takes a skill
-  // parameter and walks skill.phases directly, so there is no second copy
-  // left to drift and nothing left to assert here. The "reproduces
-  // detectPhases exactly on real clips" describe block below is this task's
-  // replacement cross-check - it drives the strategies from the skill FILE
-  // via locatePhasesFromDeclaration and compares the result against
-  // detectPhases's own output on real clips, which a signal-name or
-  // seconds-vs-frame-rounding drift would fail just as surely.
+  // keyEvents.ts's PROTECTED_TEST_DEFAULT_PHASES is STILL a hand
+  // transcription of the skill file's phases[] - Task 5/7 renamed it (from
+  // PHASE_DECLS) and repurposed it as detectPhases's fallback for the two
+  // protected pre-refactor tests, but did not delete it, so the drift risk
+  // 181fb35 guarded against is still live. `analyzeAttempt.ts` and
+  // `analyzeReferenceClip.ts` both still call `detectPhases` without a
+  // skill, i.e. through THIS array, in production - so a silent drift here
+  // silently changes what a real user's attempt measures.
+  //
+  // Signal names are normalized through each side's own frameSignals[]
+  // before comparing: the skill names the wrist-height signal "wristY", the
+  // default names it "wristYImage" (see PROTECTED_TEST_DEFAULT_FRAME_SIGNALS'
+  // doc comment) - that's a by-design display-name difference, not drift, so
+  // a raw string comparison would fail for the wrong reason. Everything
+  // else (strategy, extremum, seconds, from) is compared verbatim.
+  it('keyEvents.ts PROTECTED_TEST_DEFAULT_PHASES is structurally identical to the skill file phases[]', () => {
+    const fnOf = (frameSignals: FrameSignalDecl[], name: unknown): unknown =>
+      typeof name === 'string' ? (frameSignals.find((d) => d.name === name)?.fn ?? name) : name;
+    const normalize = (phases: PhaseDecl[], frameSignals: FrameSignalDecl[]) =>
+      phases.map((p) => ({
+        ...p,
+        params: p.params ? { ...p.params, signal: fnOf(frameSignals, p.params.signal) } : p.params,
+      }));
+    expect(normalize(PROTECTED_TEST_DEFAULT_PHASES, PROTECTED_TEST_DEFAULT_FRAME_SIGNALS))
+      .toEqual(normalize(skill.phases, skill.frameSignals));
+  });
 });
 
 // R4: nearestLocalMaxBackward only ever searches for a MAX. A skill declaring

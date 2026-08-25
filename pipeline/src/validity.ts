@@ -177,11 +177,23 @@ export function checkAttemptValidity(frames: FrameLandmarks[], side: Side): Vali
  * i.e. an arm-raise really happened between those phases. Catches cases
  * where wrist travel existed (passing the pre-check) but not as a
  * setup->release raise (e.g. the arc came from bending down, not shooting up).
+ *
+ * `wristSignal` names the declared frame signal that carries wrist height -
+ * the same pattern `followThroughHoldSeconds` (metrics.ts) already uses
+ * correctly for the same reason: which name is correct depends on which
+ * skill produced `features`. A real skill file names it "wristY"
+ * (content/skills/basketball-free-throw.json); the pre-Task-5 default
+ * (features.ts's PROTECTED_TEST_DEFAULT_FRAME_SIGNALS) names it
+ * "wristYImage". `devtools/review/stages.ts` is a real caller on the
+ * skill-driven path - passing the wrong constant here used to silently
+ * compare `undefined >= undefined` (false), letting every attempt through
+ * this gate regardless of whether an arm-raise actually happened.
  */
 export function checkReleaseIsRaise(
   features: (FrameFeatures | null)[],
   setupFrame: number,
   releaseFrame: number,
+  wristSignal: string,
 ): ValidityResult {
   const setup = features[setupFrame];
   const release = features[releaseFrame];
@@ -189,13 +201,17 @@ export function checkReleaseIsRaise(
   if (!setup || !release) {
     return { valid: false, failure: 'no_person', message: "Couldn't read the key moments of that shot. Re-record with your full body in frame.", detectionRate, wristTravelBodyFractions: 0 };
   }
+  const setupWristY = setup.values[wristSignal];
+  const releaseWristY = release.values[wristSignal];
+  if (setupWristY === undefined || releaseWristY === undefined) {
+    throw new Error(
+      `checkReleaseIsRaise: frame signal "${wristSignal}" was not found on the setup/release features - ` +
+        'declared in the skill\'s frameSignals[]? extractFeatureSeries was called with a different skill ' +
+        'than this wristSignal was named for.',
+    );
+  }
   // smaller image-y = higher up. Require release meaningfully above setup.
-  // `wristYImage` here is the pre-Task-5 default frame-signal name (see
-  // features.ts's PROTECTED_TEST_DEFAULT_FRAME_SIGNALS) - this function is
-  // only ever called with features extracted via that default
-  // (analyzeAttempt.ts calls extractFeatureSeries without a skill), never
-  // via an explicit skill.
-  if (release.values.wristYImage >= setup.values.wristYImage) {
+  if (releaseWristY >= setupWristY) {
     return {
       valid: false,
       failure: 'no_arm_raise',

@@ -57,33 +57,67 @@ which skill it is running:
 
 ### 0.2 Where these declarations live today — read this before trusting the table
 
-**Two of the five are data; three are still TypeScript.**
+**All five are now declared as data, per skill, in `content/skills/<id>.json`
+— but 1 and 2 only select from a still-TypeScript fixed library; they are not
+free-form code.** This table reflects issue #11 sequencing steps 1–5 (done);
+steps 6–8 (`referenceView`'s mixed-view warning, `bilateral_symmetric`
+laterality, and a second skill to actually prove the bet) are still open —
+see `docs/superpowers/specs/2026-08-23-skill-registry-design.md`.
 
-| # | Declaration | Lives in | Data? |
+| # | Declaration | Data lives in | Fixed library it selects from (still TypeScript) |
 |---|---|---|---|
-| 1 | Joint chains and derived signals | `pipeline/src/angles.ts`, `landmarks.ts`, `features.ts` | no |
-| 2 | Phase set + detection strategy | `Phase` union in `pipeline/src/types.ts`, `keyEvents.ts` | no |
-| 3 | Metric set | `ContractMetrics` in `pipeline/src/types.ts`, `metrics.ts` | no |
-| 4 | Laterality model | `content/skills.json`'s `laterality` block, typed as `LateralityConfig` (`pipeline/src/laterality.ts:15`) | **yes** |
-| 5 | Coaching assets | `content/skills.json`'s `instructions` + `drillCatalog` | **yes** |
+| 1 | Joint chains and derived signals | `frameSignals[]` (name + which measurement fn + params) | `MEASUREMENTS` registry, `pipeline/src/measurements.ts` (delegates to `angles.ts`/`landmarks.ts`) |
+| 2 | Phase set + detection strategy | `phases[]` + `phaseOrder` (name + strategy + params) | `STRATEGIES` registry, `pipeline/src/strategies.ts` |
+| 3 | Metric set | `metrics[]` (name, phase, signal, visibility, inline tolerance) | none — `computePhaseMetrics` (`pipeline/src/metrics.ts`) walks `metrics[]` generically, no per-metric code |
+| 4 | Laterality model | `laterality` block, typed as `LateralityConfig` (`pipeline/src/laterality.ts:15`) | `resolveLaterality`; only `model: 'dominant_limb'` is implemented |
+| 5 | Coaching assets | `instructions` + `drillCatalog` | none |
 
 Declaration 4 became data when `resolveLaterality` replaced the old
 visibility-based `pickShootingSide` — see §4.2 and ADR 0003. It is declared
 per-skill, but only `model: 'dominant_limb'` is implemented, since it is the only
-model any skill currently declares.
+model any skill currently declares (`bilateral_symmetric` is step 7, still open).
 
-`content/skills.json` is read at runtime by `workers/src/mocapWorker.ts`,
-`workers/src/coachWorker.ts`, `api/src/routes/skills.ts` and
-`scripts/ingestReferences.ts` — it is production configuration, not a fixture.
+Declarations 1–3 became data in issue #11 steps 1–5: `pipeline/src/skill.ts`
+defines `SkillDefinition`/`FrameSignalDecl`/`PhaseDecl`/`MetricDecl`;
+`extractFeatureSeries` (`features.ts`) computes exactly a skill's declared
+`frameSignals`, `detectPhases` (`keyEvents.ts`) walks a skill's declared
+`phases[]` and dispatches to `STRATEGIES` by name, and `computePhaseMetrics`
+(`metrics.ts`) walks a skill's declared `metrics[]`. Each still calls into a
+fixed, hand-written library for the actual per-signal math or per-strategy
+search — a skill cannot invent a wholly new measurement or search strategy
+without a TypeScript change to that library, only choose among what's already
+registered there.
 
-**A second skill still cannot be added without editing TypeScript**, for two
-reasons: declarations 1–3 above, and the file itself is a single JSON object
-rather than a list of skills.
+`content/skills/*.json` is read at runtime, via `skill-registry`'s
+`loadSkill`/`listSkillIds`, by `workers/src/coachWorker.ts`,
+`api/src/routes/skills.ts`, and `scripts/ingestReferencesIOS.ts` (the
+deprecated Python-path equivalent, `scripts/ingestReferences.ts`, also reads
+it) — it is production configuration, not a fixture.
+`workers/src/mocapWorker.ts` no longer reads it: since ADR 0015 moved pose
+extraction and laterality resolution on-device, the worker only needs a
+skill id for storage paths, not the skill's declared content.
 
-Moving 1–4 into `skills/<id>.yaml` is **issue #11** (registry + phase-strategy
-library); ADR `docs/decisions/0003-laterality-model.md` already specifies the
-laterality half of it and is Accepted. Issue #22 is the proof: a non-basketball
-skill that works with **zero** TypeScript changes.
+**A second skill can now be added with zero TypeScript changes, but only if
+it stays inside what's already registered.** `content/skills/` is one file
+per skill (`skill-registry`'s `listSkillIds` reads the directory), not the
+single-JSON-object file it used to be, so adding a skill is "drop a new
+`content/skills/<id>.json`," not "grow the existing one." That file is
+enough as long as the skill: needs only measurements already in
+`MEASUREMENTS` and phase strategies already in `STRATEGIES` (declarations 1
+and 2's fixed libraries, per §0.2's table above), and needs only
+`model: 'dominant_limb'` laterality (declaration 4 — `bilateral_symmetric`
+isn't implemented yet). A skill that needs a new measurement, a new phase
+strategy, a new laterality model, or (until step 6 lands) a `referenceView`
+mix-warning still needs a TypeScript change to the relevant library.
+
+This — registry + phase-strategy library + data-driven metrics — is **issue
+#11**, sequencing steps 1–5 of
+`docs/superpowers/specs/2026-08-23-skill-registry-design.md` (done); ADR
+`docs/decisions/0003-laterality-model.md` already specifies the laterality
+half and is Accepted. Issue #22 is the proof this was actually built for: a
+non-basketball skill (`golf-iron-swing.json`, spec step 8) that works with
+**zero** TypeScript changes — not yet authored, since it needs real ground-truth
+clips (steps 6–8 are still open).
 
 Nothing in §1–§13 assumes the registry exists. The sections are written against
 the five declarations because that is the shape the mechanics actually have —
@@ -118,7 +152,7 @@ stated risk).
   to trade off differently. This is a one-time ~9MB download, not something to
   fetch per run.
   - This bundle covers **whole-body skills** — the 33-point body topology, which
-    is what `estimator: "body"` in `content/skills.json` means. A skill whose
+    is what `estimator: "body"` in `content/skills/basketball-free-throw.json` means. A skill whose
     coaching depends on fingers or gaze (a grip, a stick handle, a throwing
     release measured at the fingertips) needs a *different* estimator bundle,
     and everything downstream of §3 would be reading a different landmark
@@ -269,7 +303,7 @@ per-skill config (`LateralityConfig` - `model`, `limbSet`, `signal`,
 "shooting arm" to legs, to bilateral skills, and to skills where the
 left/right asymmetry itself is the metric). Only `model: 'dominant_limb'`
 is implemented today, since it's the only one any skill declares. The
-production skill config (`content/skills.json`) uses `signal: 'excursion'`
+production skill config (`content/skills/basketball-free-throw.json`) uses `signal: 'excursion'`
 - see below for why, and for why `peak_height` (the original choice) was
 wrong in a way that isn't just an implementation bug.
 
@@ -381,7 +415,7 @@ NEXT skill from declaring the wrong signal just as confidently and just as
 silently** - see GitHub issue #37 and
 `docs/decisions/0009-laterality-signal-validation.md`. A per-skill `signal`
 choice is only as trustworthy as the evidence behind it, so
-`content/skills.json`'s `laterality` block now cites that evidence
+`content/skills/basketball-free-throw.json`'s `laterality` block now cites that evidence
 (`validatedAgainstFixtures`, `worstMarginRatio`), and
 `pipeline/test/lateralityDeclarations.test.ts` re-derives it from real
 fixtures (plus their mirror images - `pipeline/src/mirror.ts` - for free,
@@ -611,9 +645,13 @@ in the shared detector.
   metric's physically possible range. `K = 1.0`. The aggregation math stays
   skill-agnostic: it operates on named metric values and never needs to know
   what they measure.
-- **`tolerance` and `ceiling` are declared per skill**, in
-  `content/skills.json`'s `metricTolerances`, and passed into `pipeline` as a
-  parameter — `pipeline/` never reads config from disk. `tolerance` is the
+- **`tolerance` and `ceiling` are declared per skill**, inline on each entry
+  in `content/skills/basketball-free-throw.json`'s `metrics[]` (a
+  `{ tolerance, ceiling, min, max? }` block per metric — there is no
+  separate top-level tolerances map any more). The caller (e.g.
+  `scripts/ingestReferencesIOS.ts`) rebuilds a `MetricToleranceProfile` from
+  `skill.metrics` and passes it into `pipeline` as a parameter — `pipeline/`
+  never reads config from disk. `tolerance` is the
   minimum half-width ("a difference smaller than this is not worth
   coaching"), which is also what a one-clip band falls back to instead of
   collapsing to zero. `ceiling` is the maximum, which stops disagreeing clips
@@ -816,7 +854,8 @@ phase-label matching (§8) must always work standalone.
   pixels.
 - The skill's declared coaching assets are what make this call
   skill-specific — the cue instructions, and the drill catalog whose entries are
-  keyed by metric name (`fixes: ["elbowFlare", ...]` in `content/skills.json`).
+  keyed by metric name (`fixes: ["elbowFlare", ...]` in
+  `content/skills/basketball-free-throw.json`).
   The call itself takes diffs plus assets and is otherwise identical for every
   skill.
 - The model's structured output should include a single **priority joint**

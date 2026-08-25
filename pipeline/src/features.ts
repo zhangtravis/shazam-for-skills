@@ -33,10 +33,14 @@ export function minVisibility(image: Landmark[], idxs: number[]): number {
  * Every `name` intentionally equals its `fn` - unlike a real skill file's
  * `frameSignals` (e.g. basketball's `wristY` -> `wristYImage`), this
  * default has no display-name/measurement-key distinction to preserve,
- * only byte-identical output for those callers. NOT exported, NOT the
- * primary path.
+ * only byte-identical output for those callers. NOT the primary path.
+ * Exported ONLY so `pipeline/test/features.test.ts` can assert this array
+ * agrees with `content/skills/basketball-free-throw.json`'s `frameSignals[]`
+ * (see that test - a hand transcription with nothing checking it against the
+ * skill file is exactly how `checkReleaseIsRaise` shipped silently broken,
+ * fixed in the same change as this export).
  */
-const PROTECTED_TEST_DEFAULT_FRAME_SIGNALS: FrameSignalDecl[] = [
+export const PROTECTED_TEST_DEFAULT_FRAME_SIGNALS: FrameSignalDecl[] = [
   { name: 'elbowAngle', fn: 'elbowAngle' },
   { name: 'kneeAngle', fn: 'kneeAngle' },
   { name: 'elbowFlare', fn: 'elbowFlare' },

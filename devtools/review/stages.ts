@@ -188,7 +188,18 @@ export function runStages(frames: FrameLandmarks[], opts: RunStagesOptions, onSt
   });
 
   if (!opts.isReference) {
-    const releaseCheck = checkReleaseIsRaise(features, phases.setup, phases.release);
+    // The "release" phase is itself located as the extremum of the skill's
+    // wrist-height signal (params.signal on the 'release' PhaseDecl) - reuse
+    // that exact name here rather than hardcoding "wristYImage", which is
+    // the pre-Task-5 default's name, not this skill's (basketball declares
+    // it "wristY" - see content/skills/basketball-free-throw.json). Passing
+    // the wrong name used to make checkReleaseIsRaise silently compare
+    // undefined >= undefined and pass every attempt (see validity.ts).
+    const releaseSignal = opts.skill.phases.find((p) => p.name === 'release')?.params?.signal;
+    if (typeof releaseSignal !== 'string') {
+      throw new Error('runStages: skill has no "release" phase declaring a string params.signal - cannot run the release-is-raise check');
+    }
+    const releaseCheck = checkReleaseIsRaise(features, phases.setup, phases.release, releaseSignal);
     push({
       name: 'releaseIsRaise',
       label: 'Release-is-raise check',
