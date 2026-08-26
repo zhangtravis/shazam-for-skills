@@ -41,19 +41,33 @@ function sh(cmd: string, args: string[], cwd?: string): string {
   return execFileSync(cmd, args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PATH: `/opt/homebrew/bin:${process.env.PATH}` } });
 }
 
+const SIM_NAME = 'shazam-mac-reference-harness';
+
+/** Runtime identifiers look like `com.apple.CoreSimulator.SimRuntime.iOS-17-2`;
+ * xcodebuild's `-destination OS=` wants `17.2`. */
+export function osVersionFromRuntimeId(runtimeId: string): string {
+  const m = /iOS-(\d+)-(\d+)/.exec(runtimeId);
+  if (!m) throw new Error(`iosExtraction: could not read an iOS version out of runtime id "${runtimeId}"`);
+  return `${m[1]}.${m[2]}`;
+}
+
 /** A stable, dedicated Simulator so repeated ingestion runs don't each pay
- * for creating a new device. Created once, reused. */
-function ensureSimulator(): string {
+ * for creating a new device. Created once, reused.
+ *
+ * Returns the runtime's OS version alongside the udid because `buildHarness`
+ * needs it - see that function's comment for why the build destination has to
+ * name the OS explicitly. */
+function ensureSimulator(): { udid: string; osVersion: string } {
   const list = JSON.parse(sh('xcrun', ['simctl', 'list', 'devices', 'available', '--json']));
-  for (const runtime of Object.values(list.devices) as any[]) {
-    const existing = runtime.find((d: any) => d.name === 'shazam-mac-reference-harness');
-    if (existing) return existing.udid;
+  for (const [runtimeId, devices] of Object.entries(list.devices) as [string, any[]][]) {
+    const existing = devices.find((d: any) => d.name === SIM_NAME);
+    if (existing) return { udid: existing.udid, osVersion: osVersionFromRuntimeId(runtimeId) };
   }
   const runtimes = JSON.parse(sh('xcrun', ['simctl', 'list', 'runtimes', '--json']));
   const iosRuntime = runtimes.runtimes.find((r: any) => r.identifier.includes('iOS'));
   if (!iosRuntime) throw new Error('iosExtraction: no iOS Simulator runtime installed - run `xcodebuild -downloadPlatform iOS`');
-  const udid = sh('xcrun', ['simctl', 'create', 'shazam-mac-reference-harness', 'com.apple.CoreSimulator.SimDeviceType.iPhone-15', iosRuntime.identifier]).trim();
-  return udid;
+  const udid = sh('xcrun', ['simctl', 'create', SIM_NAME, 'com.apple.CoreSimulator.SimDeviceType.iPhone-15', iosRuntime.identifier]).trim();
+  return { udid, osVersion: osVersionFromRuntimeId(iosRuntime.identifier) };
 }
 
 function bootIfNeeded(udid: string): void {
@@ -64,8 +78,26 @@ function bootIfNeeded(udid: string): void {
 
 /** Rebuilds the harness app fresh every call - see this file's own top
  * comment for why that per-call cost is acceptable here. Returns the built
- * .app path. */
-function buildHarness(udid: string, onDiagnostic?: (line: string) => void): string {
+ * .app path.
+ *
+ * The destination NAMES THE OS EXPLICITLY (`OS=17.2,name=...`). Both
+ * obvious alternatives are broken when Xcode's bundled SDK is newer than
+ * any installed Simulator runtime - measured on Xcode 16.2 (iOS 18.2 SDK)
+ * with only an iOS 17.2 runtime present:
+ *   - `id=<udid>`  -> "Unable to find a destination matching ... { platform:
+ *     iOS Simulator, id:<udid> }", for a simulator that demonstrably exists,
+ *     boots, and runs the built app.
+ *   - `generic/platform=iOS Simulator` -> same refusal. It appeared to work
+ *     twice before failing, so do not trust an incidental success here.
+ * `xcodebuild -showdestinations` reports NO eligible destinations at all on
+ * this configuration, yet an explicitly named OS+name destination builds
+ * fine - Xcode's destination ENUMERATION only covers the newest SDK's
+ * platform, while explicit resolution still works. Hence pinning.
+ *
+ * The clean fix is `xcodebuild -downloadPlatform iOS` to install the
+ * matching runtime; this keeps the tool working without a multi-GB
+ * download on a machine that already has a usable older runtime. */
+function buildHarness(osVersion: string, onDiagnostic?: (line: string) => void): string {
   onDiagnostic?.('xcodegen generate...');
   sh('xcodegen', ['generate'], HARNESS_DIR);
   onDiagnostic?.('pod install...');
@@ -73,7 +105,7 @@ function buildHarness(udid: string, onDiagnostic?: (line: string) => void): stri
   onDiagnostic?.('xcodebuild (this takes a while)...');
   sh(
     'xcodebuild',
-    ['-workspace', 'MacReferenceHarness.xcworkspace', '-scheme', SCHEME, '-sdk', 'iphonesimulator', '-destination', `platform=iOS Simulator,id=${udid}`, 'build'],
+    ['-workspace', 'MacReferenceHarness.xcworkspace', '-scheme', SCHEME, '-sdk', 'iphonesimulator', '-destination', `platform=iOS Simulator,OS=${osVersion},name=${SIM_NAME}`, 'build'],
     HARNESS_DIR,
   );
   const derivedDataBase = path.join(os.homedir(), 'Library/Developer/Xcode/DerivedData');
@@ -108,9 +140,9 @@ export async function extractClipLandmarksIOS(mp4Path: string, options: IOSExtra
     fs.copyFileSync(modelSrc, modelDst);
   }
 
-  const udid = ensureSimulator();
+  const { udid, osVersion } = ensureSimulator();
   bootIfNeeded(udid);
-  const appPath = buildHarness(udid, options.onDiagnostic);
+  const appPath = buildHarness(osVersion, options.onDiagnostic);
 
   try {
     execFileSync('xcrun', ['simctl', 'terminate', udid, BUNDLE_ID], { stdio: 'ignore' });

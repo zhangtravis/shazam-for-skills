@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 /// Mac-side reference-clip ingestion tool - runs in the iOS Simulator (see
@@ -18,13 +19,45 @@ struct MacReferenceHarnessApp: App {
     }
 }
 
-/// All 8 real clips are 24fps (measured via ffprobe throughout this
-/// session's experiments) - a real production run should read this from a
-/// per-clip sidecar (or call `AVAssetTrack.nominalFrameRate` directly, same
-/// as `PoseExtractorModule.probeFps`) rather than trust a hardcoded
-/// constant forever; kept simple here since every real clip in this repo
-/// happens to share one frame rate today.
-private let DEFAULT_FPS = 24.0
+/// The clip's real frame rate, read from the asset itself.
+///
+/// Was a hardcoded `DEFAULT_FPS = 24.0`, correct while every reference clip
+/// came from Google Flow at 24fps. The first 30fps clip - a YouTube golf
+/// down-the-line swing - broke it: this harness reported 24 for a clip that
+/// ffprobe, the container metadata and the Python extractor all agree is
+/// 30fps / 210 frames / 7.000s.
+///
+/// The landmarks were fine (measured mean image-landmark divergence vs the
+/// Python extractor on that clip: 0.0018 normalized, ~3.5px at 1920 wide),
+/// which is exactly what made the bug quiet. `fps` is not inert metadata:
+/// it feeds `frameTimestampMs` (and so MediaPipe's VIDEO-mode tracking
+/// timestamps), every `unit: "s"` metric, and the time-based
+/// `fixed_offset_after` phase strategy. All were 25% out.
+///
+/// Same source as `PoseExtractorModule.probeFps` - AVAssetTrack's
+/// nominalFrameRate - so the reference path and the attempt path cannot
+/// disagree about what frame rate a clip is. That is the same "one
+/// instrument, not two comparable ones" reasoning ADR 0015 applies to the
+/// landmarks themselves.
+///
+/// Throws rather than falling back to a default. A wrong-but-plausible
+/// frame rate is precisely the failure this replaces, and it survived
+/// because nothing ever announced it.
+private func probeFps(_ videoURL: URL) throws -> Double {
+    let asset = AVURLAsset(url: videoURL)
+    guard let track = asset.tracks(withMediaType: .video).first else {
+        throw NSError(domain: "MacReferenceHarness", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "no video track in \(videoURL.lastPathComponent)",
+        ])
+    }
+    let fps = Double(track.nominalFrameRate)
+    guard fps > 0 else {
+        throw NSError(domain: "MacReferenceHarness", code: 2, userInfo: [
+            NSLocalizedDescriptionKey: "nominalFrameRate was \(fps) for \(videoURL.lastPathComponent) - cannot extract without a real frame rate",
+        ])
+    }
+    return fps
+}
 
 @MainActor
 private final class HarnessState: ObservableObject {
@@ -64,13 +97,14 @@ private final class HarnessState: ObservableObject {
                 let label = videoURL.deletingPathExtension().lastPathComponent
                 do {
                     let t0 = Date()
-                    let result = try PoseExtractionHarness.extract(videoURL: videoURL, fps: DEFAULT_FPS, modelURL: modelURL, delegate: delegate)
+                    let fps = try probeFps(videoURL)
+                    let result = try PoseExtractionHarness.extract(videoURL: videoURL, fps: fps, modelURL: modelURL, delegate: delegate)
                     let elapsed = Date().timeIntervalSince(t0)
                     let detected = result.results.filter(\.detected).count
                     let data = try JSONEncoder().encode(result)
                     let outURL = outDir.appendingPathComponent("\(label).\(delegate.rawValue).landmarks.json")
                     try data.write(to: outURL)
-                    await self.append("OK \(label) [\(delegate.rawValue)]: \(detected)/\(result.frameCount) detected, \(String(format: "%.1f", elapsed))s -> \(outURL.lastPathComponent)")
+                    await self.append("OK \(label) [\(delegate.rawValue)]: \(detected)/\(result.frameCount) detected @ \(String(format: "%g", fps))fps, \(String(format: "%.1f", elapsed))s -> \(outURL.lastPathComponent)")
                 } catch {
                     await self.append("ERROR \(label) [\(delegate.rawValue)]: \(error)")
                 }

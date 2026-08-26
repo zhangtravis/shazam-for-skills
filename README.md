@@ -103,17 +103,51 @@ rehearsal; the app itself extracts on-device, not through this script.
 > Either can change measured metrics. Re-derive with
 > `npm run rebuild-band --workspace scripts [skill]` — no re-ingest needed.
 
-To run the app against a real local backend (needs the reference clips above already seeded,
-plus `0005_attempt_processing_status.sql` through `0009_pose_extraction_source_and_stills_queue.sql`
-applied - see `0006`'s header for a manual dashboard step it needs first). `mocap-worker` no
-longer extracts (ADR 0015) - it only renders stills from an already-persisted extraction; the app
-itself needs `app/modules/pose-extractor` built, which needs Xcode - not possible via `expo start
---web` alone, see that module's own README:
+## Running it
+
+Three surfaces, in increasing order of what they need from your machine.
+
+**1. The test suites** - no Supabase, no Xcode, no `.env`:
 
 ```
-npm run start --workspace api                 # terminal 1
+npm test --workspace pipeline             # the main gate
+npm test --workspace skill-registry       # and coach / supabase-client / reference-bands / api / workers / app
+```
+
+**2. The review devtool** - the fastest way to see the real pipeline run on
+real stored data, and the only visual surface that works today without an
+iOS build. Needs `scripts/.env` filled in:
+
+```
+npm start --workspace devtools-review     # http://localhost:4500
+```
+
+Its skill dropdown comes from `SELECT DISTINCT skill FROM video_clips`
+(`SupabaseStore.listSkills`), so it lists skills that have **ingested clips**,
+not skills that have a definition file in `content/skills/`. A skill you just
+authored will not appear there until you ingest at least one clip for it. See
+`devtools/review/README.md` for what each tab shows.
+
+**3. The app against a real local backend** - needs the reference clips above
+already seeded, plus `0005_attempt_processing_status.sql` through
+`0009_pose_extraction_source_and_stills_queue.sql` applied (see `0006`'s header
+for a manual dashboard step it needs first). `mocap-worker` no longer extracts
+(ADR 0015) - it only renders stills from an already-persisted extraction.
+
+```
+npm run start --workspace api                  # terminal 1
 npm run mocap-worker --workspace workers       # terminal 2
 npm run coach-worker --workspace workers       # terminal 3
 cd app && cp .env.example .env                 # fill in EXPO_PUBLIC_API_URL
-npx expo start --web                           # or --ios / --android for a device on the same LAN
+npx expo start --dev-client                    # terminal 4
 ```
+
+Run Expo from an actual `cd app`, not through the npm workspace - the
+workspace indirection has broken the dev server before.
+
+**`--dev-client`, not plain `expo start`.** The app needs
+`app/modules/pose-extractor` (a Swift native module), which Expo Go cannot
+load - see that module's own README. `npx expo start --web` still runs and is
+how `app/` has been verified so far, but it cannot exercise pose extraction at
+all. Getting to a real device build is blocked; `STATE.md` § Blocked has the
+current status.
