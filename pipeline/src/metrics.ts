@@ -62,13 +62,16 @@ export function followThroughHoldSeconds(
   fps: number,
   signal: string,
   dropMargin = 0.05,
+  direction: 'above' | 'below' = 'above',
 ): number {
   const releaseY = features[releaseFrame]!.values[signal];
-  const threshold = releaseY + dropMargin;
+  const threshold = direction === 'above' ? releaseY + dropMargin : releaseY - dropMargin;
   let count = 0;
   for (let i = releaseFrame; i < features.length; i++) {
     const f = features[i];
-    if (!f || f.values[signal] > threshold) break;
+    if (!f) break;
+    const v = f.values[signal];
+    if (direction === 'above' ? v > threshold : v < threshold) break;
     count++;
   }
   return count / fps;
@@ -109,7 +112,7 @@ export const PROTECTED_TEST_DEFAULT_METRICS: MetricDecl[] = [
   { name: 'kneeBend', label: 'Knee bend', unit: 'deg', phase: 'dip', signal: 'kneeAngle', visibility: 'legVisibility', tolerance: { tolerance: 10, ceiling: 25, min: 0, max: 180 } },
   { name: 'elbowFlare', label: 'Elbow flare from vertical', unit: 'deg', phase: 'release', signal: 'elbowFlare', visibility: 'armVisibility', tolerance: { tolerance: 5, ceiling: 12, min: 0, max: 180 } },
   { name: 'releaseElbowExtension', label: 'Elbow extension', unit: 'deg', phase: 'release', signal: 'elbowAngle', visibility: 'armVisibility', tolerance: { tolerance: 8, ceiling: 20, min: 0, max: 180 } },
-  { name: 'followThroughHold', label: 'Follow-through hold', unit: 's', phase: 'followThrough', signal: 'wristYImage', tolerance: { tolerance: 0.15, ceiling: 0.35, min: 0 } },
+  { name: 'followThroughHold', label: 'Follow-through hold', unit: 's', phase: 'followThrough', signal: 'wristYImage', holdFrom: 'release', tolerance: { tolerance: 0.15, ceiling: 0.35, min: 0 } },
 ];
 
 /**
@@ -122,9 +125,18 @@ export const PROTECTED_TEST_DEFAULT_METRICS: MetricDecl[] = [
  * frames if one's joints are briefly occluded and the other's aren't.
  *
  * `unit === 's'` (basketball: followThroughHold) is a special case that
- * bypasses the visibility search entirely, taking the release frame
- * directly via `followThroughHoldSeconds` - it has no single "moment" to
- * sample, only a duration measured forward from release.
+ * bypasses the visibility search entirely, taking the metric's declared
+ * `holdFrom` phase frame directly via `followThroughHoldSeconds` - it has no
+ * single "moment" to sample, only a duration measured forward from a phase.
+ * `holdFrom` is per-metric, not hardcoded to "release" - a skill without a
+ * release phase (e.g. golf) can still declare a hold metric.
+ *
+ * A metric with `baselinePhase` set is a two-phase DIFFERENCE
+ * (`signal(phase) - signal(baselinePhase)`, optionally divided by
+ * `normalizeBy` read at `baselinePhase`) rather than a single-frame reading,
+ * and reads both phase frames directly - it does not call
+ * `bestVisibleFrameNear`, since there is no single "best nearby frame" for a
+ * displacement between two named moments.
  */
 export function computePhaseMetrics(
   features: (FrameFeatures | null)[],
@@ -136,13 +148,38 @@ export function computePhaseMetrics(
 
   for (const m of skill.metrics) {
     if (m.unit === 's') {
-      result[m.name] = { phase: m.phase, value: followThroughHoldSeconds(features, phases.release, fps, m.signal) };
+      if (!m.holdFrom) {
+        throw new Error(`computePhaseMetrics: metric "${m.name}" has unit "s" but no "holdFrom" phase declared`);
+      }
+      const from = phases[m.holdFrom];
+      if (from === undefined) {
+        throw new Error(`computePhaseMetrics: metric "${m.name}" declares holdFrom "${m.holdFrom}", which is not a phase this skill resolved`);
+      }
+      result[m.name] = { phase: m.phase, value: followThroughHoldSeconds(features, from, fps, m.signal, undefined, m.holdDirection ?? 'above') };
       continue;
     }
 
     const phaseFrame = phases[m.phase];
     if (!features[phaseFrame]) {
       throw new Error(`computePhaseMetrics: phase "${m.phase}" (frame ${phaseFrame}) has no detected landmarks`);
+    }
+
+    if (m.baselinePhase) {
+      const baseFrame = phases[m.baselinePhase];
+      if (baseFrame === undefined || !features[baseFrame]) {
+        throw new Error(`computePhaseMetrics: metric "${m.name}" declares baselinePhase "${m.baselinePhase}", which is not a resolved phase with detected landmarks`);
+      }
+      const delta = features[phaseFrame]!.values[m.signal]! - features[baseFrame]!.values[m.signal]!;
+      let value = delta;
+      if (m.normalizeBy) {
+        const scale = features[baseFrame]!.values[m.normalizeBy];
+        if (scale === undefined || scale === 0) {
+          throw new Error(`computePhaseMetrics: metric "${m.name}" normalizeBy "${m.normalizeBy}" was ${scale} at phase "${m.baselinePhase}"`);
+        }
+        value = delta / scale;
+      }
+      result[m.name] = { phase: m.phase, value };
+      continue;
     }
 
     const idx = bestVisibleFrameNear(features, phaseFrame, m.visibility!);

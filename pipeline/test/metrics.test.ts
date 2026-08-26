@@ -34,6 +34,13 @@ function baseFrame(overrides: Partial<Record<string, number>> = {}, frameIdx = 0
 
 const PHASES: Phases = { setup: 5, dip: 10, release: 15, followThrough: 20 };
 
+function makeFeatures(at: Record<number, Record<string, number>>): (FrameFeatures | null)[] {
+  const max = Math.max(...Object.keys(at).map(Number));
+  const out: (FrameFeatures | null)[] = Array.from({ length: max + 1 }, () => null);
+  for (const [i, values] of Object.entries(at)) out[Number(i)] = { values } as FrameFeatures;
+  return out;
+}
+
 describe('computePhaseMetrics - visibility-gated frame selection', () => {
   it('uses the literal phase frame when its visibility is already good', () => {
     const features: (FrameFeatures | null)[] = Array.from({ length: 25 }, (_, i) => baseFrame({ elbowAngle: 100 + i }, i));
@@ -136,5 +143,75 @@ describe('followThroughHoldSeconds', () => {
       baseFrame({ wristYImage: 0.4 }, 3), // drops well past margin
     ];
     expect(followThroughHoldSeconds(features, 0, 24, 'wristYImage', 0.05)).toBeCloseTo(3 / 24, 5);
+  });
+
+  it('counts frames until the signal rises past the margin, when direction is "below"', () => {
+    // An up-positive height signal (e.g. golf's hand height) DROPS out of the
+    // hold, so the "no longer holding" edge is the signal rising back up -
+    // the mirror image of the wristYImage (down-positive) case above.
+    const features: (FrameFeatures | null)[] = [
+      baseFrame({ wristYImage: 0.8 }, 0),
+      baseFrame({ wristYImage: 0.79 }, 1),
+      baseFrame({ wristYImage: 0.78 }, 2),
+      baseFrame({ wristYImage: 0.6 }, 3), // rises well past margin
+    ];
+    expect(followThroughHoldSeconds(features, 0, 24, 'wristYImage', 0.05, 'below')).toBeCloseTo(3 / 24, 5);
+  });
+});
+
+describe('two-phase displacement metrics', () => {
+  it('computes signal(phase) - signal(baselinePhase), normalized', () => {
+    // t differs between the two phases (0.20 vs 0.25) on purpose: if
+    // normalizeBy were read from the wrong phase (phase instead of
+    // baselinePhase) the divisor would silently change and this assertion
+    // would catch it. An earlier draft of this fixture used the same t at
+    // both phases, which made that mutation undetectable - fixed here.
+    const features = makeFeatures({ 10: { x: 0.40, t: 0.20 }, 30: { x: 0.46, t: 0.25 } });
+    const skill = { metrics: [{
+      name: 'drift', label: 'Drift', unit: 'ratio' as const, phase: 'late', signal: 'x',
+      baselinePhase: 'early', normalizeBy: 't',
+      tolerance: { tolerance: 0.05, ceiling: 0.1, min: -1 },
+    }] };
+    const out = computePhaseMetrics(features, { early: 10, late: 30 }, 30, skill);
+    expect(out.drift.value).toBeCloseTo((0.46 - 0.40) / 0.20, 6);
+  });
+
+  it('throws a pointed error when baselinePhase names a phase the skill did not declare', () => {
+    const features = makeFeatures({ 10: { x: 0.4, t: 0.2 }, 30: { x: 0.46, t: 0.2 } });
+    const skill = { metrics: [{
+      name: 'drift', label: 'Drift', unit: 'ratio' as const, phase: 'late', signal: 'x',
+      baselinePhase: 'nope', normalizeBy: 't',
+      tolerance: { tolerance: 0.05, ceiling: 0.1, min: -1 },
+    }] };
+    expect(() => computePhaseMetrics(features, { early: 10, late: 30 }, 30, skill)).toThrow(/nope/);
+  });
+});
+
+describe('hold metrics are not hardcoded to release', () => {
+  it('throws rather than silently reading undefined when holdFrom is missing on a unit-s metric', () => {
+    const features = makeFeatures({ 10: { wristY: 0.4 } });
+    const skill = { metrics: [{
+      name: 'hold', label: 'Hold', unit: 's' as const, phase: 'end', signal: 'wristY',
+      tolerance: { tolerance: 0.1, ceiling: 0.3, min: 0 },
+    }] };
+    expect(() => computePhaseMetrics(features, { end: 10 }, 30, skill)).toThrow(/holdFrom/);
+  });
+
+  it('still throws for missing holdFrom even when the skill happens to have a resolved "release" phase', () => {
+    // The fixture above (phases = { end: 10 }, no "release" key) cannot by
+    // itself prove the missing-holdFrom guard fires FIRST: a buggy
+    // implementation that falls back to `phases.release` when `holdFrom` is
+    // absent would, on that fixture, still throw - just from the SECOND
+    // guard ("release" is undefined too) - and that error's text happens to
+    // also contain "holdFrom", so it still matches /holdFrom/ by accident.
+    // Here "release" IS a resolved phase, so a fallback-to-release bug would
+    // silently compute a value instead of throwing at all - only the
+    // explicit "no holdFrom declared" guard catches this.
+    const features = makeFeatures({ 10: { wristY: 0.4 }, 15: { wristY: 0.4 } });
+    const skill = { metrics: [{
+      name: 'hold', label: 'Hold', unit: 's' as const, phase: 'end', signal: 'wristY',
+      tolerance: { tolerance: 0.1, ceiling: 0.3, min: 0 },
+    }] };
+    expect(() => computePhaseMetrics(features, { end: 10, release: 15 }, 30, skill)).toThrow(/holdFrom/);
   });
 });

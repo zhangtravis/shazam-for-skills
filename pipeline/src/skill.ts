@@ -24,6 +24,25 @@ export interface MetricDecl {
   // Absent means "sample the phase frame directly" (e.g. followThroughHold,
   // which reads the release frame straight through followThroughHoldSeconds).
   visibility?: string;
+  // When set, this metric is a DIFFERENCE between two phases rather than a
+  // reading at one: `signal(phase) - signal(baselinePhase)`. Golf's
+  // earlyExtension and headSway are both "how far did this landmark move
+  // between address and impact", which no single-frame reading can express.
+  baselinePhase?: string;
+  // A frame-signal name, read at `baselinePhase`, that the difference is
+  // divided by - golf uses torsoLengthImage so displacements are in torso
+  // lengths and stay comparable across camera distances. Only meaningful
+  // alongside `baselinePhase`.
+  normalizeBy?: string;
+  // For `unit: 's'` only: the phase the duration is measured FROM. Was
+  // hardcoded to `phases.release` in metrics.ts, which crashes any skill
+  // without a release phase. Basketball declares "release" and is unchanged.
+  holdFrom?: string;
+  // Which direction counts as "no longer holding". 'above' (default) ends the
+  // hold when the signal rises past the margin - correct for basketball's
+  // down-positive wristYImage. 'below' ends it when the signal falls, which
+  // is what an up-positive height signal needs.
+  holdDirection?: 'above' | 'below';
   tolerance: { tolerance: number; ceiling: number; min: number; max?: number };
 }
 
