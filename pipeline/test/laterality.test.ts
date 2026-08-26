@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { resolveLaterality, type LateralityConfig } from '../src/laterality';
+import { resolveLaterality, describeMargin, type LateralityConfig } from '../src/laterality';
 import { makeWorldLandmarks, makeImageLandmarks, BASKETBALL_LATERALITY_CONFIG } from './fixtures';
 import * as L from '../src/landmarks';
 import type { FrameLandmarks } from '../src/types';
 import realRight from './fixtures/real-clip-free-throw-right.json';
 import realBack from './fixtures/real-clip-free-throw-back.json';
+import realWomanLeft from './fixtures/real-clip-free-throw-woman-left.json';
 
 const FPS = 24;
 
@@ -94,14 +95,38 @@ describe('resolveLaterality - dominant_limb / angular_velocity', () => {
 });
 
 describe('resolveLaterality - undeclared models', () => {
-  it('throws a clear, pointed error for bilateral_symmetric', () => {
-    const config: LateralityConfig = { model: 'bilateral_symmetric', limbSet: 'arms', signal: 'peak_height', landmark: 'wrist' };
-    expect(() => resolveLaterality([frame(0, {})], config)).toThrow(/not yet implemented/);
-  });
-
   it('throws a clear, pointed error for stance_handedness', () => {
     const config: LateralityConfig = { model: 'stance_handedness', limbSet: 'legs', signal: 'peak_height', landmark: 'ankle' };
     expect(() => resolveLaterality([frame(0, {})], config)).toThrow(/not yet implemented/);
+  });
+});
+
+describe('bilateral_symmetric', () => {
+  const config = { model: 'bilateral_symmetric' as const, limbSet: 'arms' as const, signal: 'excursion' as const, landmark: 'wrist' as const };
+
+  it('resolves confidently without inspecting the frames at all', () => {
+    const r = resolveLaterality([], config as any);
+    expect(r.confident).toBe(true);
+    // LateralityResult flattens LateralityResultBase & LateralityMargin - the
+    // basis field lives directly on the result, not nested under a `margin`
+    // property (see `result.basis` used throughout this file already).
+    expect(r.basis).toBe('not_applicable');
+  });
+
+  it('gives the same answer for mirrored input - the whole point of the model', () => {
+    const a = resolveLaterality(realRight as unknown as FrameLandmarks[], config as any);
+    const b = resolveLaterality(realWomanLeft as unknown as FrameLandmarks[], config as any);
+    expect(a.side).toBe(b.side);
+    expect(a.basis).toBe('not_applicable');
+    expect(b.basis).toBe('not_applicable');
+  });
+
+  it('describeMargin explains not_applicable rather than falling through', () => {
+    expect(describeMargin({ basis: 'not_applicable' })).toMatch(/not applicable|no dominant limb/i);
+  });
+
+  it('still refuses stance_handedness, which remains unimplemented', () => {
+    expect(() => resolveLaterality([], { ...config, model: 'stance_handedness' } as any)).toThrow(/stance_handedness/);
   });
 });
 

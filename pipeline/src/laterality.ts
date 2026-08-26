@@ -52,7 +52,12 @@ export type LateralityMargin =
   | { basis: 'single_limb' }
   /** Neither limb was ever confidently tracked. A genuine absence of evidence,
    * not a thin margin - and not something to trust. */
-  | { basis: 'no_evidence' };
+  | { basis: 'no_evidence' }
+  /** The skill declares `bilateral_symmetric`: it measures no limb-specific
+   * landmark, so there is no dominant limb to resolve and no margin to
+   * report. Distinct from `no_evidence`, which means the question was asked
+   * and the frames could not answer it. */
+  | { basis: 'not_applicable' };
 
 interface LateralityResultBase {
   side: Side;
@@ -84,6 +89,7 @@ export function describeMargin(margin: LateralityMargin): string {
     case 'both_limbs': return `margin ${(margin.marginRatio * 100).toFixed(2)}%`;
     case 'single_limb': return 'only one limb tracked, no margin to compare';
     case 'no_evidence': return 'neither limb tracked';
+    case 'not_applicable': return 'not applicable - skill declares no dominant limb';
   }
 }
 
@@ -270,6 +276,11 @@ function isConfident(margin: LateralityMargin): boolean {
     case 'single_limb': return true;
     case 'no_evidence': return false;
     case 'both_limbs': return margin.marginRatio >= CONFIDENCE_MARGIN_RATIO;
+    // Unreachable in practice: resolveLaterality returns before calling
+    // isConfident for bilateral_symmetric (see its early-return branch,
+    // which hardcodes confident: true directly). Handled here only so the
+    // switch stays exhaustive over LateralityMargin['basis'].
+    case 'not_applicable': return true;
   }
 }
 
@@ -292,9 +303,22 @@ function isConfident(margin: LateralityMargin): boolean {
  * `confident: false` exists to flag.
  */
 export function resolveLaterality(frames: FrameLandmarks[], config: LateralityConfig): LateralityResult {
+  if (config.model === 'bilateral_symmetric') {
+    // Returns early, before any frame is inspected: this model asserts that
+    // no metric depends on which limb is which, so there is nothing to
+    // measure and nothing that could fail. `side` is still 'right' rather
+    // than null - every downstream consumer (stills rendering, the overlay,
+    // pose_extractions.shooting_side) requires a Side, and widening all of
+    // them to null for a skill that never reads the value would be churn
+    // with no reader. The real fact lives in `basis` (LateralityResult is a
+    // flattened intersection of LateralityResultBase and LateralityMargin -
+    // there is no nested `margin` property, matching every other branch of
+    // this function, which spreads `...margin` rather than nesting it).
+    return { side: 'right', confident: true, leftSignal: null, rightSignal: null, basis: 'not_applicable' };
+  }
   if (config.model !== 'dominant_limb') {
     throw new Error(
-      `resolveLaterality: model "${config.model}" is declared in docs/decisions/0003-laterality-model.md but not yet implemented - no skill uses it today, so there is nothing to validate an implementation against. Only "dominant_limb" is supported.`,
+      `resolveLaterality: model "${config.model}" is declared in docs/decisions/0003-laterality-model.md but not yet implemented - no skill uses it today, so there is nothing to validate an implementation against. Only "dominant_limb" and "bilateral_symmetric" are supported.`,
     );
   }
   const leftSignal = computeSignal(frames, config, 'left');
