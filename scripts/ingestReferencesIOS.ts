@@ -153,7 +153,7 @@ async function main() {
       const { frames, width, height, fps } = await extractClipLandmarksIOS(mp4Path, {
         onDiagnostic: (line) => console.log(`    ${line}`),
       });
-      const analysis = analyzeReferenceClip(frames, laterality);
+      const analysis = analyzeReferenceClip(frames, laterality, skill);
       console.log(
         `    ${width}x${height} side=${analysis.side} yaw=${analysis.canonicalYawDegrees.toFixed(1)}deg ` +
           `phases=${JSON.stringify(analysis.phases)}`,

@@ -230,7 +230,13 @@ export default function RecordScreen() {
       // rejected instantly and locally - no attempt row, no upload, no
       // round trip.
       const [referenceBand, skillContent] = await Promise.all([getReferenceBand(SKILL_ID), getSkillContent(SKILL_ID)]);
-      const { frames, analysis } = await analyzeOnDevice(videoUri, referenceBand, skillContent.laterality);
+      // Follow-up: `SkillContent` (app/lib/api.ts) doesn't carry
+      // frameSignals/phases/metrics yet, only `laterality` - so there is no
+      // skill definition to hand in here. Passing `undefined` falls back to
+      // analyzeAttempt's pre-Task-5 defaults (basketball-shaped), same as
+      // today. Widening `/v1/skills/:skill/content` to include those three
+      // fields is what unblocks passing a real skill through here.
+      const { frames, analysis } = await analyzeOnDevice(videoUri, referenceBand, skillContent.laterality, undefined);
 
       if (!analysis.valid) {
         setStage('preview');

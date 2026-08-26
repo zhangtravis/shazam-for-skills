@@ -7,6 +7,7 @@ import { detectPhases } from './keyEvents';
 import { computePhaseMetrics } from './metrics';
 import { inferFpsFromFrames } from './renderable';
 import { alignAndDiff } from './diff';
+import type { SkillDefinition } from './skill';
 
 export interface AttemptAnalysis {
   valid: true;
@@ -68,6 +69,7 @@ export function analyzeAttempt(
   frames: FrameLandmarks[],
   referenceProfile: ToleranceProfile,
   lateralityConfig: LateralityConfig,
+  skill?: Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics'>,
 ): AttemptAnalysis | InvalidAttempt {
   const { frames: canonicalFrames, yawDegrees } = canonicalizeFrames(frames);
   const laterality = resolveLaterality(longestLateralitySegment(canonicalFrames), lateralityConfig);
@@ -80,18 +82,18 @@ export function analyzeAttempt(
   if (!lateralityCheck.valid) return { valid: false, validity: lateralityCheck };
 
   const fps = inferFpsFromFrames(canonicalFrames);
-  const features = extractFeatureSeries(canonicalFrames, side);
-  const phases = detectPhases(features, fps);
+  const features = extractFeatureSeries(canonicalFrames, side, skill);
+  const phases = detectPhases(features, fps, skill);
 
-  // No explicit skill is threaded through this function yet (Task 5's
-  // concern (b), still open - see keyEvents.ts's PROTECTED_TEST_DEFAULT_PHASES
-  // doc comment), so `features`/`phases` above came from the pre-Task-5
-  // default, whose wrist-height signal is named "wristYImage" (not the real
-  // skill file's "wristY" - see validity.ts's checkReleaseIsRaise doc comment).
+  // `skill` is now threaded through feature extraction and phase detection
+  // above (falling back to the pre-Task-5 defaults when undefined, exactly
+  // as before). checkReleaseIsRaise's hardcoded "wristYImage" signal name
+  // below is a separate, still-open concern - see validity.ts's
+  // checkReleaseIsRaise doc comment - and is untouched by this change.
   const releaseCheck = checkReleaseIsRaise(features, phases.setup, phases.release, 'wristYImage');
   if (!releaseCheck.valid) return { valid: false, validity: releaseCheck };
 
-  const metrics = computePhaseMetrics(features, phases, fps);
+  const metrics = computePhaseMetrics(features, phases, fps, skill);
 
   const diffs = alignAndDiff(metrics, referenceProfile);
 

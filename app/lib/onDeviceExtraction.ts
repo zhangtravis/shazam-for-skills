@@ -4,7 +4,7 @@
 // Module) and calls the same `pipeline` package the server uses, so the
 // app's local validity check and the server's re-derived one can never
 // mean something different by construction.
-import { analyzeAttempt, type AttemptAnalysis, type FrameLandmarks, type InvalidAttempt, type LateralityConfig, type Phase, type Phases } from 'pipeline';
+import { analyzeAttempt, type AttemptAnalysis, type FrameLandmarks, type InvalidAttempt, type LateralityConfig, type Phase, type Phases, type SkillDefinition } from 'pipeline';
 import PoseExtractor from '../modules/pose-extractor/src/PoseExtractorModule';
 import type { ReferenceBand } from './api';
 
@@ -15,13 +15,20 @@ export interface OnDeviceResult {
   analysis: AttemptAnalysis | InvalidAttempt;
 }
 
-/** `referenceBand`/`laterality` come from the API - fetched by the caller,
- * not here, so this stays a pure "given everything it needs, do the work"
- * unit. The server never trusts the returned `analysis` directly: it
- * re-derives from `frames` itself (see api/src/routes/attempts.ts's
- * submit-extraction route) - this is what lets the app show a result
- * immediately without waiting on that round trip. */
-export async function analyzeOnDevice(videoUri: string, referenceBand: ReferenceBand, laterality: LateralityConfig): Promise<OnDeviceResult> {
+/** `referenceBand`/`laterality`/`skill` come from the API - fetched by the
+ * caller, not here, so this stays a pure "given everything it needs, do the
+ * work" unit. This file must NOT import `skill-registry` (Node-only, would
+ * pull server code into the app bundle) - `skill` is only ever handed in by
+ * the caller, never loaded here. The server never trusts the returned
+ * `analysis` directly: it re-derives from `frames` itself (see
+ * api/src/routes/attempts.ts's submit-extraction route) - this is what lets
+ * the app show a result immediately without waiting on that round trip. */
+export async function analyzeOnDevice(
+  videoUri: string,
+  referenceBand: ReferenceBand,
+  laterality: LateralityConfig,
+  skill: Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics'> | undefined,
+): Promise<OnDeviceResult> {
   const modelPath = PoseExtractor.bundledModelPath();
   if (!modelPath) {
     throw new Error('analyzeOnDevice: no bundled model - see modules/pose-extractor/ios/Resources/README.md');
@@ -29,7 +36,7 @@ export async function analyzeOnDevice(videoUri: string, referenceBand: Reference
   const fps = await PoseExtractor.probeFps(videoUri);
   const json = await PoseExtractor.extract(videoUri, modelPath, fps, 'cpu'); // ADR 0015 decision #6 - GPU crashes in Simulator, unevaluated on a physical device yet
   const parsed = JSON.parse(json) as { results: FrameLandmarks[] };
-  const analysis = analyzeAttempt(parsed.results, referenceBand.metrics, laterality);
+  const analysis = analyzeAttempt(parsed.results, referenceBand.metrics, laterality, skill);
   return { frames: parsed.results, analysis };
 }
 

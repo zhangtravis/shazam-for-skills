@@ -82,7 +82,7 @@ async function main() {
     const detectedCount = frames.filter((f) => f.detected).length;
     console.log(`  ${detectedCount}/${frames.length} detected, ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 
-    const analysis = analyzeReferenceClip(frames, skillEntry.laterality as LateralityConfig);
+    const analysis = analyzeReferenceClip(frames, skillEntry.laterality as LateralityConfig, skillEntry);
     console.log(`  side=${analysis.side} phases=${JSON.stringify(analysis.phases)} yaw=${analysis.canonicalYawDegrees.toFixed(1)}deg`);
     console.log(`  metrics=${JSON.stringify(analysis.metrics)}`);
     console.log(`  lateralityConfident=${analysis.lateralityConfident} ${describeMargin(analysis.lateralityMargin)}`);

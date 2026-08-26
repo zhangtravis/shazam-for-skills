@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { analyzeReferenceClip } from '../src/analyzeReferenceClip';
 import { computePhaseMetrics } from '../src/metrics';
 import { deriveRenderableClip } from '../src/renderable';
@@ -6,6 +7,13 @@ import { BASKETBALL_LATERALITY_CONFIG } from './fixtures';
 import type { FrameLandmarks } from '../src/types';
 import realRight from './fixtures/real-clip-free-throw-right.json';
 import realBack from './fixtures/real-clip-free-throw-back.json';
+
+function loadSkillForTest(id: string) {
+  // pipeline/ must stay pure, so the package itself never reads disk - but a
+  // TEST may, and reading the real skill file is the point: a hand-written
+  // copy here could drift from content/skills/ without anything noticing.
+  return JSON.parse(readFileSync(new URL(`../../content/skills/${id}.json`, import.meta.url), 'utf8'));
+}
 
 describe('analyzeReferenceClip - regression anchor on real captured data', () => {
   it('reproduces the validated fps/side/phases for free-throw-right', () => {
@@ -69,5 +77,20 @@ describe('analyzeReferenceClip - regression anchor on real captured data', () =>
     expect(Number.isFinite(analysis.canonicalYawDegrees)).toBe(true);
     expect(analysis.canonicalYawDegrees).toBeGreaterThan(-180);
     expect(analysis.canonicalYawDegrees).toBeLessThanOrEqual(180);
+  });
+
+  it('routes a passed skill through to phases and metrics, rather than ignoring it', () => {
+    const skill = loadSkillForTest('basketball-free-throw');
+    const withSkill = analyzeReferenceClip(realRight as unknown as FrameLandmarks[], BASKETBALL_LATERALITY_CONFIG, skill);
+    const withoutSkill = analyzeReferenceClip(realRight as unknown as FrameLandmarks[], BASKETBALL_LATERALITY_CONFIG);
+    // The basketball skill file and the built-in defaults describe the same
+    // skill, so passing it explicitly must be a no-op. If the parameter were
+    // silently dropped this would still pass - the second assertion below is
+    // what actually proves it is read.
+    expect(withSkill.metrics).toEqual(withoutSkill.metrics);
+
+    const oneMetricOnly = { ...skill, metrics: skill.metrics.slice(0, 1) };
+    const trimmed = analyzeReferenceClip(realRight as unknown as FrameLandmarks[], BASKETBALL_LATERALITY_CONFIG, oneMetricOnly);
+    expect(Object.keys(trimmed.metrics)).toEqual([skill.metrics[0].name]);
   });
 });

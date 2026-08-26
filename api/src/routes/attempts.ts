@@ -186,7 +186,7 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
         return reply.code(500).send({ error: 'no reference band for this skill' });
       }
 
-      const result = analyzeAttempt(landmarks, band.metrics, lateralityConfigFor(skill));
+      const result = analyzeAttempt(landmarks, band.metrics, lateralityConfigFor(skill), loadSkill(skill));
       if (!result.valid) {
         await store.updateProcessingStatus(clip.id, 'invalid', result.validity);
         return reply.send({ status: 'invalid', validity: result.validity });

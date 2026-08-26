@@ -2,6 +2,7 @@ import type { FrameLandmarks, ContractMetrics, Side, Phases, FrameFeatures } fro
 import { deriveRenderableClip } from './renderable';
 import { computePhaseMetrics } from './metrics';
 import type { LateralityConfig, LateralityMargin } from './laterality';
+import type { SkillDefinition } from './skill';
 
 /**
  * Everything derived from ONE curated reference clip. Every reference clip
@@ -39,11 +40,16 @@ export interface ReferenceClipAnalysis {
  * B. Collapse the per-frame feature series to the six contract-level
  *    metrics, one value per phase.
  */
-export function analyzeReferenceClip(frames: FrameLandmarks[], lateralityConfig: LateralityConfig): ReferenceClipAnalysis {
+export function analyzeReferenceClip(
+  frames: FrameLandmarks[],
+  lateralityConfig: LateralityConfig,
+  skill?: Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics'>,
+): ReferenceClipAnalysis {
   const { side, fps, phases, features, canonicalYawDegrees, lateralityConfident, lateralityMargin } = deriveRenderableClip(
     frames,
     lateralityConfig,
+    skill,
   );
-  const metrics = computePhaseMetrics(features, phases, fps);
+  const metrics = computePhaseMetrics(features, phases, fps, skill);
   return { side, fps, phases, features, metrics, canonicalYawDegrees, lateralityConfident, lateralityMargin };
 }
