@@ -321,9 +321,38 @@ describe('nearest_local_extremum_forward', () => {
       params: { signal: 's', from: 'start', extremum: 'max', window: 3 }, resolved: { start: 0 } })).toBeLessThan(20);
   });
 
+  it('stops at the FIRST reversal for a minimum too, and never re-extends to a deeper one further on', () => {
+    // Mirror of the two-maxima trap, negated: a shallow near minimum at 10
+    // (-10), a deeper one further forward at 50 (-60). Golf's `impact` phase
+    // uses extremum: 'min', so this branch needs its own trap, not just the
+    // max one above.
+    const m = new Map(idxs.map((i) => [
+      i, i <= 10 ? -i : i <= 20 ? i - 20 : i <= 50 ? -(i - 20) * 2 : i - 60,
+    ]));
+    const f = STRATEGIES.nearest_local_extremum_forward;
+    expect(f({ features: [], idxs, signalMap: m, signalOf: (i) => m.get(i)!, fps: 30,
+      params: { signal: 's', from: 'start', extremum: 'min', window: 3 }, resolved: { start: 0 } })).toBeLessThan(20);
+  });
+
   it('refuses an extremum it does not implement, rather than guessing', () => {
     const f = STRATEGIES.nearest_local_extremum_forward;
     expect(() => f({ features: [], idxs, signalMap: tri, signalOf: (i) => tri.get(i)!, fps: 30,
       params: { signal: 's', from: 'start', extremum: 'sideways' }, resolved: { start: 0 } })).toThrow(/extremum/);
+  });
+
+  it('returns an out-of-idxs anchor unchanged instead of silently landing on the clip\'s last frame (max)', () => {
+    // idxs.indexOf(999) is -1. idxs.slice(-1) would silently become the
+    // NON-empty [59] (the clip's last frame) rather than the empty no-op the
+    // backward walk gets from idxs.slice(0, -1 + 1) === []. The forward walk
+    // must guard this explicitly to stay symmetric with the backward walk.
+    const f = STRATEGIES.nearest_local_extremum_forward;
+    expect(f({ features: [], idxs, signalMap: tri, signalOf: (i) => tri.get(i)!, fps: 30,
+      params: { signal: 's', from: 'ghost', extremum: 'max', window: 3 }, resolved: { ghost: 999 } })).toBe(999);
+  });
+
+  it('returns an out-of-idxs anchor unchanged instead of silently landing on the clip\'s last frame (min)', () => {
+    const f = STRATEGIES.nearest_local_extremum_forward;
+    expect(f({ features: [], idxs, signalMap: tri, signalOf: (i) => tri.get(i)!, fps: 30,
+      params: { signal: 's', from: 'ghost', extremum: 'min', window: 3 }, resolved: { ghost: 999 } })).toBe(999);
   });
 });

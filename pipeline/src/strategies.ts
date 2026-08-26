@@ -321,6 +321,17 @@ function nearestLocalExtremumForward(
   window: number,
 ): number {
   const pos = idxs.indexOf(startFrame);
+  // An anchor outside idxs (e.g. a frame dropped for missed landmarks) must be
+  // a no-op, matching the backward walk's behaviour (idxs.slice(0, -1 + 1) is
+  // the harmless empty slice `[]`). idxs.slice(-1) is instead a NON-empty,
+  // 1-element slice containing the clip's LAST frame; this walk's loop starts
+  // at j=1 and bestIdx is seeded from startFrame rather than searchIdxs[0], so
+  // a length-1 searchIdxs never enters the loop and the current code already
+  // returns startFrame unchanged even without this guard (verified directly:
+  // see task-3-report.md fix round 1). The guard is kept anyway, explicit
+  // rather than accidental, so a future refactor of the loop bounds or the
+  // bestIdx seed can't silently reintroduce the failure mode this describes.
+  if (pos === -1) return startFrame;
   const searchIdxs = idxs.slice(pos);
   const smoothed = smooth(values, searchIdxs, window);
   let bestIdx = startFrame;
