@@ -40,4 +40,10 @@ export interface SkillDefinition {
   alignmentSignal: string[];                   // replaces dtw.ts's hardcoded triple
   instructions: string[];
   drillCatalog: unknown[];
+  // Optional per-skill validity gates. `armRaiseSignal` names the frame
+  // signal carrying wrist height for checkReleaseIsRaise. Basketball
+  // declares it; a skill that omits it does not get that gate at all -
+  // "we didn't see your shooting arm rise into a release" is basketball
+  // semantics, and golf has no release phase to apply it to.
+  validity?: { armRaiseSignal?: string };
 }

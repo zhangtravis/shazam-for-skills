@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { analyzeAttempt } from '../src/analyzeAttempt';
 import { analyzeReferenceClip } from '../src/analyzeReferenceClip';
 import { buildToleranceProfile } from '../src/diff';
@@ -16,6 +17,13 @@ const womanRightFrames = realWomanRight as unknown as FrameLandmarks[];
 
 function referenceMetrics(frames: FrameLandmarks[]) {
   return analyzeReferenceClip(frames, BASKETBALL_LATERALITY_CONFIG).metrics;
+}
+
+function loadSkillForTest(id: string) {
+  // pipeline/ must stay pure, so the package itself never reads disk - but a
+  // TEST may, and reading the real skill file is the point: a hand-written
+  // copy here could drift from content/skills/ without anything noticing.
+  return JSON.parse(readFileSync(new URL(`../../content/skills/${id}.json`, import.meta.url), 'utf8'));
 }
 
 describe('analyzeAttempt - regression anchors on real captured data', () => {
@@ -117,5 +125,24 @@ describe('analyzeAttempt - regression anchors on real captured data', () => {
     expect(result.valid).toBe(false);
     if (result.valid) return;
     expect(result.validity.failure).toBe('ambiguous_laterality');
+  });
+
+  it('passing the real basketball skill does not throw and produces the same metrics as the no-skill path (armRaiseSignal "wristY" matches the real frameSignals, not the pre-Task-5 default "wristYImage")', () => {
+    const skill = loadSkillForTest('basketball-free-throw');
+    const profile = buildToleranceProfile([referenceMetrics(rightFrames)], TEST_TOLERANCES);
+    const withoutSkill = analyzeAttempt(rightFrames, profile, BASKETBALL_LATERALITY_CONFIG);
+    const withSkill = analyzeAttempt(rightFrames, profile, BASKETBALL_LATERALITY_CONFIG, skill);
+    expect(withoutSkill.valid).toBe(true);
+    expect(withSkill.valid).toBe(true);
+    if (!withoutSkill.valid || !withSkill.valid) return;
+    expect(withSkill.metrics).toEqual(withoutSkill.metrics);
+  });
+
+  it('a skill with no validity.armRaiseSignal declared skips the arm-raise gate entirely, rather than throwing or hardcoding basketball\'s name', () => {
+    const skill = loadSkillForTest('basketball-free-throw');
+    const { validity: _unused, ...skillWithoutArmRaiseSignal } = skill;
+    const profile = buildToleranceProfile([referenceMetrics(rightFrames)], TEST_TOLERANCES);
+    const result = analyzeAttempt(rightFrames, profile, BASKETBALL_LATERALITY_CONFIG, skillWithoutArmRaiseSignal);
+    expect(result.valid).toBe(true);
   });
 });

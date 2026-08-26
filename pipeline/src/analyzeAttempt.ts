@@ -69,7 +69,7 @@ export function analyzeAttempt(
   frames: FrameLandmarks[],
   referenceProfile: ToleranceProfile,
   lateralityConfig: LateralityConfig,
-  skill?: Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics'>,
+  skill?: Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics' | 'validity'>,
 ): AttemptAnalysis | InvalidAttempt {
   const { frames: canonicalFrames, yawDegrees } = canonicalizeFrames(frames);
   const laterality = resolveLaterality(longestLateralitySegment(canonicalFrames), lateralityConfig);
@@ -85,13 +85,26 @@ export function analyzeAttempt(
   const features = extractFeatureSeries(canonicalFrames, side, skill);
   const phases = detectPhases(features, fps, skill);
 
-  // `skill` is now threaded through feature extraction and phase detection
-  // above (falling back to the pre-Task-5 defaults when undefined, exactly
-  // as before). checkReleaseIsRaise's hardcoded "wristYImage" signal name
-  // below is a separate, still-open concern - see validity.ts's
-  // checkReleaseIsRaise doc comment - and is untouched by this change.
-  const releaseCheck = checkReleaseIsRaise(features, phases.setup, phases.release, 'wristYImage');
-  if (!releaseCheck.valid) return { valid: false, validity: releaseCheck };
+  // checkReleaseIsRaise's wrist-height signal name is skill-declared, not
+  // hardcoded, and the gate itself is opt-in per skill via three cases:
+  //   - no `skill` passed          -> 'wristYImage' (the pre-Task-5 default
+  //     name), unchanged from before this file threaded a skill at all -
+  //     this is what preserves byte-identical output for every existing
+  //     no-skill call site and the golden oracle.
+  //   - `skill.validity?.armRaiseSignal` set -> use that name. Basketball
+  //     declares "wristY" (content/skills/basketball-free-throw.json) -
+  //     its real frameSignals entry, not the pre-Task-5 default, so
+  //     checkReleaseIsRaise reads a key that actually exists on `features`.
+  //   - `skill` passed but no `armRaiseSignal` -> skip the gate entirely,
+  //     treating it as valid. "We didn't see your shooting arm rise into a
+  //     release" is basketball semantics; golf has no release phase to
+  //     apply it to, and a skill that doesn't declare the signal must not
+  //     be forced through a check it has no frame signal to satisfy.
+  const armRaiseSignal = skill === undefined ? 'wristYImage' : skill.validity?.armRaiseSignal;
+  if (armRaiseSignal !== undefined) {
+    const releaseCheck = checkReleaseIsRaise(features, phases.setup, phases.release, armRaiseSignal);
+    if (!releaseCheck.valid) return { valid: false, validity: releaseCheck };
+  }
 
   const metrics = computePhaseMetrics(features, phases, fps, skill);
 

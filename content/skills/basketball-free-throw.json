@@ -37,6 +37,7 @@
     { "name": "followThroughHold",     "label": "Follow-through hold",        "unit": "s",     "phase": "followThrough", "signal": "wristY",           "tolerance": { "tolerance": 0.15, "ceiling": 0.35, "min": 0 } }
   ],
   "alignmentSignal": ["elbowAngle", "kneeAngle", "elbowFlare"],
+  "validity": { "armRaiseSignal": "wristY" },
   "instructions": [
     "Feet shoulder-width, shooting foot slightly ahead",
     "Ball in the shot pocket, shooting elbow under the ball",
