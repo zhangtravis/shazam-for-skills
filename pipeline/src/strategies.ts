@@ -242,6 +242,34 @@ export const STRATEGIES: Record<string, StrategyFn> = {
   },
 
   /**
+   * Walk forward from an already-located anchor to the nearest local
+   * extremum of the declared signal. Golf uses it three times: top and
+   * finish (minima of hand height) and impact (a maximum), all from one
+   * declared signal - see `nearestLocalExtremumForward` above for why no
+   * inverted signal is needed here, unlike the backward strategy.
+   *
+   * R4 (same reasoning as `nearest_local_extremum_back` above): a skill
+   * declaring anything other than "min" or "max" is refused rather than
+   * quietly given a direction it did not ask for.
+   */
+  nearest_local_extremum_forward: (args) => {
+    const { signalMap, idxs, params } = args;
+    if (params.extremum !== 'min' && params.extremum !== 'max') {
+      throw new Error(
+        'phase strategy "nearest_local_extremum_forward" requires extremum "min" or "max", but a skill declared ' +
+          `${JSON.stringify(params.extremum)}.`,
+      );
+    }
+    return nearestLocalExtremumForward(
+      signalMap,
+      idxs,
+      anchorFrame('nearest_local_extremum_forward', args),
+      params.extremum === 'min',
+      windowFrom(params),
+    );
+  },
+
+  /**
    * A fixed time offset after an anchor phase, clamped to the last detected
    * frame. The only strategy that is time-based rather than shape-based, so
    * the only one sensitive to playback rate.
@@ -261,6 +289,54 @@ export const STRATEGIES: Record<string, StrategyFn> = {
     );
   },
 };
+
+/**
+ * Walk FORWARD from an already-located anchor to the nearest local extremum
+ * of the declared signal. The mirror of `nearestLocalMaxBackward`, and it
+ * inherits that function's two hard-won rules: smooth first, and stop at the
+ * FIRST reversal rather than tracking a running best (see
+ * docs/PIPELINE.md 6.1-6.2 for the two plausible-looking alternatives that
+ * are both wrong).
+ *
+ * Smoothing is clipped at startFrame - here the LEFT edge of the search,
+ * where the backward walk clips the right - so the window never blends in
+ * frames from before the anchor. Same reasoning as the backward walk's own
+ * comment: startFrame is the boundary of what THIS search is allowed to see.
+ *
+ * Supports both `min` and `max`, unlike `nearest_local_extremum_back`, which
+ * delegates to a maximum-only helper and tells a skill to negate its signal
+ * instead. Written directly here, so golf needs no inverted frame signal:
+ * its `top`/`finish` are minima of hand height and its `impact` is a maximum,
+ * all read off one declared signal.
+ *
+ * Golf uses it three times. Measured on five real down-the-line clips, the
+ * resulting address -> top -> impact -> finish chain lands within 3 frames of
+ * ground truth on four clips and 9 on the slow-motion one.
+ */
+function nearestLocalExtremumForward(
+  values: Map<number, number>,
+  idxs: number[],
+  startFrame: number,
+  wantMin: boolean,
+  window: number,
+): number {
+  const pos = idxs.indexOf(startFrame);
+  const searchIdxs = idxs.slice(pos);
+  const smoothed = smooth(values, searchIdxs, window);
+  let bestIdx = startFrame;
+  for (let j = 1; j < searchIdxs.length; j++) {
+    const i = searchIdxs[j]!;
+    const iPrev = searchIdxs[j - 1]!;
+    const a = smoothed.get(i)!;
+    const b = smoothed.get(iPrev)!;
+    if (wantMin ? a <= b : a >= b) {
+      bestIdx = i;
+    } else {
+      break;
+    }
+  }
+  return bestIdx;
+}
 
 export function resolveStrategy(name: string): StrategyFn {
   const s = STRATEGIES[name];

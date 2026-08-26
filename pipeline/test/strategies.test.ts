@@ -50,9 +50,9 @@ function locatePhasesFromDeclaration(
 }
 
 describe('phase strategies', () => {
-  it('registers the three strategies detectPhases actually uses', () => {
+  it('registers the fixed library of strategies, including forward for golf', () => {
     expect(Object.keys(STRATEGIES).sort()).toEqual([
-      'fixed_offset_after', 'global_extremum', 'nearest_local_extremum_back',
+      'fixed_offset_after', 'global_extremum', 'nearest_local_extremum_back', 'nearest_local_extremum_forward',
     ]);
   });
 
@@ -290,5 +290,40 @@ describe('declarable smoothing window', () => {
     const values = new Map(idxs.map((i) => [i, i <= 20 ? i : 40 - i]));
     values.set(25, values.get(25)! + 3);
     expect(nearestLocalMaxBackward(values, idxs, 39, 9)).not.toBe(nearestLocalMaxBackward(values, idxs, 39, 25));
+  });
+});
+
+describe('nearest_local_extremum_forward', () => {
+  const idxs = Array.from({ length: 60 }, (_, i) => i);
+  // Down, up, down: a local min at 20, a local max at 40.
+  const tri = new Map(idxs.map((i) => [i, i <= 20 ? 20 - i : i <= 40 ? i - 20 : 60 - i]));
+
+  it('walks forward to the nearest local minimum', () => {
+    const f = STRATEGIES.nearest_local_extremum_forward;
+    expect(f({ features: [], idxs, signalMap: tri, signalOf: (i) => tri.get(i)!, fps: 30,
+      params: { signal: 's', from: 'start', extremum: 'min', window: 3 }, resolved: { start: 0 } })).toBeCloseTo(20, -1);
+  });
+
+  it('walks forward to the nearest local maximum', () => {
+    const f = STRATEGIES.nearest_local_extremum_forward;
+    expect(f({ features: [], idxs, signalMap: tri, signalOf: (i) => tri.get(i)!, fps: 30,
+      params: { signal: 's', from: 'lo', extremum: 'max', window: 3 }, resolved: { lo: 20 } })).toBeCloseTo(40, -1);
+  });
+
+  it('stops at the FIRST reversal and never re-extends to a more extreme value further on', () => {
+    // Two maxima: a near one at 10, a bigger one at 50. A walk that tracked a
+    // running best would skip to 50. The first-reversal rule must return 10 -
+    // the same failure documented in docs/PIPELINE.md 6.1-6.2 for the
+    // backward walk.
+    const m = new Map(idxs.map((i) => [i, i <= 10 ? i : i <= 20 ? 20 - i : i <= 50 ? (i - 20) * 2 : 60 - i]));
+    const f = STRATEGIES.nearest_local_extremum_forward;
+    expect(f({ features: [], idxs, signalMap: m, signalOf: (i) => m.get(i)!, fps: 30,
+      params: { signal: 's', from: 'start', extremum: 'max', window: 3 }, resolved: { start: 0 } })).toBeLessThan(20);
+  });
+
+  it('refuses an extremum it does not implement, rather than guessing', () => {
+    const f = STRATEGIES.nearest_local_extremum_forward;
+    expect(() => f({ features: [], idxs, signalMap: tri, signalOf: (i) => tri.get(i)!, fps: 30,
+      params: { signal: 's', from: 'start', extremum: 'sideways' }, resolved: { start: 0 } })).toThrow(/extremum/);
   });
 });
