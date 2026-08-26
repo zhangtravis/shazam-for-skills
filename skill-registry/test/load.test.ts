@@ -67,4 +67,39 @@ describe('skill registry', () => {
                   visibility: 'notASignal', tolerance: { tolerance: 1, ceiling: 2, min: 0 } }],
     })).toThrow(/metric "x" visibility "notASignal" is not declared/);
   });
+
+  it('rejects a referenceView that is neither coronal nor sagittal', () => {
+    expect(() => validateSkill({
+      ...loadSkill('basketball-free-throw'),
+      referenceView: 'diagonal',
+    } as any)).toThrow(/referenceView must be "coronal" or "sagittal", got "diagonal"/);
+  });
+
+  it('accepts a skill with no referenceView declared', () => {
+    const { referenceView: _referenceView, ...rest } = loadSkill('basketball-free-throw');
+    expect(() => validateSkill(rest as any)).not.toThrow();
+  });
+
+  it('accepts a declared referenceView of "coronal" or "sagittal"', () => {
+    const skill = loadSkill('basketball-free-throw');
+    expect(() => validateSkill({ ...skill, referenceView: 'coronal' })).not.toThrow();
+    expect(() => validateSkill({ ...skill, referenceView: 'sagittal' })).not.toThrow();
+  });
+
+  it('rejects a validity.armRaiseSignal that is not a declared frame signal', () => {
+    expect(() => validateSkill({
+      ...loadSkill('basketball-free-throw'),
+      validity: { armRaiseSignal: 'notASignal' },
+    })).toThrow(/validity\.armRaiseSignal "notASignal" is not declared/);
+  });
+
+  it('accepts a skill whose validity.armRaiseSignal names a declared frame signal', () => {
+    const skill = loadSkill('basketball-free-throw');
+    expect(() => validateSkill({ ...skill, validity: { armRaiseSignal: 'wristY' } })).not.toThrow();
+  });
+
+  it('accepts a skill with no validity block at all', () => {
+    const { validity: _validity, ...rest } = loadSkill('basketball-free-throw');
+    expect(() => validateSkill(rest as any)).not.toThrow();
+  });
 });

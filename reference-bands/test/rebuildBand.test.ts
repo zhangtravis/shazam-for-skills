@@ -64,6 +64,9 @@ interface FakeClip {
   source: string | null;
   value: number;
   landmarks?: FrameLandmarks[];
+  /** Stands in for the extraction's stored `canonical_yaw_degrees`. Defaults
+   * to 0 (coronal) when omitted - see `fakeStore` below. */
+  yaw?: number;
 }
 
 /** Stands in for SupabaseStore. Not a mock of behaviour we then assert on -
@@ -82,6 +85,7 @@ function fakeStore(clips: FakeClip[]) {
         clip_id: c.id,
         features: metricsAt(c.value),
         landmarks: c.landmarks ?? CONFIDENT_LANDMARKS,
+        canonical_yaw_degrees: c.yaw ?? 0,
         clip: { id: c.id, source: c.source, label: c.id },
       }));
     },
@@ -206,6 +210,65 @@ describe('rebuildReferenceBand', () => {
 
     expect(result.belowFloor).toBe(false);
     expect(result.nClips).toBe(5);
+  });
+
+  it('warns when contributing clips straddle camera classifications', async () => {
+    // canonical_yaw_degrees near 0/180 is coronal, near 90/270 is sagittal -
+    // see pipeline/src/cameraAngle.ts's classifyCameraView. A band pooled
+    // across both is measuring camera artifact as if it were form variation.
+    const store = fakeStore([
+      { id: 'a', source: 'synthetic', value: 80, yaw: 2 },
+      { id: 'b', source: 'synthetic', value: 100, yaw: 88 },
+    ]);
+
+    const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
+      source: 'synthetic', tolerances: TOLERANCES, laterality: LATERALITY,
+    });
+
+    expect(result.mixedViewWarning).toMatch(/coronal/);
+    expect(result.mixedViewWarning).toMatch(/sagittal/);
+    // Must name the actual contributing clips, not just the view labels - a
+    // human needs something to go re-watch. Matches the "(label)" grouping
+    // format, not just the bare letter, so this can't pass off an
+    // incidental "a"/"b" elsewhere in the sentence (e.g. the article "a").
+    expect(result.mixedViewWarning).toMatch(/\(a\)/);
+    expect(result.mixedViewWarning).toMatch(/\(b\)/);
+    // Must say it's advisory, not ground truth - canonical_yaw_degrees is a
+    // whole-clip average that #40 documents as unreliable for a rotating
+    // skill, so a reader must not act on this blindly.
+    expect(result.mixedViewWarning).toMatch(/advisory/i);
+    expect(result.bandId).toBeTruthy(); // still written - a warning, never a block
+    expect(store.upserts).toHaveLength(1);
+  });
+
+  it('reports no warning when every clip agrees', async () => {
+    const store = fakeStore([
+      { id: 'a', source: 'synthetic', value: 80, yaw: 2 },
+      { id: 'b', source: 'synthetic', value: 100, yaw: 4 },
+    ]);
+
+    const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
+      source: 'synthetic', tolerances: TOLERANCES, laterality: LATERALITY,
+    });
+
+    expect(result.mixedViewWarning).toBeNull();
+  });
+
+  it('does not warn when clips omit yaw entirely (fakeStore defaults to coronal)', async () => {
+    // Regression guard for the fakeStore helper itself: existing tests in
+    // this file construct FakeClips with no `yaw`, and those must keep
+    // reading as agreeing (coronal) clips, not accidentally trip the new
+    // mixed-view check.
+    const store = fakeStore([
+      { id: 'a', source: 'synthetic', value: 80 },
+      { id: 'b', source: 'synthetic', value: 100 },
+    ]);
+
+    const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
+      source: 'synthetic', tolerances: TOLERANCES, laterality: LATERALITY,
+    });
+
+    expect(result.mixedViewWarning).toBeNull();
   });
 
   it('throws with an actionable message when nothing matches', async () => {

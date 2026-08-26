@@ -56,3 +56,17 @@ export function orientationToYawDegrees(orientation: OrientationVector): number 
   const [x, z] = orientation;
   return (Math.atan2(z, x) * 180) / Math.PI;
 }
+
+/**
+ * Which body plane a stored `canonical_yaw_degrees` describes.
+ *
+ * `orientationToYawDegrees` is `atan2(z, x)`, so a shoulder line spread
+ * left-right relative to the camera (coronal) lands near 0 or +/-180, and one
+ * spread in depth (sagittal) lands near +/-90. Fold the angle into [0, 90]
+ * and split at 45.
+ */
+export function classifyCameraView(yawDegrees: number): 'coronal' | 'sagittal' {
+  const d = Math.abs(yawDegrees);
+  const folded = d > 90 ? 180 - d : d;
+  return folded < 45 ? 'coronal' : 'sagittal';
+}

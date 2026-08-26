@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeCameraOrientation, orientationToYawDegrees } from '../src/cameraAngle';
+import { classifyCameraView, computeCameraOrientation, orientationToYawDegrees } from '../src/cameraAngle';
 import { makeWorldLandmarks } from './fixtures';
 import * as L from '../src/landmarks';
 import type { FrameLandmarks } from '../src/types';
@@ -68,6 +68,41 @@ describe('orientationToYawDegrees', () => {
       expect(yaw).toBeGreaterThan(-180);
       expect(yaw).toBeLessThanOrEqual(180);
     }
+  });
+});
+
+describe('classifyCameraView', () => {
+  it('classifies a yaw near 0 as coronal', () => {
+    expect(classifyCameraView(2)).toBe('coronal');
+  });
+
+  it('classifies a yaw near 90 as sagittal', () => {
+    expect(classifyCameraView(88)).toBe('sagittal');
+  });
+
+  it('classifies a yaw near -90 as sagittal (abs before fold)', () => {
+    expect(classifyCameraView(-88)).toBe('sagittal');
+  });
+
+  it('folds a yaw near +/-180 back to coronal, not sagittal', () => {
+    // 175 is 5 degrees off from 180 (coronal), not 5 degrees off from 90
+    // (sagittal). A classifier that reads Math.abs(yaw) < 45 without first
+    // folding into [0, 90] would wrongly call this sagittal.
+    expect(classifyCameraView(175)).toBe('coronal');
+    expect(classifyCameraView(-175)).toBe('coronal');
+  });
+
+  it('splits exactly at 45 degrees, sagittal-inclusive', () => {
+    expect(classifyCameraView(44)).toBe('coronal');
+    expect(classifyCameraView(45)).toBe('sagittal');
+  });
+
+  it('splits at the folded 45-degree boundary near 180 too (135 degrees)', () => {
+    // |135| folds to 180 - 135 = 45 (sagittal, matching the direct 45-degree
+    // case above), while |136| folds to 44 (coronal) - proves folding, not a
+    // second hardcoded threshold near 180.
+    expect(classifyCameraView(135)).toBe('sagittal');
+    expect(classifyCameraView(136)).toBe('coronal');
   });
 });
 

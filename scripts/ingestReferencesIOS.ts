@@ -206,6 +206,10 @@ async function main() {
     );
   }
 
+  if (result.mixedViewWarning) {
+    console.warn(`\n!! ${result.mixedViewWarning}`);
+  }
+
   if (result.belowFloor) {
     console.warn(
       `\n!! WARNING: band built from ${result.nClips} clip(s), below the floor of ${result.minClips}.\n` +

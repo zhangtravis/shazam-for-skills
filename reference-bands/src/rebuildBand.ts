@@ -1,4 +1,4 @@
-import { buildToleranceProfile, resolveLaterality, longestLateralitySegment, type ContractMetrics, type LateralityConfig, type MetricToleranceProfile } from 'pipeline';
+import { buildToleranceProfile, classifyCameraView, resolveLaterality, longestLateralitySegment, type ContractMetrics, type LateralityConfig, type MetricToleranceProfile } from 'pipeline';
 import type { ClipSource, SkillId, SupabaseStore } from 'supabase-client';
 
 export interface RebuildOptions {
@@ -48,6 +48,14 @@ export interface RebuildResult {
    * nothing was excluded - callers can check `.length` without an
    * existence check. */
   excludedForAmbiguousLaterality: string[];
+  /** Non-null when contributing clips straddle `classifyCameraView`
+   * classifications (`pipeline/src/cameraAngle.ts`). ADVISORY ONLY - never
+   * blocks, and the band is written regardless (see `rebuildReferenceBand`'s
+   * doc comment on why exclusion is worse than a below-floor band). It also
+   * comes from `computeCameraOrientation`'s whole-clip average, which is
+   * unreliable for any skill that rotates a lot during the motion itself
+   * (see #40) - treat this as "worth a human glance", not as ground truth. */
+  mixedViewWarning: string | null;
 }
 
 /**
@@ -119,6 +127,28 @@ export async function rebuildReferenceBand(
     );
   }
 
+  // Uses canonical_yaw_degrees, already stored per extraction and read by
+  // nothing until now (#40). A warning rather than a filter: with the band
+  // floor at 5 clips, silently dropping half the set would produce a
+  // below-floor band with no explanation, which is worse than a pooled band
+  // that says so.
+  const byView = new Map<string, string[]>();
+  for (const e of contributing) {
+    const view = classifyCameraView(e.canonical_yaw_degrees ?? 0);
+    const list = byView.get(view) ?? [];
+    list.push(e.clip.label ?? e.clip.id);
+    byView.set(view, list);
+  }
+  const mixedViewWarning =
+    byView.size > 1
+      ? `Band pooled across ${byView.size} camera classifications: ` +
+        [...byView.entries()].map(([v, labels]) => `${v} (${labels.join(', ')})`).join('; ') +
+        '. View-sensitive metrics will read camera angle as form variation, so this band\'s tolerances are wider ' +
+        'than the form actually justifies. ADVISORY ONLY: canonical_yaw_degrees is a whole-clip average that is ' +
+        'unreliable for any skill with significant rotation during the motion (#40) - confirm by eye before ' +
+        'acting on this.'
+      : null;
+
   const profile = buildToleranceProfile(
     contributing.map((e) => e.features as ContractMetrics),
     options.tolerances,
@@ -136,5 +166,6 @@ export async function rebuildReferenceBand(
     sourceExtractionIds,
     excludedForAmbiguousLaterality,
     labels: contributing.map((e) => e.clip.label ?? e.clip.id),
+    mixedViewWarning,
   };
 }

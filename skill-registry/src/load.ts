@@ -126,5 +126,29 @@ export function validateSkill(skill: SkillDefinition): SkillDefinition {
     }
   }
 
+  if (
+    skill.referenceView !== undefined &&
+    skill.referenceView !== 'coronal' &&
+    skill.referenceView !== 'sagittal'
+  ) {
+    throw new Error(
+      `${label}: referenceView must be "coronal" or "sagittal", got ${JSON.stringify(skill.referenceView)}. ` +
+        'These are camera classifications from pipeline/src/cameraAngle.ts, not plain-English view names - a golf ' +
+        'down-the-line clip is SAGITTAL, because the golfer stands side-on to the target and the shoulder line runs ' +
+        'away from the camera in depth.',
+    );
+  }
+
+  // checkReleaseIsRaise (pipeline/src/validity.ts) reads validity.armRaiseSignal
+  // by name at analysis time with no fallback - a typo here currently only
+  // surfaces as a runtime throw deep in attempt analysis. Catch it at load
+  // time instead, same reasoning as the metric.signal/visibility checks above.
+  if (skill.validity?.armRaiseSignal !== undefined && !declaredSignals.has(skill.validity.armRaiseSignal)) {
+    throw new Error(
+      `${label}: validity.armRaiseSignal "${skill.validity.armRaiseSignal}" is not declared ` +
+        `(declared frame signals: ${[...declaredSignals].join(', ') || '(none)'})`,
+    );
+  }
+
   return skill;
 }
