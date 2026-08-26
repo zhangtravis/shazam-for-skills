@@ -24,6 +24,14 @@ function legIdxs(side: Side): [number, number, number] {
     : [L.LEFT_HIP, L.LEFT_KNEE, L.LEFT_ANKLE];
 }
 
+// landmarks.ts has no NOSE constant (basketball never needed it) - 0 is the
+// fixed MediaPipe Pose index, same provenance as every other index in L.
+const NOSE = 0;
+
+function centerOf(image: Landmark[], a: number, b: number): [number, number] {
+  return [(image[a]![0] + image[b]![0]) / 2, (image[a]![1] + image[b]![1]) / 2];
+}
+
 /**
  * The fixed library a skill selects from. Every entry delegates to the
  * existing angles.ts/features.ts implementation rather than reimplementing
@@ -46,6 +54,36 @@ export const MEASUREMENTS: Record<string, MeasurementFn> = {
   legVisibility: ({ image, side }) => minVisibility(image, legIdxs(side)),
   stanceVisibility: ({ image }) =>
     minVisibility(image, [L.LEFT_ANKLE, L.RIGHT_ANKLE, L.LEFT_SHOULDER, L.RIGHT_SHOULDER]),
+
+  // Golf (task 5): six new frame-signal measurements. All image-plane -
+  // world-space would rotate with camera-relative body orientation, but
+  // down-the-line golf framing puts toward/away-from-ball and vertical in
+  // the image plane, which is what a posture/tilt measure needs here.
+  //
+  // Angle between the hip-centre -> shoulder-centre segment and vertical, in
+  // the image plane.
+  spineTiltFromVertical: ({ image }) => {
+    const [hx, hy] = centerOf(image, L.LEFT_HIP, L.RIGHT_HIP);
+    const [sx, sy] = centerOf(image, L.LEFT_SHOULDER, L.RIGHT_SHOULDER);
+    return (Math.atan2(Math.abs(sx - hx), Math.abs(hy - sy)) * 180) / Math.PI;
+  },
+  hipCenterXImage: ({ image }) => centerOf(image, L.LEFT_HIP, L.RIGHT_HIP)[0],
+  noseXImage: ({ image }) => image[NOSE]![0],
+  // Up-positive on purpose: image y grows downward, and a "height" that
+  // shrinks as the hands rise is a trap for coaching copy. Phase detection
+  // swaps min/max to match.
+  wristCenterHeightImage: ({ image }) => 1 - centerOf(image, L.LEFT_WRIST, L.RIGHT_WRIST)[1],
+  torsoLengthImage: ({ image }) => {
+    const [hx, hy] = centerOf(image, L.LEFT_HIP, L.RIGHT_HIP);
+    const [sx, sy] = centerOf(image, L.LEFT_SHOULDER, L.RIGHT_SHOULDER);
+    return Math.hypot(sx - hx, sy - hy);
+  },
+  // A real tracking-quality signal for MetricDecl.visibility, in the 0..1
+  // range bestVisibleFrameNear's MIN_VISIBILITY threshold expects - see this
+  // file's module doc and task-5-brief.md for why torsoLengthImage cannot
+  // fill that role.
+  torsoVisibility: ({ image }) =>
+    minVisibility(image, [L.LEFT_SHOULDER, L.RIGHT_SHOULDER, L.LEFT_HIP, L.RIGHT_HIP]),
 };
 
 export function resolveMeasurement(fn: string): MeasurementFn {

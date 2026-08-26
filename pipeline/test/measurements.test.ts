@@ -90,3 +90,89 @@ describe('MEASUREMENTS registry', () => {
     });
   });
 });
+
+describe('golf measurements', () => {
+  // A synthetic upright figure: shoulders at y=0.4, hips at y=0.6, both
+  // centred on x=0.5. Vertical spine, so tilt is 0.
+  function figure(overrides: Partial<Record<number, [number, number]>> = {}) {
+    const pts: [number, number][] = Array.from({ length: 33 }, () => [0.5, 0.5]);
+    pts[11] = [0.45, 0.4]; pts[12] = [0.55, 0.4];
+    pts[23] = [0.45, 0.6]; pts[24] = [0.55, 0.6];
+    pts[0] = [0.5, 0.3];
+    for (const [k, v] of Object.entries(overrides)) pts[Number(k)] = v as [number, number];
+    return pts.map(([x, y]) => [x, y, 0, 1]);
+  }
+  const call = (fn: string, image: any) => resolveMeasurement(fn)({ world: [], image, side: 'right', params: {} });
+
+  it('spineTiltFromVertical is 0 for a vertical spine', () => {
+    expect(call('spineTiltFromVertical', figure())).toBeCloseTo(0, 5);
+  });
+
+  it('spineTiltFromVertical is 45 degrees when horizontal offset equals vertical', () => {
+    // shoulders moved 0.2 forward in x over the same 0.2 of y
+    const img = figure({ 11: [0.65, 0.4], 12: [0.75, 0.4] });
+    expect(call('spineTiltFromVertical', img)).toBeCloseTo(45, 4);
+  });
+
+  // The 0deg and 45deg cases above both happen to have symmetric args to
+  // atan2 (0 vs 0.2, and 0.2 vs 0.2) - a swapped-argument bug produces 0 or
+  // 45 in the 0deg case (0 -> 90, so that one DOES catch it) but 45 -> 45 in
+  // the symmetric 45deg case (atan2(0.2,0.2) === atan2(0.2,0.2)), so the
+  // 45deg assertion alone would not catch an atan2(y,x) vs atan2(x,y) swap.
+  // This case uses unequal x/y offsets so the two orderings diverge.
+  it('spineTiltFromVertical distinguishes the horizontal axis from the vertical one (unequal offsets)', () => {
+    // shoulders moved 0.1 in x over 0.2 of y: atan2(0.1, 0.2) in degrees.
+    const img = figure({ 11: [0.55, 0.4], 12: [0.65, 0.4] });
+    expect(call('spineTiltFromVertical', img)).toBeCloseTo(26.56505118, 5);
+  });
+
+  it('wristCenterHeightImage is larger when the hands are higher', () => {
+    const low = figure({ 15: [0.5, 0.8], 16: [0.5, 0.8] });
+    const high = figure({ 15: [0.5, 0.2], 16: [0.5, 0.2] });
+    expect(call('wristCenterHeightImage', high)).toBeGreaterThan(call('wristCenterHeightImage', low));
+    expect(call('wristCenterHeightImage', high)).toBeCloseTo(0.8, 5);
+  });
+
+  it('torsoLengthImage measures hip centre to shoulder centre', () => {
+    expect(call('torsoLengthImage', figure())).toBeCloseTo(0.2, 5);
+  });
+
+  // The default figure has shoulders and hips on the same x (0.5), so
+  // Math.hypot(0, 0.2) === Math.abs(0.2): a broken implementation that only
+  // ever measured the y-difference (dropping the x term entirely) would
+  // still pass the assertion above. This case gives hips and shoulders
+  // different x centres so the x term is load-bearing.
+  it('torsoLengthImage includes the horizontal offset, not just vertical', () => {
+    // shoulders centred at x=0.4 (0.35/0.45), hips centred at x=0.5 (0.45/0.55):
+    // dx=0.1, dy=0.2 -> hypot = sqrt(0.01 + 0.04) = sqrt(0.05).
+    const img = figure({ 11: [0.35, 0.4], 12: [0.45, 0.4] });
+    expect(call('torsoLengthImage', img)).toBeCloseTo(Math.sqrt(0.05), 5);
+  });
+
+  it('torsoVisibility is a 0..1 tracking score, not a length', () => {
+    // Guards the trap this signal exists to avoid: MetricDecl.visibility is
+    // compared against MIN_VISIBILITY (0.5), so it must be a visibility, not
+    // a distance. Landmark tuples are [x, y, z, visibility].
+    const img = figure();
+    expect(call('torsoVisibility', img)).toBeGreaterThan(0.5);
+    const occluded = figure().map((p, i) => ([11, 12, 23, 24].includes(i) ? [p[0], p[1], p[2], 0.1] : p));
+    expect(call('torsoVisibility', occluded)).toBeCloseTo(0.1, 5);
+  });
+
+  // The all-four-occluded case above doesn't prove hips are actually read:
+  // shoulders alone occluded to 0.1 already forces the min to 0.1, so an
+  // implementation that silently substitutes some other landmark for the
+  // hips (e.g. an elbow, which stays at the default visibility of 1 in this
+  // figure) would still pass it. This isolates the hips: only 23/24 are
+  // occluded, shoulders stay at full visibility, so 0.1 can only come from
+  // the hips actually being read.
+  it('torsoVisibility is driven by the hips too, not just the shoulders', () => {
+    const hipsOnlyOccluded = figure().map((p, i) => ([23, 24].includes(i) ? [p[0], p[1], p[2], 0.1] : p));
+    expect(call('torsoVisibility', hipsOnlyOccluded)).toBeCloseTo(0.1, 5);
+  });
+
+  it('hipCenterXImage and noseXImage read the right landmarks', () => {
+    expect(call('hipCenterXImage', figure({ 23: [0.3, 0.6], 24: [0.5, 0.6] }))).toBeCloseTo(0.4, 5);
+    expect(call('noseXImage', figure({ 0: [0.42, 0.3] }))).toBeCloseTo(0.42, 5);
+  });
+});
