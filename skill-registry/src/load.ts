@@ -106,15 +106,38 @@ export function validateSkill(skill: SkillDefinition): SkillDefinition {
           `(declared frame signals: ${[...declaredSignals].join(', ') || '(none)'})`,
       );
     }
+    // A baselinePhase metric (computePhaseMetrics's two-phase-difference
+    // branch, pipeline/src/metrics.ts) reads both phase frames directly and
+    // NEVER calls bestVisibleFrameNear - so `visibility` on such a metric is
+    // not merely unused, it is a false claim that occlusion-aware frame
+    // selection is happening. Rejected outright rather than silently
+    // ignored: a silently-accepted decorative field is exactly what let
+    // three inert `visibility` declarations sit undetected in
+    // golf-iron-swing.json's first authored version, and it would let a
+    // future author's typo'd signal name pass validation while implying
+    // behaviour that categorically does not run. See task-9-report.md's fix
+    // round 1.
+    if (metric.baselinePhase !== undefined && metric.visibility !== undefined) {
+      throw new Error(
+        `${label}: metric "${metric.name}" declares both baselinePhase "${metric.baselinePhase}" and ` +
+          `visibility "${metric.visibility}" - computePhaseMetrics (pipeline/src/metrics.ts) never calls ` +
+          `bestVisibleFrameNear for a baselinePhase metric, so visibility here is not unused, it is a false ` +
+          `claim of occlusion-aware frame selection. Remove "visibility" from this metric.`,
+      );
+    }
     // Carried from Task 5's review: computePhaseMetrics (pipeline/src/metrics.ts)
-    // reads visibility with a non-null assertion for every non-"s" metric -
-    // an invariant nothing enforced until now. Made explicit here rather than
-    // left as a runtime crash three stages downstream.
-    if (metric.unit !== 's' && metric.visibility === undefined) {
+    // reads visibility with a non-null assertion for every metric that is
+    // neither unit "s" nor a baselinePhase difference - an invariant nothing
+    // enforced until now. Made explicit here rather than left as a runtime
+    // crash three stages downstream. A baselinePhase metric is EXEMPT (not
+    // merely optional): it never reaches bestVisibleFrameNear, and the check
+    // above rejects the field outright if declared, so there is nothing to
+    // require here for that case.
+    if (metric.unit !== 's' && metric.baselinePhase === undefined && metric.visibility === undefined) {
       throw new Error(
         `${label}: metric "${metric.name}" has unit "${metric.unit}" but no visibility - ` +
           `computePhaseMetrics (pipeline/src/metrics.ts) requires a visibility signal for every ` +
-          `metric whose unit is not "s".`,
+          `metric whose unit is not "s" and has no baselinePhase.`,
       );
     }
     if (metric.tolerance.ceiling < metric.tolerance.tolerance) {

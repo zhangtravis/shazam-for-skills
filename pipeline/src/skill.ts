@@ -23,11 +23,20 @@ export interface MetricDecl {
   // tracked - mirrors metrics.ts's bestVisibleFrameNear(features, phase, key).
   // Absent means "sample the phase frame directly" (e.g. followThroughHold,
   // which reads the release frame straight through followThroughHoldSeconds).
+  // CATEGORICALLY INAPPLICABLE to a metric that declares `baselinePhase`
+  // below: computePhaseMetrics's baselinePhase branch reads both phase
+  // frames directly and never calls bestVisibleFrameNear, so this field
+  // would not be merely unused there, it would be a false claim of
+  // occlusion-aware frame selection. skill-registry's validateSkill rejects
+  // a baselinePhase metric that declares it, rather than silently ignoring
+  // it - see task-9-report.md's fix round 1.
   visibility?: string;
   // When set, this metric is a DIFFERENCE between two phases rather than a
   // reading at one: `signal(phase) - signal(baselinePhase)`. Golf's
   // earlyExtension and headSway are both "how far did this landmark move
   // between address and impact", which no single-frame reading can express.
+  // A metric that sets this must NOT also set `visibility` (see that field's
+  // comment above).
   baselinePhase?: string;
   // A frame-signal name, read at `baselinePhase`, that the difference is
   // divided by - golf uses torsoLengthImage so displacements are in torso

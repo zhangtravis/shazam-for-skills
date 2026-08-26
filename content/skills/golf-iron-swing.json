@@ -27,9 +27,9 @@
   "metrics": [
     { "name": "spineTilt", "label": "Spine tilt at address", "unit": "deg", "phase": "address", "signal": "spineTilt", "visibility": "torsoVisibility", "tolerance": { "tolerance": 4, "ceiling": 10, "min": 0, "max": 90 } },
     { "name": "spineTiltAtImpact", "label": "Spine tilt at impact", "unit": "deg", "phase": "impact", "signal": "spineTilt", "visibility": "torsoVisibility", "tolerance": { "tolerance": 6, "ceiling": 14, "min": 0, "max": 90 } },
-    { "name": "earlyExtension", "label": "Hip thrust toward the ball", "unit": "ratio", "phase": "impact", "signal": "hipX", "baselinePhase": "address", "normalizeBy": "torsoLength", "visibility": "torsoVisibility", "tolerance": { "tolerance": 0.05, "ceiling": 0.12, "min": -1 } },
-    { "name": "headSway", "label": "Head sway", "unit": "ratio", "phase": "impact", "signal": "noseX", "baselinePhase": "address", "normalizeBy": "torsoLength", "visibility": "torsoVisibility", "tolerance": { "tolerance": 0.06, "ceiling": 0.15, "min": -1 } },
-    { "name": "handHeightAtTop", "label": "Hand height at the top", "unit": "ratio", "phase": "top", "signal": "handHeight", "baselinePhase": "address", "normalizeBy": "torsoLength", "visibility": "torsoVisibility", "tolerance": { "tolerance": 0.25, "ceiling": 0.6, "min": 0 } }
+    { "name": "earlyExtension", "label": "Hip thrust toward the ball", "unit": "ratio", "phase": "impact", "signal": "hipX", "baselinePhase": "address", "normalizeBy": "torsoLength", "tolerance": { "tolerance": 0.05, "ceiling": 0.12, "min": -1 } },
+    { "name": "headSway", "label": "Head sway", "unit": "ratio", "phase": "impact", "signal": "noseX", "baselinePhase": "address", "normalizeBy": "torsoLength", "tolerance": { "tolerance": 0.06, "ceiling": 0.15, "min": -1 } },
+    { "name": "handHeightAtTop", "label": "Hand height at the top", "unit": "ratio", "phase": "top", "signal": "handHeight", "baselinePhase": "address", "normalizeBy": "torsoLength", "tolerance": { "tolerance": 0.25, "ceiling": 0.6, "min": 0 } }
   ],
   "alignmentSignal": ["handHeight", "spineTilt", "hipX"],
   "instructions": [

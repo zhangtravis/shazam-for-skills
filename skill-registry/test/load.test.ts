@@ -68,6 +68,31 @@ describe('skill registry', () => {
     })).toThrow(/metric "x" visibility "notASignal" is not declared/);
   });
 
+  // computePhaseMetrics's baselinePhase branch (pipeline/src/metrics.ts) reads
+  // both phase frames directly and never calls bestVisibleFrameNear, so a
+  // baselinePhase metric is exempt from the "non-s-unit metrics need
+  // visibility" rule above - not just optionally exempt, categorically so.
+  it('accepts a baselinePhase metric with no visibility - it never reaches bestVisibleFrameNear', () => {
+    expect(() => validateSkill({
+      ...loadSkill('basketball-free-throw'),
+      metrics: [{ name: 'x', label: 'X', unit: 'ratio', phase: 'release', signal: 'elbowAngle',
+                  baselinePhase: 'setup', tolerance: { tolerance: 1, ceiling: 2, min: -1 } }],
+    })).not.toThrow();
+  });
+
+  // A baselinePhase metric that also declares visibility is not a harmless
+  // no-op - it asserts a false thing (occlusion-aware nearby-frame search)
+  // that categorically never runs for this metric shape. Rejected outright,
+  // matching pipeline/src/skill.ts's updated doc comment on `visibility`.
+  it('rejects a baselinePhase metric that also declares visibility, a categorically false claim', () => {
+    expect(() => validateSkill({
+      ...loadSkill('basketball-free-throw'),
+      metrics: [{ name: 'x', label: 'X', unit: 'ratio', phase: 'release', signal: 'elbowAngle',
+                  baselinePhase: 'setup', visibility: 'armVisibility',
+                  tolerance: { tolerance: 1, ceiling: 2, min: -1 } }],
+    })).toThrow(/metric "x" declares both baselinePhase "setup" and visibility "armVisibility".*Remove "visibility" from this metric/);
+  });
+
   it('rejects a referenceView that is neither coronal nor sagittal', () => {
     expect(() => validateSkill({
       ...loadSkill('basketball-free-throw'),
