@@ -270,6 +270,40 @@ export const STRATEGIES: Record<string, StrategyFn> = {
   },
 
   /**
+   * The last frame of the clip's initial still period, identified by SHAPE
+   * and POSITION rather than an anchor or a global extremum. Golf uses it for
+   * `address`: hand height has two minima (top, finish) and two maxima
+   * (address, impact), and which member of each pair is more extreme is not
+   * stable across golfers - measured across five real down-the-line clips,
+   * top and finish are separated by as little as 0.014 normalized units and
+   * invert outright on one clip. Any anchor that compares two extrema's
+   * magnitudes is therefore a coin flip. Every clip in the set instead opens
+   * with the player addressing the ball, so the still period at the very
+   * start of the clip is a reliable anchor - found by shape (flat) and
+   * position (first), not by magnitude.
+   *
+   * Unlike every other strategy here, this one takes no `from:` anchor: it
+   * starts at the clip's first detected frame by definition.
+   *
+   * `tolerance` is a FRACTION of the smoothed signal's full range, not an
+   * absolute value, so the same declared number works regardless of camera
+   * distance or units. Defaults to 0.06. Declaring a value outside the open
+   * interval (0, 1) throws rather than silently clamping - same reasoning as
+   * `comparatorFor` above: a typo should not silently pick a threshold.
+   */
+  initial_plateau: ({ signalMap, idxs, params }) => {
+    const raw = params.tolerance;
+    const tol = raw === undefined ? 0.06 : raw;
+    if (typeof tol !== 'number' || !(tol > 0) || !(tol < 1)) {
+      throw new Error(
+        `phase strategy "initial_plateau": "tolerance" must be a number strictly between 0 and 1, ` +
+          `got ${JSON.stringify(raw)}`,
+      );
+    }
+    return initialPlateau(signalMap, idxs, tol, windowFrom(params));
+  },
+
+  /**
    * A fixed time offset after an anchor phase, clamped to the last detected
    * frame. The only strategy that is time-based rather than shape-based, so
    * the only one sensitive to playback rate.
@@ -347,6 +381,43 @@ function nearestLocalExtremumForward(
     }
   }
   return bestIdx;
+}
+
+/**
+ * The last frame of the clip's initial still period - where the athlete is
+ * set up and not yet moving.
+ *
+ * Golf needs this because it has no usable global-extremum anchor. Hand
+ * height has two minima (top, finish) and two maxima (address, impact), and
+ * which member of each pair is more extreme is not stable across golfers:
+ * measured across five real down-the-line clips, top and finish are
+ * separated by as little as 0.014 normalized units and invert outright on
+ * one clip. Any anchor that compares two extrema's magnitudes is therefore
+ * a coin flip. A plateau is identified by shape and position instead, and
+ * every clip in the set - real-time and slow-motion alike - opens with the
+ * player addressing the ball.
+ *
+ * `tolerance` is a fraction of the smoothed signal's full range, not an
+ * absolute value, so it does not need retuning per camera distance.
+ */
+function initialPlateau(
+  values: Map<number, number>,
+  idxs: number[],
+  toleranceFraction: number,
+  window: number,
+): number {
+  const smoothed = smooth(values, idxs, window);
+  const all = idxs.map((i) => smoothed.get(i)!);
+  const range = Math.max(...all) - Math.min(...all);
+  if (range === 0) return idxs[idxs.length - 1]!;
+  const start = smoothed.get(idxs[0]!)!;
+  const tol = toleranceFraction * range;
+  let best = idxs[0]!;
+  for (const i of idxs) {
+    if (Math.abs(smoothed.get(i)! - start) <= tol) best = i;
+    else break;
+  }
+  return best;
 }
 
 export function resolveStrategy(name: string): StrategyFn {

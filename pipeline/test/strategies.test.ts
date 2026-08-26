@@ -52,7 +52,8 @@ function locatePhasesFromDeclaration(
 describe('phase strategies', () => {
   it('registers the fixed library of strategies, including forward for golf', () => {
     expect(Object.keys(STRATEGIES).sort()).toEqual([
-      'fixed_offset_after', 'global_extremum', 'nearest_local_extremum_back', 'nearest_local_extremum_forward',
+      'fixed_offset_after', 'global_extremum', 'initial_plateau', 'nearest_local_extremum_back',
+      'nearest_local_extremum_forward',
     ]);
   });
 
@@ -354,5 +355,44 @@ describe('nearest_local_extremum_forward', () => {
     const f = STRATEGIES.nearest_local_extremum_forward;
     expect(f({ features: [], idxs, signalMap: tri, signalOf: (i) => tri.get(i)!, fps: 30,
       params: { signal: 's', from: 'ghost', extremum: 'min', window: 3 }, resolved: { ghost: 999 } })).toBe(999);
+  });
+});
+
+describe('initial_plateau', () => {
+  it('returns the last frame of the initial still period', () => {
+    // Flat for 30 frames, then rises. The plateau ends at ~frame 30.
+    const idxs = Array.from({ length: 90 }, (_, i) => i);
+    const v = new Map(idxs.map((i) => [i, i < 30 ? 0.5 : 0.5 - (i - 30) * 0.01]));
+    const f = STRATEGIES.initial_plateau;
+    const got = f({ features: [], idxs, signalMap: v, signalOf: (i) => v.get(i)!, fps: 30,
+      params: { signal: 's', window: 5 }, resolved: {} });
+    expect(got).toBeGreaterThan(20);
+    expect(got).toBeLessThan(45);
+  });
+
+  // window: 1 (no smoothing) rather than the previous window: 3, which was
+  // vacuous: with window 3, smoothing's own boundary truncation at frame 0
+  // (an asymmetric 2-point average instead of a centered 3-point one) pulls
+  // smoothed(0) down enough that smoothed(1) falls back within tolerance of
+  // it, so the reference implementation walked one frame PAST 0 and the
+  // fixture only passed because the assertion happened to also accept that
+  // wrong answer. Verified by hand and in a standalone simulation before
+  // writing this: with window 3 the walk lands on frame 1, not 0. window 1
+  // removes the smoothing distortion entirely, so the test actually checks
+  // what it claims - a signal with no plateau stops on the very first frame.
+  it('returns the first frame when the signal moves immediately', () => {
+    const idxs = Array.from({ length: 60 }, (_, i) => i);
+    const v = new Map(idxs.map((i) => [i, 1 - i * 0.02]));
+    const f = STRATEGIES.initial_plateau;
+    expect(f({ features: [], idxs, signalMap: v, signalOf: (i) => v.get(i)!, fps: 30,
+      params: { signal: 's', tolerance: 0.01, window: 1 }, resolved: {} })).toBe(0);
+  });
+
+  it('rejects a tolerance outside 0..1 rather than silently clamping', () => {
+    const idxs = [0, 1, 2];
+    const v = new Map(idxs.map((i) => [i, 1]));
+    const f = STRATEGIES.initial_plateau;
+    expect(() => f({ features: [], idxs, signalMap: v, signalOf: (i) => v.get(i)!, fps: 30,
+      params: { signal: 's', tolerance: 1.5 }, resolved: {} })).toThrow(/tolerance/);
   });
 });
