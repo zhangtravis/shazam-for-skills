@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { STRATEGIES, resolveStrategy } from '../src/strategies';
+import { STRATEGIES, resolveStrategy, nearestLocalMaxBackward } from '../src/strategies';
 import { detectPhases, PROTECTED_TEST_DEFAULT_PHASES } from '../src/keyEvents';
 import { extractFeatureSeries, PROTECTED_TEST_DEFAULT_FRAME_SIGNALS } from '../src/features';
 import { resolveLaterality } from '../src/laterality';
@@ -210,5 +210,37 @@ describe('individual strategies on real-clip signals', () => {
       ...base, params: { from: 'release', seconds: 0.3 }, resolved: { release: last },
     });
     expect(found).toBe(last);
+  });
+});
+
+describe('declarable smoothing window', () => {
+  it('defaults to 9 when no window param is declared', () => {
+    const idxs = Array.from({ length: 40 }, (_, i) => i);
+    const values = new Map(idxs.map((i) => [i, Math.abs(i - 20)]));
+    expect(nearestLocalMaxBackward(values, idxs, 39)).toBe(nearestLocalMaxBackward(values, idxs, 39, 9));
+  });
+
+  it('a wider window walks past jitter a narrow one stops on', () => {
+    // A rising ramp with a single-frame bump at frame 25. Window 9 is narrow
+    // enough that the bump survives smoothing and the backward walk commits
+    // to it (lands on frame 21); window 25 erases it and the walk continues
+    // to the real maximum at frame 20. This is the golf failure mode in
+    // miniature - measured on pga-34s-44s, where W=9 collapsed
+    // address/top/impact onto frames 216/217/220.
+    //
+    // The brief for this test specified a +0.5 bump at frame 30; verified by
+    // direct calculation (both by hand and by running the implementation)
+    // that a +0.5 bump anywhere on this ramp is too small relative to the
+    // ramp's slope (1 unit/frame) to survive a window-9 average and create a
+    // spurious reversal - window 9 and window 25 both land on 20 for that
+    // input, so it does not actually exercise the "narrow window commits to
+    // jitter" behavior this test is meant to guard. Recalibrated to +3 at
+    // frame 25, which is the smallest round bump/position combination found
+    // (by sweeping bump in [0.5..10] and position in [21..38]) that produces
+    // differing outputs for window 9 vs 25 on this ramp.
+    const idxs = Array.from({ length: 40 }, (_, i) => i);
+    const values = new Map(idxs.map((i) => [i, i <= 20 ? i : 40 - i]));
+    values.set(25, values.get(25)! + 3);
+    expect(nearestLocalMaxBackward(values, idxs, 39, 9)).not.toBe(nearestLocalMaxBackward(values, idxs, 39, 25));
   });
 });

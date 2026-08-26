@@ -40,6 +40,28 @@ import type { FrameFeatures } from './types';
  */
 const SMOOTHING_WINDOW = 9;
 
+/**
+ * Golf declares 25. `SMOOTHING_WINDOW`'s own comment sizes 9 from the two
+ * timescales it must separate for a free throw at ~24fps; a golf swing is a
+ * different motion at a different frame rate, and 9 mislocates its phases on
+ * 3 of 4 measured clips. Sweep on the real down-the-line clips: 9 -> 1/4
+ * correct, 13 -> 1/4, 17 -> 3/4, 21/25/31/41 -> 4/4. 25 sits mid-plateau
+ * rather than one step from the cliff at 17 - the same reasoning that chose
+ * 9 over 7 for basketball.
+ *
+ * Sanity check that this scales with the motion rather than being tuned to
+ * taste: 9 frames at 24fps is ~22% of a ~1.7s free throw; 25 at 30fps is
+ * ~19% of a ~4.3s swing.
+ */
+function windowFrom(params: Record<string, string | number>): number {
+  const w = params.window;
+  if (w === undefined) return SMOOTHING_WINDOW;
+  if (typeof w !== 'number' || !Number.isInteger(w) || w < 1) {
+    throw new Error(`phase strategy: "window" must be a positive integer, got ${JSON.stringify(w)}`);
+  }
+  return w;
+}
+
 /** Light moving average - removes single-frame jitter without erasing the
  * real multi-frame shape of the motion. */
 function smooth(values: Map<number, number>, idxs: number[], window = SMOOTHING_WINDOW): Map<number, number> {
@@ -84,10 +106,15 @@ function smooth(values: Map<number, number>, idxs: number[], window = SMOOTHING_
  * whole series - startFrame is the right edge of what this particular search is
  * allowed to see.
  */
-export function nearestLocalMaxBackward(values: Map<number, number>, idxs: number[], startFrame: number): number {
+export function nearestLocalMaxBackward(
+  values: Map<number, number>,
+  idxs: number[],
+  startFrame: number,
+  window = SMOOTHING_WINDOW,
+): number {
   const pos = idxs.indexOf(startFrame);
   const searchIdxs = idxs.slice(0, pos + 1);
-  const smoothed = smooth(values, searchIdxs);
+  const smoothed = smooth(values, searchIdxs, window);
   let bestIdx = startFrame;
   for (let j = searchIdxs.length - 2; j >= 0; j--) {
     const i = searchIdxs[j];
@@ -211,7 +238,7 @@ export const STRATEGIES: Record<string, StrategyFn> = {
           'frameSignals[] if you need a minimum.',
       );
     }
-    return nearestLocalMaxBackward(signalMap, idxs, anchorFrame('nearest_local_extremum_back', args));
+    return nearestLocalMaxBackward(signalMap, idxs, anchorFrame('nearest_local_extremum_back', args), windowFrom(params));
   },
 
   /**
