@@ -124,6 +124,54 @@ describe('nearest_local_extremum_back - declared extremum must be honoured', () 
   });
 });
 
+// windowFrom (pipeline/src/strategies.ts) is module-private - not exported,
+// on purpose, so it isn't a public API surface just for testing. Exercised
+// here through nearest_local_extremum_back, the real strategy call path a
+// skill file's declared `params.window` runs through, per the Global
+// Constraints binding this task: "A declared-but-invalid option throws a
+// pointed error. Never degrade silently - an invalid `window` must not
+// quietly fall back to 9."
+describe('nearest_local_extremum_back - declared-but-invalid window must throw, never fall back', () => {
+  const windowArgs = {
+    features: [],
+    idxs: [0, 1, 2],
+    signalMap: new Map([[0, 1], [1, 2], [2, 3]]),
+    signalOf: (i: number) => i,
+    fps: 24,
+    resolved: { release: 2 },
+  };
+
+  it('window: -1 (negative) throws naming "window", not silently falling back to 9', () => {
+    expect(() => STRATEGIES.nearest_local_extremum_back!({
+      ...windowArgs, params: { from: 'release', extremum: 'max', window: -1 },
+    })).toThrow(/"window" must be a positive integer, got -1/);
+  });
+
+  it('window: 0 throws naming "window", not silently falling back to 9', () => {
+    expect(() => STRATEGIES.nearest_local_extremum_back!({
+      ...windowArgs, params: { from: 'release', extremum: 'max', window: 0 },
+    })).toThrow(/"window" must be a positive integer, got 0/);
+  });
+
+  it('window: 9.5 (non-integer) throws naming "window", not silently falling back to 9', () => {
+    expect(() => STRATEGIES.nearest_local_extremum_back!({
+      ...windowArgs, params: { from: 'release', extremum: 'max', window: 9.5 },
+    })).toThrow(/"window" must be a positive integer, got 9\.5/);
+  });
+
+  it('window: "9" (a numeric-looking string) throws rather than coercing - the deliberate contract', () => {
+    expect(() => STRATEGIES.nearest_local_extremum_back!({
+      ...windowArgs, params: { from: 'release', extremum: 'max', window: '9' },
+    })).toThrow(/"window" must be a positive integer, got "9"/);
+  });
+
+  it('window: undefined (absent) does not throw - falls back to the default 9 behaviour', () => {
+    expect(() => STRATEGIES.nearest_local_extremum_back!({
+      ...windowArgs, params: { from: 'release', extremum: 'max' },
+    })).not.toThrow();
+  });
+});
+
 // The extraction guarantee: strategies driven by the basketball declaration
 // must reproduce detectPhases frame-for-frame on a real clip. Synthetic
 // curves cannot catch a difference that only shows on noisy real data
