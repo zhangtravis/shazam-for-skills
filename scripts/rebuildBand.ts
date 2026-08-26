@@ -60,6 +60,10 @@ async function main() {
     );
   }
 
+  if (result.mixedViewWarning) {
+    console.warn(`\n!! ${result.mixedViewWarning}`);
+  }
+
   console.log(
     `reference_bands.id=${result.bandId} rebuilt from ${result.nClips} ` +
       `${source ?? 'any-source'} clip(s):`,
