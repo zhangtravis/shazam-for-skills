@@ -7,7 +7,7 @@ import ProcessingBar from '../components/ProcessingBar';
 import SkillPicker from '../components/SkillPicker';
 import { getSkillContent, listAttempts, listSkills, type AttemptView, type SkillContent } from '../lib/api';
 import { useAttemptPolling } from '../lib/useAttemptPolling';
-import { colors, layout, spacing, type } from '../theme';
+import { colors, layout, radii, spacing, type } from '../theme';
 
 type HistoryFilter = 'all' | 'skill';
 
@@ -22,6 +22,8 @@ export default function SessionScreen() {
   const { justSubmittedAttemptId, skill: paramSkill } = useLocalSearchParams<{ justSubmittedAttemptId?: string; skill?: string }>();
   const [skill, setSkill] = useState(paramSkill ?? 'basketball-free-throw');
   const [skillContent, setSkillContent] = useState<SkillContent | null>(null);
+  const [skillContentError, setSkillContentError] = useState<string | null>(null);
+  const [skillContentRetry, setSkillContentRetry] = useState(0);
   const [filter, setFilter] = useState<HistoryFilter>('all');
   const [history, setHistory] = useState<AttemptView[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
@@ -31,10 +33,24 @@ export default function SessionScreen() {
   const currentComplete = currentAttempt?.status === 'complete';
 
   useEffect(() => {
+    let cancelled = false;
+    setSkillContentError(null);
     getSkillContent(skill)
-      .then(setSkillContent)
-      .catch((err) => console.error('[session] getSkillContent failed:', err));
-  }, [skill]);
+      .then((content) => {
+        if (!cancelled) setSkillContent(content);
+      })
+      .catch((err) => {
+        console.error('[session] getSkillContent failed:', err);
+        // phaseOrder/metrics gate the whole AttemptComparisonCard (stills,
+        // phase blocks, metric rows) - a null skillContent must not fail
+        // silently, or the featured card and every history row just render
+        // empty with no indication anything is wrong (see task-5 review).
+        if (!cancelled) setSkillContentError("Couldn't load this skill's coaching content. Try again.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [skill, skillContentRetry]);
 
   useEffect(() => {
     let cancelled = false;
@@ -67,6 +83,15 @@ export default function SessionScreen() {
       <View style={styles.header}>
         <SkillPicker value={skill} onChange={setSkill} />
       </View>
+
+      {skillContentError && (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorBannerText}>{skillContentError}</Text>
+          <Pressable style={styles.retryButton} onPress={() => setSkillContentRetry((n) => n + 1)}>
+            <Text style={styles.retryButtonText}>Retry</Text>
+          </Pressable>
+        </View>
+      )}
 
       {justSubmittedAttemptId && !currentComplete && (
         <View style={styles.processingCard}>
@@ -134,6 +159,21 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.court },
   content: { padding: layout.screenGutter, gap: spacing.lg, paddingBottom: spacing.xxl },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  // Same errorBanner/errorBannerText convention as app/app/index.tsx's
+  // record-screen errors: a scrim chip, colors.flag text - this is the
+  // screen's existing error pattern, not a new one invented for this fetch.
+  errorBanner: {
+    backgroundColor: colors.scrim,
+    borderRadius: radii.card,
+    padding: layout.cardPadding,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  errorBannerText: { ...type.body, color: colors.flag, flex: 1 },
+  retryButton: { paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: radii.chip, backgroundColor: colors.telestrator },
+  retryButtonText: { ...type.label, color: colors.chalk },
   processingCard: { backgroundColor: colors.panel, borderRadius: 14, padding: layout.cardPadding },
   divider: { height: 1, backgroundColor: colors.line },
   historyHeader: { gap: spacing.sm },
