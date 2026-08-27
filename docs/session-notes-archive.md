@@ -6,6 +6,51 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-08 — Richard (continued: attempts render progressively instead of one all-or-nothing
+wait, and attempt videos no longer live in the cloud forever)
+
+**TL;DR:** Two changes, both scoped narrowly on purpose. First, the app now shows an attempt's
+stills and phase comparisons as soon as extraction finishes instead of waiting for Claude's
+coaching call too — that call is now the dominant ~13-15s chunk (ADR 0012), and roughly 40% of
+the response was already sitting there unrendered. Zero API changes needed. Second, a user's
+recorded video now has exactly one durable home — their device, not Storage forever — since
+nothing server-side reads the uploaded video again once an attempt completes.
+
+**Progressive loading (ADR 0013).** `session.tsx` used to gate the whole
+`AttemptComparisonCard` behind `status === 'complete'`. It now renders as soon as
+`attempt.extraction` exists (`'analyzing'`). Inside the card, each phase's stills show
+immediately (driven by `extraction.phases`, not `diffs`), the metric comparison for a phase
+shows a "Comparing to reference…" spinner until its diff lands, and the coaching text/drills
+show "Getting your coaching feedback…" until `coachOutput` lands. `ProcessingBar` is unchanged —
+it still answers "how far through the pipeline", the card's spinners answer "which piece of
+THIS attempt isn't ready yet."
+
+**Video cleanup + local storage (ADR 0014).** `coachWorker.ts` best-effort-deletes an attempt's
+video from the `video-clips` bucket right after marking it `'complete'` (after, not before — a
+delete failure can't turn a successful attempt into an error, and isn't retried).
+`app/lib/localVideoStorage.ts` moves a freshly recorded clip into `Paths.document` (durable,
+OS won't purge it) before it's ever uploaded, so deleting the cloud copy doesn't risk leaving the
+user with no copy at all. Only applies to recorded clips, not library-picked ones (already
+permanent in Photos), and only to the success path — an `'invalid'`/`'error'` attempt keeps its
+video, since that's arguably the more useful case to keep for debugging.
+
+**What this means for you:** Nothing breaks on your side of the app — this only touches
+rendering (additive, the card already handled null `diffs`/`coachOutput` silently) and worker
+cleanup (server-side only). One real cost, not hidden: `devtools/review`'s scrub player loses
+attempt-video playback once an attempt completes — its per-phase stills still work, only raw
+frame-by-frame scrubbing of the original video is gone for completed attempts. If you're
+debugging a completed attempt and reach for the scrub player, that's why it's empty now.
+
+**Verified this session**
+
+- `workers` test suite: 17 passing (2 new — video deleted after `'complete'`, and deletion
+  failure doesn't block marking the attempt complete)
+- Video-cleanup verified live against the real project: uploaded a clip, ran both real workers,
+  confirmed the object existed beforehand and `downloadObject` genuinely fails ("Object not
+  found") immediately after `'complete'`, while `pose_extractions`/`attempt_evaluations`/
+  rendered stills all still exist
+- `npx tsc --noEmit` clean; `npm run check-state --workspace scripts` → ok
+
 ## 2026-08-08 — Richard (continued phone testing: upload finally works, a duplicate-evaluations
 crash traced to worker redelivery, and the validity gate redesigned around real shot content)
 

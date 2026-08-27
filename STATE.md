@@ -6,27 +6,31 @@
      3. Nothing enters "Works today" without the command that verified it.
      4. Never commit a conflict marker. -->
 
-**Last updated:** 2026-08-26 · Travis (agent): skill registry #11 steps 6-8 — golf authored and
-asserted on real clips, NOT yet ingested. Richard: #39 guard, tennis harvest (#36/#22). See SESSION-NOTES.md.
+**Last updated:** 2026-08-27 · Travis (agent): skill-generic-coach-and-app plan done — `coach/`'s
+basketball-literal phase/metric tables are gone, golf now produces real coaching. ADR 0016 scope
+item 5 resolved. See SESSION-NOTES.md.
 
 ## Works today
 
-- **Extraction runs on-device via the official MediaPipe iOS SDK, same Swift code on Mac
-  (`mac-reference-harness/`) and iPhone (`app/modules/pose-extractor`).** Python kept, deprecated.
-  **Mac harness verified end to end here** — it ingested all 5 golf clips (below). Xcode 16.2 needs
-  the iOS 18.3 runtime installed (`xcodebuild -downloadPlatform iOS`) or destinations resolve
-  flakily. `app/` on a device: still unverified.
-- **`golf-iron-swing` resolves purely from JSON, no skill-id branching in `pipeline/`.**
-  `npm test --workspace pipeline` → 237 passing (`golfSkill.test.ts` matches ground truth on all 8
-  phase frames). **Ingested and banded**: `cd scripts && npx tsx ingestReferencesIOS.ts
-  golf-iron-swing` → 5/5, band from 5 (meets the floor), iOS phases within 1-5 frames of the Python
-  analysis. **But golf emits NO coaching** — see "Blocked". Verdict + scope: ADR 0016.
+- **Extraction runs on-device via the official MediaPipe iOS SDK**, same Swift code on Mac
+  (`mac-reference-harness/`) and iPhone (`app/modules/pose-extractor`); Python kept, deprecated.
+  Mac harness verified end to end — ingested all 5 golf clips (below). Xcode 16.2 needs the iOS
+  18.3 runtime (`xcodebuild -downloadPlatform iOS`); `app/` on a device: still unverified.
+- **`golf-iron-swing` resolves purely from JSON (no skill-id branching in `pipeline/`) and now
+  produces real coaching.** `npm test --workspace pipeline` → 237 passing (`golfSkill.test.ts`
+  matches ground truth on all 8 phase frames). Ingested and banded: `cd scripts && npx tsx
+  ingestReferencesIOS.ts golf-iron-swing` → 5/5, band from 5 (meets the floor). `coach/`'s
+  basketball-literal `PHASE_ORDER`/`METRIC_INFO` tables are gone; `groupDiffByPhase`/
+  `metricInfoFor` read the skill's own `phaseOrder`/`metrics` and throw on a mismatch instead of
+  emitting nothing. `npm test --workspace coach` → 24 passing, incl. `golfCoaching.test.ts`
+  proving non-empty golf-specific `perPhaseFeedback`. Verdict + scope: ADR 0016. Not yet proven:
+  an actual attempt through the live app (`app/` binary still blocked, below).
 - **Attempt video never uploads (ADR 0015)** — only 4 on-device JPEGs, to `attempt-stills`.
 - **Laterality (#42) fixed** (5% margin, tail trimmed). 6/8 clips confident; 2 abstain — replace.
 - Server never trusts client-computed diffs. Also still true: progressive rendering (ADR 0013),
   RLS reasserted (#3), #41 phase detection fixed. Migrations `0001`-`0010` applied.
-- `pipeline` 237, `skill-registry` 18, `reference-bands` 14, `scripts` 36, `coach` 18,
-  `supabase-client` 7, `api` 19, `workers` 16, `app` 12 — all passing. `tsc` clean except
+- `pipeline` 237, `skill-registry` 21, `reference-bands` 14, `scripts` 36, `coach` 24,
+  `supabase-client` 7, `api` 21, `workers` 16, `app` 16 — all passing. `tsc` clean except
   `api/test/attempts.test.ts` (pre-existing stale mock).
 
 ## Not built yet
@@ -55,10 +59,6 @@ Android `pose-extractor` (empty stub) · **golf's reference band** · tennis ski
 
 ## Blocked / needs a human
 
-- **Golf is ingested but emits NO coaching.** `coach/src/contract.ts`'s `PHASE_ORDER`/
-  `METRIC_INFO` are basketball literals (`app/lib/metricInfo.ts` is a hand-synced duplicate), so
-  golf's phases match nothing, `groupDiffByPhase` returns `[]`, and the fallback emits empty
-  `perPhaseFeedback` with NO error. Widening those is the next task. ADR 0016 scope item 5.
 - **Ingest gotchas (both cost time today):** run it from `scripts/`, not the repo root; and a clip
   that uploaded but failed extraction is skipped forever - see SESSION-NOTES for the recovery.
 - **`app/` binary still blocked**: Expo SDK 57 needs Swift tools 6.2, Xcode 16.2 ships 6.0 (needs

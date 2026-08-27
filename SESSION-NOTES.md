@@ -5,6 +5,38 @@ Plain language. If you use a term, use the real name of the thing.
 
 ---
 
+## 2026-08-27 — Travis (agent): coach's basketball literals gone — golf produces real coaching
+
+The plan named in ADR 0016 scope item 5 landed: `coach/src/contract.ts`'s hardcoded
+`PHASE_ORDER`/`METRIC_INFO` tables are deleted. `SkillConfig`/`SkillContent` now carry
+`phaseOrder` and `metrics` off the skill's own declaration, and `toCoachSkillConfig` is the one
+converter from skill-registry's shape to coach's — so a fourth caller can't forget the fields the
+way `app/lib/metricInfo.ts` used to drift as a hand-synced duplicate.
+
+**Same behavior change everywhere: unknown phase or metric now throws instead of yielding empty
+feedback.** `groupDiffByPhase` used to filter a diff against the basketball-literal phase order
+and silently drop anything that didn't match — which is exactly how an ingested golf attempt
+produced an empty `perPhaseFeedback` with no error at all. It now throws if the diff names a
+phase the skill doesn't declare. `metricInfoFor` throws the same way on an undeclared metric.
+Proved this actually would have caught the original bug: fed `groupDiffByPhase` a golf diff with
+basketball's hardcoded phase order (`['setup','dip','release','followThrough']`) and it threw
+`"diff contains phase \"address\", which is not in the skill's phaseOrder [...]"` — a different
+failure mode than before (loud throw, not silent empty output), which is the point.
+
+**What this means for you:** if you're holding a diff/skill pair from mismatched sources anywhere
+(devtools/review re-rendering an old `attempt_evaluations` row, say), it now throws instead of
+quietly showing nothing. That's intentional per ADR 0016, but worth knowing before you're
+surprised by a new error on old data.
+
+`npm test --workspace coach` → 24 passing (22 before, +2 new: `golfCoaching.test.ts` asserts
+golf's 5 real metrics group into 3 non-empty phases — `finish` correctly has none, that's not the
+bug — and that fallback coaching text names golf's actual metric labels). Basketball's coaching
+output is unchanged; no test assertions there moved. Not done: an actual attempt through the live
+app — `app/` binary is still blocked (see STATE.md § Blocked), so this is coach-layer-verified
+only, not end-to-end-app-verified.
+
+---
+
 ## 2026-08-26 — Travis (agent): skill registry #11 steps 6-8, golf authored (NOT ingested)
 
 Ten tasks, all on `main`, `5498953..HEAD`. Golf is a real skill now. Its reference band is not.
@@ -966,49 +998,3 @@ detection amplifies a small landmark difference into a large metric one. Also: 5
   on `storage.objects`. These are assertion failures, not env errors. Worth someone's attention.
 - `api/test/attempts.test.ts` still fails `tsc` on a stale `VideoClipRow` mock (already in
   STATE.md).
-
-
-## 2026-08-08 — Richard (continued: attempts render progressively instead of one all-or-nothing
-wait, and attempt videos no longer live in the cloud forever)
-
-**TL;DR:** Two changes, both scoped narrowly on purpose. First, the app now shows an attempt's
-stills and phase comparisons as soon as extraction finishes instead of waiting for Claude's
-coaching call too — that call is now the dominant ~13-15s chunk (ADR 0012), and roughly 40% of
-the response was already sitting there unrendered. Zero API changes needed. Second, a user's
-recorded video now has exactly one durable home — their device, not Storage forever — since
-nothing server-side reads the uploaded video again once an attempt completes.
-
-**Progressive loading (ADR 0013).** `session.tsx` used to gate the whole
-`AttemptComparisonCard` behind `status === 'complete'`. It now renders as soon as
-`attempt.extraction` exists (`'analyzing'`). Inside the card, each phase's stills show
-immediately (driven by `extraction.phases`, not `diffs`), the metric comparison for a phase
-shows a "Comparing to reference…" spinner until its diff lands, and the coaching text/drills
-show "Getting your coaching feedback…" until `coachOutput` lands. `ProcessingBar` is unchanged —
-it still answers "how far through the pipeline", the card's spinners answer "which piece of
-THIS attempt isn't ready yet."
-
-**Video cleanup + local storage (ADR 0014).** `coachWorker.ts` best-effort-deletes an attempt's
-video from the `video-clips` bucket right after marking it `'complete'` (after, not before — a
-delete failure can't turn a successful attempt into an error, and isn't retried).
-`app/lib/localVideoStorage.ts` moves a freshly recorded clip into `Paths.document` (durable,
-OS won't purge it) before it's ever uploaded, so deleting the cloud copy doesn't risk leaving the
-user with no copy at all. Only applies to recorded clips, not library-picked ones (already
-permanent in Photos), and only to the success path — an `'invalid'`/`'error'` attempt keeps its
-video, since that's arguably the more useful case to keep for debugging.
-
-**What this means for you:** Nothing breaks on your side of the app — this only touches
-rendering (additive, the card already handled null `diffs`/`coachOutput` silently) and worker
-cleanup (server-side only). One real cost, not hidden: `devtools/review`'s scrub player loses
-attempt-video playback once an attempt completes — its per-phase stills still work, only raw
-frame-by-frame scrubbing of the original video is gone for completed attempts. If you're
-debugging a completed attempt and reach for the scrub player, that's why it's empty now.
-
-**Verified this session**
-
-- `workers` test suite: 17 passing (2 new — video deleted after `'complete'`, and deletion
-  failure doesn't block marking the attempt complete)
-- Video-cleanup verified live against the real project: uploaded a clip, ran both real workers,
-  confirmed the object existed beforehand and `downloadObject` genuinely fails ("Object not
-  found") immediately after `'complete'`, while `pose_extractions`/`attempt_evaluations`/
-  rendered stills all still exist
-- `npx tsc --noEmit` clean; `npm run check-state --workspace scripts` → ok

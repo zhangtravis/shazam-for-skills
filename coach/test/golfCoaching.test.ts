@@ -1,0 +1,58 @@
+import { describe, it, expect } from 'vitest';
+import { groupDiffByPhase } from '../src/contract';
+import { fallbackCoaching } from '../src/fallback';
+import type { DiffResult } from 'pipeline';
+import type { SkillConfig } from '../src/types';
+
+/** Golf's real declaration, mirrored from content/skills/golf-iron-swing.json.
+ * Structural, not loaded: coach does no file I/O. */
+function golfSkill(): SkillConfig {
+  return {
+    id: 'golf-iron-swing',
+    name: 'Golf iron swing (down the line)',
+    instructions: ['Film from down the line.'],
+    drills: [],
+    phaseOrder: ['address', 'top', 'impact', 'finish'],
+    metrics: [
+      { name: 'spineTilt', label: 'Spine tilt at address', unit: 'deg' },
+      { name: 'spineTiltAtImpact', label: 'Spine tilt at impact', unit: 'deg' },
+      { name: 'earlyExtension', label: 'Hip thrust toward the ball', unit: 'ratio' },
+      { name: 'headSway', label: 'Head sway', unit: 'ratio' },
+      { name: 'handHeightAtTop', label: 'Hand height at the top', unit: 'ratio' },
+    ],
+  };
+}
+
+/** Values in the range the real 5-clip band produced (spineTilt mean 20.77,
+ * handHeightAtTop mean 1.70), with two metrics pushed out of band. */
+function golfDiff(): DiffResult {
+  return {
+    spineTilt: { phase: 'address', userValue: 28.4, referenceMean: 20.8, referenceRange: [18.7, 24.8], deltaFromMean: 7.6, inBand: false },
+    handHeightAtTop: { phase: 'top', userValue: 1.68, referenceMean: 1.70, referenceRange: [1.62, 2.05], deltaFromMean: -0.02, inBand: true },
+    spineTiltAtImpact: { phase: 'impact', userValue: 19.0, referenceMean: 19.0, referenceRange: [15.8, 26.4], deltaFromMean: 0, inBand: true },
+    earlyExtension: { phase: 'impact', userValue: 0.21, referenceMean: 0.05, referenceRange: [0.004, 0.079], deltaFromMean: 0.16, inBand: false },
+    headSway: { phase: 'impact', userValue: -0.04, referenceMean: -0.04, referenceRange: [-0.12, 0.003], deltaFromMean: 0, inBand: true },
+  } as unknown as DiffResult;
+}
+
+describe('golf produces real coaching', () => {
+  it('groups golf diffs into golf phases', () => {
+    const groups = groupDiffByPhase(golfDiff(), golfSkill().phaseOrder);
+    // `finish` has no metric declared, so it is absent - that is correct,
+    // not the silent-empty bug (which produced ZERO groups).
+    expect(groups.map((g) => g.phase)).toEqual(['address', 'top', 'impact']);
+  });
+
+  it('emits non-empty per-phase feedback naming golf metrics', () => {
+    const skill = golfSkill();
+    const out = fallbackCoaching(groupDiffByPhase(golfDiff(), skill.phaseOrder), skill);
+    expect(Object.keys(out.perPhaseFeedback)).toEqual(['address', 'top', 'impact']);
+    for (const fb of Object.values(out.perPhaseFeedback)) {
+      expect(fb!.feedback.length).toBeGreaterThan(0);
+    }
+    // The regression this whole plan exists for: before it, this was `{}`.
+    expect(out.perPhaseFeedback.address!.feedback).toContain('Spine tilt at address');
+    expect(out.perPhaseFeedback.impact!.feedback).toContain('Hip thrust toward the ball');
+    expect(out.overallFeedback.length).toBeGreaterThan(0);
+  });
+});

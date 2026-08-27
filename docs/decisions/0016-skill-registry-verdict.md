@@ -72,21 +72,27 @@ next person does not rediscover them as surprises:
    image x with no facing resolution, so v1 restricts golf reference clips to
    right-handed golfers only (declared in the skill's `instructions[]`) - a
    left-handed or mirrored clip would invert their sign undetected.
-5. **The consumer layer is still basketball-literal.** `coach/src/contract.ts`'s
-   `PHASE_ORDER` is the literal `['setup','dip','release','followThrough']` and
-   `METRIC_INFO` holds only basketball's six metric names; `app/components/
-   MetricRow.tsx` reads `METRIC_INFO[name]` directly. Golf's phases
-   (`address/top/impact/finish`) match nothing in `PHASE_ORDER`, so
-   `groupDiffByPhase` silently produces an empty `perPhaseFeedback` for golf -
-   no error, no coaching, nothing in the log. If a golf metric name ever did
-   match by accident, `METRIC_INFO[name]` is `undefined` and `.label` throws
-   in the coach worker, the prompt builder, and `MetricRow`. Steps 1-5 widened
-   `Phase`/`MetricName` from closed unions to `string`, which converted what
-   would have been a compile-time error here into a silent or crashing
-   runtime one - the type system can no longer catch a skill whose phase or
-   metric names the consumer layer doesn't know about. Widening `coach/` and
-   `app/` to read this from the skill itself is separate, not-yet-started
-   work with its own tests - see STATE.md § Blocked.
+5. **RESOLVED — the consumer layer was basketball-literal; the follow-up plan
+   (`2026-08-27-skill-generic-coach-and-app`) fixed it.** `coach/src/contract.ts`
+   used to hold a literal `PHASE_ORDER` (`['setup','dip','release',
+   'followThrough']`) and a `METRIC_INFO` table of only basketball's six metric
+   names; `app/components/MetricRow.tsx` read `METRIC_INFO[name]` directly.
+   Golf's phases (`address/top/impact/finish`) matched nothing in
+   `PHASE_ORDER`, so `groupDiffByPhase` silently produced an empty
+   `perPhaseFeedback` for golf - no error, no coaching, nothing in the log.
+   Both tables are now gone: `SkillConfig`/`SkillContent` carry `phaseOrder`
+   and `metrics` off the skill's own declaration, `toCoachSkillConfig` is the
+   one converter from registry to coach shape, and `groupDiffByPhase` /
+   `metricInfoFor` now **throw** on a phase or metric the skill doesn't
+   declare instead of silently omitting it. That throw is the reason widening
+   `Phase`/`MetricName` from closed unions to `string` (in steps 1-5 of the
+   original plan) is still safe: it converted what would have been a
+   compile-time error into a runtime one, and this fix is what makes that
+   runtime failure loud instead of silent. `coach/test/golfCoaching.test.ts`
+   proves golf now produces non-empty, golf-specific `perPhaseFeedback`, and
+   proves the guard fires (by throwing) when fed a mismatched hardcoded
+   basketball phase order - see STATE.md § Works today for the verification
+   command.
 
 ## Scope of this ADR
 
