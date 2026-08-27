@@ -2,7 +2,7 @@ import { Image } from 'expo-image';
 import { useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import type { AttemptView, DrillContent, SkillContent } from '../lib/api';
-import { groupDiffByPhase, PHASE_ORDER } from '../lib/metricInfo';
+import { groupDiffByPhase } from '../lib/metricInfo';
 import { colors, layout, radii, spacing, type } from '../theme';
 import DrillCard from './DrillCard';
 import MetricRow from './MetricRow';
@@ -51,8 +51,11 @@ export default function AttemptComparisonCard({
   // coaching text does, instead of the whole block waiting on the slower
   // half. `diffsByPhase` is looked up per phase below and is legitimately
   // still empty here for a phase whose comparison hasn't landed yet.
-  const knownPhases = attempt.extraction ? PHASE_ORDER.filter((p) => attempt.extraction!.phases[p] !== undefined) : [];
-  const diffsByPhase = new Map((attempt.diffs ? groupDiffByPhase(attempt.diffs) : []).map((g) => [g.phase, g.diffs]));
+  const phaseOrder = skillContent?.phaseOrder ?? [];
+  const knownPhases = attempt.extraction ? phaseOrder.filter((p) => attempt.extraction!.phases[p] !== undefined) : [];
+  const diffsByPhase = new Map(
+    (attempt.diffs ? groupDiffByPhase(attempt.diffs, phaseOrder) : []).map((g) => [g.phase, g.diffs]),
+  );
   const coachingPending = !attempt.coachOutput && !failed;
   const drills = resolveDrills(attempt.coachOutput?.drillNames ?? [], skillContent);
 
@@ -77,7 +80,7 @@ export default function AttemptComparisonCard({
             {diffs ? (
               <View style={styles.metrics}>
                 {diffs.map(({ name, diff }) => (
-                  <MetricRow key={name} name={name} diff={diff} />
+                  <MetricRow key={name} name={name} diff={diff} metrics={skillContent?.metrics ?? []} />
                 ))}
               </View>
             ) : (

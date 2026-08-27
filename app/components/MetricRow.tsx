@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from 'react-native';
 import type { MetricDiff } from '../lib/api';
-import { METRIC_INFO, UNIT_SUFFIX, roundForUnit, type MetricName } from '../lib/metricInfo';
+import { metricInfoFor, UNIT_SUFFIX, roundForUnit, type MetricInfo } from '../lib/metricInfo';
 import { colors, spacing, type } from '../theme';
 
 // The film-room signature moment: uppercase `label` metric name on the
@@ -9,8 +9,8 @@ import { colors, spacing, type } from '../theme';
 // alignAndDiff) - this component just colors it, never recomputes it.
 // A zero-width reference range (single-clip band) shows a single target
 // value instead of a degenerate "80-80" range.
-export default function MetricRow({ name, diff }: { name: MetricName; diff: MetricDiff }) {
-  const info = METRIC_INFO[name];
+export default function MetricRow({ name, diff, metrics }: { name: string; diff: MetricDiff; metrics: MetricInfo[] }) {
+  const info = metricInfoFor(metrics, name);
   const suffix = UNIT_SUFFIX[info.unit];
   const [lo, hi] = diff.referenceRange;
   const target = lo === hi ? `${roundForUnit(lo, info.unit)}${suffix}` : `${roundForUnit(lo, info.unit)}–${roundForUnit(hi, info.unit)}${suffix}`;
