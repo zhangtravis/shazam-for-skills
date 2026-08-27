@@ -14,8 +14,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import type { Phase, LateralityConfig } from 'pipeline';
-import { loadSkill } from 'skill-registry';
-import { generateFeedback, type DrillSpec, type SkillConfig } from 'coach';
+import { loadSkill, toCoachSkillConfig } from 'skill-registry';
+import { generateFeedback, type SkillConfig } from 'coach';
 import {
   SupabaseStore,
   VIDEO_CLIPS_BUCKET,
@@ -60,10 +60,10 @@ function lateralityConfigFor(skill: string): LateralityConfig {
   return loadSkill(skill).laterality as LateralityConfig;
 }
 
-// Same shape-rebuild as workers/src/coachWorker.ts's own `loadSkillConfig`.
+// skill-registry's toCoachSkillConfig now owns this shape - shared by this
+// file, workers/src/coachWorker.ts, and scripts/analyzeAttempt.ts.
 function skillConfigFor(skill: string): SkillConfig {
-  const entry = loadSkill(skill);
-  return { id: entry.id, name: entry.name, instructions: entry.instructions, drills: entry.drillCatalog as DrillSpec[] };
+  return toCoachSkillConfig(loadSkill(skill)) as SkillConfig;
 }
 
 /** Same logic as scripts/analyzeAttempt.ts's/workers/src/coachWorker.ts's

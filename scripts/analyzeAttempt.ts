@@ -42,7 +42,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyzeAttempt as runAnalyzeAttempt, type LateralityConfig, type Phase } from 'pipeline';
-import { loadSkill } from 'skill-registry';
+import { loadSkill, toCoachSkillConfig } from 'skill-registry';
 import { generateFeedback, type DrillSpec, type SkillConfig } from 'coach';
 import { SupabaseStore, VIDEO_CLIPS_BUCKET, videoClipPath, type AttemptEvaluationRow } from 'supabase-client';
 import { probeVideo } from './probeVideo';
@@ -61,13 +61,10 @@ const labels = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 
 // Task 7 (#11 R6/content/skills.json migration): loadSkill replaces the old
 // content/skills.json read.
+// skill-registry's toCoachSkillConfig now owns this shape - shared by this
+// file, workers/src/coachWorker.ts, and devtools/review/server.ts.
 const skillEntry = loadSkill(SKILL_ID);
-const skillConfig: SkillConfig = {
-  id: skillEntry.id,
-  name: skillEntry.name,
-  instructions: skillEntry.instructions,
-  drills: skillEntry.drillCatalog as DrillSpec[],
-};
+const skillConfig: SkillConfig = toCoachSkillConfig(skillEntry) as SkillConfig;
 
 function fmt(n: unknown, d = 1): string {
   return typeof n === 'number' ? n.toFixed(d) : String(n);

@@ -19,8 +19,8 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { alignAndDiff, type Phase } from 'pipeline';
-import { loadSkill } from 'skill-registry';
-import { generateFeedback, type DrillSpec, type SkillConfig } from 'coach';
+import { loadSkill, toCoachSkillConfig } from 'skill-registry';
+import { generateFeedback, type SkillConfig } from 'coach';
 import { SupabaseStore, QueueStore, ATTEMPT_STILLS_BUCKET, attemptStillPath, type AttemptEvaluationRow } from 'supabase-client';
 import { renderKeyFrameStills } from 'scripts/renderKeyFrameStills.ts';
 import { runQueueLoop } from './queueLoop';
@@ -44,8 +44,7 @@ interface EvaluateJob {
  * pointed error for an unknown id - no local cache needed here, and no
  * need to re-check existence before reading it. */
 function loadSkillConfig(skill: string): SkillConfig {
-  const entry = loadSkill(skill);
-  return { id: entry.id, name: entry.name, instructions: entry.instructions, drills: entry.drillCatalog as DrillSpec[] };
+  return toCoachSkillConfig(loadSkill(skill)) as SkillConfig;
 }
 
 /** Same logic as scripts/analyzeAttempt.ts's own derivePriorFlaws - kept as
