@@ -19,6 +19,15 @@ export interface DrillSpec {
   fixes: MetricName[];
 }
 
+/** A metric's display metadata, read from the skill file's `metrics[]`.
+ * Replaces contract.ts's hardcoded METRIC_INFO table, whose own comment
+ * anticipated exactly this move. */
+export interface MetricInfo {
+  name: string;
+  label: string;
+  unit: 'deg' | 's' | 'ratio';
+}
+
 /** The per-skill content the coach needs, loaded by the caller from
  * content/skills.json (this package does no file I/O). */
 export interface SkillConfig {
@@ -26,6 +35,11 @@ export interface SkillConfig {
   name: string;
   instructions: string[];
   drills: DrillSpec[];
+  /** Display order for phases, from the skill file's `phaseOrder`. Was a
+   * basketball literal in contract.ts. */
+  phaseOrder: string[];
+  /** Label and unit per metric, from the skill file's `metrics[]`. */
+  metrics: MetricInfo[];
 }
 
 export interface PhaseFeedback {
