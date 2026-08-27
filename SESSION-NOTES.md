@@ -23,12 +23,15 @@ basketball's hardcoded phase order (`['setup','dip','release','followThrough']`)
 `"diff contains phase \"address\", which is not in the skill's phaseOrder [...]"` — a different
 failure mode than before (loud throw, not silent empty output), which is the point.
 
-**What this means for you:** traced every caller - `groupDiffByPhase` has exactly one production
-caller (`coach/src/index.ts:35`), and all three `generateFeedback` callers (workers/coachWorker.ts,
-devtools/review/server.ts, scripts/analyzeAttempt.ts) pass it a freshly-computed diff, never a
-stored one; `devtools/review` reads a stored diff only for `inBandSummary`, which never calls
-`groupDiffByPhase`. So "re-rendering an old `attempt_evaluations` row" is not actually a way to
-hit this throw - don't go looking for it there.
+**What this means for you:** there are TWO production callers, and they differ in what they are
+fed. Server-side, `coach/src/index.ts:35` is the only one, and all three `generateFeedback` callers
+(workers/coachWorker.ts, devtools/review/server.ts, scripts/analyzeAttempt.ts) pass a
+freshly-computed diff, never a stored one - `devtools/review` reads a stored diff only for
+`inBandSummary`, which never calls `groupDiffByPhase`. **But the app has its own copy**
+(`app/lib/metricInfo.ts`), called from `AttemptComparisonCard.tsx:86` with `attempt.diffs`, which
+`api/src/routes/attempts.ts:93-118` reads straight out of stored `attempt_evaluations.diffs`. So the
+app IS the stored-row replay path, and it is exactly where the band-freeze hazard below lands. `app/`
+has no ErrorBoundary, so a throw there takes the whole session screen, not just the one card.
 
 **The real hazard is upstream, in `alignAndDiff` (`pipeline/src/diff.ts:89`), not in
 `groupDiffByPhase` at all.** Each `MetricDiff.phase` comes from `band.phase` - the stored

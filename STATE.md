@@ -28,14 +28,14 @@ is now partially (not fully) resolved. See SESSION-NOTES.md.
 - **Laterality (#42) fixed** (5% margin, tail trimmed). 6/8 clips confident; 2 abstain — replace.
 - Server never trusts client-computed diffs. Also still true: progressive rendering (ADR 0013),
   RLS reasserted (#3), #41 phase detection fixed. Migrations `0001`-`0010` applied.
-- `pipeline` 237, `skill-registry` 21, `reference-bands` 14, `scripts` 36, `coach` 24,
+- `pipeline` 237, `skill-registry` 23, `reference-bands` 14, `scripts` 36, `coach` 24,
   `supabase-client` 7, `api` 21, `workers` 16, `app` 16 — all passing. `tsc` clean except
   `api/test/attempts.test.ts` (pre-existing stale mock).
 
 ## Not built yet
 
 Auth · real Realtime push (app polls) · horizontal worker scaling · on-device SKELETON drawing ·
-Android `pose-extractor` (empty stub) · **golf's reference band** · tennis skill content ·
+Android `pose-extractor` (empty stub) · tennis skill content ·
 `stance_handedness` laterality (declared, still throws — `bilateral_symmetric` now implemented)
 
 ## In flight
