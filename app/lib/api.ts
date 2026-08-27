@@ -112,6 +112,12 @@ export interface SkillContent {
   /** ADR 0015: the app runs `analyzeAttempt` on-device now, which needs
    * this locally - see app/lib/onDeviceExtraction.ts. */
   laterality: LateralityConfig;
+  /** The app renders phases in this order and labels metrics from this
+   * table. Previously both were hardcoded basketball literals in
+   * app/lib/metricInfo.ts, a hand-synced duplicate of coach's own table -
+   * so a newly ingested skill rendered nothing. */
+  phaseOrder: string[];
+  metrics: Array<{ name: string; label: string; unit: 'deg' | 's' | 'ratio' }>;
 }
 
 /** The `metrics` field is `pipeline`'s own `ToleranceProfile` - same shape

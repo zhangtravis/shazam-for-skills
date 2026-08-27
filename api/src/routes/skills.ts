@@ -11,6 +11,12 @@ interface SkillContent {
    * skill's laterality config locally - previously this was server-only
    * (mocapWorker.ts read it straight from content/skills.json). */
   laterality: import('pipeline').LateralityConfig;
+  /** The app renders phases in this order and labels metrics from this
+   * table. Previously both were hardcoded basketball literals in
+   * app/lib/metricInfo.ts, a hand-synced duplicate of coach's own table -
+   * so a newly ingested skill rendered nothing. */
+  phaseOrder: string[];
+  metrics: Array<{ name: string; label: string; unit: 'deg' | 's' | 'ratio' }>;
 }
 
 /** loadSkill (skill-registry) reads fresh per call, not cached - see its own
@@ -26,7 +32,9 @@ function loadSkillContent(skill: string): SkillContent | null {
   const entry = loadSkill(skill);
   return { id: entry.id, name: entry.name, instructions: entry.instructions,
             drillCatalog: entry.drillCatalog as SkillContent['drillCatalog'],
-            laterality: entry.laterality as SkillContent['laterality'] };
+            laterality: entry.laterality as SkillContent['laterality'],
+            phaseOrder: entry.phaseOrder,
+            metrics: entry.metrics.map((m) => ({ name: m.name, label: m.label, unit: m.unit })) };
 }
 
 export function registerSkillRoutes(app: FastifyInstance, store: SupabaseStore): void {
