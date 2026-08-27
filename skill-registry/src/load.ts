@@ -85,11 +85,38 @@ export function validateSkill(skill: SkillDefinition): SkillDefinition {
     }
   }
 
+  // phaseOrder is a second, independent phase vocabulary from `phases[]` -
+  // `phases[]` is RESOLUTION order (a later phase may reference an earlier
+  // one), `phaseOrder` is DISPLAY order for coach/app rendering. Nothing
+  // required them to name the same set until this check: coach's
+  // groupDiffByPhase and app's own copy (app/lib/metricInfo.ts) both throw
+  // at runtime, deep in a render or a Claude call, on a metric.phase that
+  // phaseOrder doesn't cover - see docs/decisions/0016-skill-registry-
+  // verdict.md item 5. Catch both directions here instead, at load time,
+  // same reasoning as every other check in this function.
+  const declaredPhaseOrder = new Set(skill.phaseOrder);
+  for (const phase of skill.phaseOrder) {
+    if (!declaredPhases.has(phase)) {
+      throw new Error(
+        `${label}: phaseOrder names "${phase}", which is not a declared phases[].name ` +
+          `(declared phases: ${[...declaredPhases].join(', ') || '(none)'})`,
+      );
+    }
+  }
+
   for (const metric of skill.metrics) {
     if (!declaredPhases.has(metric.phase)) {
       throw new Error(
         `${label}: metric "${metric.name}" phase "${metric.phase}" is not declared ` +
           `(declared phases: ${[...declaredPhases].join(', ') || '(none)'})`,
+      );
+    }
+    if (!declaredPhaseOrder.has(metric.phase)) {
+      throw new Error(
+        `${label}: metric "${metric.name}" phase "${metric.phase}" is not in the skill's ` +
+          `phaseOrder [${skill.phaseOrder.join(', ')}] - coach/app group a diff by phaseOrder and ` +
+          `throw on a metric they can't place, so this metric would crash a real attempt instead ` +
+          `of failing at load time.`,
       );
     }
     if (!declaredSignals.has(metric.signal)) {

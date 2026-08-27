@@ -127,4 +127,28 @@ describe('skill registry', () => {
     const { validity: _validity, ...rest } = loadSkill('basketball-free-throw');
     expect(() => validateSkill(rest as any)).not.toThrow();
   });
+
+  // Both real skill files satisfy these two checks today (latent until a
+  // second phase vocabulary drifts) - coach/src/contract.ts's
+  // groupDiffByPhase and app/lib/metricInfo.ts's copy both throw at
+  // runtime, deep in a render or a Claude call, on exactly what these two
+  // checks catch at load time instead. See docs/decisions/
+  // 0016-skill-registry-verdict.md item 5.
+  it('rejects a phaseOrder entry that is not a declared phases[].name', () => {
+    expect(() => validateSkill({
+      ...loadSkill('basketball-free-throw'),
+      phaseOrder: ['setup', 'dip', 'release', 'followThrough', 'notAPhase'],
+    })).toThrow(/phaseOrder names "notAPhase", which is not a declared phases\[\]\.name/);
+  });
+
+  it("rejects a metric whose phase is declared but missing from phaseOrder", () => {
+    const skill = loadSkill('basketball-free-throw');
+    expect(() => validateSkill({
+      ...skill,
+      // 'setup' is a real declared phase.name (so the earlier "phase is not
+      // declared" check does not fire first) - just dropped from display
+      // order, which is the gap this check closes.
+      phaseOrder: skill.phaseOrder.filter((p) => p !== 'setup'),
+    })).toThrow(/metric "elbowAngle" phase "setup" is not in the skill's phaseOrder/);
+  });
 });

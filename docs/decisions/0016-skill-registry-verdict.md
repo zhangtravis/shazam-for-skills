@@ -72,8 +72,10 @@ next person does not rediscover them as surprises:
    image x with no facing resolution, so v1 restricts golf reference clips to
    right-handed golfers only (declared in the skill's `instructions[]`) - a
    left-handed or mirrored clip would invert their sign undetected.
-5. **RESOLVED — the consumer layer was basketball-literal; the follow-up plan
-   (`2026-08-27-skill-generic-coach-and-app`) fixed it.** `coach/src/contract.ts`
+5. **PARTIALLY RESOLVED — the `coach`/`app` consumer layer was basketball-literal;
+   the follow-up plan (`2026-08-27-skill-generic-coach-and-app`) fixed that layer
+   only. The still-render path is a separate, still-open instance of the same
+   bug.** `coach/src/contract.ts`
    used to hold a literal `PHASE_ORDER` (`['setup','dip','release',
    'followThrough']`) and a `METRIC_INFO` table of only basketball's six metric
    names; `app/components/MetricRow.tsx` read `METRIC_INFO[name]` directly.
@@ -94,13 +96,31 @@ next person does not rediscover them as surprises:
    basketball phase order - see STATE.md § Works today for the verification
    command.
 
+   **Not fixed by this: five hardcoded basketball phase arrays still exist on
+   the live attempt/capture paths** - `workers/src/mocapWorker.ts`,
+   `workers/src/coachWorker.ts`, `scripts/renderKeyFrameStills.ts`,
+   `app/lib/onDeviceExtraction.ts`, and `devtools/review/server.ts` all still
+   declare `const PHASES: Phase[] = ['setup', 'dip', 'release',
+   'followThrough']`. `renderKeyFrameStills.ts` indexes `phases[phase]` for
+   each of those four literal names; for a golf attempt (`address/top/impact/
+   finish`) every lookup is `undefined`, so every still is skipped - the
+   attempt still reaches `processing_status='complete'` with zero stills and
+   no error. This is the same silent-omission failure mode item 5 otherwise
+   fixed, just one layer downstream, and it is why a real golf attempt is not
+   yet proven end-to-end - see STATE.md § Works today and § Blocked.
+
 ## Scope of this ADR
 
 This records the **design-level** verdict — expressibility as JSON plus
 shared-library additions — not an operational verdict that golf is live.
-`golf-iron-swing` has not been ingested: no `video_clips`, `pose_extractions`,
-or `reference_bands` rows exist for it, and the app cannot serve it. See
-`STATE.md` for the current state and the ingestion command that remains.
+`golf-iron-swing` **is** ingested (5/5 clips, `video_clips`/`pose_extractions`
+rows for each, a `reference_bands` row banded from 5 - meets the floor) and
+`coach/` produces real, golf-specific coaching from it, proven at the
+`coach/` layer by unit test. What remains unproven is a real golf attempt
+through the live app end to end: the `app/` binary is still blocked (below)
+and, independently of that block, item 5's still-render gap means an attempt
+that did reach the server today would render zero stills. See `STATE.md` for
+the current state and both blockers.
 
 ## Consequences
 

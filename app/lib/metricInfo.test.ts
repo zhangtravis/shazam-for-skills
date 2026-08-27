@@ -53,7 +53,13 @@ describe('groupDiffByPhase', () => {
     ]);
   });
 
-  it('returns no groups when nothing in phaseOrder has a matching diff', () => {
-    expect(groupDiffByPhase({ hipRotation: diff('backswing') }, phaseOrder)).toEqual([]);
+  it('throws when a diff names a phase phaseOrder does not declare, with a message only this guard can produce', () => {
+    // Matches coach/src/contract.ts's groupDiffByPhase behaviour: a phase the
+    // diff carries but the skill's phaseOrder does not cover means the diff
+    // and the served skill content do not match - render nothing silently is
+    // exactly the bug this branch exists to delete (see STATE.md/ADR 0016).
+    expect(() => groupDiffByPhase({ hipRotation: diff('backswing') }, phaseOrder)).toThrow(
+      /^groupDiffByPhase: diff contains phase "backswing", which is not in this skill's phaseOrder/,
+    );
   });
 });

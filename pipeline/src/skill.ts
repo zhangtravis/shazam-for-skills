@@ -63,7 +63,9 @@ export interface SkillDefinition {
   laterality: unknown;                         // LateralityConfig, unchanged by this plan
   frameSignals: FrameSignalDecl[];
   phases: PhaseDecl[];            // RESOLUTION order - later phases may reference earlier ones
-  phaseOrder: string[];           // display order, e.g. for coach/src/contract.ts's PHASE_ORDER
+  phaseOrder: string[];           // display order - read by coach/src/contract.ts's groupDiffByPhase
+                                   // and app/lib/metricInfo.ts's copy, both of which throw on a
+                                   // phase this doesn't cover
   metrics: MetricDecl[];
   alignmentSignal: string[];                   // replaces dtw.ts's hardcoded triple
   instructions: string[];

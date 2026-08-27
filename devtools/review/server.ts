@@ -63,7 +63,7 @@ function lateralityConfigFor(skill: string): LateralityConfig {
 // skill-registry's toCoachSkillConfig now owns this shape - shared by this
 // file, workers/src/coachWorker.ts, and scripts/analyzeAttempt.ts.
 function skillConfigFor(skill: string): SkillConfig {
-  return toCoachSkillConfig(loadSkill(skill)) as SkillConfig;
+  return toCoachSkillConfig(loadSkill(skill));
 }
 
 /** Same logic as scripts/analyzeAttempt.ts's/workers/src/coachWorker.ts's

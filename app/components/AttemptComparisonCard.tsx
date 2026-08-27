@@ -44,6 +44,25 @@ export default function AttemptComparisonCard({
   size?: 'compact' | 'featured';
 }) {
   const featured = size === 'featured';
+  // `skillContent` is always the currently-*selected* skill's content
+  // (session.tsx's own `skill` state), but `attempt` can be any skill's
+  // attempt - the "Recent" filter renders across all skills via
+  // `listAcrossAllSkills()`. Passing a mismatched skillContent straight
+  // through used to render a silently-empty card (phaseOrder/metrics from
+  // the wrong skill match nothing in this attempt's diff) and, since
+  // groupDiffByPhase above now throws on exactly that mismatch instead of
+  // filtering it away, would otherwise crash this render outright the
+  // moment two skills ever share a phase name (tennis is next) - app/ has
+  // no ErrorBoundary. Checked before anything below reads skillContent.
+  if (skillContent && skillContent.id !== attempt.skill) {
+    return (
+      <View style={[styles.card, featured && styles.cardFeatured]}>
+        <Text style={styles.mismatchText}>
+          This attempt is from a different skill ({attempt.skill}). Switch skills above to view it.
+        </Text>
+      </View>
+    );
+  }
   const failed = FAILED_STATUSES.has(attempt.status ?? '');
   // Driven by which phases extraction found (available as soon as
   // mocapWorker finishes), not by diffs (only available once coachWorker's
@@ -53,8 +72,18 @@ export default function AttemptComparisonCard({
   // still empty here for a phase whose comparison hasn't landed yet.
   const phaseOrder = skillContent?.phaseOrder ?? [];
   const knownPhases = attempt.extraction ? phaseOrder.filter((p) => attempt.extraction!.phases[p] !== undefined) : [];
+  // Gated on `skillContent` itself, not on `phaseOrder.length` - an empty
+  // phaseOrder means "content hasn't loaded yet" (render nothing, correct)
+  // and must NOT reach groupDiffByPhase, which now throws on any diff phase
+  // outside phaseOrder: called with `phaseOrder: []` while diffs are already
+  // in hand, it would throw on the very first diff instead of just waiting.
+  // Once skillContent has loaded, a diff phase groupDiffByPhase can't place
+  // means the diff and the served skill content genuinely don't match - the
+  // mismatched-skill early return above is what should prevent this from
+  // firing at all, and it is right for this to throw rather than render an
+  // incomplete card silently if it somehow still does.
   const diffsByPhase = new Map(
-    (attempt.diffs ? groupDiffByPhase(attempt.diffs, phaseOrder) : []).map((g) => [g.phase, g.diffs]),
+    (attempt.diffs && skillContent ? groupDiffByPhase(attempt.diffs, phaseOrder) : []).map((g) => [g.phase, g.diffs]),
   );
   const coachingPending = !attempt.coachOutput && !failed;
   const drills = resolveDrills(attempt.coachOutput?.drillNames ?? [], skillContent);
@@ -158,6 +187,7 @@ function Still({ uri, tag, size }: { uri: string | null; tag: string; size: 'com
 const styles = StyleSheet.create({
   card: { backgroundColor: colors.panel, borderRadius: radii.card, padding: layout.cardPadding, gap: spacing.md },
   cardFeatured: { borderWidth: 2, borderColor: colors.telestrator },
+  mismatchText: { ...type.body, color: colors.slate },
   // Filled chip, not colored text directly on `panel` - yellow text on a
   // light/white panel is poor contrast (fine on the old dark panel, not
   // here).

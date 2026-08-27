@@ -23,10 +23,22 @@ basketball's hardcoded phase order (`['setup','dip','release','followThrough']`)
 `"diff contains phase \"address\", which is not in the skill's phaseOrder [...]"` — a different
 failure mode than before (loud throw, not silent empty output), which is the point.
 
-**What this means for you:** if you're holding a diff/skill pair from mismatched sources anywhere
-(devtools/review re-rendering an old `attempt_evaluations` row, say), it now throws instead of
-quietly showing nothing. That's intentional per ADR 0016, but worth knowing before you're
-surprised by a new error on old data.
+**What this means for you:** traced every caller - `groupDiffByPhase` has exactly one production
+caller (`coach/src/index.ts:35`), and all three `generateFeedback` callers (workers/coachWorker.ts,
+devtools/review/server.ts, scripts/analyzeAttempt.ts) pass it a freshly-computed diff, never a
+stored one; `devtools/review` reads a stored diff only for `inBandSummary`, which never calls
+`groupDiffByPhase`. So "re-rendering an old `attempt_evaluations` row" is not actually a way to
+hit this throw - don't go looking for it there.
+
+**The real hazard is upstream, in `alignAndDiff` (`pipeline/src/diff.ts:89`), not in
+`groupDiffByPhase` at all.** Each `MetricDiff.phase` comes from `band.phase` - the stored
+`reference_bands.metrics` row, frozen at band-build time. Nothing revalidates a band against the
+current skill file. Rename or drop a phase in a skill file after its band already exists, and every
+subsequent attempt for that skill throws inside `coachWorker` (the diff still carries the old phase
+name) and lands in `processing_status='error'` - not a mismatched-diff edge case, a normal-looking
+skill-file edit that quietly breaks every future attempt until someone rebuilds the band. If you
+edit a skill file's `phases`/`phaseOrder` after its reference band exists, rebuild the band in the
+same change.
 
 `npm test --workspace coach` → 24 passing (22 before, +2 new: `golfCoaching.test.ts` asserts
 golf's 5 real metrics group into 3 non-empty phases — `finish` correctly has none, that's not the

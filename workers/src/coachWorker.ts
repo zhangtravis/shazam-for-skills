@@ -44,7 +44,7 @@ interface EvaluateJob {
  * pointed error for an unknown id - no local cache needed here, and no
  * need to re-check existence before reading it. */
 function loadSkillConfig(skill: string): SkillConfig {
-  return toCoachSkillConfig(loadSkill(skill)) as SkillConfig;
+  return toCoachSkillConfig(loadSkill(skill));
 }
 
 /** Same logic as scripts/analyzeAttempt.ts's own derivePriorFlaws - kept as

@@ -64,7 +64,7 @@ const labels = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 // skill-registry's toCoachSkillConfig now owns this shape - shared by this
 // file, workers/src/coachWorker.ts, and devtools/review/server.ts.
 const skillEntry = loadSkill(SKILL_ID);
-const skillConfig: SkillConfig = toCoachSkillConfig(skillEntry) as SkillConfig;
+const skillConfig: SkillConfig = toCoachSkillConfig(skillEntry);
 
 function fmt(n: unknown, d = 1): string {
   return typeof n === 'number' ? n.toFixed(d) : String(n);

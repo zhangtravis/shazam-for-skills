@@ -38,11 +38,37 @@ export interface PhaseDiffGroup {
 }
 
 /** Groups a flat diff map by phase, in the order the skill's content
- * declares - mirrors coach/src/contract.ts's groupDiffByPhase. */
+ * declares.
+ *
+ * Throws on a phase the diff names but `phaseOrder` does not declare -
+ * matches coach/src/contract.ts's `groupDiffByPhase` (own message, since
+ * this is `app/`'s own guard against holding a diff from a mismatched
+ * skill, not an import - `app/` must not import `coach` for values). A
+ * phase order that does not cover the diff means the diff and the skill
+ * content served for it do not match; silently dropping the mismatched
+ * entries would render an incomplete card with no indication anything was
+ * wrong, which is exactly the bug this branch exists to delete.
+ *
+ * Callers MUST NOT call this with an empty `phaseOrder` to mean "still
+ * loading" - `skillContent` being null (not yet fetched) is a different
+ * condition from "loaded, and doesn't cover this diff," and only the first
+ * one should render nothing instead of throwing. See
+ * AttemptComparisonCard.tsx's call site, which gates on `skillContent`
+ * itself rather than on `phaseOrder.length`. */
 export function groupDiffByPhase(
   diffs: Record<string, MetricDiff>,
   phaseOrder: string[],
 ): PhaseDiffGroup[] {
+  const known = new Set(phaseOrder);
+  for (const name of Object.keys(diffs)) {
+    const phase = diffs[name]!.phase;
+    if (!known.has(phase)) {
+      throw new Error(
+        `groupDiffByPhase: diff contains phase "${phase}", which is not in this skill's ` +
+          `phaseOrder [${phaseOrder.join(', ')}]. The diff and the served skill content do not match.`,
+      );
+    }
+  }
   const groups: PhaseDiffGroup[] = [];
   for (const phase of phaseOrder) {
     const entries = Object.keys(diffs)
