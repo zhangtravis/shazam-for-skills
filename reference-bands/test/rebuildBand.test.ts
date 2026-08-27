@@ -65,8 +65,10 @@ interface FakeClip {
   value: number;
   landmarks?: FrameLandmarks[];
   /** Stands in for the extraction's stored `canonical_yaw_degrees`. Defaults
-   * to 0 (coronal) when omitted - see `fakeStore` below. */
-  yaw?: number;
+   * to 0 (coronal) when OMITTED (undefined) - see `fakeStore` below. Pass
+   * `null` explicitly to simulate the real DB's nullable column (no yaw ever
+   * measured for that extraction). */
+  yaw?: number | null;
 }
 
 /** Stands in for SupabaseStore. Not a mock of behaviour we then assert on -
@@ -85,7 +87,9 @@ function fakeStore(clips: FakeClip[]) {
         clip_id: c.id,
         features: metricsAt(c.value),
         landmarks: c.landmarks ?? CONFIDENT_LANDMARKS,
-        canonical_yaw_degrees: c.yaw ?? 0,
+        // undefined (omitted) -> defaults to 0 (coronal); explicit null
+        // passes through as null, matching the real nullable DB column.
+        canonical_yaw_degrees: c.yaw === undefined ? 0 : c.yaw,
         clip: { id: c.id, source: c.source, label: c.id },
       }));
     },
@@ -269,6 +273,75 @@ describe('rebuildReferenceBand', () => {
     });
 
     expect(result.mixedViewWarning).toBeNull();
+  });
+
+  it('warns when every clip agrees WITH EACH OTHER but disagrees with the declared referenceView', async () => {
+    // The #40 risk this guards: a skill (e.g. golf) whose clips are all
+    // misclassified the SAME way by the whole-clip yaw average would
+    // otherwise produce byView.size === 1 - "clips agree" - and ship a
+    // wrong-plane band with no warning at all. Agreement among clips is not
+    // the same thing as agreement with the truth.
+    const store = fakeStore([
+      { id: 'a', source: 'synthetic', value: 80, yaw: 2 },
+      { id: 'b', source: 'synthetic', value: 100, yaw: 4 },
+    ]);
+
+    const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
+      source: 'synthetic', tolerances: TOLERANCES, laterality: LATERALITY, referenceView: 'sagittal',
+    });
+
+    expect(result.mixedViewWarning).toMatch(/coronal/);
+    expect(result.mixedViewWarning).toMatch(/referenceView="sagittal"/);
+    expect(result.mixedViewWarning).toMatch(/advisory/i);
+    expect(result.bandId).toBeTruthy(); // still written - advisory, never a block
+  });
+
+  it('does not warn when the majority classification matches the declared referenceView', async () => {
+    const store = fakeStore([
+      { id: 'a', source: 'synthetic', value: 80, yaw: 2 },
+      { id: 'b', source: 'synthetic', value: 100, yaw: 4 },
+    ]);
+
+    const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
+      source: 'synthetic', tolerances: TOLERANCES, laterality: LATERALITY, referenceView: 'coronal',
+    });
+
+    expect(result.mixedViewWarning).toBeNull();
+  });
+
+  it('treats a null canonical_yaw_degrees as its own unknown bucket, not a confident coronal', async () => {
+    // classifyCameraView(0) reads coronal, so naively defaulting a null yaw
+    // to 0 would silently manufacture a confident (and possibly wrong)
+    // classification out of a measurement that was never taken. Two clips
+    // agree (coronal); a third has no yaw at all - the missing one must not
+    // count as a vote either way.
+    const store = fakeStore([
+      { id: 'a', source: 'synthetic', value: 80, yaw: 2 },
+      { id: 'b', source: 'synthetic', value: 100, yaw: 4 },
+      { id: 'c', source: 'synthetic', value: 90, yaw: null },
+    ]);
+
+    const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
+      source: 'synthetic', tolerances: TOLERANCES, laterality: LATERALITY, referenceView: 'coronal',
+    });
+
+    // Majority (a, b) agrees with the declaration, and the null clip is
+    // excluded from that comparison rather than manufacturing a mismatch.
+    expect(result.mixedViewWarning).toBeNull();
+  });
+
+  it('names the unknown bucket in the warning when one fires for another reason', async () => {
+    const store = fakeStore([
+      { id: 'a', source: 'synthetic', value: 80, yaw: 2 },
+      { id: 'b', source: 'synthetic', value: 100, yaw: 4 },
+      { id: 'c', source: 'synthetic', value: 90, yaw: null },
+    ]);
+
+    const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
+      source: 'synthetic', tolerances: TOLERANCES, laterality: LATERALITY, referenceView: 'sagittal',
+    });
+
+    expect(result.mixedViewWarning).toMatch(/unknown \(c\)/);
   });
 
   it('throws with an actionable message when nothing matches', async () => {

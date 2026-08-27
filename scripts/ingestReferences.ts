@@ -206,7 +206,10 @@ async function main() {
     console.error();
   }
 
-  const result = await rebuildReferenceBand(store, SKILL_ID, { source: 'synthetic', minClips: MIN_CLIPS, tolerances, laterality });
+  const result = await rebuildReferenceBand(store, SKILL_ID, {
+    source: 'synthetic', minClips: MIN_CLIPS, tolerances, laterality,
+    referenceView: skill.referenceView,
+  });
   console.log(`reference_bands.id=${result.bandId} rebuilt from ${result.nClips} synthetic clip(s)`);
   console.log(`  ${result.labels.join('\n  ')}`);
 

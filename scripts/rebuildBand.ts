@@ -51,7 +51,10 @@ async function main() {
   const laterality: LateralityConfig = skill.laterality as LateralityConfig;
 
   const store = new SupabaseStore('service');
-  const result = await rebuildReferenceBand(store, SKILL_ID, { source, minClips: MIN_CLIPS, tolerances, laterality });
+  const result = await rebuildReferenceBand(store, SKILL_ID, {
+    source, minClips: MIN_CLIPS, tolerances, laterality,
+    referenceView: skill.referenceView,
+  });
 
   if (result.excludedForAmbiguousLaterality.length > 0) {
     console.warn(

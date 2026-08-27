@@ -244,7 +244,7 @@ export const STRATEGIES: Record<string, StrategyFn> = {
   /**
    * Walk forward from an already-located anchor to the nearest local
    * extremum of the declared signal. Golf uses it three times: top and
-   * finish (minima of hand height) and impact (a maximum), all from one
+   * finish (maxima of hand height, up-positive) and impact (a minimum), all from one
    * declared signal - see `nearestLocalExtremumForward` above for why no
    * inverted signal is needed here, unlike the backward strategy.
    *
@@ -272,7 +272,8 @@ export const STRATEGIES: Record<string, StrategyFn> = {
   /**
    * The last frame of the clip's initial still period, identified by SHAPE
    * and POSITION rather than an anchor or a global extremum. Golf uses it for
-   * `address`: hand height has two minima (top, finish) and two maxima
+   * `address`: hand height (up-positive, `wristCenterHeightImage` in
+   * measurements.ts) has two maxima (top, finish) and two minima
    * (address, impact), and which member of each pair is more extreme is not
    * stable across golfers - measured across five real down-the-line clips,
    * top and finish are separated by as little as 0.014 normalized units and
@@ -340,8 +341,8 @@ export const STRATEGIES: Record<string, StrategyFn> = {
  * Supports both `min` and `max`, unlike `nearest_local_extremum_back`, which
  * delegates to a maximum-only helper and tells a skill to negate its signal
  * instead. Written directly here, so golf needs no inverted frame signal:
- * its `top`/`finish` are minima of hand height and its `impact` is a maximum,
- * all read off one declared signal.
+ * its `top`/`finish` are maxima of hand height (up-positive) and its `impact`
+ * is a minimum, all read off one declared signal.
  *
  * Golf uses it three times. Measured on five real down-the-line clips, the
  * resulting address -> top -> impact -> finish chain lands within 3 frames of
@@ -388,9 +389,9 @@ function nearestLocalExtremumForward(
  * set up and not yet moving.
  *
  * Golf needs this because it has no usable global-extremum anchor. Hand
- * height has two minima (top, finish) and two maxima (address, impact), and
- * which member of each pair is more extreme is not stable across golfers:
- * measured across five real down-the-line clips, top and finish are
+ * height (up-positive) has two maxima (top, finish) and two minima
+ * (address, impact), and which member of each pair is more extreme is not
+ * stable across golfers: measured across five real down-the-line clips, top and finish are
  * separated by as little as 0.014 normalized units and invert outright on
  * one clip. Any anchor that compares two extrema's magnitudes is therefore
  * a coin flip. A plateau is identified by shape and position instead, and

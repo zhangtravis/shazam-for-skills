@@ -7,8 +7,7 @@
      4. Never commit a conflict marker. -->
 
 **Last updated:** 2026-08-26 · Travis (agent): skill registry #11 steps 6-8 — golf authored and
-asserted on real clips, NOT yet ingested. Richard: #39 guard, tennis harvest (#36/#22).
-See SESSION-NOTES.md.
+asserted on real clips, NOT yet ingested. Richard: #39 guard, tennis harvest (#36/#22). See SESSION-NOTES.md.
 
 ## Works today
 
@@ -38,10 +37,12 @@ Android `pose-extractor` (empty stub) · **golf's reference band** · tennis ski
 
 ## In flight
 
-- **#11 steps 6-8 done.** `analyzeAttempt`/`analyzeReferenceClip` take a skill; all call sites pass
-  one. New shared vocabulary: `initial_plateau` + `nearest_local_extremum_forward`, declarable
-  `window` (basketball 9, golf 25), two-phase metrics (`baselinePhase`/`normalizeBy`), `holdFrom`
-  replacing a hardcoded `phases.release`, `bilateral_symmetric` + `not_applicable`.
+- **#11 steps 6-8 done.** `analyzeAttempt`/`analyzeReferenceClip` take a skill; all *server-side*
+  call sites pass one. Exception: `app/app/index.tsx:239` passes `undefined` (honestly commented) -
+  `SkillContent` (api/src/routes/skills.ts) carries no frameSignals/phases/metrics/validity yet.
+  New vocabulary: `initial_plateau` + `nearest_local_extremum_forward`, declarable `window`
+  (basketball 9, golf 25), two-phase metrics (`baselinePhase`/`normalizeBy`), `holdFrom` replacing
+  a hardcoded `phases.release`, `bilateral_symmetric` + `not_applicable`.
 - **`finishHold` deliberately deferred** from golf's metric set — needs hold semantics on an
   up-positive signal with no ground truth to tune `dropMargin`. Machinery exists; it is a JSON edit.
 - **Mixed-view band warning is ADVISORY ONLY (#40).** `canonical_yaw_degrees` is a whole-clip
@@ -58,10 +59,11 @@ Android `pose-extractor` (empty stub) · **golf's reference band** · tennis ski
   `scripts/reference-inbox/golf-iron-swing/` (gitignored). `npm run ingest-references-ios
   golf-iron-swing` writes to shared Supabase and upserts a band, so it needs a deliberate go-ahead
   and a human eye on accept/reject (ADR 0011: no validation gate). 5 clips is exactly the floor.
+  **Even once ingested, golf produces no real coaching**: `coach/`'s `PHASE_ORDER`/`METRIC_INFO`
+  and `app/`'s `MetricRow` are still basketball-literal - see ADR 0016 scope item 5.
 - **`app/` binary still blocked**: Expo SDK 57 needs Swift tools 6.2, Xcode 16.2 ships 6.0 (needs
-  macOS Tahoe 26 + Xcode 26). Does NOT affect `mac-reference-harness` (plain Swift 5 / iOS 15, no
-  Expo). `eas build` stalled on Apple ID/2FA; **we have never used a paid EAS account** — remote
-  builds are untried, not proven blocked.
+  macOS Tahoe 26 + Xcode 26; does NOT affect `mac-reference-harness` - plain Swift 5 / iOS 15, no
+  Expo). `eas build` stalled on Apple ID/2FA; **never used a paid EAS account** — remote builds untried, not proven blocked.
 - **Camera angle computed, stored, ignored (#40)** — per-phase classification is the real fix;
   no GitHub issue opened for it yet.
 - `rlsIsolation.test.ts` needs `SUPABASE_PUBLISHABLE_KEY` in `scripts/.env`; not set.

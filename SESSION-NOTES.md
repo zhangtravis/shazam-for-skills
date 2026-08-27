@@ -20,7 +20,7 @@ now opt-in per skill via `validity.armRaiseSignal`; a skill that omits it doesn'
 is right, because "we didn't see your shooting arm rise into a release" is basketball semantics.
 
 **Golf needed two new phase strategies, and the reason matters.** A global extremum is NOT a usable
-anchor for golf. Hand height has two minima (top, finish) and two maxima (address, impact), and
+anchor for golf. Hand height (up-positive) has two maxima (top, finish) and two minima (address, impact), and
 which of each pair is more extreme is not stable across golfers — measured over five real
 down-the-line clips, top and finish separate by as little as 0.014 normalized units and **invert
 outright** on one clip. Any anchor comparing two extrema's magnitudes is a coin flip. So golf

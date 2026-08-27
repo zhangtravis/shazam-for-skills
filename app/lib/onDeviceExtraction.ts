@@ -1,9 +1,19 @@
 // On-device extraction + analysis for a just-recorded/picked attempt - see
 // docs/decisions/0015-on-device-ios-extraction.md. Wraps
 // modules/pose-extractor (the MediaPipeTasksVision SDK via an Expo Native
-// Module) and calls the same `pipeline` package the server uses, so the
-// app's local validity check and the server's re-derived one can never
-// mean something different by construction.
+// Module) and calls the same `pipeline` package the server uses. This does
+// NOT mean the app's local validity check and the server's re-derived one
+// "can never mean something different by construction" - they can, and the
+// gap is real: this file has no skill-registry access (Node-only, see the
+// note on `analyzeOnDevice`'s `skill` param below), so the app calls
+// `analyzeAttempt` with pipeline's PROTECTED_TEST_DEFAULT_* fallback, while
+// `api/src/routes/attempts.ts` calls it with the real `loadSkill(skill)`.
+// They currently agree only because pipeline's own tests
+// (test/metrics.test.ts, features.test.ts, strategies.test.ts) assert the
+// default arrays still match content/skills/basketball-free-throw.json - the
+// same kind of drift-prone assertion the 2026-08-24 SESSION-NOTES entry
+// describes going stale once already. Nothing enforces the app and server
+// staying in sync beyond that test passing.
 import { analyzeAttempt, type AttemptAnalysis, type FrameLandmarks, type InvalidAttempt, type LateralityConfig, type Phase, type Phases, type SkillDefinition } from 'pipeline';
 import PoseExtractor from '../modules/pose-extractor/src/PoseExtractorModule';
 import type { ReferenceBand } from './api';

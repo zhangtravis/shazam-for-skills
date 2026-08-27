@@ -23,6 +23,20 @@ export interface RebuildOptions {
    * ingest script computed at write time, and doing that needs the config
    * `resolveLaterality` was run with. */
   laterality: LateralityConfig;
+  /** The skill's declared `referenceView` (content/skills/<id>.json). Optional:
+   * older callers or a skill that hasn't set one can omit it, and the
+   * cross-clip mixed-view check below still runs.
+   *
+   * When present, `mixedViewWarning` ALSO fires if the contributing clips'
+   * majority classification disagrees with this declaration - even when
+   * every clip agrees WITH EACH OTHER. Without this, a skill whose clips are
+   * all misclassified the SAME way (e.g. every golf clip's whole-clip
+   * average reads coronal because of #40) produces `byView.size === 1` and
+   * no warning at all, which is the exact silent-wrong-band risk the spec
+   * named - agreement among clips is not the same thing as agreement with
+   * the truth. Still ADVISORY ONLY: never throws, the band is still
+   * written. */
+  referenceView?: 'coronal' | 'sagittal';
 }
 
 export interface RebuildResult {
@@ -49,12 +63,16 @@ export interface RebuildResult {
    * existence check. */
   excludedForAmbiguousLaterality: string[];
   /** Non-null when contributing clips straddle `classifyCameraView`
-   * classifications (`pipeline/src/cameraAngle.ts`). ADVISORY ONLY - never
-   * blocks, and the band is written regardless (see `rebuildReferenceBand`'s
-   * doc comment on why exclusion is worse than a below-floor band). It also
-   * comes from `computeCameraOrientation`'s whole-clip average, which is
-   * unreliable for any skill that rotates a lot during the motion itself
-   * (see #40) - treat this as "worth a human glance", not as ground truth. */
+   * classifications (`pipeline/src/cameraAngle.ts`), OR (when
+   * `options.referenceView` is given) when the clips' majority
+   * classification disagrees with the skill's own declaration - see that
+   * option's doc comment for why the second case matters on its own.
+   * ADVISORY ONLY - never blocks, and the band is written regardless (see
+   * `rebuildReferenceBand`'s doc comment on why exclusion is worse than a
+   * below-floor band). It also comes from `computeCameraOrientation`'s
+   * whole-clip average, which is unreliable for any skill that rotates a
+   * lot during the motion itself (see #40) - treat this as "worth a human
+   * glance", not as ground truth. */
   mixedViewWarning: string | null;
 }
 
@@ -132,19 +150,51 @@ export async function rebuildReferenceBand(
   // floor at 5 clips, silently dropping half the set would produce a
   // below-floor band with no explanation, which is worse than a pooled band
   // that says so.
+  //
+  // A NULL canonical_yaw_degrees is its own 'unknown' bucket, never folded
+  // into classifyCameraView (which would turn a MISSING measurement into a
+  // confident, and likely wrong, "coronal" - classifyCameraView(0) reads
+  // coronal). Unknown clips are excluded from both the cross-clip agreement
+  // check and the declared-view comparison below - abstaining is honest;
+  // guessing coronal is not.
   const byView = new Map<string, string[]>();
+  const unknownLabels: string[] = [];
   for (const e of contributing) {
-    const view = classifyCameraView(e.canonical_yaw_degrees ?? 0);
+    const label = e.clip.label ?? e.clip.id;
+    if (e.canonical_yaw_degrees == null) {
+      unknownLabels.push(label);
+      continue;
+    }
+    const view = classifyCameraView(e.canonical_yaw_degrees);
     const list = byView.get(view) ?? [];
-    list.push(e.clip.label ?? e.clip.id);
+    list.push(label);
     byView.set(view, list);
   }
+
+  const mixedAcrossClips = byView.size > 1;
+  // The largest bucket among KNOWN classifications - undefined only when
+  // every contributing clip's yaw was null, in which case there is nothing
+  // to compare the declaration against (silence, not a guessed agreement).
+  const majorityView = [...byView.entries()].sort((a, b) => b[1].length - a[1].length)[0]?.[0];
+  // Fires even when every clip agrees WITH EACH OTHER (byView.size === 1) -
+  // see RebuildOptions.referenceView's doc comment for why that case is not
+  // safe to skip: a skill whose clips are all misclassified the SAME way
+  // would otherwise ship a wrong-plane band with no warning at all.
+  const declaredViewDisagrees =
+    options.referenceView !== undefined && majorityView !== undefined && majorityView !== options.referenceView;
+
   const mixedViewWarning =
-    byView.size > 1
-      ? `Band pooled across ${byView.size} camera classifications: ` +
+    mixedAcrossClips || declaredViewDisagrees
+      ? `Band pooled across ${byView.size} camera classification(s): ` +
         [...byView.entries()].map(([v, labels]) => `${v} (${labels.join(', ')})`).join('; ') +
+        (unknownLabels.length > 0 ? `; unknown (${unknownLabels.join(', ')})` : '') +
         '. View-sensitive metrics will read camera angle as form variation, so this band\'s tolerances are wider ' +
-        'than the form actually justifies. ADVISORY ONLY: canonical_yaw_degrees is a whole-clip average that is ' +
+        'than the form actually justifies.' +
+        (declaredViewDisagrees
+          ? ` The skill declares referenceView="${options.referenceView}", but the contributing clips' majority ` +
+            `classification is "${majorityView}".`
+          : '') +
+        ' ADVISORY ONLY: canonical_yaw_degrees is a whole-clip average that is ' +
         'unreliable for any skill with significant rotation during the motion (#40) - confirm by eye before ' +
         'acting on this.'
       : null;

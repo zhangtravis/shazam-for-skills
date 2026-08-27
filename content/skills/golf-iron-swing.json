@@ -35,7 +35,8 @@
   "instructions": [
     "Film from down the line: stand directly behind the golfer, along the target line, camera at about hip height.",
     "Keep the whole swing in frame from address through a held finish.",
-    "One swing per clip. Start the clip with the golfer already addressing the ball and still."
+    "One swing per clip. Start the clip with the golfer already addressing the ball and still.",
+    "Right-handed golfers only for v1 - the displacement metrics use raw image x with no facing resolution, so a left-handed or mirrored clip inverts their sign."
   ],
   "drillCatalog": []
 }

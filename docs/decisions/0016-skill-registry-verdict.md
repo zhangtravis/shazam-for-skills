@@ -67,7 +67,26 @@ next person does not rediscover them as surprises:
 4. **Limbs are symmetric or one is dominant, never differently-roled.** A
    tennis serve's tossing arm and racket arm do different jobs;
    `dominant_limb` measures one side and `bilateral_symmetric` measures
-   neither. Golf avoided this by using only centre-line landmarks.
+   neither. Golf avoided this by using only centre-line landmarks. Separately:
+   golf's own displacement metrics (`earlyExtension`, `headSway`) use raw
+   image x with no facing resolution, so v1 restricts golf reference clips to
+   right-handed golfers only (declared in the skill's `instructions[]`) - a
+   left-handed or mirrored clip would invert their sign undetected.
+5. **The consumer layer is still basketball-literal.** `coach/src/contract.ts`'s
+   `PHASE_ORDER` is the literal `['setup','dip','release','followThrough']` and
+   `METRIC_INFO` holds only basketball's six metric names; `app/components/
+   MetricRow.tsx` reads `METRIC_INFO[name]` directly. Golf's phases
+   (`address/top/impact/finish`) match nothing in `PHASE_ORDER`, so
+   `groupDiffByPhase` silently produces an empty `perPhaseFeedback` for golf -
+   no error, no coaching, nothing in the log. If a golf metric name ever did
+   match by accident, `METRIC_INFO[name]` is `undefined` and `.label` throws
+   in the coach worker, the prompt builder, and `MetricRow`. Steps 1-5 widened
+   `Phase`/`MetricName` from closed unions to `string`, which converted what
+   would have been a compile-time error here into a silent or crashing
+   runtime one - the type system can no longer catch a skill whose phase or
+   metric names the consumer layer doesn't know about. Widening `coach/` and
+   `app/` to read this from the skill itself is separate, not-yet-started
+   work with its own tests - see STATE.md § Blocked.
 
 ## Scope of this ADR
 

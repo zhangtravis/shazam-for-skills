@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { analyzeReferenceClip } from '../src/analyzeReferenceClip';
+import { classifyCameraView, computeCameraOrientation, orientationToYawDegrees } from '../src/cameraAngle';
 import type { FrameLandmarks, LateralityConfig } from '../src/types';
 import rory from './fixtures/real-clip-golf-dtl-rory.json';
 import slowmo from './fixtures/real-clip-golf-dtl-slowmo.json';
@@ -49,10 +50,34 @@ describe('golf-iron-swing on real down-the-line clips', () => {
     expect(a.lateralityMargin.basis).toBe('not_applicable');
   });
 
-  it('is classified sagittal, matching its declared referenceView', () => {
-    // A golfer stands side-on to the target, so from down-the-line the
-    // shoulder line runs away from the camera in depth. This is the
-    // classification golf and basketball use opposite words for.
-    expect(golf.referenceView).toBe('sagittal');
+  // #40: computeCameraOrientation averages the shoulder vector over EVERY
+  // frame in the clip, which is valid for basketball (a free throw has
+  // little yaw rotation) but not for golf - a swing rotates ~350 degrees, so
+  // the whole-clip average (a.canonicalYawDegrees) is meaningless for golf.
+  // Classification therefore has to run on the ADDRESS frame alone, where
+  // the golfer is still and actually side-on to the camera as instructed
+  // (content/skills/golf-iron-swing.json's instructions[]) - not on
+  // a.canonicalYawDegrees, which is the artifact this section pins.
+  for (const c of cases) {
+    it(`classifies ${c.name} as sagittal at the address frame, matching its declared referenceView`, () => {
+      const a = analyzeReferenceClip(frames(c.fixture), golf.laterality as LateralityConfig, golf);
+      const addressFrame = frames(c.fixture).slice(a.phases.address, a.phases.address + 1);
+      const addressYaw = orientationToYawDegrees(computeCameraOrientation(addressFrame));
+      expect(classifyCameraView(addressYaw)).toBe(golf.referenceView);
+    });
+  }
+
+  it('pins the #40 artifact: the whole-clip average misclassifies rory as coronal', () => {
+    // Verified directly against the committed fixture, 2026-08-25:
+    //   whole-clip yaw  -33.81deg -> coronal (WRONG - this is a sagittal clip)
+    //   address-frame yaw -98.13deg -> sagittal (matches golf's declared referenceView)
+    // This assertion exists so the #40 divergence is pinned as a fact about
+    // this fixture, not folklore repeated in a comment - if
+    // computeCameraOrientation or the fixture ever changes such that this
+    // goes green as 'sagittal', that is a real change worth noticing, not
+    // noise to silence.
+    const a = analyzeReferenceClip(frames(rory), golf.laterality as LateralityConfig, golf);
+    expect(a.canonicalYawDegrees).toBeCloseTo(-33.81, 1);
+    expect(classifyCameraView(a.canonicalYawDegrees)).toBe('coronal');
   });
 });
