@@ -73,8 +73,23 @@ SDK, only 17.2 installed) — it names the OS explicitly now.
   is either "one dominant limb" or "no side" — there is no way to say the tossing arm and the racket
   arm do different jobs. ADR 0016 names these and two others explicitly.
 - **If you re-derive a band, you may see a new warning.** It is advisory; see above.
-- **Golf ingestion is deliberately not run.** Clips are staged in
-  `scripts/reference-inbox/golf-iron-swing/`. Travis runs it — it writes to shared Supabase.
+- **Golf is ingested — 5/5 clips, band from 5 (meets the floor).** iOS-extracted phases match the
+  Python analysis within 1-5 frames on every clip, including the slow-motion one. Two things cost
+  real time getting there, both worth knowing before you ingest tennis:
+  - **Run it from `scripts/`**, not the repo root — `npm run ingest-references-ios` doesn't resolve
+    from root. `cd scripts && npx tsx ingestReferencesIOS.ts <skill> [--reextract]`.
+  - **Xcode 16.2 ships an iOS 18.2 SDK but no matching simulator runtime**, and with only an older
+    runtime installed `xcodebuild` resolves destinations *intermittently* — 4 of 5 clips failed the
+    first pass, 2 the next. `xcodebuild -downloadPlatform iOS` (installs 18.3, several GB) fixes it
+    permanently; before that `-showdestinations` listed nothing eligible, after it lists everything.
+  - **A clip that uploaded but failed extraction is skipped forever.** `ingestReferencesIOS.ts:125`
+    treats an existing `video_clips` row as "already ingested" and archives the clip — but upload and
+    extraction are separate steps, so a partial failure leaves an orphaned row, no `pose_extraction`,
+    and the clip moved out of the inbox. Recover by moving it back from `reference-archive/` and
+    passing `--reextract`. The real fix is to key that check on a `pose_extractions` row instead.
+  - The mixed-view warning fires on golf (2 clips read coronal, 3 sagittal) and is a **false alarm**:
+    `rory-0s-7s` reads -32.0° averaged over the clip but -98.13° at the address frame, i.e. sagittal.
+    That is the #40 artifact, not a screening failure. Confirm by eye, per the warning's own text.
 
 Keep entries short enough to read in under a minute. If an entry needs more than that,
 the detail belongs in `docs/` and the entry should link to it.

@@ -13,16 +13,16 @@ asserted on real clips, NOT yet ingested. Richard: #39 guard, tennis harvest (#3
 
 - **Extraction runs on-device via the official MediaPipe iOS SDK, same Swift code on Mac
   (`mac-reference-harness/`) and iPhone (`app/modules/pose-extractor`).** Python kept, deprecated.
-  **Mac harness verified end to end here** (Xcode 16.2 + iOS 17.2, build → install → launch):
-  `rory-0s-7s.cpu.landmarks.json`, 210/210 frames @30fps. `app/` on a device: still unverified.
-- **`golf-iron-swing` authored and asserted on two real down-the-line clips**, resolving purely
-  from JSON with no skill-id branching in `pipeline/`. `npm test --workspace pipeline` → 237
-  passing; `golfSkill.test.ts` matches hand-read ground truth on all 8 phase frames. **Its band
-  does NOT exist yet** — ingestion outstanding, see "Blocked". Verdict + scope: ADR 0016.
-- **The attempt video never uploads (ADR 0015); only 4 on-device-extracted JPEGs do, to
-  `attempt-stills` (`0010_*.sql`).** Stress-tested against the real Supabase project.
-- **Laterality (#42) fixed**: `longestLateralitySegment` trims a hallucinated tail;
-  `CONFIDENCE_MARGIN_RATIO` is 5%. 6/8 real clips resolve confidently; 2 abstain — replace those.
+  **Mac harness verified end to end here** — it ingested all 5 golf clips (below). Xcode 16.2 needs
+  the iOS 18.3 runtime installed (`xcodebuild -downloadPlatform iOS`) or destinations resolve
+  flakily. `app/` on a device: still unverified.
+- **`golf-iron-swing` resolves purely from JSON, no skill-id branching in `pipeline/`.**
+  `npm test --workspace pipeline` → 237 passing (`golfSkill.test.ts` matches ground truth on all 8
+  phase frames). **Ingested and banded**: `cd scripts && npx tsx ingestReferencesIOS.ts
+  golf-iron-swing` → 5/5, band from 5 (meets the floor), iOS phases within 1-5 frames of the Python
+  analysis. **But golf emits NO coaching** — see "Blocked". Verdict + scope: ADR 0016.
+- **Attempt video never uploads (ADR 0015)** — only 4 on-device JPEGs, to `attempt-stills`.
+- **Laterality (#42) fixed** (5% margin, tail trimmed). 6/8 clips confident; 2 abstain — replace.
 - Server never trusts client-computed diffs. Also still true: progressive rendering (ADR 0013),
   RLS reasserted (#3), #41 phase detection fixed. Migrations `0001`-`0010` applied.
 - `pipeline` 237, `skill-registry` 18, `reference-bands` 14, `scripts` 36, `coach` 18,
@@ -55,12 +55,12 @@ Android `pose-extractor` (empty stub) · **golf's reference band** · tennis ski
 
 ## Blocked / needs a human
 
-- **Golf ingestion not run.** 5 clips + provenance staged in
-  `scripts/reference-inbox/golf-iron-swing/` (gitignored). `npm run ingest-references-ios
-  golf-iron-swing` writes to shared Supabase and upserts a band, so it needs a deliberate go-ahead
-  and a human eye on accept/reject (ADR 0011: no validation gate). 5 clips is exactly the floor.
-  **Even once ingested, golf produces no real coaching**: `coach/`'s `PHASE_ORDER`/`METRIC_INFO`
-  and `app/`'s `MetricRow` are still basketball-literal - see ADR 0016 scope item 5.
+- **Golf is ingested but emits NO coaching.** `coach/src/contract.ts`'s `PHASE_ORDER`/
+  `METRIC_INFO` are basketball literals (`app/lib/metricInfo.ts` is a hand-synced duplicate), so
+  golf's phases match nothing, `groupDiffByPhase` returns `[]`, and the fallback emits empty
+  `perPhaseFeedback` with NO error. Widening those is the next task. ADR 0016 scope item 5.
+- **Ingest gotchas (both cost time today):** run it from `scripts/`, not the repo root; and a clip
+  that uploaded but failed extraction is skipped forever - see SESSION-NOTES for the recovery.
 - **`app/` binary still blocked**: Expo SDK 57 needs Swift tools 6.2, Xcode 16.2 ships 6.0 (needs
   macOS Tahoe 26 + Xcode 26; does NOT affect `mac-reference-harness` - plain Swift 5 / iOS 15, no
   Expo). `eas build` stalled on Apple ID/2FA; **never used a paid EAS account** — remote builds untried, not proven blocked.
