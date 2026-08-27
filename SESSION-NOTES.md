@@ -46,7 +46,12 @@ up-positive signal and there is no ground truth to tune `dropMargin` against. Th
 clips across camera classifications, which is a real hazard — but `canonical_yaw_degrees` is a
 whole-clip average of the shoulder vector, and a golf swing rotates ~350°. On a real clip the
 address frame reads perfectly sagittal while the whole-clip average reads coronal. The warning says
-so in its own text. Per-phase classification is the real fix and is #40's territory; no issue is
+so in its own text. **`rebuildReferenceBand` now takes an optional `referenceView` in
+`RebuildOptions`** — if you call it directly, note the signature changed. When you pass the
+skill's declared view it also warns when the clips' majority classification disagrees with the
+declaration, not just when clips disagree with each other; the unanimous-misclassification case
+used to pass silently. A null `canonical_yaw_degrees` is now its own excluded bucket rather than
+being read as 0 (coronal). Per-phase classification is the real fix and is #40's territory; no issue is
 open for it yet.
 
 **Separately, two bugs in the Mac reference harness.** It hardcoded `DEFAULT_FPS = 24.0`, correct

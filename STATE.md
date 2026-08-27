@@ -16,7 +16,7 @@ asserted on real clips, NOT yet ingested. Richard: #39 guard, tennis harvest (#3
   **Mac harness verified end to end here** (Xcode 16.2 + iOS 17.2, build → install → launch):
   `rory-0s-7s.cpu.landmarks.json`, 210/210 frames @30fps. `app/` on a device: still unverified.
 - **`golf-iron-swing` authored and asserted on two real down-the-line clips**, resolving purely
-  from JSON with no skill-id branching in `pipeline/`. `npm test --workspace pipeline` → 235
+  from JSON with no skill-id branching in `pipeline/`. `npm test --workspace pipeline` → 237
   passing; `golfSkill.test.ts` matches hand-read ground truth on all 8 phase frames. **Its band
   does NOT exist yet** — ingestion outstanding, see "Blocked". Verdict + scope: ADR 0016.
 - **The attempt video never uploads (ADR 0015); only 4 on-device-extracted JPEGs do, to
@@ -25,7 +25,7 @@ asserted on real clips, NOT yet ingested. Richard: #39 guard, tennis harvest (#3
   `CONFIDENCE_MARGIN_RATIO` is 5%. 6/8 real clips resolve confidently; 2 abstain — replace those.
 - Server never trusts client-computed diffs. Also still true: progressive rendering (ADR 0013),
   RLS reasserted (#3), #41 phase detection fixed. Migrations `0001`-`0010` applied.
-- `pipeline` 235, `skill-registry` 18, `reference-bands` 10, `scripts` 36, `coach` 18,
+- `pipeline` 237, `skill-registry` 18, `reference-bands` 14, `scripts` 36, `coach` 18,
   `supabase-client` 7, `api` 19, `workers` 16, `app` 12 — all passing. `tsc` clean except
   `api/test/attempts.test.ts` (pre-existing stale mock).
 
