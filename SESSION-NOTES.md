@@ -3,6 +3,74 @@
 Newest first. One entry per work session. Written for each other, not for Claude.
 Plain language. If you use a term, use the real name of the thing.
 
+---
+
+## 2026-08-26 — Travis (agent): skill registry #11 steps 6-8, golf authored (NOT ingested)
+
+Ten tasks, all on `main`, `5498953..HEAD`. Golf is a real skill now. Its reference band is not.
+
+**The two entrypoints finally take a skill.** `analyzeAttempt` and `analyzeReferenceClip` had no
+skill parameter — the leftover that blocked every non-basketball skill. They take an optional one
+now, and api/app/scripts pass it. Widening them immediately exposed a live bug: `analyzeAttempt`
+passed a hardcoded `'wristYImage'` to `checkReleaseIsRaise`, but the real basketball skill file
+declares that signal as `wristY`, and that function *throws* on a missing key. Every real attempt
+would have 500'd. Neither test suite could see it — `analyzeAttempt.test.ts` never passed a 4th
+argument, and `api/test/attempts.test.ts` `vi.mock`s `pipeline` out entirely. The arm-raise check is
+now opt-in per skill via `validity.armRaiseSignal`; a skill that omits it doesn't get the gate, which
+is right, because "we didn't see your shooting arm rise into a release" is basketball semantics.
+
+**Golf needed two new phase strategies, and the reason matters.** A global extremum is NOT a usable
+anchor for golf. Hand height has two minima (top, finish) and two maxima (address, impact), and
+which of each pair is more extreme is not stable across golfers — measured over five real
+down-the-line clips, top and finish separate by as little as 0.014 normalized units and **invert
+outright** on one clip. Any anchor comparing two extrema's magnitudes is a coin flip. So golf
+anchors on `initial_plateau` (the still period at the start) and walks forward with
+`nearest_local_extremum_forward`. That resolves all 8 phase frames on both committed fixtures to
+within 0 frames of hand-read ground truth.
+
+**`SMOOTHING_WINDOW = 9` is basketball's number, not a universal one.** It was sized for a ~1.7s free
+throw at 24fps. On golf it mislocates phases on 3 of 4 clips — at window 9 one clip collapses
+address/top/impact onto frames 216/217/220. Measured sweep: 9 → 1/4 correct, 13 → 1/4, 17 → 3/4,
+21/25/31/41 → 4/4. It is now a declarable strategy param defaulting to 9; golf declares 25.
+
+**Also new, and reusable:** two-phase displacement metrics (`baselinePhase`/`normalizeBy`) for
+"how far did this landmark move between phase A and B"; `holdFrom`, replacing a hardcoded
+`phases.release` that would have crashed any skill without a release phase; `bilateral_symmetric`
+laterality with a `not_applicable` margin basis, for skills that measure only centre-line landmarks.
+
+**`finishHold` was deliberately dropped** from golf's metric set. It needs hold semantics on an
+up-positive signal and there is no ground truth to tune `dropMargin` against. The machinery
+(`holdFrom`/`holdDirection`) exists, so adding it later is a JSON edit.
+
+**The mixed-view band warning is advisory and you should not trust it.** It fires when a band pools
+clips across camera classifications, which is a real hazard — but `canonical_yaw_degrees` is a
+whole-clip average of the shoulder vector, and a golf swing rotates ~350°. On a real clip the
+address frame reads perfectly sagittal while the whole-clip average reads coronal. The warning says
+so in its own text. Per-phase classification is the real fix and is #40's territory; no issue is
+open for it yet.
+
+**Separately, two bugs in the Mac reference harness.** It hardcoded `DEFAULT_FPS = 24.0`, correct
+while every clip came from Flow at 24fps — the first 30fps YouTube clip made it report 24 for a clip
+everything else agrees is 30. Landmarks were unaffected (mean divergence vs Python 0.0018
+normalized) which is exactly what kept it quiet, but fps feeds `frameTimestampMs`, every `unit: "s"`
+metric and `fixed_offset_after`. It now probes `AVAssetTrack.nominalFrameRate` and throws rather
+than defaulting. And `iosExtraction.ts` built with `-destination ...,id=<udid>`, which xcodebuild
+refuses when its bundled SDK is newer than any installed Simulator runtime (Xcode 16.2 / iOS 18.2
+SDK, only 17.2 installed) — it names the OS explicitly now.
+
+### What this means for you
+
+- **Nothing you own broke.** Basketball's output is byte-identical throughout; the golden fixture and
+  both protected `keyEvents` test files are untouched. `pipeline` is 235 green.
+- **For tennis (#22), the vocabulary is bigger than it was.** A serve is plausibly
+  `initial_plateau` → forward walks, same shape as golf. Two limits you will hit that golf did not:
+  measurements see exactly one frame (no velocity/derivative signals are expressible), and laterality
+  is either "one dominant limb" or "no side" — there is no way to say the tossing arm and the racket
+  arm do different jobs. ADR 0016 names these and two others explicitly.
+- **If you re-derive a band, you may see a new warning.** It is advisory; see above.
+- **Golf ingestion is deliberately not run.** Clips are staged in
+  `scripts/reference-inbox/golf-iron-swing/`. Travis runs it — it writes to shared Supabase.
+
 Keep entries short enough to read in under a minute. If an entry needs more than that,
 the detail belongs in `docs/` and the entry should link to it.
 
@@ -924,65 +992,3 @@ debugging a completed attempt and reach for the scrub player, that's why it's em
   found") immediately after `'complete'`, while `pose_extractions`/`attempt_evaluations`/
   rendered stills all still exist
 - `npx tsc --noEmit` clean; `npm run check-state --workspace scripts` → ok
-
-## 2026-08-08 — Richard (continued phone testing: upload finally works, a duplicate-evaluations
-crash traced to worker redelivery, and the validity gate redesigned around real shot content)
-
-**TL;DR:** Three more real bugs found by actually using the app on a phone, each different in
-kind: a wrong assumption about how React Native's `Blob` works (third attempt at the upload fix -
-finally correct), a data-integrity gap that had been silently accumulating duplicate rows all
-session, and a validity-gate design flaw that rejected a genuinely valid attempt for having dead
-time in the clip. The last one surfaced a real, more-severe-than-documented instance of the
-already-tracked #41 phase-detection bug.
-
-**Upload, third time.** `new Blob([await file.arrayBuffer()])` (last session's fix) throws
-outright on this RN version: "Creating blobs from 'ArrayBuffer' and 'ArrayBufferView' are not
-supported" - RN's Blob polyfill doesn't support constructing a Blob from raw JS data at all, full
-stop. What actually works, and is RN's own long-standing pattern for this: `fetch()` a local
-`file://` URI and take `.blob()` off the Response - native-level special-case handling for local
-files, backed by a real native blob reference rather than JS heap data. `app/lib/upload.ts` no
-longer imports `expo-file-system` at all for this. Confirmed working live.
-
-**Duplicate `attempt_evaluations` rows crashed the app's history list** ("two children with the
-same key") the first time a long clip was tested. Root cause: `pgmq` redelivers a message if the
-worker holding it dies before archiving (a crash, a kill, a restart mid-processing - this exact
-session has had its background worker processes killed by the environment repeatedly), and
-reprocessing wrote a NEW `attempt_evaluations` row instead of superseding the old one. Confirmed
-live against the real project: 7 of 14 clips for `basketball-free-throw` had two evaluation rows
-each, matching every clip ID in the crash log exactly. Fixed in
-`SupabaseStore.listAttemptEvaluationsForSkill` - dedupes to the latest evaluation per clip
-(fetches a wider page before deduping so `.limit()` still returns the right count of *distinct*
-clips). The underlying redelivery-causes-a-second-row gap is real and not fixed here (would need
-the worker to check for/supersede an existing evaluation, not just this read-side symptom) - a
-real follow-up if it keeps happening outside this session's flaky-background-process situation.
-
-**Validity gate redesigned around the shot, not the whole clip.** A real ~30s attempt with solid
-dead time before/after the actual shot got rejected: `checkAttemptValidity` measured detection
-rate across the ENTIRE clip and rejected anything under 50%, with no way to tell "dead time
-around a real shot" from "no real shot at all." Redesigned in `pipeline/src/validity.ts`: find
-the longest contiguous run of detected frames (tolerating brief gaps - motion blur, a half-second
-occlusion - so one real shot doesn't get split into two too-short segments), then run the
-existing wrist-travel check against THAT segment only, not every detected frame in the clip. The
-old `low_detection_rate` failure is renamed `no_contiguous_segment` (nothing outside this file
-keyed off the literal string).
-
-**What this means for you**
-
-1. **This exposed a real, more severe version of #41 than STATE.md described.** The old coarse
-   threshold was, by coincidence, also acting as a backstop that kept `free-throw-right2`
-   (detection ~49%, just under the old cutoff) from ever reaching phase detection. Confirmed
-   directly by running `analyzeAttempt` on it: it's a genuine, clean shot in the first 2.94s
-   (wrist-travel fraction 0.83, monotonic setup->release rise) - so the validity gate is now
-   correctly passing it - but #41's bug means **every single one of the 6 contract metrics**
-   comes back out-of-band, not just the elbow angle STATE.md's summary mentioned. That's what a
-   real user hits on an equivalent clip today. Worth prioritizing #41 higher now that it's not
-   silently masked - `pipeline/test/analyzeAttempt.test.ts`'s updated test documents this exactly
-   (asserts all 6 metrics out-of-band, so a future #41 fix will fail it loudly and need updating,
-   which is the point).
-2. Both workers keep getting killed by something outside this Claude session's control mid-testing
-   (7th+ occurrence this week) - if you're seeing a submitted attempt stuck in "processing"
-   forever, check `ps aux | grep -E "mocapWorker|coachWorker"` before assuming it's a code bug.
-3. Video trimming (cutting dead time out of the clip before/during extraction, to cut processing
-   time on long clips) was raised alongside the validity-gate ask and explicitly deferred - real
-   idea, genuinely separate scope (needs a way to find the relevant window before extracting,
-   which is its own two-pass design), not started.

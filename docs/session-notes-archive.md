@@ -6,6 +6,68 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-08 — Richard (continued phone testing: upload finally works, a duplicate-evaluations
+crash traced to worker redelivery, and the validity gate redesigned around real shot content)
+
+**TL;DR:** Three more real bugs found by actually using the app on a phone, each different in
+kind: a wrong assumption about how React Native's `Blob` works (third attempt at the upload fix -
+finally correct), a data-integrity gap that had been silently accumulating duplicate rows all
+session, and a validity-gate design flaw that rejected a genuinely valid attempt for having dead
+time in the clip. The last one surfaced a real, more-severe-than-documented instance of the
+already-tracked #41 phase-detection bug.
+
+**Upload, third time.** `new Blob([await file.arrayBuffer()])` (last session's fix) throws
+outright on this RN version: "Creating blobs from 'ArrayBuffer' and 'ArrayBufferView' are not
+supported" - RN's Blob polyfill doesn't support constructing a Blob from raw JS data at all, full
+stop. What actually works, and is RN's own long-standing pattern for this: `fetch()` a local
+`file://` URI and take `.blob()` off the Response - native-level special-case handling for local
+files, backed by a real native blob reference rather than JS heap data. `app/lib/upload.ts` no
+longer imports `expo-file-system` at all for this. Confirmed working live.
+
+**Duplicate `attempt_evaluations` rows crashed the app's history list** ("two children with the
+same key") the first time a long clip was tested. Root cause: `pgmq` redelivers a message if the
+worker holding it dies before archiving (a crash, a kill, a restart mid-processing - this exact
+session has had its background worker processes killed by the environment repeatedly), and
+reprocessing wrote a NEW `attempt_evaluations` row instead of superseding the old one. Confirmed
+live against the real project: 7 of 14 clips for `basketball-free-throw` had two evaluation rows
+each, matching every clip ID in the crash log exactly. Fixed in
+`SupabaseStore.listAttemptEvaluationsForSkill` - dedupes to the latest evaluation per clip
+(fetches a wider page before deduping so `.limit()` still returns the right count of *distinct*
+clips). The underlying redelivery-causes-a-second-row gap is real and not fixed here (would need
+the worker to check for/supersede an existing evaluation, not just this read-side symptom) - a
+real follow-up if it keeps happening outside this session's flaky-background-process situation.
+
+**Validity gate redesigned around the shot, not the whole clip.** A real ~30s attempt with solid
+dead time before/after the actual shot got rejected: `checkAttemptValidity` measured detection
+rate across the ENTIRE clip and rejected anything under 50%, with no way to tell "dead time
+around a real shot" from "no real shot at all." Redesigned in `pipeline/src/validity.ts`: find
+the longest contiguous run of detected frames (tolerating brief gaps - motion blur, a half-second
+occlusion - so one real shot doesn't get split into two too-short segments), then run the
+existing wrist-travel check against THAT segment only, not every detected frame in the clip. The
+old `low_detection_rate` failure is renamed `no_contiguous_segment` (nothing outside this file
+keyed off the literal string).
+
+**What this means for you**
+
+1. **This exposed a real, more severe version of #41 than STATE.md described.** The old coarse
+   threshold was, by coincidence, also acting as a backstop that kept `free-throw-right2`
+   (detection ~49%, just under the old cutoff) from ever reaching phase detection. Confirmed
+   directly by running `analyzeAttempt` on it: it's a genuine, clean shot in the first 2.94s
+   (wrist-travel fraction 0.83, monotonic setup->release rise) - so the validity gate is now
+   correctly passing it - but #41's bug means **every single one of the 6 contract metrics**
+   comes back out-of-band, not just the elbow angle STATE.md's summary mentioned. That's what a
+   real user hits on an equivalent clip today. Worth prioritizing #41 higher now that it's not
+   silently masked - `pipeline/test/analyzeAttempt.test.ts`'s updated test documents this exactly
+   (asserts all 6 metrics out-of-band, so a future #41 fix will fail it loudly and need updating,
+   which is the point).
+2. Both workers keep getting killed by something outside this Claude session's control mid-testing
+   (7th+ occurrence this week) - if you're seeing a submitted attempt stuck in "processing"
+   forever, check `ps aux | grep -E "mocapWorker|coachWorker"` before assuming it's a code bug.
+3. Video trimming (cutting dead time out of the clip before/during extraction, to cut processing
+   time on long clips) was raised alongside the validity-gate ask and explicitly deferred - real
+   idea, genuinely separate scope (needs a way to find the relevant window before extracting,
+   which is its own two-pass design), not started.
+
 ## 2026-08-07 — Richard (backend performance pass: attempt extraction moved off the browser
 harness, ~6.7x faster, plus a real race found and fixed along the way)
 
