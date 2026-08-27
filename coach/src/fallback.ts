@@ -1,6 +1,6 @@
 import type { MetricName, Phase } from 'pipeline';
 import type { PhaseDiffGroup } from './contract';
-import { METRIC_INFO, roundForUnit } from './contract';
+import { metricInfoFor, roundForUnit } from './contract';
 import type { CoachOutput, PhaseFeedback, SkillConfig } from './types';
 
 const UNIT_SUFFIX = { deg: '°', s: 's', ratio: 'x' } as const;
@@ -33,7 +33,7 @@ export function fallbackCoaching(grouped: PhaseDiffGroup[], skill: SkillConfig):
     const worst = outOfBand.reduce((a, b) =>
       Math.abs(b.diff.deltaFromMean) > Math.abs(a.diff.deltaFromMean) ? b : a,
     );
-    const info = METRIC_INFO[worst.name];
+    const info = metricInfoFor(skill, worst.name);
     const direction = worst.diff.deltaFromMean > 0 ? 'above' : 'below';
     perPhaseFeedback[group.phase] = {
       feedback:

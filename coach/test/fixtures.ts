@@ -24,6 +24,15 @@ export function makeSkill(): SkillConfig {
       { name: 'One-hand form shots', why: 'catalog why 2', how: 'catalog how 2', fixes: ['releaseElbowExtension', 'followThroughHold'] },
       { name: 'Chair shooting', why: 'catalog why 3', how: 'catalog how 3', fixes: ['kneeBend', 'stanceWidthRatio'] },
     ],
+    phaseOrder: ['setup', 'dip', 'release', 'followThrough'],
+    metrics: [
+      { name: 'elbowAngle', label: 'Elbow angle', unit: 'deg' },
+      { name: 'stanceWidthRatio', label: 'Stance width vs shoulders', unit: 'ratio' },
+      { name: 'kneeBend', label: 'Knee bend', unit: 'deg' },
+      { name: 'elbowFlare', label: 'Elbow flare from vertical', unit: 'deg' },
+      { name: 'releaseElbowExtension', label: 'Elbow extension', unit: 'deg' },
+      { name: 'followThroughHold', label: 'Follow-through hold', unit: 's' },
+    ],
   };
 }
 

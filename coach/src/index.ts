@@ -14,7 +14,7 @@ import type {
 import type { Phase } from 'pipeline';
 
 export * from './types';
-export { groupDiffByPhase, METRIC_INFO, JOINTS } from './contract';
+export { groupDiffByPhase, metricInfoFor, JOINTS } from './contract';
 export { fallbackCoaching } from './fallback';
 export { buildSystemPrompt } from './prompt';
 
@@ -32,7 +32,7 @@ const MAX_TOKENS = 8000;
  * safety refusal — callers render both identically (fallback just carries
  * no priorityJoint, so no flaw callouts render). */
 export async function generateFeedback(opts: GenerateFeedbackOptions): Promise<CoachOutput> {
-  const grouped = groupDiffByPhase(opts.diff);
+  const grouped = groupDiffByPhase(opts.diff, opts.skill.phaseOrder);
   const priorFlaws = opts.priorFlaws && opts.priorFlaws.length > 0 ? opts.priorFlaws : null;
 
   try {

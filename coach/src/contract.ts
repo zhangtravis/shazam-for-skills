@@ -1,7 +1,5 @@
 import type { DiffResult, MetricDiff, MetricName, Phase } from 'pipeline';
-import type { Joint } from './types';
-
-export const PHASE_ORDER: Phase[] = ['setup', 'dip', 'release', 'followThrough'];
+import type { Joint, MetricInfo, SkillConfig } from './types';
 
 /** Side-agnostic joints the coach may anchor a flaw callout to - see
  * `types.ts`'s `Joint`. Kept here (not re-derived from `Joint` via
@@ -9,24 +7,21 @@ export const PHASE_ORDER: Phase[] = ['setup', 'dip', 'release', 'followThrough']
  * type. */
 export const JOINTS: Joint[] = ['elbow', 'wrist', 'shoulder', 'knee', 'hip', 'ankle'];
 
-/**
- * Metric metadata (label, unit) is basketball-specific and hardcoded here
- * today, matching the six `ContractMetrics` `pipeline/src/types.ts` still
- * declares as a fixed union. When the pipeline's metric system becomes
- * skill-declarative (see docs/ARCHITECTURE.md's multi-sport generalization
- * notes), this table's source becomes the skill's own config instead of a
- * TypeScript literal - the shape below (label + unit per metric name) is
- * already what that config needs to provide, so callers depending on this
- * export won't need to change, only where it's populated from.
- */
-export const METRIC_INFO: Record<MetricName, { label: string; unit: 'deg' | 's' | 'ratio' }> = {
-  elbowAngle: { label: 'Elbow angle', unit: 'deg' },
-  stanceWidthRatio: { label: 'Stance width vs shoulders', unit: 'ratio' },
-  kneeBend: { label: 'Knee bend', unit: 'deg' },
-  elbowFlare: { label: 'Elbow flare from vertical', unit: 'deg' },
-  releaseElbowExtension: { label: 'Elbow extension', unit: 'deg' },
-  followThroughHold: { label: 'Follow-through hold', unit: 's' },
-};
+/** Label and unit for one metric, off the skill's own declaration.
+ *
+ * Throws rather than returning a default: a metric the skill does not
+ * declare means the caller is holding a diff from a different skill, and a
+ * placeholder label would put a wrong number in front of an athlete. */
+export function metricInfoFor(skill: SkillConfig, name: string): MetricInfo {
+  const info = skill.metrics.find((m) => m.name === name);
+  if (!info) {
+    throw new Error(
+      `metricInfoFor: metric "${name}" is not declared by skill "${skill.id}". ` +
+        `Declared metrics: ${skill.metrics.map((m) => m.name).join(', ')}.`,
+    );
+  }
+  return info;
+}
 
 /** Degrees render as whole numbers in coaching text; ratios and seconds
  * keep two decimals. */
@@ -39,17 +34,33 @@ export interface PhaseDiffGroup {
   diffs: Array<{ name: MetricName; diff: MetricDiff }>;
 }
 
-/** Regroups the metric-keyed DiffResult into phase order. Phases with no
- * metrics (possible for a future skill) are simply absent. */
-export function groupDiffByPhase(diff: DiffResult): PhaseDiffGroup[] {
-  const groups: PhaseDiffGroup[] = [];
-  for (const phase of PHASE_ORDER) {
-    const diffs = (Object.keys(diff) as MetricName[])
-      .filter((name) => diff[name].phase === phase)
-      .map((name) => ({ name, diff: diff[name] }));
-    if (diffs.length > 0) {
-      groups.push({ phase, diffs });
+/**
+ * Regroups the metric-keyed DiffResult into the skill's declared phase
+ * order.
+ *
+ * Throws on a phase the skill does not declare. The previous version
+ * filtered against a hardcoded basketball PHASE_ORDER and silently omitted
+ * anything else - which is precisely how an ingested golf attempt produced
+ * empty `perPhaseFeedback` with no error at all. A phase order that does not
+ * cover the diff is a mismatched skill, not an empty result.
+ */
+export function groupDiffByPhase(diff: DiffResult, phaseOrder: string[]): PhaseDiffGroup[] {
+  const known = new Set(phaseOrder);
+  for (const name of Object.keys(diff)) {
+    const phase = diff[name]!.phase;
+    if (!known.has(phase)) {
+      throw new Error(
+        `groupDiffByPhase: diff contains phase "${phase}", which is not in the skill's ` +
+          `phaseOrder [${phaseOrder.join(', ')}]. The diff and the skill do not match.`,
+      );
     }
+  }
+  const groups: PhaseDiffGroup[] = [];
+  for (const phase of phaseOrder) {
+    const diffs = Object.keys(diff)
+      .filter((name) => diff[name]!.phase === phase)
+      .map((name) => ({ name, diff: diff[name]! }));
+    if (diffs.length > 0) groups.push({ phase, diffs });
   }
   return groups;
 }

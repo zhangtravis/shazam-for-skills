@@ -1,5 +1,5 @@
 import type { PhaseDiffGroup } from './contract';
-import { METRIC_INFO, roundForUnit } from './contract';
+import { metricInfoFor, roundForUnit } from './contract';
 import type { SkillConfig } from './types';
 
 /** Grounding rules and coaching style are already skill-agnostic; only the
@@ -34,7 +34,7 @@ export function buildUserPayload(
     measured_diffs: grouped.map((g) => ({
       phase: g.phase,
       metrics: g.diffs.map(({ name, diff }) => {
-        const info = METRIC_INFO[name];
+        const info = metricInfoFor(skill, name);
         const [lo, hi] = diff.referenceRange;
         return {
           name,
