@@ -51,7 +51,14 @@ export interface PhaseFeedback {
   priorityJoint: Joint | null;
 }
 
-export type CoachSource = 'claude' | 'fallback';
+/** `'stub'` is a DEVELOPMENT-ONLY source: canned coaching served without an
+ * API call, so an attempt can be run end to end for free (see
+ * GenerateFeedbackOptions.stub). Deliberately its own value rather than
+ * reusing `'fallback'` - conflating "I chose not to call Claude" with "the
+ * Claude call failed" would hide a real outage behind a dev switch, and both
+ * are persisted into attempt_evaluations.coach_output where the difference
+ * is the only way to tell later which one produced a given row. */
+export type CoachSource = 'claude' | 'fallback' | 'stub';
 
 /** Shape returned by both the Claude call and the deterministic fallback -
  * the caller treats them identically except for `source`. Persisted as
@@ -88,4 +95,13 @@ export interface GenerateFeedbackOptions {
   priorFlaws?: string[] | null;
   client?: CoachClient;
   model?: string;
+  /** DEVELOPMENT ONLY. Serves canned coaching from `createStubCoachClient()`
+   * instead of calling Claude - no API call, no cost, same code path. The
+   * stub answers through the real client interface rather than
+   * short-circuiting `generateFeedback`, so the tool schema, drill-name
+   * validation and priorityJoint handling all still run against it; only the
+   * network hop is replaced. Output carries `source: 'stub'`.
+   * Ignored when `client` is supplied (an injected client wins - that is the
+   * test seam, and a test that passes its own fake must get that fake). */
+  stub?: boolean;
 }

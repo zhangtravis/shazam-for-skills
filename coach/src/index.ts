@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { groupDiffByPhase } from './contract';
 import type { PhaseDiffGroup } from './contract';
 import { fallbackCoaching } from './fallback';
+import { createStubCoachClient } from './stubClient';
 import { buildSystemPrompt, buildUserPayload } from './prompt';
 import { buildCoachTool } from './schema';
 import type {
@@ -16,6 +17,7 @@ import type { Phase } from 'pipeline';
 export * from './types';
 export { groupDiffByPhase, metricInfoFor, JOINTS } from './contract';
 export { fallbackCoaching } from './fallback';
+export { createStubCoachClient } from './stubClient';
 export { buildSystemPrompt } from './prompt';
 
 // claude-sonnet-5 rejects a non-default `temperature` with a 400 (see
@@ -34,6 +36,17 @@ const MAX_TOKENS = 8000;
 export async function generateFeedback(opts: GenerateFeedbackOptions): Promise<CoachOutput> {
   const grouped = groupDiffByPhase(opts.diff, opts.skill.phaseOrder);
   const priorFlaws = opts.priorFlaws && opts.priorFlaws.length > 0 ? opts.priorFlaws : null;
+
+  // DEVELOPMENT ONLY (opts.stub): swap the client, not the code path - see
+  // stubClient.ts. `parseResult` stamps `source: 'claude'` because it cannot
+  // tell who answered, so the override happens here, where it is known.
+  // Deliberately OUTSIDE the try/catch below: a stub that throws is a bug in
+  // the stub, and degrading it to threshold coaching would present that bug
+  // as ordinary fallback output. There is no network here to be tolerant of.
+  if (opts.stub && !opts.client) {
+    const stubbed = await requestCoaching(grouped, { ...opts, client: createStubCoachClient() }, priorFlaws);
+    return { ...stubbed, source: 'stub' };
+  }
 
   try {
     return await requestCoaching(grouped, opts, priorFlaws);

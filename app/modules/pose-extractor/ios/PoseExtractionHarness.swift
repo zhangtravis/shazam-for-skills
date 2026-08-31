@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import MediaPipeTasksVision
+import UIKit
 
 /// The canonical on-device extraction implementation - see
 /// ExtractionOutput.swift's own doc comment for why this file's location
@@ -27,6 +28,57 @@ enum PoseExtractionHarness {
     /// model itself.
     static func frameTimestampMs(frameIdx: Int, fps: Double) -> Int {
         Int(floor(Double(frameIdx) / fps * 1000.0 + 0.5))
+    }
+
+    /// The `UIImage.Orientation` that turns a track's raw decoded buffers
+    /// upright, derived from the rotation angle its `preferredTransform`
+    /// encodes. Rounded to whole degrees before matching: the transform is
+    /// built from sin/cos, so an exact comparison against `.pi / 2` is a
+    /// float-equality bet on values the framework never promised to be exact.
+    ///
+    /// An unrotated track (identity transform) yields `.up`, which is why
+    /// applying this unconditionally is safe for the reference-clip path too -
+    /// `mac-reference-harness` shares this exact source file (via project.yml,
+    /// not a copy) and ingests landscape YouTube footage, where this is a
+    /// no-op.
+    /// Maps one normalised landmark from the DECODED BUFFER's coordinate space
+    /// into DISPLAY space.
+    ///
+    /// Needed because `orientation` on `MPImage` only tells MediaPipe how to
+    /// rotate the image before inference ("inference will be performed on a
+    /// rotated copy" - MPPImage.h); the landmarks it returns are still
+    /// expressed against the ORIGINAL, unrotated buffer. Measured on a real
+    /// clip: passing the orientation alone lifted detection from 102/130 to
+    /// 235/240 frames, and left every coordinate sideways.
+    ///
+    /// Display space is what the rest of the system already assumes:
+    /// `naturalSize` above (preferredTransform applied), the phase stills
+    /// (`AVAssetImageGenerator.appliesPreferredTrackTransform = true`), and
+    /// every vertical-axis metric in `pipeline` - wrist height, elbow flare
+    /// "from vertical" - which measure against the wrong axis otherwise.
+    /// `.right` means the stored data is rotated 90 degrees CLOCKWISE from
+    /// upright, so correcting it is a COUNTER-clockwise rotation - which maps
+    /// (x, y) to (y, 1 - x), not (1 - y, x). Getting this backwards produces
+    /// an upright skeleton that is upside down and mirrored, which is what the
+    /// first cut of this function did (caught by tmpRotationFixTest against
+    /// the same footage stored both ways).
+    static func toDisplaySpace(x: Double, y: Double, orientation: UIImage.Orientation) -> (x: Double, y: Double) {
+        switch orientation {
+        case .right: return (y, 1 - x)
+        case .left: return (1 - y, x)
+        case .down: return (1 - x, 1 - y)
+        default: return (x, y)
+        }
+    }
+
+    static func displayOrientation(of transform: CGAffineTransform) -> UIImage.Orientation {
+        let degrees = Int(round(atan2(transform.b, transform.a) * 180 / .pi))
+        switch ((degrees % 360) + 360) % 360 {
+        case 90: return .right
+        case 180: return .down
+        case 270: return .left
+        default: return .up
+        }
     }
 
     /// - Parameters:
@@ -58,6 +110,24 @@ enum PoseExtractionHarness {
         let naturalSize = track.naturalSize.applying(track.preferredTransform)
         let width = Int(abs(naturalSize.width))
         let height = Int(abs(naturalSize.height))
+
+        // A portrait iPhone recording is NOT stored portrait: the sensor writes
+        // a landscape pixel buffer plus a `preferredTransform` on the track
+        // meaning "rotate this for display". AVAssetReader hands back the raw,
+        // untransformed buffer, so without this MediaPipe sees the subject
+        // lying on their side. That is exactly what shipped: stills were
+        // upright (PoseExtractorModule's generator sets
+        // appliesPreferredTrackTransform = true) while landmarks came back in
+        // the rotated frame, so every skeleton overlay was drawn sideways -
+        // and detection itself dropped to 102/130 frames on a real clip,
+        // because the model expects upright humans.
+        //
+        // Passing the orientation rather than rotating the buffer ourselves
+        // keeps this a no-copy fix: MediaPipe applies it internally and
+        // returns landmarks already normalised to the UPRIGHT frame, which is
+        // the space `naturalSize` above (transform applied) and every
+        // downstream consumer already assumes.
+        let orientation = Self.displayOrientation(of: track.preferredTransform)
 
         // AVAssetReader does ONE sequential decode pass with no seeking -
         // deliberately, matching extract_poses.py's own top comment
@@ -97,12 +167,16 @@ enum PoseExtractionHarness {
                 continue
             }
             let timestampMs = frameTimestampMs(frameIdx: frameIdx, fps: fps)
-            let mpImage = try MPImage(pixelBuffer: pixelBuffer)
+            let mpImage = try MPImage(pixelBuffer: pixelBuffer, orientation: orientation)
 
             do {
                 let result = try poseLandmarker.detect(videoFrame: mpImage, timestampInMilliseconds: timestampMs)
                 if let imageLandmarks = result.landmarks.first, let worldLandmarks = result.worldLandmarks.first {
-                    let image = imageLandmarks.map { [Double($0.x), Double($0.y), Double($0.z), Double($0.visibility ?? 0)] }
+                    let image = imageLandmarks.map { landmark -> [Double] in
+                        let point = Self.toDisplaySpace(x: Double(landmark.x), y: Double(landmark.y), orientation: orientation)
+                        // z is depth, unaffected by an in-plane rotation.
+                        return [point.x, point.y, Double(landmark.z), Double(landmark.visibility ?? 0)]
+                    }
                     let world = worldLandmarks.map { [Double($0.x), Double($0.y), Double($0.z)] }
                     results.append(FrameResult(frameIdx: frameIdx, timestampMs: timestampMs, detected: true, image: image, world: world))
                 } else {

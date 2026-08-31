@@ -29,6 +29,13 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(HERE, '..', '..', 'scripts', '.env') });
 
 const EVALUATE_JOBS_QUEUE = 'evaluate_jobs';
+// DEVELOPMENT ONLY. `COACH_STUB=1 npm run coach-worker --workspace workers`
+// serves canned coaching instead of calling Claude, so an attempt can be run
+// end to end for free while working on the phone/upload/rendering half of the
+// loop. Stored output carries `source: 'stub'` (never 'claude', never
+// 'fallback'), and the banner below prints on every job so a stubbed run is
+// impossible to mistake for a real one in a terminal scrollback.
+const COACH_STUB = process.env.COACH_STUB === '1';
 const VISIBILITY_TIMEOUT_SECONDS = 60; // one Claude call + 4 still re-renders, comfortably under this
 const TMP_DIR = path.join(HERE, '..', '..', 'scripts', 'downloads', '_worker_tmp');
 const STILLS_WORK_DIR = path.join(HERE, '..', 'output', 'rendered_frames');
@@ -142,7 +149,7 @@ export async function processEvaluateJob(store: SupabaseStore, { extractionId, c
     const previous = await store.getLatestAttemptEvaluationForSkill(skill);
     const priorFlaws = derivePriorFlaws(previous);
 
-    const feedback = await generateFeedback({ diff: diffs, skill: skillConfig, priorFlaws });
+    const feedback = await generateFeedback({ diff: diffs, skill: skillConfig, priorFlaws, stub: COACH_STUB });
     console.log(`  feedback (source=${feedback.source}): ${feedback.overallFeedback}`);
 
     const evaluation = await store.createAttemptEvaluation({
@@ -201,6 +208,9 @@ export async function processEvaluateJob(store: SupabaseStore, { extractionId, c
 }
 
 async function main() {
+  if (COACH_STUB) {
+    console.warn('[coach-worker] COACH_STUB=1 - serving CANNED coaching, no Claude call. Stored source will be "stub".');
+  }
   // Not mkdirSync(TMP_DIR) here - processEvaluateJob does it itself now, on
   // every call, for the reason its own doc comment gives.
   const store = new SupabaseStore('service');

@@ -175,6 +175,29 @@ npx expo start --dev-client                    # terminal 4
 Run Expo from an actual `cd app`, not through the npm workspace - the
 workspace indirection has broken the dev server before.
 
+**After touching orientation handling in the Swift extractor**, run
+`cd scripts && npx tsx verifyRotationHandling.ts`. It encodes the same footage
+three ways (upright, stored-clockwise, stored-counter-clockwise) and asserts the
+real Simulator extraction agrees on all three. Needs Xcode + ffmpeg and takes a
+few minutes, so it is not part of `npm test` - but it is the only thing that
+catches a rotated skeleton, and there is no Swift test target.
+
+**Working on the loop without paying for Claude.** Every attempt the coach
+worker picks up is one real `claude-sonnet-5` call. While iterating on the
+capture/upload/rendering half, start that worker with `COACH_STUB=1`:
+
+```
+COACH_STUB=1 npm run coach-worker --workspace workers
+```
+
+It serves canned coaching through the same client interface and the same
+parse/validation path (`coach/src/stubClient.ts`), so drills, `priorityJoint`
+and the flaw-callout stills all still render - only the network hop is gone.
+Stub output is stored with `source: 'stub'`, never `'claude'` or `'fallback'`:
+a dev switch must not be mistakable for a real Claude outage in a stored row,
+and every phase's text is prefixed `[stub]`. The worker prints a warning
+banner on startup so a stubbed run is obvious in scrollback.
+
 **`--dev-client`, not plain `expo start`.** The app needs
 `app/modules/pose-extractor` (a Swift native module), which Expo Go cannot
 load - see that module's own README. `npx expo start --web` still runs and is
