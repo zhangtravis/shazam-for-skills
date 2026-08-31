@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
-import type { Phase, LateralityConfig } from 'pipeline';
+import type { Phase, Phases, LateralityConfig } from 'pipeline';
 import { loadSkill, toCoachSkillConfig } from 'skill-registry';
 import { generateFeedback, type SkillConfig } from 'coach';
 import {
@@ -47,7 +47,6 @@ dotenv.config({ path: path.join(HERE, '..', '..', 'scripts', '.env') });
 
 const PORT = Number(process.env.REVIEW_PORT) || 4500;
 const SIGNED_URL_TTL_SECONDS = 3600;
-const PHASES: Phase[] = ['setup', 'dip', 'release', 'followThrough'];
 
 const store = new SupabaseStore('service');
 
@@ -111,9 +110,12 @@ async function trySignedUrl(bucket: string, objectPath: string): Promise<string 
   }
 }
 
-async function stillUrlsFor(skill: SkillId, extractionId: string): Promise<Partial<Record<Phase, string | null>>> {
+/** `phases` is the extraction's own resolved `key_frames` - never a
+ * hardcoded phase list, which asked for basketball's four objects no matter
+ * which skill was being browsed. */
+async function stillUrlsFor(skill: SkillId, extractionId: string, phases: Phases): Promise<Partial<Record<Phase, string | null>>> {
   const entries = await Promise.all(
-    PHASES.map(async (phase) => [phase, await trySignedUrl(RENDERED_FRAMES_BUCKET, renderedFramePath(skill, extractionId, phase))] as const),
+    Object.keys(phases).map(async (phase) => [phase, await trySignedUrl(RENDERED_FRAMES_BUCKET, renderedFramePath(skill, extractionId, phase))] as const),
   );
   return Object.fromEntries(entries);
 }
@@ -136,7 +138,7 @@ async function listReferenceClips(skill: SkillId) {
       const extraction = await store.getLatestPoseExtraction(clip.id);
       const [videoUrl, stillUrls] = await Promise.all([
         trySignedUrl(VIDEO_CLIPS_BUCKET, clip.storage_path),
-        extraction ? stillUrlsFor(skill, extraction.id) : Promise.resolve({}),
+        extraction ? stillUrlsFor(skill, extraction.id, extraction.key_frames) : Promise.resolve({}),
       ]);
       return {
         clipId: clip.id,
@@ -183,7 +185,7 @@ async function getAttemptDetail(skill: SkillId, evaluationId: string) {
   const clip = await store.getVideoClipById(extraction.clip_id);
   const [videoUrl, stillUrls, referenceBand] = await Promise.all([
     clip ? trySignedUrl(VIDEO_CLIPS_BUCKET, clip.storage_path) : Promise.resolve(null),
-    stillUrlsFor(skill, extraction.id),
+    stillUrlsFor(skill, extraction.id, extraction.key_frames),
     store.getReferenceBand(skill),
   ]);
   return {
@@ -220,13 +222,17 @@ function feedbackStage(coachOutput: { source: string; overallFeedback: string; d
   };
 }
 
+// `stillUrls` is already keyed by the extraction's resolved phases (see
+// stillUrlsFor), so its own size is the expected count - no second phase
+// vocabulary needed to say "N of M".
 function renderingStage(stillUrls: Partial<Record<Phase, string | null>>): StageResult {
+  const expected = Object.keys(stillUrls).length;
   const rendered = Object.values(stillUrls).filter(Boolean).length;
   return {
     name: 'rendering',
     label: 'Rendering',
-    status: rendered === PHASES.length ? 'ok' : rendered > 0 ? 'warn' : 'fail',
-    summary: `${rendered}/${PHASES.length} key-frame stills rendered`,
+    status: rendered === expected ? 'ok' : rendered > 0 ? 'warn' : 'fail',
+    summary: `${rendered}/${expected} key-frame stills rendered`,
     data: { stillUrls },
   };
 }
@@ -242,7 +248,7 @@ async function getReferenceClipStages(skill: SkillId, clipId: string) {
   // "rendering" stage attempts get, so the already-rendered artifact shows
   // up here instead of nowhere.
   if (stages.some((s) => s.name === 'metrics')) {
-    stages.push(renderingStage(await stillUrlsFor(skill, extraction.id)));
+    stages.push(renderingStage(await stillUrlsFor(skill, extraction.id, extraction.key_frames)));
   }
   return { stages, videoUrl };
 }
@@ -267,7 +273,7 @@ async function getAttemptStages(skill: SkillId, evaluationId: string) {
   const reachedMetrics = stages.some((s) => s.name === 'metrics');
   if (reachedMetrics) {
     stages.push(feedbackStage(evaluation.coach_output));
-    stages.push(renderingStage(await stillUrlsFor(skill, extraction.id)));
+    stages.push(renderingStage(await stillUrlsFor(skill, extraction.id, extraction.key_frames)));
   }
 
   const clip = await store.getVideoClipById(extraction.clip_id);
@@ -396,7 +402,7 @@ async function handleLiveRun(req: http.IncomingMessage, res: http.ServerResponse
       priorityJointFor: (phase) => feedback.perPhaseFeedback[phase]?.priorityJoint ?? null,
       workDir: STILLS_WORK_DIR,
     });
-    emit(renderingStage(await stillUrlsFor(skill, extraction.id)));
+    emit(renderingStage(await stillUrlsFor(skill, extraction.id, phases)));
 
     await store.updateProcessingStatus(clipId, 'complete');
     emit({ event: 'done', ok: true, clipId, evaluationId: evaluation.id });

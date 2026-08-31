@@ -72,10 +72,11 @@ next person does not rediscover them as surprises:
    image x with no facing resolution, so v1 restricts golf reference clips to
    right-handed golfers only (declared in the skill's `instructions[]`) - a
    left-handed or mirrored clip would invert their sign undetected.
-5. **PARTIALLY RESOLVED — the `coach`/`app` consumer layer was basketball-literal;
-   the follow-up plan (`2026-08-27-skill-generic-coach-and-app`) fixed that layer
-   only. The still-render path is a separate, still-open instance of the same
-   bug.** `coach/src/contract.ts`
+5. **RESOLVED (2026-08-30) — the `coach`/`app` consumer layer AND the still-render
+   path were both basketball-literal. The follow-up plan
+   (`2026-08-27-skill-generic-coach-and-app`) fixed the consumer layer; the
+   phase-array change of 2026-08-30 fixed the render/capture path.**
+   `coach/src/contract.ts`
    used to hold a literal `PHASE_ORDER` (`['setup','dip','release',
    'followThrough']`) and a `METRIC_INFO` table of only basketball's six metric
    names; `app/components/MetricRow.tsx` read `METRIC_INFO[name]` directly.
@@ -96,18 +97,38 @@ next person does not rediscover them as surprises:
    basketball phase order - see STATE.md § Works today for the verification
    command.
 
-   **Not fixed by this: five hardcoded basketball phase arrays still exist on
-   the live attempt/capture paths** - `workers/src/mocapWorker.ts`,
+   **The second half, fixed 2026-08-30: EIGHT hardcoded basketball phase
+   sites on the live attempt/capture paths** - `workers/src/mocapWorker.ts`,
    `workers/src/coachWorker.ts`, `scripts/renderKeyFrameStills.ts`,
-   `app/lib/onDeviceExtraction.ts`, and `devtools/review/server.ts` all still
-   declare `const PHASES: Phase[] = ['setup', 'dip', 'release',
-   'followThrough']`. `renderKeyFrameStills.ts` indexes `phases[phase]` for
-   each of those four literal names; for a golf attempt (`address/top/impact/
-   finish`) every lookup is `undefined`, so every still is skipped - the
-   attempt still reaches `processing_status='complete'` with zero stills and
-   no error. This is the same silent-omission failure mode item 5 otherwise
-   fixed, just one layer downstream, and it is why a real golf attempt is not
-   yet proven end-to-end - see STATE.md § Works today and § Blocked.
+   `app/lib/onDeviceExtraction.ts`, `devtools/review/server.ts`,
+   `api/src/media.ts` and `api/src/routes/attempts.ts` each declared
+   `const PHASES: Phase[] = ['setup', 'dip', 'release', 'followThrough']`,
+   and `devtools/review/stages.ts` named the same four phases individually.
+   Every golf `phases[phase]` lookup was `undefined`, so every still was
+   skipped and the attempt still reached `processing_status='complete'` with
+   zero stills and no error. All seven now derive the phase list from the
+   resolved `phases` object (`Object.keys(extraction.key_frames)`, or the
+   equivalent parameter) - deliberately NOT the skill's declared `phaseOrder`,
+   because a phase detection failed to resolve has no frame to render.
+   `renderKeyFrameStills` and `app`'s `extractPhaseStills` now throw when
+   zero phases were resolved, so the silent-omission mode is closed at both
+   ends.
+
+   **Proven end to end on real golf video, 2026-08-30**, through
+   `devtools/review`'s live-run on `rory-0s-7s.mp4`: phases resolved to
+   `address=24 top=70 impact=102 finish=143`, `4/4 key-frame stills rendered`,
+   and coaching came from Claude rather than the fallback. Basketball re-ran
+   unchanged in the same session. Reaching that also required fixing
+   `coach/src/schema.ts`: golf's empty `drillCatalog` produced `enum: []`,
+   which the API rejects (`Invalid schema: Enum must be a non-empty array`),
+   so every golf attempt had been degrading to deterministic coaching behind
+   a single `console.error`. An empty catalog now omits the property entirely
+   - `maxItems: 0` was also tried and is rejected under `strict`.
+
+   What is still NOT covered: the live-run uses the deprecated Python
+   extractor and calls the pipeline in-process, so `app/`'s own capture and
+   the `api`->`workers` queue path remain unit-verified, blocked on the
+   `app/` binary - see STATE.md § Blocked.
 
 ## Scope of this ADR
 
@@ -117,10 +138,10 @@ shared-library additions — not an operational verdict that golf is live.
 rows for each, a `reference_bands` row banded from 5 - meets the floor) and
 `coach/` produces real, golf-specific coaching from it, proven at the
 `coach/` layer by unit test. What remains unproven is a real golf attempt
-through the live app end to end: the `app/` binary is still blocked (below)
-and, independently of that block, item 5's still-render gap means an attempt
-that did reach the server today would render zero stills. See `STATE.md` for
-the current state and both blockers.
+through the live app end to end: the `app/` binary is still blocked (below).
+Item 5's still-render gap is closed as of 2026-08-30, so that block is now the
+only thing between here and an end-to-end golf attempt. See `STATE.md` for the
+current state.
 
 ## Consequences
 

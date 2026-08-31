@@ -6,9 +6,9 @@
      3. Nothing enters "Works today" without the command that verified it.
      4. Never commit a conflict marker. -->
 
-**Last updated:** 2026-08-27 · Travis (agent): whole-branch fix wave — `coach/`'s basketball
-literals are gone, golf coaching proven at the `coach/` layer only, by unit test. ADR 0016 item 5
-is now partially (not fully) resolved. See SESSION-NOTES.md.
+**Last updated:** 2026-08-30 · Travis (agent): **a golf attempt now runs end to end**, with real
+Claude coaching and 4/4 stills, through `devtools/review`. Eight hardcoded basketball sites gone
+(the handoff listed five). ADR 0016 item 5 closed. See SESSION-NOTES.md.
 
 ## Works today
 
@@ -16,21 +16,20 @@ is now partially (not fully) resolved. See SESSION-NOTES.md.
   (`mac-reference-harness/`) and iPhone (`app/modules/pose-extractor`); Python kept, deprecated.
   Mac harness verified end to end — ingested all 5 golf clips (below). Xcode 16.2 needs the iOS
   18.3 runtime (`xcodebuild -downloadPlatform iOS`); `app/` on a device: still unverified.
-- **`golf-iron-swing` resolves purely from JSON, no skill-id branching in `pipeline/`.**
-  `npm test --workspace pipeline` → 237 passing (`golfSkill.test.ts` matches ground truth, all 8
-  phase frames). Ingested + banded (`cd scripts && npx tsx ingestReferencesIOS.ts golf-iron-swing`
-  → 5/5, band from 5). `coach/`'s basketball `PHASE_ORDER`/`METRIC_INFO` tables are gone;
-  `groupDiffByPhase`/`metricInfoFor` throw on a mismatch instead of emitting nothing. **Coaching
-  proven at the `coach/` layer only, by unit test** (`npm test --workspace coach` → 24 passing,
-  incl. `golfCoaching.test.ts`). Verdict/scope: ADR 0016. **Not proven: a real attempt through the
-  live app** — see § Blocked.
+- **`golf-iron-swing` resolves purely from JSON, no skill-id branching anywhere.** Ingested +
+  banded (`cd scripts && npx tsx ingestReferencesIOS.ts golf-iron-swing` → 5/5, band from 5).
+  All 9 basketball-hardcoded sites are gone (incl. `devtools/review/public/app.js`); each derives
+  phases from the resolved object, sorted by frame index for display.
+  **Proven END TO END on real golf video** via `devtools/review` live-run (`rory-0s-7s`):
+  `address=24 top=70 impact=102 finish=143`, `Claude: 0 drill(s)`, `4/4 stills`, `complete`.
+  Basketball re-run unchanged (`releaseIsRaise passed`, 3 drills, 4/4).
 - **Attempt video never uploads (ADR 0015)** — only 4 on-device JPEGs, to `attempt-stills`.
 - **Laterality (#42) fixed** (5% margin, tail trimmed). 6/8 clips confident; 2 abstain — replace.
 - Server never trusts client-computed diffs. Also still true: progressive rendering (ADR 0013),
   RLS reasserted (#3), #41 phase detection fixed. Migrations `0001`-`0010` applied.
-- `pipeline` 237, `skill-registry` 23, `reference-bands` 14, `scripts` 36, `coach` 24,
-  `supabase-client` 7, `api` 21, `workers` 16, `app` 16 — all passing. `tsc` clean except
-  `api/test/attempts.test.ts` (pre-existing stale mock).
+- `pipeline` 237, `skill-registry` 32, `reference-bands` 14, `scripts` 40, `coach` 30,
+  `supabase-client` 7, `api` 23, `workers` 18, `app` 19 — all passing. `tsc` clean except
+  `api/test/attempts.test.ts:13` (pre-existing stale mock, commit `54e5216`).
 
 ## Not built yet
 
@@ -60,11 +59,12 @@ Android `pose-extractor` (empty stub) · tennis skill content ·
 - **`app/` binary still blocked**: Expo SDK 57 needs Swift tools 6.2, Xcode 16.2 ships 6.0 (needs
   macOS Tahoe 26 + Xcode 26; does NOT affect `mac-reference-harness`, plain Swift 5/iOS 15, no
   Expo). `eas build` stalled on Apple ID/2FA; never used a paid EAS account — remote builds untried.
-- **Golf's live attempt path renders zero stills, silently — five hardcoded basketball `PHASES`
-  arrays remain** (`workers/mocapWorker.ts`, `workers/coachWorker.ts`,
-  `scripts/renderKeyFrameStills.ts`, `app/lib/onDeviceExtraction.ts`, `devtools/review/server.ts`).
-  Every golf `phases[phase]` lookup is `undefined` — still skipped, no error, attempt still reaches
-  `processing_status='complete'`. Independent of the `app/` build block above. ADR 0016 item 5.
+- **Golf is proven via `devtools/review` only, NOT the app or the api/worker queue.** That
+  live-run uses the deprecated Python extractor; `app/`'s capture and the `api`→`workers` queue
+  stay unit-verified, blocked on the `app/` binary. `PHASE_LABEL` untouched (no `label` in
+  `PhaseDecl`), so golf renders raw ids — unpolished, not wrong.
+- **`scripts/harvest-inbox/` clips are UNREVIEWED**; `pga-11s-24s.mp4` collapses `address`/`top`
+  onto frame 1. Detector is fine — curated `rory-0s-7s` resolves all four. Review before use.
 - **Camera angle computed, stored, ignored (#40)** — per-phase classification is the real fix; no GitHub issue opened for it yet.
 - `rlsIsolation.test.ts` needs `SUPABASE_PUBLISHABLE_KEY` in `scripts/.env`; not set.
 - Apple Developer account is available, Google OAuth is not — bears on #4 and #8.

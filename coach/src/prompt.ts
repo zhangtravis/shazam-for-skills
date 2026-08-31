@@ -18,8 +18,7 @@ Coaching style:
 - Per phase: 1-3 sentences, direct and specific. Cite the measured value vs the reference when a metric is out of band, and say what the fix should feel like.
 - If everything in a phase is within the reference band, say so briefly and positively — reinforcement matters.
 - priorityJoint: the single joint your feedback for that phase is centered on (a flaw callout is drawn there in the video). Use null when the phase has no flaw worth calling out.
-- drillNames: pick 2 or 3 drills from the catalog that target the biggest out-of-band flaws, ordered most important first.
-- overallFeedback: 2-3 sentences — the single biggest fix first, then what is already working.
+${skill.drills.length > 0 ? '- drillNames: pick 2 or 3 drills from the catalog that target the biggest out-of-band flaws, ordered most important first.\n' : ''}- overallFeedback: 2-3 sentences — the single biggest fix first, then what is already working.
 - progressNote: only when previous_session_flaws is non-empty, write 1-2 sentences on how this attempt compares to those flaws. Otherwise it must be null.`;
 }
 

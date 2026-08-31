@@ -1,21 +1,26 @@
 import type { FastifyInstance } from 'fastify';
 import { SupabaseStore, QueueStore, ATTEMPT_STILLS_BUCKET, videoClipPath, attemptStillPath, type AttemptEvaluationRow, type VideoClipRow } from 'supabase-client';
-import { analyzeAttempt, type FrameLandmarks, type LateralityConfig, type Phase } from 'pipeline';
+import { analyzeAttempt, type FrameLandmarks, type LateralityConfig, type Phase, type Phases } from 'pipeline';
 import { loadSkill } from 'skill-registry';
 import { stillUrlsFor, videoUrlFor } from '../media.js';
 
 const EVALUATE_JOBS_QUEUE = 'evaluate_jobs';
 const RENDER_STILLS_JOBS_QUEUE = 'render_stills_jobs';
-const PHASES: Phase[] = ['setup', 'dip', 'release', 'followThrough'];
 
-/** One signed upload URL per phase, so the app can PUT its on-device-
- * extracted stills straight to Storage the same way it already PUTs a video
- * - see app/lib/upload.ts. Bucket is ensured here rather than assumed to
- * exist, since attempt-stills (ADR 0015) is newer than video-clips. */
-async function mintStillUploadUrls(store: SupabaseStore, skill: string, clipId: string): Promise<Record<Phase, string>> {
+/** One signed upload URL per phase THIS attempt resolved, so the app can PUT
+ * its on-device-extracted stills straight to Storage the same way it already
+ * PUTs a video - see app/lib/upload.ts. Bucket is ensured here rather than
+ * assumed to exist, since attempt-stills (ADR 0015) is newer than
+ * video-clips.
+ *
+ * `phases` comes from the analysis just run, never a hardcoded list: the app
+ * iterates the KEYS of what this returns to decide what to upload, and the
+ * workers later download by the extraction's own key_frames, so a phase
+ * vocabulary invented here would break both ends at once. */
+async function mintStillUploadUrls(store: SupabaseStore, skill: string, clipId: string, phases: Phases): Promise<Record<Phase, string>> {
   await store.ensureBucket(ATTEMPT_STILLS_BUCKET);
   const entries = await Promise.all(
-    PHASES.map(async (phase) => [phase, await store.createSignedUploadUrl(ATTEMPT_STILLS_BUCKET, attemptStillPath(skill, clipId, phase))] as const),
+    Object.keys(phases).map(async (phase) => [phase, await store.createSignedUploadUrl(ATTEMPT_STILLS_BUCKET, attemptStillPath(skill, clipId, phase))] as const),
   );
   return Object.fromEntries(entries) as Record<Phase, string>;
 }
@@ -64,7 +69,7 @@ async function loadReferenceMedia(store: SupabaseStore, skill: string): Promise<
   const extraction = await store.getLatestPoseExtraction(clip.id);
   const [videoUrl, stillUrls] = await Promise.all([
     videoUrlFor(store, clip.storage_path),
-    extraction ? stillUrlsFor(store, skill, extraction.id) : Promise.resolve(null),
+    extraction ? stillUrlsFor(store, skill, extraction.id, extraction.key_frames) : Promise.resolve(null),
   ]);
   return { videoUrl, stillUrls };
 }
@@ -87,7 +92,7 @@ async function buildAttemptView(
   const extraction = await store.getLatestPoseExtraction(clip.id);
   const [videoUrl, stillUrls] = await Promise.all([
     videoUrlFor(store, clip.storage_path),
-    extraction ? stillUrlsFor(store, clip.skill, extraction.id) : Promise.resolve(null),
+    extraction ? stillUrlsFor(store, clip.skill, extraction.id, extraction.key_frames) : Promise.resolve(null),
   ]);
 
   let diffs: unknown = null;
@@ -206,7 +211,7 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
       await store.updateProcessingStatus(clip.id, 'analyzing');
       await queue.send(EVALUATE_JOBS_QUEUE, { extractionId: extraction.id, clipId: clip.id, skill });
 
-      const stillUploadUrls = await mintStillUploadUrls(store, skill, clip.id);
+      const stillUploadUrls = await mintStillUploadUrls(store, skill, clip.id, result.phases);
       return reply.send({ status: 'analyzing', extractionId: extraction.id, stillUploadUrls });
     },
   );

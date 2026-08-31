@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "extra": {
+      "eas": {
+        "projectId": "66a80b84-275c-4ef7-9f7c-3edd6048d7eb"
+      }
+    },
+    "ios": {
+      "bundleIdentifier": "com.rgu0114steam.shazamforskills",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    }
+  }
+}

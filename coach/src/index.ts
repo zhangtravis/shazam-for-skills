@@ -90,9 +90,16 @@ function parseResult(
   priorFlaws: string[] | null,
 ): CoachOutput {
   const rawPhases = input.phases as Array<{ phase: Phase; feedback: string; priorityJoint: string | null }>;
-  const rawDrillNames = input.drillNames as string[];
-  if (!Array.isArray(rawPhases) || !Array.isArray(rawDrillNames)) {
-    throw new Error('coach tool input missing phases/drillNames arrays');
+  if (!Array.isArray(rawPhases)) {
+    throw new Error('coach tool input missing phases array');
+  }
+  // A skill with an empty drill catalog gets no `drillNames` property in the
+  // tool schema at all (see buildCoachTool), so a well-behaved model returns
+  // no such key - absent is correct here, not a malformed result. Any OTHER
+  // non-array value still is malformed, so only `undefined` is tolerated.
+  const rawDrillNames = input.drillNames === undefined ? [] : (input.drillNames as string[]);
+  if (!Array.isArray(rawDrillNames)) {
+    throw new Error('coach tool input drillNames is not an array');
   }
 
   const perPhaseFeedback: Partial<Record<Phase, PhaseFeedback>> = {};

@@ -58,7 +58,10 @@ export interface RunStagesOptions {
    * `computePhaseMetrics` with no third argument at all, relying on their
    * pre-skill-parameter default. Every caller now loads the real skill
    * (`loadSkill` in server.ts) and passes it here instead. */
-  skill: Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics'>;
+  // `validity` is included so the release-is-raise gate below can mirror
+  // analyzeAttempt's own opt-in rule rather than re-deriving it from the
+  // 'release' PhaseDecl - see that gate's comment.
+  skill: Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics' | 'validity'>;
   /** Omit for a reference clip being analyzed on its own (it IS a
    * contributor to the band, not something diffed against one). */
   referenceBand?: { metrics: ToleranceProfile } | null;
@@ -183,31 +186,45 @@ export function runStages(frames: FrameLandmarks[], opts: RunStagesOptions, onSt
     name: 'phases',
     label: 'Phase detection',
     status: 'ok',
-    summary: `setup=${phases.setup} dip=${phases.dip} release=${phases.release} followThrough=${phases.followThrough}`,
+    // Built from what detection resolved, not basketball's four literal
+    // names - those read `undefined` for every other skill while the stage
+    // still reported 'ok'. Sorted by FRAME INDEX so the summary reads in
+    // motion order: `phases` key order is whatever the object was built in
+    // (and, once stored, whatever Postgres hands back), not chronological.
+    summary: Object.entries(phases)
+      .sort(([, a], [, b]) => a - b)
+      .map(([phase, frameIdx]) => `${phase}=${frameIdx}`)
+      .join(' '),
     data: { phases },
   });
 
   if (!opts.isReference) {
-    // The "release" phase is itself located as the extremum of the skill's
-    // wrist-height signal (params.signal on the 'release' PhaseDecl) - reuse
-    // that exact name here rather than hardcoding "wristYImage", which is
-    // the pre-Task-5 default's name, not this skill's (basketball declares
-    // it "wristY" - see content/skills/basketball-free-throw.json). Passing
-    // the wrong name used to make checkReleaseIsRaise silently compare
-    // undefined >= undefined and pass every attempt (see validity.ts).
-    const releaseSignal = opts.skill.phases.find((p) => p.name === 'release')?.params?.signal;
-    if (typeof releaseSignal !== 'string') {
-      throw new Error('runStages: skill has no "release" phase declaring a string params.signal - cannot run the release-is-raise check');
+    // Mirrors analyzeAttempt's gate EXACTLY (pipeline/src/analyzeAttempt.ts,
+    // the `armRaiseSignal` block) - this debugger exists to re-derive what
+    // the real pipeline does, so any rule of its own is a way for the two to
+    // disagree. The gate is opt-in per skill: the signal name comes from
+    // `validity.armRaiseSignal`, and a skill that declares no `validity`
+    // block does not get the gate at all. "We didn't see your shooting arm
+    // rise into a release" is basketball semantics; golf has no release
+    // phase to apply it to.
+    //
+    // This used to read `params.signal` off the 'release' PhaseDecl instead.
+    // That agreed with analyzeAttempt for basketball only by coincidence
+    // (both are "wristY"), and for any skill without a 'release' phase it
+    // threw outright - which is what stopped every golf attempt here dead,
+    // after extraction and phase detection had already succeeded.
+    const armRaiseSignal = opts.skill.validity?.armRaiseSignal;
+    if (armRaiseSignal !== undefined) {
+      const releaseCheck = checkReleaseIsRaise(features, phases.setup, phases.release, armRaiseSignal);
+      push({
+        name: 'releaseIsRaise',
+        label: 'Release-is-raise check',
+        status: releaseCheck.valid ? 'ok' : 'fail',
+        summary: releaseCheck.valid ? 'passed' : (releaseCheck.message ?? 'failed'),
+        data: releaseCheck,
+      });
+      if (!releaseCheck.valid) return result;
     }
-    const releaseCheck = checkReleaseIsRaise(features, phases.setup, phases.release, releaseSignal);
-    push({
-      name: 'releaseIsRaise',
-      label: 'Release-is-raise check',
-      status: releaseCheck.valid ? 'ok' : 'fail',
-      summary: releaseCheck.valid ? 'passed' : (releaseCheck.message ?? 'failed'),
-      data: releaseCheck,
-    });
-    if (!releaseCheck.valid) return result;
   }
 
   const metrics = computePhaseMetrics(features, phases, fps, opts.skill);

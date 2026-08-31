@@ -57,6 +57,35 @@ describe('processRenderStillsJob', () => {
     );
   });
 
+  // The five-hardcoded-arrays regression: this worker used to download
+  // basketball's four still paths for EVERY skill, so a golf attempt got
+  // four 404s and rendered nothing.
+  it("downloads the per-phase stills named by the extraction's own key_frames, not a fixed basketball four", async () => {
+    const store = makeStore({
+      getVideoClipById: vi.fn().mockResolvedValue({
+        id: 'clip-1', skill: 'golf-iron-swing', role: 'attempt', label: null,
+        storage_path: 'golf-iron-swing/attempt/1.mov', user_id: null, session_id: null,
+        processing_status: 'analyzing', processing_error: null, created_at: '',
+      }),
+      getLatestPoseExtraction: vi.fn().mockResolvedValue({
+        id: 'extraction-1', clip_id: 'clip-1', fps: 30, canonical_yaw_degrees: 0,
+        shooting_side: 'right', side_corrected: false,
+        key_frames: { address: 0, top: 10, impact: 20, finish: 30 },
+        features: {}, landmarks: [], dtw_confidence: null, extraction_source: 'ios_ondevice', created_at: '',
+      }),
+    });
+
+    await processRenderStillsJob(deps(store), { clipId: 'clip-1', skill: 'golf-iron-swing' });
+
+    const downloadedPaths = vi.mocked(store.downloadObject).mock.calls.map((call) => call[1]);
+    expect(downloadedPaths.sort()).toEqual([
+      'golf-iron-swing/clip-1/address.jpg',
+      'golf-iron-swing/clip-1/finish.jpg',
+      'golf-iron-swing/clip-1/impact.jpg',
+      'golf-iron-swing/clip-1/top.jpg',
+    ]);
+  });
+
   it('does nothing when the clip itself is missing - not this job\'s attempt to fail', async () => {
     const store = makeStore({ getVideoClipById: vi.fn().mockResolvedValue(null) });
 

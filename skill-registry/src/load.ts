@@ -176,6 +176,35 @@ export function validateSkill(skill: SkillDefinition): SkillDefinition {
     }
   }
 
+  // `drillCatalog` is `unknown[]` on SkillDefinition - pipeline has no reason
+  // to know coach's drill shape - and coachConfig.ts's `toCoachSkillConfig`
+  // narrows it to `CoachDrillSpec[]` with a single bare cast. This is the
+  // check that makes that cast true. Without it a drill missing `fixes`
+  // type-checks at every layer and throws in coach/src/fallback.ts at
+  // `d.fixes.some(...)`, mid-attempt, after the Claude call has already been
+  // paid for - the same "fails three stages downstream" pattern every other
+  // rule in this function exists to prevent.
+  skill.drillCatalog.forEach((entry, i) => {
+    const at = `${label}: drillCatalog[${i}]`;
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      throw new Error(
+        `${at} is not an object (got ${JSON.stringify(entry)}) - coach reads .name/.why/.how/.fixes off every drill.`,
+      );
+    }
+    const drill = entry as Record<string, unknown>;
+    for (const field of ['name', 'why', 'how'] as const) {
+      if (typeof drill[field] !== 'string') {
+        throw new Error(`${at} field "${field}" must be a string, got ${JSON.stringify(drill[field])}.`);
+      }
+    }
+    if (!Array.isArray(drill.fixes) || !drill.fixes.every((fix) => typeof fix === 'string')) {
+      throw new Error(
+        `${at} field "fixes" must be an array of strings, got ${JSON.stringify(drill.fixes)} - ` +
+          `coach/src/fallback.ts calls fixes.some(...) on it while picking a drill for a flawed metric.`,
+      );
+    }
+  });
+
   if (
     skill.referenceView !== undefined &&
     skill.referenceView !== 'coronal' &&

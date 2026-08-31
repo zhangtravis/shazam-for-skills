@@ -5,6 +5,189 @@ Plain language. If you use a term, use the real name of the thing.
 
 ---
 
+## 2026-08-30 (later still) — Travis (agent): the review UI itself was still basketball-shaped
+
+The server was returning golf's phases correctly but `devtools/review/public/app.js` had its own
+`const PHASES = ['setup','dip','release','followThrough']` — a NINTH hardcoded site — used in five
+places (stills row, phase-still capture, still captions, the compare-tab scrub anchors, and the
+"representative frame" pick). Golf attempts rendered with basketball captions. All five now derive
+from the resolved `phases` object.
+
+**Order matters in the UI, and `Object.keys` is not enough.** `key_frames` makes a JSON round trip
+through Postgres and comes back scrambled — a real golf row reads `top, finish, impact, address`.
+Everything user-facing therefore sorts by FRAME INDEX, which is motion order:
+`phasesInMotionOrder()` in `app.js` and a `.sort()` in `stages.ts`'s phase summary. Before that
+sort, basketball's own summary was displaying `release=85 dip=29 setup=20 followThrough=92`.
+
+**Two pre-existing bugs surfaced while verifying in the browser, both fixed:**
+
+1. **The feature chart had been plotting nothing at all, for either skill, since #11.** It read
+   `f.elbowAngle` off the frame object, but frame signals moved into a per-skill `values` bag in
+   the skill-registry refactor — and one of its three hardcoded keys (`wristYImage`) is not a
+   signal basketball declares either. So it drew an empty box with three wrong labels. It now
+   reads the signal names out of `features[i].values` and plots whatever the skill declares.
+   Each series is normalised to its own min/max: units are per-skill now and unknowable here
+   (golf mixes degrees ~17 with normalised image coords ~0.42), so one shared axis flattens
+   everything against the largest.
+2. `kvTable` rendered integer frame indices as `24.0000`. Integers now print as integers;
+   non-integers keep 4dp.
+
+**What this means for you:** the review tool is the only end-to-end harness we have while the
+`app/` binary is blocked, so it being wrong meant golf looked broken even after the server was
+right. If you add a skill, nothing in the UI needs touching.
+
+Verified in a real browser on both skills, not just by test. Golf: `address=24 top=70 impact=102
+finish=143`, stills captioned Address/Top/Impact/Finish against the correct frames, chart plotting
+golf's six real signals with `handHeight` peaking exactly at `top`. Basketball: `setup=76 dip=83
+release=141 followThrough=148`, `Release-is-raise check passed`, `Claude: 3 drill(s)`, 4/4 stills.
+Suites unchanged (`pipeline` 237, `coach` 30, `skill-registry` 32, `api` 23, `workers` 18,
+`scripts` 40, `app` 19); `tsc -p devtools/review` and `node --check app.js` clean. `devtools/review`
+still has no test suite — these are browser-verified, not test-verified.
+
+**Testing on a phone:** the review tool already works there — Node binds all interfaces, so
+`http://<laptop-LAN-IP>:4500` loads from any device on the same Wi-Fi (verified against
+192.168.0.181). The `app/` itself still cannot be built locally: Xcode 16.2 / Swift 6.0.3 /
+macOS 15.0.1 here, and Expo SDK 57 wants Swift tools 6.2. EAS Build is the way around that — it
+compiles on Expo's own runners, so the local toolchain stops mattering — and `app/eas.json`
+already has the `development` profile. It needs an Apple Developer login + 2FA, which is a
+`needs-human` step.
+
+---
+
+## 2026-08-30 (later) — Travis (agent): a golf attempt runs END TO END, with real Claude coaching
+
+Ran a real golf swing through the whole pipeline for the first time, via `devtools/review`'s
+live-run. `npm start --workspace devtools-review` → POST `/api/live-run?skill=golf-iron-swing`
+with `scripts/reference-archive/golf-iron-swing/rory-0s-7s.mp4`:
+
+```
+extraction 210/210 · phases address=24 top=70 impact=102 finish=143
+metrics 6 · diff 3/5 in band · feedback Claude: 0 drill(s) · rendering 4/4 key-frame stills
+[done] ok=true
+```
+
+Basketball re-run for regression on `flow-2026-08-02-right.mp4`: `releaseIsRaise passed`,
+`Claude: 3 drill(s)`, `4/4 stills`, done. Unchanged.
+
+**Getting there needed three more fixes beyond the phase arrays.**
+
+**1. `devtools/review/stages.ts` was an EIGHTH hardcoded-basketball site** — the earlier sweep
+grepped for the literal array and missed this one, which names phases individually. Two bugs:
+the phase-detection stage printed `setup=… dip=… release=… followThrough=…`, so golf showed
+`setup=undefined dip=undefined …` while still reporting status `ok`; and the release-is-raise
+gate ran unconditionally, reading `params.signal` off a `'release'` PhaseDecl and throwing
+`runStages: skill has no "release" phase declaring a string params.signal` for any skill without
+one. That killed every golf run after extraction had already succeeded. Both fixed: the summary
+is built from the resolved phases, and the gate now mirrors `analyzeAttempt`'s own opt-in rule
+(`skill.validity?.armRaiseSignal`, skip entirely when absent). Note the old code disagreed with
+the real pipeline on WHERE the signal name comes from — they matched for basketball only by
+coincidence, since both are `"wristY"`.
+
+**2. `coach` could never call Claude for golf.** Golf ships `drillCatalog: []`, which built
+`enum: []` in the tool schema, and the API rejects that outright:
+`400 tools.0.custom: Invalid schema: Enum must be a non-empty array`. Every golf attempt fell
+back to deterministic coaching, forever, behind one `console.error`. I probed the real API with
+three candidate schemas: `enum: []` → 400; `maxItems: 0` → 400 (`'maxItems' is not supported`
+under `strict`); **omitting the property and dropping it from `required` → works.** That is the
+fix. `parseResult` also had to stop requiring the key (absent is now correct, but any other
+non-array value is still rejected), and the system prompt drops its "pick 2 or 3 drills" line
+when the catalog is empty. Basketball is untouched — it still gets the enum and still returned
+3 drills above.
+
+**What this means for you:** any new skill authored without drills now gets real Claude coaching
+instead of silently degrading. If you add a skill, an empty `drillCatalog` is legitimate.
+
+**3. `scripts/harvest-inbox/` clips are UNREVIEWED, and at least one is unusable.** My first
+attempt used `pga-11s-24s.mp4` and phase detection collapsed `address` and `top` both onto frame
+1 — `handHeightAtTop` then measured exactly 0 against a reference of 1.70. **This is not a
+detector bug**: the curated `rory-0s-7s` resolves all four phases correctly on the same code.
+Review a harvest clip before treating its output as signal.
+
+`coach` is now 30 tests (24 before, +6). Everything else unchanged: `pipeline` 237,
+`skill-registry` 32, `reference-bands` 14, `api` 23, `workers` 18, `scripts` 40, `app` 19,
+`supabase-client` 7. `typecheck --workspace pipeline`, `check-state`, and `tsc --noEmit` for
+`workers`/`scripts`/`app`/`devtools/review` all clean; `api` still has only the pre-existing
+`VideoClipRow.source` error at `api/test/attempts.test.ts:13`.
+
+**Still NOT proven, and the gap is narrower than it looks.** The live-run path uses the
+**deprecated Python extractor**, not the on-device iOS one, and it does not touch `api/` or the
+`workers` queue at all — it calls the pipeline in-process. So `app/lib/onDeviceExtraction.ts`'s
+`extractPhaseStills` and the `api`→`evaluate_jobs`→`coachWorker` path remain unit-verified only.
+Both are still blocked on the `app/` binary (STATE.md § Blocked).
+
+Also worth knowing: the review server does not watch files. The one that was running on :4500
+had been up since Aug 26 and was serving pre-fix code — restart it after any change or you will
+verify the wrong build.
+
+---
+
+## 2026-08-30 — Travis (agent): the hardcoded basketball phase arrays are gone from every server path
+
+Golf's live attempt path used to render zero key-frame stills, silently, and still mark the
+attempt `processing_status='complete'`. The cause was a phase list written as a TypeScript
+literal in several files — `const PHASES: Phase[] = ['setup', 'dip', 'release', 'followThrough']`
+— while `Phases` itself is `Record<string, number>`, per-skill data. Every `phases[phase]` lookup
+for golf was therefore `undefined`.
+
+**Every one of those literals is deleted. The phase list is now derived from the resolved
+`phases` object at each site — `Object.keys(extraction.key_frames)`, or the equivalent parameter.**
+That is deliberately not the skill's declared `phaseOrder`: it is the set detection actually
+resolved, so a phase a skill declares but detection failed to resolve never has a still requested
+for it. No skill id is branched on anywhere, and no new plumbing or HTTP shape change was needed —
+every call site already had the object in hand.
+
+**What this means for you: the handoff doc listed five files. There were seven.** Two more
+production sites had the identical literal and are on the same live attempt path:
+
+- `api/src/routes/attempts.ts` — `mintStillUploadUrls` minted basketball's four signed UPLOAD
+  urls regardless of skill. The app iterates the keys of that response to decide what to PUT, so
+  golf's four stills would have gone to four basketball paths nothing reads back.
+- `api/src/media.ts` — `stillUrlsFor` signed basketball's four rendered-still paths on every
+  attempt/reference detail response, so a golf attempt's real stills were never signed at all.
+
+Both take the resolved phases now (`result.phases` from the analysis just run;
+`extraction.key_frames` for the read paths). If you go looking for the "five files", it is seven,
+and they are all done. The remaining `PROTECTED_TEST_DEFAULT_PHASES` in `pipeline/src/keyEvents.ts`
+is a deliberate, documented fallback and was not touched.
+
+**Two places now throw where they used to produce nothing.** `renderKeyFrameStills` throws when
+the extraction resolved no phases at all, and `extractPhaseStills` (app) throws for the same case.
+Previously both produced an empty result with no error — `extractPhaseStills` in particular
+computed `(undefined / fps) * 1000` and handed four `NaN` timestamps straight across the bridge
+into the native extractor. The app's submit handler already catches and shows its upload error, so
+this surfaces rather than crashing a screen.
+
+Second, smaller item, also done: `validateSkill` (`skill-registry/src/load.ts`) now checks
+`drillCatalog` entry shape — each entry an object with string `name`/`why`/`how` and a
+`fixes: string[]`. That was the one remaining place `toCoachSkillConfig`'s
+`unknown[] -> CoachDrillSpec[]` cast could be false at runtime; a drill missing `fixes` threw in
+`coach/src/fallback.ts:55` at `d.fixes.some(...)`, after the Claude call was already paid for.
+Both real skill files already satisfy it (basketball's six drills carry all four fields, golf's
+catalog is empty), so this was latent, not live.
+
+Verified: `pipeline` 237, `coach` 24, `skill-registry` 32, `reference-bands` 14, `api` 23,
+`workers` 18, `scripts` 40, `app` 19, `supabase-client` 7 — all passing.
+`npm run typecheck --workspace pipeline` and `npm run check-state --workspace scripts` clean.
+`npx tsc --noEmit` clean for `workers`, `scripts`, `app`, `devtools/review`; `api` still fails on
+the one pre-existing `VideoClipRow.source` error in `api/test/attempts.test.ts:13` (commit
+`54e5216`, Aug 9) and nothing else.
+
+Every new test was watched failing first. The golf cases failed with exactly the reported
+signature: four `frame undefined not detected, skipping still` warnings and zero uploads in
+`renderKeyFrameStills`, and four literal `NaN` timestamps out of `extractPhaseStills`. The
+index-pairing test in `scripts/test/renderKeyFrameStills.test.ts` was additionally mutation-checked
+— changing `phaseNames[i]` to `phaseNames[0]` in the failure report kills it.
+
+**Still not proven: a real golf attempt end to end through the live app.** That is unchanged and
+still blocked on the `app/` binary (STATE.md § Blocked). `devtools/review` has no test suite at
+all — only `tsc --noEmit -p devtools/review`, which is clean — so its three call sites are
+typecheck-verified, not test-verified. **Out of scope, deliberately:** `PHASE_LABEL` in
+`app/components/AttemptComparisonCard.tsx`. `PhaseDecl` has no `label` field, so there is nothing
+in the data model to replace it with; it degrades to the raw phase id, so golf renders
+"address / top / impact / finish". Unpolished, not wrong.
+
+---
+
 ## 2026-08-27 — Travis (agent): coach's basketball literals gone — golf produces real coaching
 
 The plan named in ADR 0016 scope item 5 landed: `coach/src/contract.ts`'s hardcoded
@@ -772,244 +955,3 @@ the one thing removed by the SDK downgrade.
    (not plain `expo start`) - `cd app` first still applies, same reasoning as before.
 3. This should be the last upload fix needed - `File.upload()` doesn't have the Blob/base64/timeout
    problems every SDK-54 workaround hit, by construction, not by another guess.
-
-## 2026-08-08 — Travis (#3 reopened: storage RLS was open to anon the whole time)
-
-**TL;DR:** The 3 red tests in `rlsIsolation.test.ts` were not a flaky test or a missing
-migration. Anyone holding the publishable key could list `video-clips` and download every
-attempt video in the project. Fixed by `0008`, applied, suite is 12/12. The cause is a trap
-that will catch us again if nobody knows about it, so read the next section.
-
-**Do not replay `0002_storage_policies.sql`. It re-opens the hole.**
-
-`0004` closed #3 by *dropping* `0002`'s three blanket `to anon, authenticated` policies and
-adding two scoped ones. But RLS policies are PERMISSIVE, which means they OR together —
-access is granted if ANY policy allows it. So `0004` never restricted anything by adding its
-policy. It restricted only by dropping `0002`'s.
-
-`0002` is written to be re-runnable (`drop policy if exists` + `create`). Replaying it
-faithfully recreates all three anon grants, and it has no idea `0004`'s policies exist, so it
-leaves them alone. Measured on the live database today: all nine policies present at once.
-Every sign said `0004` was applied. It was. It just wasn't doing anything.
-
-I don't know which of us replayed `0002` or when, and I'm not trying to find out — the
-lesson is structural. Two migrations can each be individually correct and idempotent, and
-still be mutually destructive when replayed out of order.
-
-**What I actually changed**
-
-- `supabase/migrations/0008_reassert_storage_access_scoping.sql`, applied by hand via the
-  dashboard. Drops `0002`'s three policies, drops four dead policies for hackathon-era buckets
-  (`user-attempts`, `pipeline-outputs`, `reference-videos` — none of those buckets exist),
-  and recreates `0004`'s two verbatim. Every `create` is now preceded by its own
-  `drop policy if exists`, so `0008` can be replayed safely. That also settles the `0004`
-  idempotency item STATE.md was carrying.
-- `docs/session-notes-archive.md` is new. This file hit the 15-entry cap, so the three oldest
-  entries (2026-07-29, and both 2026-07-30 early ones) moved there. `check-state` told me to;
-  nothing was deleted.
-
-**Richard: we both wrote `scripts/pythonExtraction.ts`, and I kept mine. Sorry.**
-
-Your `e83cb3c` (ADR 0012) and my #38 landed as an add/add conflict on the same filename. I
-merged rather than rebased, so both histories are intact. What I did with each file:
-
-- `pythonExtraction.ts` — **mine** (173 lines, async `execFile`, 13 tests, an
-  `isExtractorInstalled()` preflight, and it converts `extractReferencePoses` and
-  `devtools/review` too). Yours was the same idea at 66 lines with no tests. Nothing about
-  yours was wrong; mine was just further along. **Your API is gone** — `extractLandmarksPython`
-  is now `extractClipLandmarks`, async, and returns diagnostics via an `onDiagnostic` callback
-  instead of parsing stderr.
-- `analyzeAttempt.ts`, `ingestReferences.ts`, `mocapWorker.ts`, `mocapWorker.test.ts` — mine,
-  after checking your diffs line by line for anything beyond the extraction swap. There wasn't
-  any, so nothing of yours was lost here.
-- `renderKeyFrameStills.ts`, `renderAnnotatedFrame.ts`, `coachWorker.ts`, `workers/package.json`
-  — **yours, untouched.** The concurrent still-rendering race fix and the coachWorker
-  re-download overlap are entirely your work and are in.
-- Your `VISIBILITY_TIMEOUT_SECONDS` 120 → 60 carried over into my `mocapWorker.ts`. Mine had
-  left it at 120 by omission, not on purpose, and your reasoning was measured.
-- `docs/ARCHITECTURE.md` — merged. Your Chromium `CONTEXT_LOST_WEBGL` warning stayed, retitled,
-  because we keep `browserExtraction.ts` as #12's oracle. Your "not fully closed everywhere"
-  paragraph went, since every caller is converted now.
-- `STATE.md` — merged. Your on-device iPhone verification, the light theme, the `extractor/`
-  pytest count and the ~23-25s end-to-end figure are all still in "Works today".
-
-If you'd rather have your version back for any of these, say so and I'll revert that file
-specifically — it is all in `git log`, nothing was squashed away.
-
-**What this means for you**
-
-- **If you have applied migrations by hand, `git pull` and apply `0008`.** Until you do, your
-  view of the database is the broken one. Verify with `npm test --workspace scripts --
-  test/rlsIsolation.test.ts` — it needs `SUPABASE_PUBLISHABLE_KEY` in `scripts/.env`.
-- **A gotcha that cost me 20 minutes:** run that suite through npm, not
-  `npx vitest --root scripts`. `dotenv/config` resolves `.env` from the cwd, not from the test
-  file, so the vitest form fails with a bogus `SUPABASE_URL is not set`.
-- **Nothing you built is affected.** No behaviour changed for any working code path. Uploads
-  are authorized by signed-URL signature rather than RLS, every server path uses the service
-  key (`BYPASSRLS`), and `app/` holds no Supabase client at all. I checked before dropping.
-- **Worth knowing even though it changes nothing today:** `video_clips.user_id` is NULL on all
-  24 attempt rows, because nothing populates it until auth (#4) lands. `can_read_clip` tests
-  `user_id = auth.uid()`, and `NULL = <anything>` is NULL, not true, so every real attempt is
-  currently readable by the service key only. That fails closed, which is fine. But it means
-  the ownership scoping is vacuous right now — the isolation suite passes only because it
-  seeds `user_id` itself. Don't read 12/12 as "ownership works in production". It works in
-  the test, on data the test manufactured.
-
-## 2026-08-08 — Travis (#41: phase detection stalled on `real-clip-free-throw-right2`)
-
-**TL;DR:** One number changed — the phase detector's smoothing window, 5 frames to 9. That
-fixed #41 and took the `elbowAngle` band from 61° wide to 22.3°. The interesting part is what
-it was NOT: I tried three plausible fixes first and all three were wrong, and the reason they
-were wrong is worth knowing before anyone touches `keyEvents.ts` again.
-
-**What was actually broken**
-
-`right2`'s shooter holds a stance for ~20 frames before dipping, so `kneeAngle` there is a flat
-noisy plateau (165–172°) rather than a clean ramp. The backward walk that finds `setup` starts
-at `dip` and stops at the first reversal. A **1.0° jitter** at frame 25 survived the 5-frame
-smoothing and read as a genuine local max, so the walk stopped on its very first comparison and
-`setup` collapsed onto `dip`. `elbowAngle` then got read at 158.6° — an arm hanging straight
-down — against 97.5 and 99.7 on the other two side-view clips.
-
-The `dip: 25` everyone assumed was wrong is actually **correct**. I checked: the nearest smoothed
-wristY local max before release really is frame 25, and the next one back is frame 8. Only the
-`setup` walk misbehaved.
-
-**Three fixes that don't work** (please don't re-try these)
-
-1. *Edge-clamp the smoothing window instead of truncating it at `startFrame`.* Changes nothing
-   on any of the four fixtures. The comment in `keyEvents.ts` about window asymmetry is real but
-   it is not this bug.
-2. *Require the descent to persist k frames before committing to a reversal.* Fixes `right2`
-   but sends `free-throw-right`'s `setup` from 79 to 65 — `elbowAngle` 97.6° → **173.3°**. It
-   re-extends onto an earlier peak, which is exactly the failure `docs/PIPELINE.md` §6.1 calls
-   "wrong approach B."
-3. *Redefine `dip` as the nearest knee-angle minimum (deepest leg load) instead of the wrist's
-   lowest point.* Looks great on paper and fixes `right2`, but on `woman-right` it lands on
-   frame 87 — one frame before release — because the knee plateau near release wiggles too.
-
-**Why no threshold can work, which is the part worth remembering**
-
-On `free-throw-right` the **correct** setup is a 1.6° bump on its plateau. On `right2` the
-**wrong** setup was a 1.0° bump on its plateau. Nothing that filters by magnitude, prominence,
-or persistence can separate 1.6° from 1.0°. The plateau has to be smoothed flat *before* the
-reversal search runs. That is why the fix is the window width and not a smarter stop condition.
-
-Window sweep, `elbowAngle` SD across the three side-view fixtures:
-5 → 33.1 (broken), 7 → 11.0, **9 → 11.2**, 11 → 12.1, 15 → 31.4 (real motion smoothed away).
-I took 9 over 7's marginally better number because 9 sits mid-plateau and 7 is one step from
-the cliff at 5.
-
-**What changed**
-
-- `pipeline/src/keyEvents.ts`: new `SMOOTHING_WINDOW = 9` constant, with the sweep and the
-  "no threshold can work" reasoning written into the comment so it doesn't get re-litigated.
-- `docs/PIPELINE.md` §6.2: the guide said "on the order of a 5-frame window" and that advice
-  caused this bug — now 9, with the two-timescales sizing rule. §6.4 gained a caveat: `setup
-  === dip` is legitimate for a no-dip shooter, but it is *also* what a stalled walk looks like,
-  and here is how to tell them apart.
-- `pipeline/test/keyEvents.test.ts`: new real-clip regression on `right2`. Also rebuilt the
-  synthetic dribble-bounce series — its "real dip" was a one-frame spike, which is precisely
-  what a moving average is meant to erase, so pinning an index on it measured the smoothing
-  width rather than the property under test. It is a multi-frame bump now.
-- `pipeline/test/keyEventsSmoothingBoundary.test.ts`: its series was 14 frames, which a 9-frame
-  window nearly spans, making every smoothed value an average of most of the clip. Lengthened
-  to 34 frames, same V-at-release shape.
-- `pipeline/test/bandConfidence.test.ts`: the tripwire the previous session left ("this
-  assertion INVERTS when #41 is fixed") duly inverted. `elbowAngle` is `'ok'` now, and I added
-  an assertion on the band's actual half-width so the test still has teeth beyond the label.
-- Four regression anchors moved with the fix: `free-throw-right` is now
-  `{setup: 75, dip: 94, release: 116, followThrough: 123}`, was `{79, 95, 116, 123}`.
-  `elbowAngle` 97.6° → 97.5°, `kneeBend` 148.0° → 149.0°.
-
-**Verified:** `npm test --workspace pipeline` = 136 passed. `coach` 18, `supabase-client` 7,
-`api` 13, `workers` 16 all still pass. `npm run check-state --workspace scripts` = ok.
-
-**What this means for you**
-
-1. **Any stored `reference_bands` row is now stale** — phase indices moved, so the metrics read
-   at them moved. `npm run rebuild-band --workspace scripts [skill]` re-derives without a
-   re-ingest. Nothing breaks if you forget; the band is just wrong in a way nothing warns about.
-2. **If you have phase indices written down anywhere from before today, they moved.** Only
-   `setup` and `dip` — `release` is a global extremum and `followThrough` a fixed offset, so
-   both are unchanged on every fixture.
-3. **This bears on #12.** #12's open question is why the native and WASM engines disagree, and
-   STATE.md records the cause as "phase detection landing on different frames (`setup` off by 10
-   on flow-left)." `setup` off by 10 on a noisy plateau is the same signature as this bug. Worth
-   re-measuring that drift against the wider window before hunting ffmpeg normalization — the
-   answer may have partly changed underneath you.
-
-**Left undone, deliberately:** `right2`'s `dip` (frame 25) still has near-straight legs, so its
-`kneeBend` reads 165.9° against 149.0 and 134.2. The band still rates `ok` (SD 15.9, ceiling 25)
-so it is not urgent. It is a genuinely different problem from #41: this shooter's wrist has no
-reversal at all between the shot pocket and release, so "lowest wrist before release" lands on
-the bottom of the arm swing. Fixing it means changing what `dip` *means*, which per
-`docs/PIPELINE.md` §6.4 is a phase-declaration decision and not a detector tweak. Not filed as
-an issue — your call whether it deserves one.
-## 2026-08-08 — Travis (#38: one extractor for reference clips and attempts)
-
-**TL;DR:** Every extraction path in the repo now runs the Python extractor. The WASM/Chromium
-harness is no longer called by anything. That closes #38's code half — but it also surfaced
-the thing #38 was worried about: the two engines measurably disagree, by up to 2.6x a metric's
-tolerance. That divergence was previously landing in real users' coaching as if it were a form
-error, because the band was already built natively while attempts ran under WASM.
-
-**What changed**
-
-- New `scripts/pythonExtraction.ts` — the single entrypoint, `video path -> FrameLandmarks[]`.
-  Lifted out of the private helper inside `ingestReferences.ts`, same way `browserExtraction.ts`
-  was once lifted out of `analyzeAttempt.ts`. 13 tests.
-- Five callers swapped: `workers/mocapWorker.ts`, `scripts/analyzeAttempt.ts`,
-  `scripts/ingestReferences.ts`, `scripts/extractReferencePoses.ts`, `devtools/review/server.ts`.
-  No branching on job type anywhere between decode and `FrameLandmarks[]`.
-- `mocapWorker.ts` lost its static file server, its Chromium session, its `WORKER_EXTRACT_PORT`
-  and its SIGINT teardown. `ExtractJobDeps` is now just `{store, queue}` — no `page`, no
-  `baseUrl`. It fails fast at startup with setup instructions if the venv is missing, rather
-  than erroring every job.
-- `devtools/review` likewise dropped `DEVTOOL_EXTRACT_PORT` and its session. The cross-origin
-  canvas-tainting hazard its comment described is gone with it — nothing reads pixels out of a
-  `<video>` element any more.
-- **ffprobe is still the frame-rate authority.** `probeVideo`'s fps is passed to the extractor
-  as `--fps` rather than letting it fall back to OpenCV's `CAP_PROP_FPS`. Deliberate: it makes
-  the pose engine the only variable that changed, so the numbers below are attributable.
-
-**The numbers, because "it works" would be the wrong claim**
-
-Same clip through both engines, metric delta as a fraction of that metric's
-`content/skills.json` tolerance — the unit `extractor/README.md` asks for, since landmark
-deltas can't tell you whether a difference moves `diffMetric`'s verdict:
-
-| Clip | Detection | Phases | Worst drift |
-|---|---|---|---|
-| `flow-2026-08-02-right.mp4` 720p CFR | 240/240 both | within 2 frames | 50% |
-| `flow-2026-08-02-left.mp4` 720p CFR | 240/240 both | `setup` off by **10 frames** | **262%** |
-| `IMG_0073.MOV` 4K iPhone | 159/159 both | within 1 frame | 44% |
-
-Both engines see every frame. They disagree about *which frame* a phase starts on, and phase
-detection amplifies a small landmark difference into a large metric one. Also: 5-9x faster
-(76s → 10s; 52s → 8.8s).
-
-**What this means for you**
-
-- **You need the extractor venv now, or nothing extracts.** `cd extractor && uv venv --python
-  3.12 && uv pip install -e ".[dev]"` then `npm run fetch-model --workspace scripts`. Previously
-  only `ingest-references` needed it; now every path does, including `mocap-worker`. README
-  updated.
-- **Stop running `npm run server` before extraction commands.** It isn't needed by any of them.
-  It still exists solely so the browser extractor can be run as #12's oracle.
-- **`browserExtraction.ts`, `extract.html` and `staticServer.ts` are orphaned but I did NOT
-  delete them**, even though #38's last acceptance box says to. They are the only oracle #12
-  can grade the native extractor against, and that grading isn't finished — deleting them now
-  would throw away the measuring stick before taking the measurement. Delete when #12 closes.
-- **If you have a `mocapWorker` invocation or test that passes `page`/`baseUrl`, it won't
-  typecheck.** `ExtractJobDeps` shrank.
-- **Any `pose_extractions` row for an attempt written before today was measured on the other
-  instrument.** Re-extract before comparing anything old against a current band.
-
-**Found while running the suites, not fixed, unrelated to this work**
-
-- `rlsIsolation.test.ts` now runs (the publishable key is set) and is **3/12 red**: B can sign
-  A's attempt clip, B can reach a frame from A's extraction, and a client INSERT policy exists
-  on `storage.objects`. These are assertion failures, not env errors. Worth someone's attention.
-- `api/test/attempts.test.ts` still fails `tsc` on a stale `VideoClipRow` mock (already in
-  STATE.md).

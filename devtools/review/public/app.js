@@ -1,4 +1,15 @@
-const PHASES = ['setup', 'dip', 'release', 'followThrough'];
+/** A skill's phase names are DATA, not a constant - golf resolves
+ * address/top/impact/finish, basketball setup/dip/release/followThrough. Every
+ * list below is derived from the resolved `phases` object the server sent.
+ *
+ * Sorted by FRAME INDEX, not by key order: `key_frames` makes a JSON round
+ * trip through Postgres and comes back scrambled (a real golf row reads
+ * `top, finish, impact, address`), so `Object.keys` alone would caption the
+ * stills out of order. Frame order is the motion order, which is what every
+ * view here wants to show. */
+function phasesInMotionOrder(phases) {
+  return Object.keys(phases ?? {}).sort((a, b) => phases[a] - phases[b]);
+}
 
 // Mirrors scripts/extract.html's own constants exactly (topology + palette
 // burned into rendered stills server-side and here) - see that file's
@@ -74,10 +85,12 @@ function el(tag, className, children) {
   return node;
 }
 
-function stillsRow(stillUrls) {
+/** `phaseNames` orders the captions; falls back to whatever keys the server
+ * signed when phase detection results aren't in hand for this card. */
+function stillsRow(stillUrls, phaseNames) {
   const wrap = document.createElement('div');
   wrap.className = 'stills-row';
-  for (const phase of PHASES) {
+  for (const phase of (phaseNames?.length ? phaseNames : Object.keys(stillUrls ?? {}))) {
     const fig = document.createElement('figure');
     const url = stillUrls?.[phase];
     if (url) {
@@ -155,7 +168,12 @@ function kvTable(obj, skipKeys = []) {
   for (const [key, value] of Object.entries(obj ?? {})) {
     if (skipKeys.includes(key)) continue;
     const tr = document.createElement('tr');
-    const shown = typeof value === 'number' ? fmt(value, 4) : Array.isArray(value) ? `[${value.length} items]` : JSON.stringify(value);
+    // Frame indices are integers (phases: address=24), metrics are not
+    // (spineTilt=17.1326) - rendering the former as "24.0000" reads like a
+    // measurement with false precision rather than a frame number.
+    const shown = typeof value === 'number'
+      ? (Number.isInteger(value) ? String(value) : fmt(value, 4))
+      : Array.isArray(value) ? `[${value.length} items]` : JSON.stringify(value);
     tr.innerHTML = `<td>${key}</td><td class="num">${shown}</td>`;
     tbody.appendChild(tr);
   }
@@ -442,9 +460,9 @@ async function grabStill(ctx, frameIdx, opts = {}) {
 
 /** The "representative frame" for stages that don't have a more specific
  * natural frame of their own (laterality, validity gates). Prefers the
- * `setup` phase frame when it's already known (`ctx.phases`, populated
+ * EARLIEST resolved phase frame when it's already known (`ctx.phases`, populated
  * before any card is even clickable in the historical/full-stage-array
- * path - see updateCtxFromStage) - not just for meaning (setup is an
+ * path - see updateCtxFromStage) - not just for meaning (a phase frame is an
  * actual named moment, an arbitrary early frame isn't), but because it
  * reuses the exact frames the phase stills already capture reliably, side-
  * stepping a real, narrow flakiness confirmed directly in this browser:
@@ -455,7 +473,10 @@ async function grabStill(ctx, frameIdx, opts = {}) {
  * yet (e.g. early in a live run, before that stage has arrived). Memoized
  * on ctx since it never changes for a given clip once computed. */
 function representativeFrameIdx(ctx) {
-  if (ctx.phases?.setup != null) return ctx.phases.setup;
+  // Basketball's earliest phase IS `setup`, so this is unchanged there; golf
+  // gets `address` instead of falling through to the frame heuristic.
+  const firstPhase = phasesInMotionOrder(ctx.phases)[0];
+  if (firstPhase != null && ctx.phases[firstPhase] != null) return ctx.phases[firstPhase];
   if (ctx.representativeFrameIdx == null) {
     const minIdx = 5;
     const landmarks = ctx.landmarks ?? [];
@@ -466,12 +487,15 @@ function representativeFrameIdx(ctx) {
   return ctx.representativeFrameIdx;
 }
 
-/** The four phase-indexed stills, captured once per ctx and reused by every
- * card that wants them (phases, metrics, diff all show the same four -
- * that's deliberate, they're different views of the same key moments). */
+/** The phase-indexed stills, captured once per ctx and reused by every card
+ * that wants them (phases, metrics, diff all show the same set - that's
+ * deliberate, they're different views of the same key moments). Insertion
+ * order here is motion order, and phaseStillsRow below relies on it. */
 function grabPhaseStills(ctx, phases) {
   if (!ctx.phaseStillsPromise) {
-    ctx.phaseStillsPromise = Promise.all(PHASES.map(async (phase) => [phase, await grabStill(ctx, phases[phase])])).then(Object.fromEntries);
+    ctx.phaseStillsPromise = Promise.all(
+      phasesInMotionOrder(phases).map(async (phase) => [phase, await grabStill(ctx, phases[phase])]),
+    ).then(Object.fromEntries);
   }
   return ctx.phaseStillsPromise;
 }
@@ -484,7 +508,10 @@ function stillFigure(canvas, caption) {
 }
 
 function phaseStillsRow(stillsByPhase) {
-  return el('div', 'stills-row', PHASES.map((phase) => stillFigure(stillsByPhase[phase], phase)));
+  // Plain string keys iterate in insertion order, which grabPhaseStills
+  // already set to motion order - no second sort needed (and none possible
+  // here: this object carries canvases, not frame indices).
+  return el('div', 'stills-row', Object.keys(stillsByPhase).map((phase) => stillFigure(stillsByPhase[phase], phase)));
 }
 
 /** Canonicalization has no direct image-space analog (it rotates WORLD
@@ -526,10 +553,26 @@ function yawCompass(yawDegrees) {
 
 // ---------------------------------------------------------------- feature time-series chart
 
-/** Plain-canvas line chart, no library - elbowAngle/kneeAngle/wristYImage
- * across every frame, with the four phase frame indices marked once phase
- * detection has run. This is new: the old tool had no way to see a whole
- * clip's motion at once, only four isolated stills. */
+const SERIES_COLORS = ['#2f6fed', '#1a8a4a', '#d1421a', '#8a4ad1', '#c78a00', '#0e8f9c', '#c2478a', '#5a6270'];
+
+/** Plain-canvas line chart, no library - every frame signal the skill
+ * declares, across every frame, with the phase frame indices marked once
+ * phase detection has run.
+ *
+ * The signal names are read from the DATA (`features[i].values`), never
+ * hardcoded. They used to be a literal `elbowAngle`/`kneeAngle`/
+ * `wristYImage` triple read off the frame object directly - which stopped
+ * plotting anything at all when frame signals moved into a per-skill
+ * `values` bag (the skill-registry refactor, #11), and named a signal
+ * (`wristYImage`) that basketball does not even declare. The chart drew an
+ * empty box with three wrong labels for both skills.
+ *
+ * Each series is normalised to its OWN min/max rather than sharing one
+ * axis. Signals are per-skill now, so their units are unknowable here -
+ * golf mixes degrees (spineTilt ~17) with normalised image coordinates
+ * (hipX ~0.42) - and one shared axis flattens everything against the
+ * largest. Shape over time is what this view is for; absolute values are in
+ * the metrics table above it. */
 function featureChart(features, phases) {
   const wrap = el('div', 'feature-chart-wrap');
   const canvas = document.createElement('canvas');
@@ -538,14 +581,13 @@ function featureChart(features, phases) {
   canvas.height = 220;
   wrap.appendChild(canvas);
 
-  const series = [
-    { key: 'elbowAngle', color: '#2f6fed' },
-    { key: 'kneeAngle', color: '#1a8a4a' },
-    { key: 'wristYImage', color: '#d1421a', scale: 100 },
-  ];
+  const valuesOf = (f) => (f && typeof f.values === 'object' ? f.values : null);
+  const signalNames = [...new Set(features.flatMap((f) => Object.keys(valuesOf(f) ?? {})))];
+  const series = signalNames.map((key, i) => ({ key, color: SERIES_COLORS[i % SERIES_COLORS.length] }));
+
   const legend = el('div', 'chart-legend', series.map((s) => el('span', 'legend-item', [
     el('span', 'legend-swatch', []),
-    `${s.key}${s.scale ? ` (×${s.scale})` : ''}`,
+    s.key,
   ])));
   legend.querySelectorAll('.legend-swatch').forEach((sw, i) => { sw.style.background = series[i].color; });
   wrap.appendChild(legend);
@@ -560,18 +602,21 @@ function featureChart(features, phases) {
     return wrap;
   }
 
-  const allValues = [];
-  for (const s of series) {
-    for (const f of features) {
-      if (f && typeof f[s.key] === 'number') allValues.push(f[s.key] * (s.scale ?? 1));
-    }
+  if (series.length === 0) {
+    wrap.appendChild(el('p', 'empty-state', ['No frame signals in this extraction to chart.']));
+    return wrap;
   }
-  const lo = Math.min(...allValues);
-  const hi = Math.max(...allValues);
-  const range = hi - lo || 1;
+
+  // Per-series min/max - see this function's doc comment for why not shared.
+  for (const s of series) {
+    const vals = features.map((f) => valuesOf(f)?.[s.key]).filter((v) => typeof v === 'number');
+    s.lo = Math.min(...vals);
+    s.hi = Math.max(...vals);
+    s.range = (s.hi - s.lo) || 1;
+  }
 
   const xFor = (i) => padding + (i / (n - 1)) * (w - 2 * padding);
-  const yFor = (v) => h - padding - ((v - lo) / range) * (h - 2 * padding);
+  const yFor = (v, s) => h - padding - ((v - s.lo) / s.range) * (h - 2 * padding);
 
   ctx.strokeStyle = '#e2e2e6';
   ctx.strokeRect(padding, padding, w - 2 * padding, h - 2 * padding);
@@ -582,9 +627,10 @@ function featureChart(features, phases) {
     ctx.beginPath();
     let started = false;
     features.forEach((f, i) => {
-      if (!f || typeof f[s.key] !== 'number') return;
+      const v = valuesOf(f)?.[s.key];
+      if (typeof v !== 'number') return;
       const x = xFor(i);
-      const y = yFor(f[s.key] * (s.scale ?? 1));
+      const y = yFor(v, s);
       if (!started) {
         ctx.moveTo(x, y);
         started = true;
@@ -600,7 +646,8 @@ function featureChart(features, phases) {
     ctx.setLineDash([4, 3]);
     ctx.font = '10px sans-serif';
     ctx.fillStyle = '#9a6a1a';
-    for (const [phase, frameIdx] of Object.entries(phases)) {
+    for (const phase of phasesInMotionOrder(phases)) {
+      const frameIdx = phases[phase];
       const x = xFor(frameIdx);
       ctx.beginPath();
       ctx.moveTo(x, padding);
@@ -703,7 +750,7 @@ async function stageDetail(stage, ctx) {
       return el('div', null, nodes);
     }
     case 'rendering':
-      return stillsRow(stage.data.stillUrls);
+      return stillsRow(stage.data.stillUrls, phasesInMotionOrder(ctx.phases));
     default:
       return kvTable(stage.data);
   }
@@ -972,24 +1019,28 @@ function setupLiveRun() {
 /** Where each phase sits on the shared 0..1 scrub track. Even spacing, NOT
  * proportional to real elapsed time: the point of this view is that both
  * clips show the same MOMENT OF THE MOTION at the same slider position, and
- * two shooters spend wildly different amounts of wall-clock time between
- * setup and dip. Locking to phase is what makes the comparison meaningful -
+ * two athletes spend wildly different amounts of wall-clock time between any
+ * two phases. Locking to phase is what makes the comparison meaningful -
  * a raw frame-index scrub would drift apart immediately, since the clips
  * differ in length, fps and tempo. */
-const PHASE_ANCHORS = PHASES.map((phase, i) => ({ phase, at: i / (PHASES.length - 1) }));
+function phaseAnchorsFor(phases) {
+  const names = phasesInMotionOrder(phases);
+  if (names.length < 2) return null; // nothing to interpolate between
+  return names.map((phase, i) => ({ phase, at: i / (names.length - 1) }));
+}
 
 /** Maps shared progress (0..1) to one clip's own frame index, interpolating
  * linearly between that clip's phase frames. Falls back to a plain linear
  * sweep when phase detection didn't run or a phase frame is missing, so the
  * view still works on a clip the pipeline bailed on. */
-function frameForProgress(progress, phases, frameCount) {
-  if (!phases) return Math.round(progress * Math.max(0, frameCount - 1));
-  const segments = PHASE_ANCHORS.length - 1;
+function frameForProgress(progress, phases, frameCount, anchors) {
+  if (!phases || !anchors) return Math.round(progress * Math.max(0, frameCount - 1));
+  const segments = anchors.length - 1;
   const scaled = Math.min(Math.max(progress, 0), 1) * segments;
   const index = Math.min(Math.floor(scaled), segments - 1);
   const t = scaled - index;
-  const from = phases[PHASE_ANCHORS[index].phase];
-  const to = phases[PHASE_ANCHORS[index + 1].phase];
+  const from = phases[anchors[index].phase];
+  const to = phases[anchors[index + 1].phase];
   if (typeof from !== 'number' || typeof to !== 'number') {
     return Math.round(progress * Math.max(0, frameCount - 1));
   }
@@ -998,9 +1049,9 @@ function frameForProgress(progress, phases, frameCount) {
 }
 
 /** Nearest phase label for a progress value - what the readout names. */
-function phaseAtProgress(progress) {
-  let best = PHASE_ANCHORS[0];
-  for (const anchor of PHASE_ANCHORS) {
+function phaseAtProgress(progress, anchors) {
+  let best = anchors[0];
+  for (const anchor of anchors) {
     if (Math.abs(anchor.at - progress) < Math.abs(best.at - progress)) best = anchor;
   }
   return best.phase;
@@ -1025,7 +1076,7 @@ function sideFromStages(label, stages, videoUrl) {
 
 /** One video + skeleton overlay, driven externally by progress rather than
  * owning its own slider - the whole point is that both sides move together. */
-function compareSide(side) {
+function compareSide(side, anchors) {
   const wrap = el('div', 'compare-side', [el('div', 'compare-side-label', [side.label])]);
   const stage = el('div', 'scrub-stage');
   const video = document.createElement('video');
@@ -1067,7 +1118,7 @@ function compareSide(side) {
   }
 
   function show(progress) {
-    const frameIdx = frameForProgress(progress, side.phases, side.landmarks.length);
+    const frameIdx = frameForProgress(progress, side.phases, side.landmarks.length, anchors);
     const fl = side.landmarks[frameIdx];
     caption.textContent = `frame ${frameIdx}`
       + (fl && typeof fl.timestampMs === 'number' ? ` (${(fl.timestampMs / 1000).toFixed(2)}s)` : '')
@@ -1077,7 +1128,7 @@ function compareSide(side) {
   }
 
   video.addEventListener('loadedmetadata', () => show(wrap.dataset.progress ? Number(wrap.dataset.progress) : 0));
-  video.addEventListener('seeked', () => draw(frameForProgress(Number(wrap.dataset.progress ?? 0), side.phases, side.landmarks.length)));
+  video.addEventListener('seeked', () => draw(frameForProgress(Number(wrap.dataset.progress ?? 0), side.phases, side.landmarks.length, anchors)));
 
   return { node: wrap, show, setProgress: (p) => { wrap.dataset.progress = String(p); } };
 }
@@ -1121,8 +1172,12 @@ function compareMetricsTable(attemptMetrics, referenceMetrics, band, activePhase
 
 function comparePlayer(attempt, reference, band) {
   const wrap = el('div', 'compare-player');
-  const left = compareSide(attempt);
-  const right = compareSide(reference);
+  // Both sides are the same skill, so one anchor list drives both - built from
+  // whichever clip actually resolved phases, so a bailed-out attempt can still
+  // be scrubbed against a good reference.
+  const anchors = phaseAnchorsFor(attempt.phases) ?? phaseAnchorsFor(reference.phases);
+  const left = compareSide(attempt, anchors);
+  const right = compareSide(reference, anchors);
   wrap.appendChild(el('div', 'compare-stages', [left.node, right.node]));
 
   const slider = document.createElement('input');
@@ -1133,7 +1188,7 @@ function comparePlayer(attempt, reference, band) {
   slider.className = 'compare-slider';
   wrap.appendChild(slider);
 
-  const ticks = el('div', 'compare-ticks', PHASE_ANCHORS.map((a) => {
+  const ticks = el('div', 'compare-ticks', (anchors ?? []).map((a) => {
     const button = el('button', 'compare-tick', [a.phase]);
     button.addEventListener('click', () => {
       slider.value = String(Math.round(a.at * 1000));
@@ -1143,15 +1198,17 @@ function comparePlayer(attempt, reference, band) {
   }));
   wrap.appendChild(ticks);
 
-  const label = el('div', 'meta compare-label', ['setup']);
+  const label = el('div', 'meta compare-label', [anchors ? `phase: ${anchors[0].phase}` : 'no phases detected']);
   wrap.appendChild(label);
   const tableHost = el('div', 'compare-metrics-host');
   wrap.appendChild(tableHost);
 
   function update() {
     const progress = Number(slider.value) / 1000;
-    const phase = phaseAtProgress(progress);
-    label.textContent = `phase: ${phase}`;
+    // Null anchors (phase detection bailed) leaves the slider a plain linear
+    // sweep - frameForProgress already falls back - with nothing to name.
+    const phase = anchors ? phaseAtProgress(progress, anchors) : null;
+    label.textContent = phase ? `phase: ${phase}` : 'no phases detected';
     left.setProgress(progress);
     right.setProgress(progress);
     left.show(progress);

@@ -38,8 +38,6 @@ const RENDER_STILLS_JOBS_QUEUE = 'render_stills_jobs';
 const VISIBILITY_TIMEOUT_SECONDS = 60; // 4 small still downloads + 4 concurrent renders, comfortably under this
 const TMP_DIR = path.join(HERE, '..', '..', 'scripts', 'downloads', '_worker_tmp');
 const STILLS_WORK_DIR = path.join(HERE, '..', 'output', 'rendered_frames');
-const PHASES: Phase[] = ['setup', 'dip', 'release', 'followThrough'];
-
 interface RenderStillsJob {
   clipId: string;
   skill: string;
@@ -49,13 +47,17 @@ export interface RenderStillsJobDeps {
   store: SupabaseStore;
 }
 
-/** Downloads whichever of the 4 per-phase raw stills exist for this clip,
- * to local temp files. A missing/failed phase is skipped, not fatal - same
- * per-phase tolerance `renderKeyFrameStills` already has for a bad frame. */
-async function downloadRawStills(store: SupabaseStore, skill: string, clipId: string): Promise<Partial<Record<Phase, string>>> {
+/** Downloads whichever of this clip's per-phase raw stills exist, to local
+ * temp files. A missing/failed phase is skipped, not fatal - same per-phase
+ * tolerance `renderKeyFrameStills` already has for a bad frame.
+ *
+ * `phaseNames` comes from the extraction's own `key_frames` keys, never a
+ * hardcoded list: the app uploaded one still per phase IT resolved, so any
+ * other list produces a 404 per phase and an attempt with no stills at all. */
+async function downloadRawStills(store: SupabaseStore, skill: string, clipId: string, phaseNames: Phase[]): Promise<Partial<Record<Phase, string>>> {
   const paths: Partial<Record<Phase, string>> = {};
   await Promise.all(
-    PHASES.map(async (phase) => {
+    phaseNames.map(async (phase) => {
       try {
         const bytes = await store.downloadObject(ATTEMPT_STILLS_BUCKET, attemptStillPath(skill, clipId, phase));
         const localPath = path.join(TMP_DIR, `${clipId}_${phase}.jpg`);
@@ -99,7 +101,7 @@ export async function processRenderStillsJob({ store }: RenderStillsJobDeps, { c
     return;
   }
 
-  const stillPaths = await downloadRawStills(store, skill, clipId);
+  const stillPaths = await downloadRawStills(store, skill, clipId, Object.keys(extraction.key_frames));
   try {
     await renderKeyFrameStills({
       store,

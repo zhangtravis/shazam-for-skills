@@ -211,6 +211,32 @@ describe('POST /v1/attempts/:id/submit-extraction', () => {
     expect(store.createSignedUploadUrl).toHaveBeenCalledWith('attempt-stills', 'basketball-free-throw/clip-1/setup.jpg');
   });
 
+  // The five-hardcoded-arrays regression, at the route that MINTS the
+  // upload URLs: the app PUTs one still per key of `stillUploadUrls`, so a
+  // basketball-shaped list here means a golf attempt uploads its four
+  // stills to four basketball paths nothing ever reads back.
+  it("mints one upload URL per phase THIS attempt resolved, not a fixed basketball four", async () => {
+    vi.mocked(analyzeAttempt).mockReturnValue({
+      valid: true, side: 'right', fps: 30, phases: { address: 0, top: 10, impact: 20, finish: 30 },
+      features: [], metrics: {} as never, canonicalYawDegrees: 0, diffs: {} as never,
+    });
+    const store = makeStore({
+      getVideoClipById: vi.fn().mockResolvedValue(makeClip({ skill: 'golf-iron-swing' })),
+      getReferenceBand: vi.fn().mockResolvedValue({ id: 'band-1', skill: 'golf-iron-swing', metrics: {}, source_extraction_ids: [], updated_at: '' }),
+    });
+    const app = buildServer(store, makeQueue());
+
+    const res = await app.inject({
+      method: 'POST', url: '/v1/attempts/clip-1/submit-extraction',
+      payload: { skill: 'golf-iron-swing', landmarks: [] },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const { stillUploadUrls } = res.json();
+    expect(Object.keys(stillUploadUrls).sort()).toEqual(['address', 'finish', 'impact', 'top']);
+    expect(store.createSignedUploadUrl).toHaveBeenCalledWith('attempt-stills', 'golf-iron-swing/clip-1/address.jpg');
+  });
+
   it('on an invalid attempt: marks invalid with the validity reason, does not persist or enqueue', async () => {
     vi.mocked(analyzeAttempt).mockReturnValue({
       valid: false,
@@ -264,6 +290,26 @@ describe('GET /v1/attempts/:id', () => {
     expect(body.status).toBe('processing');
     expect(body.extraction).toBeNull();
     expect(body.diffs).toBeNull();
+  });
+
+  // media.ts's stillUrlsFor had the same hardcoded list: an attempt detail
+  // response asked Storage for four basketball stills regardless of skill,
+  // so a golf attempt's four real rendered stills were never signed.
+  it("signs a rendered-still URL for each phase the extraction resolved, not a fixed basketball four", async () => {
+    const store = makeStore({
+      getVideoClipById: vi.fn().mockResolvedValue(makeClip({ skill: 'golf-iron-swing', processing_status: 'complete' })),
+      getLatestPoseExtraction: vi.fn().mockResolvedValue({
+        ...extractionFixture('extraction-1', 'clip-1'),
+        key_frames: { address: 0, top: 10, impact: 20, finish: 30 },
+      }),
+      createSignedUrl: vi.fn().mockImplementation((_bucket: string, objectPath: string) => Promise.resolve(`https://signed/${objectPath}`)),
+    });
+    const app = buildServer(store, makeQueue());
+
+    const res = await app.inject({ method: 'GET', url: '/v1/attempts/clip-1' });
+
+    expect(res.statusCode).toBe(200);
+    expect(Object.keys(res.json().stillUrls).sort()).toEqual(['address', 'finish', 'impact', 'top']);
   });
 });
 

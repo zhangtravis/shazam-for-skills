@@ -32,8 +32,6 @@ const EVALUATE_JOBS_QUEUE = 'evaluate_jobs';
 const VISIBILITY_TIMEOUT_SECONDS = 60; // one Claude call + 4 still re-renders, comfortably under this
 const TMP_DIR = path.join(HERE, '..', '..', 'scripts', 'downloads', '_worker_tmp');
 const STILLS_WORK_DIR = path.join(HERE, '..', 'output', 'rendered_frames');
-const PHASES: Phase[] = ['setup', 'dip', 'release', 'followThrough'];
-
 interface EvaluateJob {
   extractionId: string;
   clipId: string;
@@ -60,11 +58,13 @@ function derivePriorFlaws(previous: AttemptEvaluationRow | null): string[] | nul
 }
 
 /** Same per-phase tolerance as mocapWorker.ts's identical helper - a
- * missing/failed phase is skipped, not fatal. */
-async function downloadRawStills(store: SupabaseStore, skill: string, clipId: string): Promise<Partial<Record<Phase, string>>> {
+ * missing/failed phase is skipped, not fatal - and the same rule for
+ * `phaseNames`: it comes from the extraction's own `key_frames` keys, never
+ * a hardcoded list. */
+async function downloadRawStills(store: SupabaseStore, skill: string, clipId: string, phaseNames: Phase[]): Promise<Partial<Record<Phase, string>>> {
   const paths: Partial<Record<Phase, string>> = {};
   await Promise.all(
-    PHASES.map(async (phase) => {
+    phaseNames.map(async (phase) => {
       try {
         const bytes = await store.downloadObject(ATTEMPT_STILLS_BUCKET, attemptStillPath(skill, clipId, phase));
         const localPath = path.join(TMP_DIR, `${clipId}_${phase}_pass2.jpg`);
@@ -110,6 +110,12 @@ export async function processEvaluateJob(store: SupabaseStore, { extractionId, c
     return;
   }
 
+  // The phases DETECTION actually resolved - deliberately not the skill's
+  // declared phaseOrder, and never a hardcoded list. The app uploaded one
+  // raw still per phase in here, and these are the only objects there are
+  // to download and, later, to clean up.
+  const phaseNames = Object.keys(extraction.key_frames);
+
   let stillPaths: Partial<Record<Phase, string>> = {};
   try {
     // Pass 2's re-download (see this file's own top comment for why not
@@ -119,7 +125,7 @@ export async function processEvaluateJob(store: SupabaseStore, { extractionId, c
     // downloads overlap instead of adding together. A plain Promise, not a
     // `.catch`-swallowed one: a download failure still needs to reach the
     // outer catch below.
-    const downloadPromise = downloadRawStills(store, skill, clipId);
+    const downloadPromise = downloadRawStills(store, skill, clipId, phaseNames);
     // Tracks stillPaths as soon as the download finishes, independent of
     // whether the main flow below ever reaches `await downloadPromise` - if
     // generateFeedback throws first, the download can still finish in the
@@ -170,7 +176,7 @@ export async function processEvaluateJob(store: SupabaseStore, { extractionId, c
     // versions above persist separately in rendered-frames). Best-effort and
     // deliberately AFTER marking 'complete' - a delete failure must not turn
     // an otherwise-successful attempt into an error.
-    for (const phase of PHASES) {
+    for (const phase of phaseNames) {
       try {
         await store.deleteObject(ATTEMPT_STILLS_BUCKET, attemptStillPath(skill, clipId, phase));
       } catch (err) {
@@ -185,7 +191,7 @@ export async function processEvaluateJob(store: SupabaseStore, { extractionId, c
     // pipeline's `Phase` is now `string` (skill-registry refactor, #11), so
     // `Partial<Record<Phase, string>>` is an index signature and
     // Object.values() types its elements `string | undefined` even though
-    // this map is only ever built from PHASES's own literal keys - filter
+    // this map is only ever built from `phaseNames`'s own keys - filter
     // rather than assert, so a real future gap fails loudly instead of
     // being cast away.
     for (const p of Object.values(stillPaths)) {

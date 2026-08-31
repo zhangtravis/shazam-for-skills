@@ -6,11 +6,17 @@ import { JOINTS } from './contract';
  * against this schema — no JSON repair or retry loop needed. Two enum tricks
  * do grounding work the prompt alone can't guarantee:
  * - drillNames items are an enum of catalog names, so the model cannot
- *   invent a drill (the caller resolves names to full Drill objects).
+ *   invent a drill (the caller resolves names to full Drill objects). A skill
+ *   with an EMPTY catalog omits the property entirely instead: `enum: []` is
+ *   rejected by the API ("Invalid schema: Enum must be a non-empty array"),
+ *   and so is `maxItems: 0` under `strict` - both verified against the real
+ *   API. golf-iron-swing ships no drills, so every golf attempt used to 400
+ *   here and degrade to the deterministic fallback.
  * - priorityJoint is an enum of side-agnostic joints, so a callout target is
  *   always a joint the renderer knows how to resolve.
  */
 export function buildCoachTool(phases: string[], drillNames: string[]): Record<string, unknown> {
+  const hasDrills = drillNames.length > 0;
   return {
     name: 'submit_coaching',
     description:
@@ -35,13 +41,14 @@ export function buildCoachTool(phases: string[], drillNames: string[]): Record<s
           },
         },
         overallFeedback: { type: 'string' },
-        drillNames: {
-          type: 'array',
-          items: { type: 'string', enum: drillNames },
-        },
+        ...(hasDrills
+          ? { drillNames: { type: 'array', items: { type: 'string', enum: drillNames } } }
+          : {}),
         progressNote: { anyOf: [{ type: 'string' }, { type: 'null' }] },
       },
-      required: ['phases', 'overallFeedback', 'drillNames', 'progressNote'],
+      required: hasDrills
+        ? ['phases', 'overallFeedback', 'drillNames', 'progressNote']
+        : ['phases', 'overallFeedback', 'progressNote'],
       additionalProperties: false,
     },
   };

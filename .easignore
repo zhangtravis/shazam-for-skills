@@ -1,0 +1,44 @@
+# Read INSTEAD of .gitignore when eas-cli builds the upload archive, so this
+# file must re-state everything .gitignore excludes - anything dropped here
+# gets uploaded. Its whole reason to exist is the negation at the bottom:
+# pose_landmarker_full.task is deliberately gitignored (9 MB binary, see
+# app/modules/pose-extractor/ios/Resources/README.md), but the CocoaPods
+# resource glob in PoseExtractor.podspec needs it present at `pod install`
+# time on EAS's worker. Without it the glob matches nothing, CocoaPods does
+# not error, and bundledModelPath() returns null on device - a build that
+# installs cleanly and then cannot extract a single pose.
+
+# --- mirrors .gitignore ---
+node_modules/
+.env
+.env*.local
+.DS_Store
+*.tsbuildinfo
+
+/scripts/downloads/
+/scripts/models/
+/scripts/output/
+/workers/output/
+/devtools/review/output/
+/scripts/reference-inbox/*/
+/scripts/reference-archive/*/
+
+/extractor/.venv/
+__pycache__/
+.pytest_cache/
+
+.history/
+dist/
+
+# --- mirrors app/.gitignore (nested ignore files may not be read once this
+# file exists, so re-state them at the paths they apply to) ---
+app/.expo/
+app/dist/
+app/web-build/
+app/expo-env.d.ts
+app/.metro-health-check*
+app/ios/
+app/android/
+
+# --- the point of this file ---
+!app/modules/pose-extractor/ios/Resources/pose_landmarker_full.task

@@ -18,8 +18,6 @@ import { analyzeAttempt, type AttemptAnalysis, type FrameLandmarks, type Invalid
 import PoseExtractor from '../modules/pose-extractor/src/PoseExtractorModule';
 import type { ReferenceBand } from './api';
 
-const PHASES: Phase[] = ['setup', 'dip', 'release', 'followThrough'];
-
 export interface OnDeviceResult {
   frames: FrameLandmarks[];
   analysis: AttemptAnalysis | InvalidAttempt;
@@ -50,12 +48,23 @@ export async function analyzeOnDevice(
   return { frames: parsed.results, analysis };
 }
 
-/** Grabs the 4 key-frame stills a valid `analyzeOnDevice` result identified,
+/** Grabs the key-frame stills a valid `analyzeOnDevice` result identified,
  * as local `file://` JPEGs - ADR 0015's "video stays local" path: only
  * these small images upload afterward, never the video itself. Keyed by
- * phase so the caller can pair each still with the matching upload URL. */
+ * phase so the caller can pair each still with the matching upload URL.
+ *
+ * The phase list is derived from `phases` itself, never hardcoded: `Phases`
+ * is an index signature (`Record<string, number>`), so a phase name this
+ * skill does not use types as `number` and reads back `undefined`, and
+ * `(undefined / fps) * 1000` is a silent `NaN` handed straight across the
+ * bridge to the native extractor. Bound once, because the result below
+ * pairs `localPaths` back to it by index. */
 export async function extractPhaseStills(videoUri: string, phases: Phases, fps: number): Promise<Record<Phase, string>> {
-  const timestampsMs = PHASES.map((phase) => (phases[phase] / fps) * 1000);
+  const phaseNames = Object.keys(phases);
+  if (phaseNames.length === 0) {
+    throw new Error('extractPhaseStills: no phases were resolved for this attempt - nothing to grab a still at');
+  }
+  const timestampsMs = phaseNames.map((phase) => (phases[phase] / fps) * 1000);
   const localPaths = await PoseExtractor.extractStills(videoUri, timestampsMs);
-  return Object.fromEntries(PHASES.map((phase, i) => [phase, localPaths[i]])) as Record<Phase, string>;
+  return Object.fromEntries(phaseNames.map((phase, i) => [phase, localPaths[i]])) as Record<Phase, string>;
 }

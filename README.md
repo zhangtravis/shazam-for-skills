@@ -17,8 +17,8 @@ real vs. a named interim stand-in.
    itself (phase detection, tolerance bands, DTW, robustness gates) - read
    before touching any stage's logic. Written skill-agnostically: §0 is the
    five things a skill declares, §1-§13 are the mechanics, and
-   `basketball-free-throw` (the only skill implemented today) is the worked
-   example throughout.
+   `basketball-free-throw` is the worked example throughout; `golf-iron-swing`
+   is the second real skill, ingested and banded.
 3. `pipeline/src/index.ts` - start reading code here.
 4. `docs/GENERATING-REFERENCE-CLIPS.md` - the human loop: how to generate
    reference clips in Google Flow, where to put them, and the accept/reject
@@ -29,7 +29,37 @@ real vs. a named interim stand-in.
    `skill-registry` (`loadSkill`/`listSkillIds`). Each metric's tolerance
    band width (`tolerance`/`ceiling`/`min`/`max`) lives inline on that
    metric under `metrics[]` - see `docs/PIPELINE.md` §7 for how those feed
-   the aggregation math.
+   the aggregation math. `loadSkill` validates the file on every read
+   (`validateSkill`), so a bad edit fails at load time rather than three
+   pipeline stages downstream.
+
+   **A phase name is data, never a literal.** `Phase` is `string` and
+   `Phases` is `Record<string, number>`, so no code may declare its own phase
+   list: every consumer derives one from the resolved `phases` object it was
+   handed (`Object.keys(extraction.key_frames)`). Hardcoding
+   `['setup','dip','release','followThrough']` is how basketball-shaped
+   assumptions silently skipped every golf still - see
+   `docs/decisions/0016-skill-registry-verdict.md` item 5.
+
+   The one deliberate exception is `PROTECTED_TEST_DEFAULT_PHASES`
+   (`pipeline/src/keyEvents.ts`), a documented fallback for callers with no
+   skill in hand. It is named that way on purpose.
+
+   The same rule covers a skill's **drill catalog**: it may legitimately be
+   empty, and an empty one omits `drillNames` from the coach's tool schema
+   rather than emitting `enum: []`, which the Claude API rejects outright.
+
+6. **To watch a real clip go through the whole pipeline**, use the
+   stage-by-stage debugger — this is the only end-to-end harness that does not
+   need the (currently blocked) `app/` binary:
+
+   ```
+   npm start --workspace devtools-review     # http://localhost:4500
+   ```
+
+   Upload a clip for any skill and watch extraction → phases → metrics → diff
+   → coaching → stills stream in live. It does **not** watch files: restart it
+   after changing code, or you will verify a stale build.
 
 ## Setup
 

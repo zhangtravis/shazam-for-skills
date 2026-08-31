@@ -1,8 +1,7 @@
-import type { Phase } from 'pipeline';
+import type { Phase, Phases } from 'pipeline';
 import { SupabaseStore, VIDEO_CLIPS_BUCKET, RENDERED_FRAMES_BUCKET, renderedFramePath, type SkillId } from 'supabase-client';
 
 const SIGNED_URL_TTL_SECONDS = 3600;
-const PHASES: Phase[] = ['setup', 'dip', 'release', 'followThrough'];
 
 /**
  * Signed-URL attachment for HTTP responses - same pattern
@@ -26,9 +25,13 @@ export async function trySignedUrl(store: SupabaseStore, bucket: string, objectP
   }
 }
 
-export async function stillUrlsFor(store: SupabaseStore, skill: SkillId, extractionId: string): Promise<Partial<Record<Phase, string | null>>> {
+/** `phases` is the extraction's own resolved `key_frames`, never a
+ * hardcoded phase list: `renderedFramePath` is keyed by phase name, so any
+ * other list signs URLs for objects that were never rendered and misses
+ * every one that was. */
+export async function stillUrlsFor(store: SupabaseStore, skill: SkillId, extractionId: string, phases: Phases): Promise<Partial<Record<Phase, string | null>>> {
   const entries = await Promise.all(
-    PHASES.map(async (phase) => [phase, await trySignedUrl(store, RENDERED_FRAMES_BUCKET, renderedFramePath(skill, extractionId, phase))] as const),
+    Object.keys(phases).map(async (phase) => [phase, await trySignedUrl(store, RENDERED_FRAMES_BUCKET, renderedFramePath(skill, extractionId, phase))] as const),
   );
   return Object.fromEntries(entries);
 }

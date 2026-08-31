@@ -151,4 +151,72 @@ describe('skill registry', () => {
       phaseOrder: skill.phaseOrder.filter((p) => p !== 'setup'),
     })).toThrow(/metric "elbowAngle" phase "setup" is not in the skill's phaseOrder/);
   });
+
+  // `drillCatalog` is `unknown[]` on SkillDefinition (pipeline stays untyped
+  // there on purpose), and coachConfig.ts's toCoachSkillConfig narrows it to
+  // CoachDrillSpec[] with a bare cast. Nothing checked that cast was true
+  // until now: a drill missing `fixes` type-checks everywhere and throws in
+  // coach/src/fallback.ts at `d.fixes.some(...)`, mid-attempt. Both real
+  // skill files already satisfy these checks (basketball's six drills carry
+  // all four fields; golf's drillCatalog is []), so this is latent, not live.
+  it('accepts every drill in the real skill files', () => {
+    for (const id of listSkillIds()) {
+      expect(() => loadSkill(id)).not.toThrow();
+    }
+  });
+
+  it('rejects a drill that is not an object at all', () => {
+    expect(() => validateSkill({
+      ...loadSkill('basketball-free-throw'),
+      drillCatalog: ['just a string'],
+    })).toThrow(/drillCatalog\[0\] is not an object/);
+  });
+
+  it('rejects a drill missing a string "name"', () => {
+    expect(() => validateSkill({
+      ...loadSkill('basketball-free-throw'),
+      drillCatalog: [{ why: 'w', how: 'h', fixes: ['elbowAngle'] }],
+    })).toThrow(/drillCatalog\[0\] field "name" must be a string/);
+  });
+
+  it('rejects a drill missing a string "why"', () => {
+    expect(() => validateSkill({
+      ...loadSkill('basketball-free-throw'),
+      drillCatalog: [{ name: 'Wall Form Shooting', how: 'h', fixes: ['elbowAngle'] }],
+    })).toThrow(/drillCatalog\[0\] field "why" must be a string/);
+  });
+
+  it('rejects a drill missing a string "how"', () => {
+    expect(() => validateSkill({
+      ...loadSkill('basketball-free-throw'),
+      drillCatalog: [{ name: 'Wall Form Shooting', why: 'w', fixes: ['elbowAngle'] }],
+    })).toThrow(/drillCatalog\[0\] field "how" must be a string/);
+  });
+
+  // The one that actually crashes coach/src/fallback.ts's `d.fixes.some(...)`.
+  it('rejects a drill with no "fixes" array', () => {
+    expect(() => validateSkill({
+      ...loadSkill('basketball-free-throw'),
+      drillCatalog: [{ name: 'Wall Form Shooting', why: 'w', how: 'h' }],
+    })).toThrow(/drillCatalog\[0\] field "fixes" must be an array of strings/);
+  });
+
+  it('rejects a "fixes" array holding a non-string', () => {
+    expect(() => validateSkill({
+      ...loadSkill('basketball-free-throw'),
+      drillCatalog: [{ name: 'Wall Form Shooting', why: 'w', how: 'h', fixes: ['elbowAngle', 7] }],
+    })).toThrow(/drillCatalog\[0\] field "fixes" must be an array of strings/);
+  });
+
+  it('reports the index of the offending drill, not always the first', () => {
+    const skill = loadSkill('basketball-free-throw');
+    expect(() => validateSkill({
+      ...skill,
+      drillCatalog: [skill.drillCatalog[0], { name: 'n', why: 'w', how: 'h' }],
+    })).toThrow(/drillCatalog\[1\] field "fixes" must be an array of strings/);
+  });
+
+  it('accepts an empty drillCatalog - a skill may ship no drills yet', () => {
+    expect(() => validateSkill({ ...loadSkill('basketball-free-throw'), drillCatalog: [] })).not.toThrow();
+  });
 });

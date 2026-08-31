@@ -86,6 +86,40 @@ describe('processEvaluateJob', () => {
     expect(deletedAt).toBeGreaterThan(completedAt);
   });
 
+  // The five-hardcoded-arrays regression, pass 2: both the raw-still
+  // download and the post-complete cleanup used basketball's four phase
+  // names for EVERY skill, so a golf attempt downloaded four 404s and left
+  // its four real stills in the bucket forever.
+  it("downloads and cleans up the phases the extraction resolved, not a fixed basketball four", async () => {
+    vi.mocked(generateFeedback).mockResolvedValue({
+      source: 'claude', perPhaseFeedback: {}, overallFeedback: 'good', drillNames: [], progressNote: null,
+    });
+    const store = makeStore({
+      getPoseExtractionById: vi.fn().mockResolvedValue({
+        ...makeExtraction(),
+        key_frames: { address: 0, top: 10, impact: 20, finish: 30 },
+      }),
+      getReferenceBand: vi.fn().mockResolvedValue({ id: 'band-1', skill: 'golf-iron-swing', metrics: {}, source_extraction_ids: [], updated_at: '' }),
+    });
+
+    await processEvaluateJob(store, { extractionId: 'extraction-1', clipId: 'clip-1', skill: 'golf-iron-swing' });
+
+    const downloadedPaths = vi.mocked(store.downloadObject).mock.calls.map((call) => call[1]);
+    expect(downloadedPaths.sort()).toEqual([
+      'golf-iron-swing/clip-1/address.jpg',
+      'golf-iron-swing/clip-1/finish.jpg',
+      'golf-iron-swing/clip-1/impact.jpg',
+      'golf-iron-swing/clip-1/top.jpg',
+    ]);
+    const deletedPaths = vi.mocked(store.deleteObject).mock.calls.map((call) => call[1]);
+    expect(deletedPaths.sort()).toEqual([
+      'golf-iron-swing/clip-1/address.jpg',
+      'golf-iron-swing/clip-1/finish.jpg',
+      'golf-iron-swing/clip-1/impact.jpg',
+      'golf-iron-swing/clip-1/top.jpg',
+    ]);
+  });
+
   it('still marks the attempt complete even when deleting a still fails - cleanup is best-effort, not load-bearing', async () => {
     vi.mocked(generateFeedback).mockResolvedValue({
       source: 'claude', perPhaseFeedback: {}, overallFeedback: 'good', drillNames: [], progressNote: null,
