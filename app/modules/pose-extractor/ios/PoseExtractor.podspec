@@ -20,9 +20,16 @@ Pod::Spec.new do |s|
   }
 
   s.source_files = "**/*.{h,m,mm,swift,hpp,cpp}"
-  # pose_landmarker_full.task, staged into Resources/ before building - see
-  # Resources/README.md. A native pod resource rather than a JS/expo-asset
-  # bundle since it's static and known at build time; only per-attempt
-  # VIDEO paths (dynamic, created at runtime) go through JS.
-  s.resource = 'ios/Resources/*.task'
+  # pose_landmarker_full.task, committed in Resources/ - see Resources/README.md.
+  # A native pod resource rather than a JS/expo-asset bundle since it's static
+  # and known at build time; only per-attempt VIDEO paths (dynamic, created at
+  # runtime) go through JS.
+  #
+  # Path is relative to THIS PODSPEC'S OWN DIRECTORY (ios/), matching
+  # source_files above - not to the module root. An 'ios/Resources/*.task'
+  # here resolved to ios/ios/Resources/, matched zero files, and CocoaPods
+  # warns about neither, so the model silently never entered the app bundle:
+  # on a real device analyzeOnDevice failed with "no bundled model" while the
+  # Swift itself compiled fine. Guarded by lib/podspecResources.test.ts.
+  s.resource = 'Resources/*.task'
 end

@@ -17,6 +17,13 @@ If you ever need to update the model release, replace this file directly (same s
 `scripts/fetchModel.ts` downloads from - see that file for the URL) and commit the new version -
 don't reintroduce a fetch-at-build-time step for this specific path.
 
+**Keep it in this exact directory.** `PoseExtractor.podspec`'s `s.resource` glob is resolved by
+CocoaPods relative to the podspec's own directory (`../`, i.e. `ios/`), so the pattern reads
+`Resources/*.task` with no `ios/` prefix. CocoaPods does not warn when a file pattern matches
+nothing, so a wrong prefix here builds and ships clean and only fails on a real device, as
+`analyzeOnDevice: no bundled model`. `app/lib/podspecResources.test.ts` now fails if either the
+pattern or this file moves.
+
 A different model release than what `scripts/fetchModel.ts`/`mac-reference-harness` use would
 confound "the iOS binding measures differently" with "the iOS app is running a different model" -
 see `PoseExtractionHarness.swift`'s own doc comment. Keep this file identical to the others.
