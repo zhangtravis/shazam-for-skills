@@ -7,8 +7,11 @@ import { AccessibilityInfo, ActivityIndicator, Animated, Pressable, StyleSheet, 
 import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Phase } from 'pipeline';
-import { createAttempt, getReferenceBand, getSkillContent, submitAttempt, submitOnDeviceExtraction } from '../lib/api';
+import SkillPicker from '../components/SkillPicker';
+import { createAttempt, getReferenceBand, getSkillContent, listSkills, submitAttempt, submitOnDeviceExtraction } from '../lib/api';
 import { extensionOf } from '../lib/attemptPaths';
+import { MAX_ATTEMPT_DURATION_SECONDS, tooLongMessage } from '../lib/clipDuration';
+import { readStoredSkill, resolveInitialSkill, storeSkill } from '../lib/skillPreference';
 import { persistRecordingLocally } from '../lib/localVideoStorage';
 import { analyzeOnDevice, extractPhaseStills } from '../lib/onDeviceExtraction';
 import { uploadFile } from '../lib/upload';
@@ -24,9 +27,12 @@ import { colors, layout, radii, spacing, type } from '../theme';
 // Camera->Confirm->Results one). Gallery pick reuses the same `preview`
 // stage a recording lands on - it's a second way to populate `videoUri`,
 // not a separate flow.
-const MAX_DURATION_SECONDS = 20;
 const TICK_MS = 100;
-const SKILL_ID = 'basketball-free-throw'; // only skill with real data today - see app/lib/api.ts's listSkills for why this isn't hardcoded further up the stack
+/** Only the INITIAL selection on a device that has never picked one - not a
+ * binding. The real value is `skill` state below: chosen in the picker on the
+ * preview stage, remembered across launches, and reconciled against whatever
+ * `GET /v1/skills` actually serves. */
+const DEFAULT_SKILL_ID = 'basketball-free-throw';
 
 const RECORD_ERROR = 'Couldn\'t record. Try again.';
 const CAMERA_DENIED_ERROR = "Camera's off. Allow camera access in Settings to film your shot.";
@@ -42,7 +48,7 @@ function formatTimecode(ms: number): string {
   return `REC ${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${tenths}`;
 }
 
-type Stage = 'camera' | 'preview' | 'uploading';
+type Stage = 'camera' | 'preview' | 'analyzing' | 'uploading';
 
 export default function RecordScreen() {
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -53,6 +59,10 @@ export default function RecordScreen() {
   const [stage, setStage] = useState<Stage>('camera');
   const [videoUri, setVideoUri] = useState<string | null>(null);
   const [uploadPct, setUploadPct] = useState(0);
+  // Seeded synchronously from disk rather than in an effect - expo-file-
+  // system's API is sync, so there is no reason to render the wrong skill for
+  // a frame and correct it afterwards.
+  const [skill, setSkill] = useState(() => resolveInitialSkill(readStoredSkill(), [], DEFAULT_SKILL_ID));
 
   const insets = useSafeAreaInsets();
   const cameraRef = useRef<CameraView>(null);
@@ -96,6 +106,28 @@ export default function RecordScreen() {
   useEffect(() => {
     if (cameraPermission?.status === 'undetermined') requestCameraPermission();
   }, [cameraPermission, requestCameraPermission]);
+
+  // A stored skill can go stale: GET /v1/skills is
+  // `SELECT DISTINCT skill FROM video_clips`, so a skill leaves that list when
+  // its last clip does. Reconciling here means a stale choice is corrected
+  // before the upload button can use it, rather than 404ing at
+  // getReferenceBand. A failed fetch leaves the stored choice alone.
+  useEffect(() => {
+    let cancelled = false;
+    listSkills()
+      .then((available) => {
+        if (!cancelled) setSkill((current) => resolveInitialSkill(current, available, DEFAULT_SKILL_ID));
+      })
+      .catch((err) => console.error('[record] listSkills failed, keeping the stored skill:', err));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  function chooseSkill(next: string) {
+    setSkill(next);
+    storeSkill(next);
+  }
 
   useEffect(() => {
     let mounted = true;
@@ -145,11 +177,11 @@ export default function RecordScreen() {
     setElapsedMs(0);
     setIsRecording(true);
     intervalRef.current = setInterval(() => {
-      setElapsedMs((ms) => Math.min(ms + TICK_MS, MAX_DURATION_SECONDS * 1000));
+      setElapsedMs((ms) => Math.min(ms + TICK_MS, MAX_ATTEMPT_DURATION_SECONDS * 1000));
     }, TICK_MS);
 
     try {
-      const result = await cameraRef.current.recordAsync({ maxDuration: MAX_DURATION_SECONDS });
+      const result = await cameraRef.current.recordAsync({ maxDuration: MAX_ATTEMPT_DURATION_SECONDS });
       if (intervalRef.current) {
         clearInterval(intervalRef.current);
         intervalRef.current = null;
@@ -190,7 +222,7 @@ export default function RecordScreen() {
       }
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['videos'],
-        videoMaxDuration: MAX_DURATION_SECONDS,
+        videoMaxDuration: MAX_ATTEMPT_DURATION_SECONDS,
         // Confirmed live: without this, a library-picked video comes back
         // at its ORIGINAL resolution/bitrate (videoExportPreset defaults to
         // Passthrough - "no compression at all"), unlike a fresh recording,
@@ -205,7 +237,19 @@ export default function RecordScreen() {
         videoExportPreset: ImagePicker.VideoExportPreset.H264_1280x720,
       });
       if (result.canceled || !result.assets?.[0]?.uri) return;
-      setVideoUri(result.assets[0].uri);
+      const [asset] = result.assets;
+      // `videoMaxDuration` above is a request iOS does not honour for a
+      // library pick - it bounds recording inside the picker, nothing else -
+      // so the asset's REAL duration is the only enforcement there is. A
+      // full-length Photos clip otherwise runs minutes of on-device
+      // extraction and then fails at the far end of the pipeline, as a body
+      // the server refuses (see clipDuration.ts).
+      const tooLong = tooLongMessage(asset.duration);
+      if (tooLong) {
+        setErrorMessage(tooLong);
+        return;
+      }
+      setVideoUri(asset.uri);
       setStage('preview');
     } catch (err) {
       console.error(err);
@@ -221,7 +265,12 @@ export default function RecordScreen() {
 
   async function uploadAndProcess() {
     if (!videoUri) return;
-    setStage('uploading');
+    // 'analyzing', not 'uploading' - what happens first is minutes of
+    // on-device MediaPipe inference over every frame, with nothing on the
+    // network yet. Labelling that "Uploading… 0%" is how a server-side
+    // failure got read as a stuck upload: the screen was already claiming to
+    // upload before the first request was even made.
+    setStage('analyzing');
     setErrorMessage(null);
     setUploadPct(0);
     try {
@@ -229,14 +278,12 @@ export default function RecordScreen() {
       // touches the network. An invalid clip (no real shot detected) is
       // rejected instantly and locally - no attempt row, no upload, no
       // round trip.
-      const [referenceBand, skillContent] = await Promise.all([getReferenceBand(SKILL_ID), getSkillContent(SKILL_ID)]);
-      // Follow-up: `SkillContent` (app/lib/api.ts) doesn't carry
-      // frameSignals/phases/metrics yet, only `laterality` - so there is no
-      // skill definition to hand in here. Passing `undefined` falls back to
-      // analyzeAttempt's pre-Task-5 defaults (basketball-shaped), same as
-      // today. Widening `/v1/skills/:skill/content` to include those three
-      // fields is what unblocks passing a real skill through here.
-      const { frames, analysis } = await analyzeOnDevice(videoUri, referenceBand, skillContent.laterality, undefined);
+      const [referenceBand, skillContent] = await Promise.all([getReferenceBand(skill), getSkillContent(skill)]);
+      // `skillContent.definition` is what makes this analysis THIS skill's.
+      // It used to be `undefined`, which falls back to pipeline's basketball-
+      // shaped defaults - so every attempt, golf included, was measured as a
+      // free throw. `analyzeOnDevice` now requires it.
+      const { frames, analysis } = await analyzeOnDevice(videoUri, referenceBand, skillContent.laterality, skillContent.definition);
 
       if (!analysis.valid) {
         setStage('preview');
@@ -244,7 +291,7 @@ export default function RecordScreen() {
         return;
       }
 
-      const { attemptId } = await createAttempt(SKILL_ID, extensionOf(videoUri));
+      const { attemptId } = await createAttempt(skill, extensionOf(videoUri));
 
       // Landmarks go up and the 4 phase stills get grabbed on-device
       // concurrently - the still extraction needs nothing submitExtraction's
@@ -252,7 +299,7 @@ export default function RecordScreen() {
       // video itself never uploads at all (ADR 0015): only these 4 small
       // stills leave the device.
       const [submitResult, localStills] = await Promise.all([
-        submitOnDeviceExtraction(attemptId, SKILL_ID, frames),
+        submitOnDeviceExtraction(attemptId, skill, frames),
         extractPhaseStills(videoUri, analysis.phases, analysis.fps),
       ]);
       if (!submitResult.stillUploadUrls) {
@@ -263,6 +310,7 @@ export default function RecordScreen() {
       const { stillUploadUrls } = submitResult;
 
       const phases = Object.keys(stillUploadUrls) as Phase[];
+      setStage('uploading');
       let uploadedCount = 0;
       await Promise.all(
         phases.map((phase) =>
@@ -274,7 +322,7 @@ export default function RecordScreen() {
       );
       await submitAttempt(attemptId);
 
-      router.push({ pathname: '/session', params: { justSubmittedAttemptId: attemptId, skill: SKILL_ID } });
+      router.push({ pathname: '/session', params: { justSubmittedAttemptId: attemptId, skill } });
       // Reset for next time this screen is revisited.
       setStage('camera');
       setVideoUri(null);
@@ -287,9 +335,9 @@ export default function RecordScreen() {
 
   const permissionsGranted = !!cameraPermission?.granted;
   const permissionsDenied = !permissionsGranted && cameraPermission?.status === 'denied';
-  const progressPct = Math.min(100, (elapsedMs / (MAX_DURATION_SECONDS * 1000)) * 100);
+  const progressPct = Math.min(100, (elapsedMs / (MAX_ATTEMPT_DURATION_SECONDS * 1000)) * 100);
 
-  if (stage === 'preview' || stage === 'uploading') {
+  if (stage === 'preview' || stage === 'analyzing' || stage === 'uploading') {
     return (
       <View style={styles.container}>
         {videoUri && <VideoView player={player} style={styles.viewfinder} contentFit="cover" nativeControls={false} />}
@@ -300,20 +348,34 @@ export default function RecordScreen() {
               <Text style={styles.errorBannerText}>{errorMessage}</Text>
             </View>
           )}
-          {stage === 'uploading' ? (
+          {stage !== 'preview' ? (
             <View style={styles.uploadingRow}>
               <ActivityIndicator color={colors.chalk} />
-              <Text style={styles.uploadingText}>Uploading… {Math.round(uploadPct * 100)}%</Text>
+              {/* No percentage on the analyzing leg on purpose: the native
+                  extractor reports no per-frame progress, and a frozen "0%"
+                  reads as broken where a plain spinner reads as working. */}
+              <Text style={styles.uploadingText}>
+                {stage === 'analyzing' ? 'Analyzing your form…' : `Uploading… ${Math.round(uploadPct * 100)}%`}
+              </Text>
             </View>
           ) : (
-            <View style={styles.previewControls}>
-              <Pressable style={styles.retakeButton} onPress={retake}>
-                <Text style={styles.retakeButtonText}>Retake</Text>
-              </Pressable>
-              <Pressable style={styles.uploadButton} onPress={uploadAndProcess}>
-                <Text style={styles.uploadButtonText}>Upload & process</Text>
-              </Pressable>
-            </View>
+            <>
+              {/* Here and not on the camera screen: the viewfinder stays zero-
+                  chrome (ui-design.md §1), and this sits directly above the
+                  button that acts on it, so what the clip is about to be
+                  analyzed AS is visible at the moment of committing to it. */}
+              <View style={styles.skillRow}>
+                <SkillPicker value={skill} onChange={chooseSkill} />
+              </View>
+              <View style={styles.previewControls}>
+                <Pressable style={styles.retakeButton} onPress={retake}>
+                  <Text style={styles.retakeButtonText}>Retake</Text>
+                </Pressable>
+                <Pressable style={styles.uploadButton} onPress={uploadAndProcess}>
+                  <Text style={styles.uploadButtonText}>Upload & process</Text>
+                </Pressable>
+              </View>
+            </>
           )}
         </View>
       </View>
@@ -397,6 +459,9 @@ const styles = StyleSheet.create({
   galleryButton: { width: 60, alignItems: 'center', justifyContent: 'center' },
   galleryButtonText: { ...type.data, fontSize: 12, color: colors.chalk },
   galleryButtonSpacer: { width: 60 },
+  // Same gutter as previewControls below so the chip's left edge lines up
+  // with the Retake button's, rather than floating on its own margin.
+  skillRow: { paddingHorizontal: spacing.xl, marginBottom: spacing.md },
   previewControls: { flexDirection: 'row', gap: spacing.md, paddingHorizontal: spacing.xl },
   retakeButton: { flex: 1, height: layout.buttonHeight, borderRadius: radii.button, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
   retakeButtonText: { ...type.headline, fontSize: 16, color: colors.chalk },

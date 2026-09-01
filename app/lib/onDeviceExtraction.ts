@@ -30,13 +30,27 @@ export interface OnDeviceResult {
  * the caller, never loaded here. The server never trusts the returned
  * `analysis` directly: it re-derives from `frames` itself (see
  * api/src/routes/attempts.ts's submit-extraction route) - this is what lets
- * the app show a result immediately without waiting on that round trip. */
+ * the app show a result immediately without waiting on that round trip.
+ *
+ * `skill` is REQUIRED, unlike `analyzeAttempt`'s own optional fourth
+ * parameter. That optionality exists for server-side callers and the golden
+ * oracle, and passing `undefined` from here is what silently analyzed every
+ * attempt - golf swings included - with pipeline's basketball-shaped
+ * PROTECTED_TEST_DEFAULT_* arrays. It arrives from
+ * `GET /v1/skills/:id/content`'s `definition`. */
 export async function analyzeOnDevice(
   videoUri: string,
   referenceBand: ReferenceBand,
   laterality: LateralityConfig,
-  skill: Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics'> | undefined,
+  skill: Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics' | 'validity'>,
 ): Promise<OnDeviceResult> {
+  // The type stops a call site from omitting this; this stops a server that
+  // doesn't serve `definition` (an older api/, a hand-edited skill file) from
+  // reintroducing the basketball fallback at runtime, where it would show up
+  // as wrong coaching rather than as an error.
+  if (!skill) {
+    throw new Error('analyzeOnDevice: no skill definition - GET /v1/skills/:id/content must serve `definition`');
+  }
   const modelPath = PoseExtractor.bundledModelPath();
   if (!modelPath) {
     throw new Error('analyzeOnDevice: no bundled model - see modules/pose-extractor/ios/Resources/README.md');

@@ -5,6 +5,140 @@ Plain language. If you use a term, use the real name of the thing.
 
 ---
 
+## 2026-09-01 (later) — Travis (agent): the app can submit a golf attempt AS golf now
+
+Follow-on from the body-limit fix below. With uploads unblocked, the app still sent every attempt
+up as `basketball-free-throw` and analyzed it with basketball's phases, because
+`app/app/index.tsx` hardcoded the skill id and `analyzeOnDevice` was handed `undefined` for the
+skill definition. Both are gone.
+
+**What `undefined` actually did, measured on a real stored golf clip.** It is worse than "wrong
+coaching" — it **throws**:
+
+```
+golf-iron-swing — iron-swing-20260827-f32ed9
+  AFTER  (served definition): phases {"address":25,"top":70,"impact":102,"finish":143}
+  BEFORE (undefined)       : THREW TypeError: Cannot read properties of undefined (reading 'range')
+```
+
+`undefined` falls back to pipeline's `PROTECTED_TEST_DEFAULT_*` arrays, so the attempt gets
+measured as `elbowAngle`/`kneeBend`/etc., then `alignAndDiff` indexes golf's reference band by
+those names, finds nothing, and reads `.range` off `undefined`. In the app that surfaces as
+`uploadAndProcess`'s catch-all "Couldn't upload your attempt." So had we only fixed the body
+limit, a golf swing would have uploaded and then died with a generic connection error. Basketball
+is **byte-identical** before and after — its defaults and its skill file still agree.
+
+**What changed:**
+
+- `api/src/routes/skills.ts`: `/v1/skills/:id/content` gained a nested **`definition`** —
+  `{ frameSignals, phases, metrics, validity }`, exactly `analyzeAttempt`'s fourth parameter.
+  Nested rather than flat because `metrics` was already taken by *display* metadata
+  (`{name,label,unit}`); the two shapes are different and one key meaning both is the
+  hand-synced-duplicate trap that made a new skill render nothing. Also note `definition.phases`
+  is RESOLUTION order while `phaseOrder` is DISPLAY order — serving one where the other belongs
+  changes how phases are detected, silently.
+  **`validity` matters by its absence:** a skill that declares no `armRaiseSignal` skips the
+  arm-raise gate entirely, which is what golf needs (no release phase). Basketball declares
+  `wristY` and keeps its gate.
+- `app/lib/onDeviceExtraction.ts`: `analyzeOnDevice`'s `skill` parameter is now **required**,
+  not `| undefined`, plus a runtime guard for a server that doesn't serve `definition`.
+  `analyzeAttempt`'s own parameter stays optional — that optionality is for server-side callers
+  and the golden oracle, and it was only ever the app that shouldn't have been using it.
+- `app/app/index.tsx`: `SKILL_ID` const → `skill` state, `SkillPicker` on the **preview** stage
+  (the camera screen stays zero-chrome per ui-design.md §1), directly above the button that acts
+  on it. All five call sites read the state.
+- `app/lib/skillPreference.ts` (new): the choice survives a relaunch, via one small JSON file
+  through `expo-file-system` — already a dependency — rather than AsyncStorage, which is a new
+  NATIVE module and therefore a new EAS build for one string. **`File` implements `Blob`, so
+  `text()` is Blob's async one; `textSync()` is the sync read.** Best-effort both ways, warning
+  not throwing, same precedent as `localVideoStorage.ts`. A stored id is reconciled against
+  `GET /v1/skills` on mount, since that list is `SELECT DISTINCT skill FROM video_clips` and a
+  skill leaves it when its last clip does.
+
+**What this means for you:** `GET /v1/skills/:id/content` is now the single source for both what
+the app renders AND what it measures with. If you add a field to `SkillDefinition` that
+`analyzeAttempt` reads, add it to `AnalysisDefinition` in `api/src/routes/skills.ts` too, or the
+app and the server will quietly disagree about the same clip — which is exactly the class of bug
+this entry is about.
+
+Verified: `pipeline` 237, `api` 28 (+4), `app` 44 (+13), `coach` 40, `workers` 18,
+`skill-registry` 32, `supabase-client` 7, `check-state` ok, `tsc -p app` clean. The before/after
+table above is a real Supabase extraction through the real route, not a fixture. **Not verified on
+a device** — no agent here can drive one.
+
+---
+
+## 2026-09-01 — Travis (agent): a golf swing hung the app on "Uploading", and it was the API's body limit
+
+Travis filmed a golf iron swing on a real device and the record screen sat on
+"Uploading… 0%" forever. A basketball clip through the same build worked. The
+`api` log had the answer: `FST_ERR_CTP_BODY_TOO_LARGE`.
+
+**Root cause.** `POST /v1/attempts/:id/submit-extraction` carries EVERY frame's
+landmarks in one JSON body (ADR 0015 - the app extracts on-device, the server
+re-derives rather than trusting the client), and `buildServer` left Fastify's
+**1 MiB default** body limit in place. Measured against a real 240-frame
+extraction in `scripts/output/`: **5,020 bytes per frame**. That caps an
+attempt at ~209 frames - **about 7 seconds at 30fps**. A basketball free throw
+fits under that. A golf swing does not. Nothing about golf was involved: the
+same thing happens to a long basketball clip, and it always would have.
+
+**Why it looked like a hang instead of an error.** Two separate things:
+
+1. `api` answers 413 while the phone is still streaming the body, and
+   `app/lib/api.ts`'s `fetch` had **no timeout**, so the response never
+   surfaced and the promise never settled. Every request now runs under an
+   `AbortController` with a 120s ceiling and rethrows as
+   `POST /path timed out after 120000ms`, so a stall reaches the error banner.
+2. The screen said "Uploading… 0%" from the moment the button was pressed -
+   but the first thing that happens is minutes of on-device MediaPipe
+   inference, with nothing on the network at all. There is now an `analyzing`
+   stage ahead of `uploading` ("Analyzing your form…", spinner, no percentage -
+   the native extractor reports no per-frame progress, and a frozen 0% reads
+   as broken).
+
+**What changed:**
+
+- `api/src/routes/attempts.ts`: `submit-extraction` opts into a 16 MiB
+  `bodyLimit`. Per-route, not server-wide - with no auth in front of this API,
+  the other routes have no business accepting a 16 MiB body, and a real-socket
+  check confirms `/v1/attempts` still 413s at 2 MiB. 16 MiB is sized from the
+  app's own cap: 20s at 60fps is ~1,200 frames ~= 6 MB.
+- `app/lib/clipDuration.ts` (new): `MAX_ATTEMPT_DURATION_SECONDS` now lives in
+  one place, and `tooLongMessage` rejects an over-long library pick on-device.
+  **iOS ignores expo-image-picker's `videoMaxDuration` for a library pick** -
+  it only bounds recording inside the picker - so the option that looked like
+  it capped this never did. Travis's clip came from Photos.
+- `app/lib/api.ts`: the request timeout above.
+- `app/app/index.tsx`: the `analyzing` stage, and the duration guard wired in.
+
+**What this means for you:** if you raise `MAX_ATTEMPT_DURATION_SECONDS`, raise
+`SUBMIT_EXTRACTION_BODY_LIMIT_BYTES` with it - clip length *is* payload size
+here, ~5 KB per frame, and the two numbers are commented as a pair in both
+files. Nothing else moves.
+
+**Still open, and it is the bigger one for golf:** `app/app/index.tsx:29` still
+hardcodes `SKILL_ID = 'basketball-free-throw'`, and every call in
+`uploadAndProcess` uses it. The `SkillPicker` only exists on the session screen,
+where it filters history. **The app cannot submit a golf attempt as golf at
+all** - Travis's swing went up labelled basketball and was analyzed with
+basketball phases. Fixing that needs two things: the picker moved onto (or
+shared with) the record screen, and `/v1/skills/:id/content` widened to serve
+`frameSignals`/`phases`/`metrics` so `analyzeOnDevice` can stop passing
+`undefined` and fall back to pipeline's basketball-shaped defaults (the
+follow-up already noted at `index.tsx:245`). Not started.
+
+Verified: `pipeline` 237, `api` 24 (+1: a 600-frame body through the real
+route), `app` 31 (+9: `clipDuration`, request timeouts), `check-state` ok,
+`tsc -p app` clean. `tsc -p api` still shows only the pre-existing
+`attempts.test.ts:13` stale-mock error from `54e5216`. The body limit was also
+proven over a real socket, not just `fastify.inject()`: 20s@30fps (2.67 MiB)
+and 20s@60fps (5.33 MiB) both 200. **Not verified on a device** - the app half
+of this is unit-verified only, same standing blocker as everything else in
+`app/`.
+
+---
+
 ## 2026-08-30 (later still) — Travis (agent): the review UI itself was still basketball-shaped
 
 The server was returning golf's phases correctly but `devtools/review/public/app.js` had its own
@@ -846,112 +980,3 @@ the problem.
 - Re-ran `scripts/ondeviceParityCompare.ts` against the ORIGINAL saved 8-clip landmark data (not
   new synthetic numbers) - real before/after comparison, not a claim.
 - `npm run check-state --workspace scripts` → ok.
-
-## 2026-08-09 — Richard (on-device MediaPipe extraction is now the production path — ADR 0015)
-
-**TL;DR:** Spent the prior session proving on-device MediaPipe (official iOS SDK, no third-party
-RN wrapper) is production-viable: 6/8 real clips match the Python server pipeline closely, the two
-that didn't were root-caused to a pipeline-level margin bug (not a platform difference - confirmed
-by re-testing on Python's own data alone), cross-device numbers are bit-identical, and a real Expo
-Native Module bridge adds zero measurable divergence. This session turned that into real
-production code: a native module, a Mac-side reference-ingestion tool sharing the exact same
-Swift source, and the full api/worker/app wiring - so reference clips (Mac) and attempts (iPhone)
-now run the identical extraction implementation, which was the whole point.
-
-**What changed**
-
-- `app/modules/pose-extractor/` — real Expo Native Module (Swift, official `MediaPipeTasksVision`
-  pod, CPU delegate default). `mac-reference-harness/` — a separate Xcode project whose
-  `project.yml` points straight at that module's Swift files (same file, two targets - no copy to
-  drift). `scripts/ingestReferencesIOS.ts` replaces `ingestReferences.ts` for new reference clips.
-- `api/`: new `POST /v1/attempts/:id/submit-extraction` takes raw on-device landmarks and
-  re-derives the diff server-side (never trusts the client's numbers) before persisting. `/submit`
-  now only triggers still-rendering, not extraction.
-- `workers/mocapWorker.ts`: no longer runs Python extraction for attempts - it's now a small
-  stills-only worker reading an already-persisted `pose_extractions` row.
-- `app/`: `uploadAndProcess` now extracts + validates on-device before ever hitting the network;
-  an invalid attempt (e.g. no shot detected) never leaves the phone.
-- `extractor/` (Python) and its callers are marked deprecated in header comments, not deleted or
-  behavior-changed - Travis's existing workflows still work exactly as before.
-- New migration `0009`: `pose_extractions.extraction_source` column, `render_stills_jobs` queue.
-- `docs/decisions/0015-on-device-ios-extraction.md` has the full decision + evidence; the raw
-  experiment log is `ondevice-parity-findings.md`.
-
-**What this means for you**
-
-1. **New reference clips should go through `npm run ingest-references-ios <skill>`, not the old
-   `ingest-references` script.** The old one still works and is fine for comparison experiments,
-   but nothing new should treat it as the source of truth going forward.
-2. **The actual `app/` binary was never built and run end-to-end this session** - this machine's
-   Xcode 16.2 can't satisfy Expo SDK 57's Swift-tools-6.2 requirement. Everything short of that
-   (the native module alone in the Simulator, the api/workers wiring, all unit tests) is verified;
-   the full JS+native app has not been. First real EAS dev build for this app should be treated as
-   the first real test of the whole path, not a formality.
-3. Laterality (#42) is still open - 2/8 clips still flip - and is what I'm picking up next. Not a
-   platform issue, a pipeline margin-calibration issue; see ADR 0015 and STATE.md's "In flight".
-4. GPU delegate is still CPU-only by default in production - it crashes hard in the iOS Simulator
-   (real Metal limitation), so nobody's actually run it on a physical device yet. Worth checking
-   once you have the app on a real phone; may just be a speedup with no accuracy change, but that's
-   still an inference, not a measurement.
-
-## 2026-08-08 — Richard (upload chase resolved: it was never a fixable JS bug, moved to an EAS
-development build to restore the native upload API SDK 54 doesn't have)
-
-**TL;DR:** Four upload "fixes" in a row hadn't worked because none of them could work - the app
-was missing a real capability, not running buggy JS. Found by reviewing this session's own commit
-history on the user's suggestion: the ORIGINAL `app/lib/upload.ts` used `File.upload()` (native
-streaming, real progress, no memory tricks) and that's what the user remembered working. It was
-removed during the SDK 57→54 downgrade because `expo-file-system` only gained that API in a
-release newer than 54. Bumped back to SDK 57 and set up an EAS development build instead of
-continuing to patch around the gap.
-
-**The chase, for the record (each looked like "the fix" until actually run):**
-1. `new Blob([await file.arrayBuffer()])` - throws outright, RN's Blob polyfill can't construct
-   from raw JS data.
-2. `fetch(file://uri).blob()` then `fetch(uploadUrl, {body})` - worked for at least one clip, then
-   hit "Network request timed out" for both a large library-picked clip and (confirmed by the
-   user) a normal 720p recording - not a size problem specifically.
-3. Same Blob via raw `XMLHttpRequest` (explicit timeout, real `xhr.upload.onprogress`) - same
-   symptom, no improvement.
-4. A raw `ArrayBuffer` XHR body was considered and rejected without shipping it: read RN's own
-   `convertRequestBody.js` directly - an ArrayBuffer body gets synchronously base64-encoded on the
-   JS thread before sending. Worse for a large file, not better.
-
-None of these were wrong reasoning, exactly - each was a real, working RN pattern in general, just
-not for this. The actual fix was recognizing the pattern: every attempt was trying to reconstruct
-"stream a big file to a URL reliably" using web-platform primitives RN's bridge doesn't handle as
-well as a real native upload task does, because the real native upload task (`File.upload()`) was
-the one thing removed by the SDK downgrade.
-
-**What changed**
-
-- `app/package.json` back to `expo ~57.0.8` (same process as the downgrade, reversed:
-  `expo install --fix`, then a clean `node_modules`/lockfile reinstall - `expo-doctor` 20/20).
-- `app/lib/upload.ts` restored to `File.upload()`, keeping the caller-supplied `mimeType` fix from
-  later (the original hardcoded `video/mp4`; `mimeTypeFor()` correctly sends `video/quicktime` for
-  iOS's real `.mov` output - that later fix had to survive the revert, and does).
-- `app/app.config.js`: two new plugins SDK 57 requires (`expo-image`, `expo-status-bar` - couldn't
-  auto-write since this is a dynamic config); `owner`/`extra.eas.projectId` linking to an EAS
-  project that already existed for this app (`@rgu0114/shazam-for-skills`, presumably the original
-  hackathon plan's "insurance scaffold build," never actually used); `ITSAppUsesNonExemptEncryption:
-  false` (flagged by `eas build` - no custom encryption here, so the honest answer). New
-  `app/eas.json` - one `development` profile (`developmentClient: true`, `distribution: internal`).
-  `expo-dev-client` installed, required for that profile.
-- Also fixed two small light-theme leftovers found while touching this: `app.config.js`'s
-  `backgroundColor`/`userInterfaceStyle` and `_layout.tsx`'s `<StatusBar>` were both still at their
-  original dark-theme values (white status bar icons, dark splash) - now light/`dark`, matching
-  the actual theme pivot from earlier this week.
-
-**What this means for you**
-
-1. **`eas build --profile development --platform ios` needs to run once, interactively, in your
-   own terminal.** Ran it here `--non-interactive` and it failed cleanly: this project's iOS
-   credentials (distribution cert + provisioning profile) have never been created, and EAS can't
-   generate them without your Apple ID auth (2FA included) - not something scriptable from here.
-   Once you've done that once, credentials are stored on EAS's servers and later builds (mine or
-   yours) can run non-interactively.
-2. Once the build finishes, install it on your phone via the link/QR EAS gives you - it replaces
-   Expo Go for this app going forward. Start the dev server with `npx expo start --dev-client`
-   (not plain `expo start`) - `cd app` first still applies, same reasoning as before.
-3. This should be the last upload fix needed - `File.upload()` doesn't have the Blob/base64/timeout
-   problems every SDK-54 workaround hit, by construction, not by another guess.

@@ -15,6 +15,9 @@ import { registerReferenceRoutes } from './routes/referenceClips.js';
  * the same reason (this only ever runs on a developer's own machine today).
  */
 export function buildServer(store: SupabaseStore = new SupabaseStore('service'), queue: QueueStore = new QueueStore()): FastifyInstance {
+  // Fastify's 1 MiB default body limit stays the server-wide rule. Exactly
+  // one route legitimately needs more and raises it for itself - see
+  // routes/attempts.ts's SUBMIT_EXTRACTION_BODY_LIMIT_BYTES.
   const app = Fastify({ logger: process.env.NODE_ENV !== 'test' });
 
   app.register(cors, { origin: true });

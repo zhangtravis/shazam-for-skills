@@ -45,6 +45,18 @@ real vs. a named interim stand-in.
    (`pipeline/src/keyEvents.ts`), a documented fallback for callers with no
    skill in hand. It is named that way on purpose.
 
+   **The app gets that same declaration over HTTP, never by importing it.**
+   `GET /v1/skills/:id/content` serves a `definition` object -
+   `frameSignals`/`phases`/`metrics`/`validity`, exactly `analyzeAttempt`'s
+   fourth parameter - because `app/` runs the analysis on-device (ADR 0015)
+   and must not import `skill-registry`, which is Node-only. If you add a
+   field `analyzeAttempt` reads, add it to `AnalysisDefinition`
+   (`api/src/routes/skills.ts`) too, or the app and the server will silently
+   disagree about the same clip. Falling back to the protected defaults
+   instead of passing a real skill does not degrade gracefully: measuring a
+   golf swing with basketball's metric names throws in `alignAndDiff`, since
+   golf's reference band contains none of those names.
+
    The same rule covers a skill's **drill catalog**: it may legitimately be
    empty, and an empty one omits `drillNames` from the coach's tool schema
    rather than emitting `enum: []`, which the Claude API rejects outright.
@@ -60,6 +72,10 @@ real vs. a named interim stand-in.
    Upload a clip for any skill and watch extraction → phases → metrics → diff
    → coaching → stills stream in live. It does **not** watch files: restart it
    after changing code, or you will verify a stale build.
+
+7. **Adding a new sport?** Don't improvise it - use the
+   `adding-a-sport-skill` skill. See "Adding a new sport" at the bottom of
+   this file.
 
 ## Setup
 
@@ -175,6 +191,18 @@ npx expo start --dev-client                    # terminal 4
 Run Expo from an actual `cd app`, not through the npm workspace - the
 workspace indirection has broken the dev server before.
 
+**Attempt clips are capped at 20 seconds**, on both the record and the library
+path (`MAX_ATTEMPT_DURATION_SECONDS`, `app/lib/clipDuration.ts`). This is not a
+UI preference: on-device extraction produces ~5 KB of landmark JSON per frame
+and every frame goes to `POST /v1/attempts/:id/submit-extraction` in one body,
+so clip length *is* payload size. That route raises its own Fastify body limit
+to 16 MiB for exactly this reason (`SUBMIT_EXTRACTION_BODY_LIMIT_BYTES`,
+`api/src/routes/attempts.ts`); every other route stays at the 1 MiB default.
+Raise the cap and you must raise the limit with it, or long clips come back
+`FST_ERR_CTP_BODY_TOO_LARGE`. Note that iOS ignores expo-image-picker's
+`videoMaxDuration` for a library pick, so the app checks the picked asset's
+real duration itself.
+
 **After touching orientation handling in the Swift extractor**, run
 `cd scripts && npx tsx verifyRotationHandling.ts`. It encodes the same footage
 three ways (upright, stored-clockwise, stored-counter-clockwise) and asserts the
@@ -204,3 +232,67 @@ load - see that module's own README. `npx expo start --web` still runs and is
 how `app/` has been verified so far, but it cannot exercise pose extraction at
 all. Getting to a real device build is blocked; `STATE.md` § Blocked has the
 current status.
+
+
+## Adding a new sport
+
+A new sport is a JSON declaration plus additions to the shared vocabulary -
+never a branch on skill id inside `pipeline/`
+(`docs/decisions/0016-skill-registry-verdict.md`). The workflow for getting
+there is packaged as a skill, built from what `golf-iron-swing` actually cost:
+
+```
+.claude/skills/adding-a-sport-skill/
+  SKILL.md                        the 9-phase workflow, one gate per phase
+  references/vocabulary.md        every declarable field, and what validateSkill enforces
+  references/traps.md             what has already gone wrong, with the measured evidence
+  templates/skill-template.json   a starting point that already passes validateSkill
+```
+
+### Using it
+
+**In Claude Code** (either machine - it is committed, so both sessions get it):
+ask for the work in plain language - *"add a tennis groundstroke skill"*,
+*"golf's phase detection misfires on this clip"* - and the skill is picked up
+by its description. To force it, invoke it by name: `adding-a-sport-skill`.
+Announce it and follow it in order; each phase has a gate that must pass
+before the next one starts.
+
+**By hand:** read `SKILL.md` top to bottom before touching a file, then keep
+`references/vocabulary.md` open while authoring the JSON and
+`references/traps.md` open while ingesting. Copy
+`templates/skill-template.json` to `content/skills/<id>.json` and replace
+every `REPLACE-` string.
+
+### What the phases are
+
+Names only - the gate that must pass before each one ends lives in `SKILL.md`,
+and is not repeated here.
+
+`0` expressibility vs ADR 0016's four hard limits · `1` clips (2 committed pose
+fixtures + 5-6 curated reference clips) · `2` **ground truth** (hand-read phase
+frames, smoothing sweep, metric spread) · `3` extend the vocabulary, TDD ·
+`4` author `content/skills/<id>.json` · `5` `pipeline/test/<id>Skill.test.ts`
+against the real fixtures · `6` ingest and build the band · `7` end-to-end run
+through `devtools/review` · `8` `STATE.md` / `SESSION-NOTES.md` / `Closes #N`.
+
+Do them in that order. Phase 2 is what decides whether the skill works at all,
+and it is the one people skip.
+
+The two commands that prove a sport exists at all:
+
+```
+npx tsx -e "import {loadSkill} from 'skill-registry'; console.log(loadSkill('<id>').name)"
+npm test --workspace pipeline
+```
+
+**Phases resolving is not the sport working.** Golf resolved all four phases
+correctly for days while producing zero coaching and zero stills, and still
+reported `processing_status='complete'`. That is what phase 7 exists to catch.
+
+### Known gap
+
+`app/components/AttemptComparisonCard.tsx` still holds a `PHASE_LABEL` map of
+basketball's four phase names and falls back to the raw id, so a new sport
+renders raw phase ids in the app - unpolished, not wrong. `PhaseDecl` has no
+`label` field yet.

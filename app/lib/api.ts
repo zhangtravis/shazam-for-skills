@@ -1,5 +1,5 @@
 import Constants from 'expo-constants';
-import type { FrameLandmarks, LateralityConfig, Phase, ToleranceProfile, ValidityResult } from 'pipeline';
+import type { FrameLandmarks, LateralityConfig, Phase, SkillDefinition, ToleranceProfile, ValidityResult } from 'pipeline';
 
 // The app never talks to Supabase directly - no anon key, no RLS to reason
 // about (auth doesn't exist yet - see docs/decisions/0010-*.md). api/ holds
@@ -20,22 +20,53 @@ function apiUrl(): string {
   return apiUrl;
 }
 
+/**
+ * Every request gets one, because a `fetch` with no timeout does not fail -
+ * it hangs, and a hung request is indistinguishable from slow work to the
+ * screen waiting on it. Observed exactly once already: `api` answered
+ * submit-extraction with a 413 while the app was still streaming the body,
+ * the response never surfaced, and the record screen sat on "Uploading… 0%"
+ * indefinitely with the real cause visible only in the server log.
+ *
+ * Generous on purpose - the landmark POST it most protects is several MB
+ * over a laptop's Wi-Fi, so this is the "something is wrong" boundary, not a
+ * latency budget.
+ */
+const REQUEST_TIMEOUT_MS = 120_000;
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  // Content-Type only when there's actually a body - confirmed live: a
-  // body-less POST (submitAttempt) with this header set unconditionally
-  // hit Fastify's default JSON body parser, which rejects
-  // Content-Type: application/json paired with an empty body
-  // (FST_ERR_CTP_EMPTY_JSON_BODY) before the route handler - which never
-  // reads req.body for this call - ever runs.
-  const res = await fetch(`${apiUrl()}${path}`, {
-    ...init,
-    headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers },
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new Error(`${init?.method ?? 'GET'} ${path} -> ${res.status}: ${body}`);
+  // AbortController + setTimeout rather than `AbortSignal.timeout()`: Hermes
+  // ships the controller, not the static helper.
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    // Content-Type only when there's actually a body - confirmed live: a
+    // body-less POST (submitAttempt) with this header set unconditionally
+    // hit Fastify's default JSON body parser, which rejects
+    // Content-Type: application/json paired with an empty body
+    // (FST_ERR_CTP_EMPTY_JSON_BODY) before the route handler - which never
+    // reads req.body for this call - ever runs.
+    const res = await fetch(`${apiUrl()}${path}`, {
+      ...init,
+      signal: controller.signal,
+      headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers },
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new Error(`${init?.method ?? 'GET'} ${path} -> ${res.status}: ${body}`);
+    }
+    return (await res.json()) as T;
+  } catch (err) {
+    // An abort surfaces as a bare "Aborted" DOMException, which says nothing
+    // about which call stalled - rethrow it as the thing that actually
+    // happened, since this string is what reaches console.error.
+    if (controller.signal.aborted) {
+      throw new Error(`${init?.method ?? 'GET'} ${path} timed out after ${REQUEST_TIMEOUT_MS}ms`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeout);
   }
-  return res.json() as Promise<T>;
 }
 
 export type ProcessingStatus = 'pending' | 'processing' | 'analyzing' | 'complete' | 'invalid' | 'error';
@@ -118,6 +149,16 @@ export interface SkillContent {
    * so a newly ingested skill rendered nothing. */
   phaseOrder: string[];
   metrics: Array<{ name: string; label: string; unit: 'deg' | 's' | 'ratio' }>;
+  /** What `analyzeOnDevice` MEASURES with - exactly `analyzeAttempt`'s fourth
+   * parameter. Distinct from `metrics` above, which is display metadata
+   * (label/unit) for rendering a diff row; these are the full `MetricDecl`s.
+   *
+   * Without this the app called `analyzeAttempt(…, undefined)`, which falls
+   * back to pipeline's basketball-shaped PROTECTED_TEST_DEFAULT_* arrays - so
+   * a golf swing was measured as a free throw. `validity` rides along because
+   * its ABSENCE is meaningful: a skill that declares no `armRaiseSignal`
+   * skips the arm-raise gate entirely, which is what golf needs. */
+  definition: Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics' | 'validity'>;
 }
 
 /** The `metrics` field is `pipeline`'s own `ToleranceProfile` - same shape

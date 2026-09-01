@@ -63,6 +63,17 @@ function makeStore(overrides: Partial<Record<keyof SupabaseStore, unknown>> = {}
   } as unknown as SupabaseStore;
 }
 
+/** One frame in the exact shape `extract_poses.py` and
+ * PoseExtractionHarness.swift both emit - 33 image landmarks
+ * `[x, y, z, visibility]` plus 33 world landmarks `[x, y, z]`, at the float
+ * precision `JSON.stringify` actually produces for a double. Serialises to
+ * ~5 KB, matching a real extraction file's measured mean. */
+function realisticFrame(frameIdx: number) {
+  const image = Array.from({ length: 33 }, () => [0.5321234567890123, 0.4187654321098765, -0.2934567890123456, 0.9876543210987654]);
+  const world = Array.from({ length: 33 }, () => [0.1234567890123456, -0.3456789012345678, 0.2345678901234567]);
+  return { frameIdx, timestampMs: Math.floor((frameIdx / 30) * 1000 + 0.5), detected: true, image, world };
+}
+
 function makeQueue(overrides: Partial<Record<keyof QueueStore, unknown>> = {}): QueueStore {
   return {
     send: vi.fn().mockResolvedValue(1),
@@ -167,6 +178,42 @@ describe('POST /v1/attempts/:id/submit-extraction', () => {
     const app = buildServer(makeStore({ getVideoClipById: vi.fn().mockResolvedValue(makeClip()) }), makeQueue());
     const res = await app.inject({ method: 'POST', url: '/v1/attempts/clip-1/submit-extraction', payload: { skill: 'basketball-free-throw' } });
     expect(res.statusCode).toBe(400);
+  });
+
+  // The 2026-09-01 golf regression. This route carries EVERY frame's
+  // landmarks as one JSON body, and `buildServer` used to leave Fastify's
+  // 1 MiB default `bodyLimit` in place, so anything past ~209 frames -
+  // about 7 seconds at 30fps - came back FST_ERR_CTP_BODY_TOO_LARGE. A
+  // basketball free throw fit under that; a golf swing did not, and the app
+  // sat on "Uploading… 0%" instead of surfacing the 413.
+  //
+  // 5,020 bytes/frame is measured, not assumed: it is the mean over a real
+  // 240-frame extraction (scripts/output/*.landmarks.json, gitignored,
+  // which is why this generates equivalent frames rather than reading one).
+  // `realisticFrame` therefore uses full-precision doubles - rounding them
+  // here would quietly shrink the payload and stop testing the thing that
+  // broke.
+  it('accepts a full-length swing - several MB of landmarks, well past Fastify\'s 1 MiB default body limit', async () => {
+    vi.mocked(analyzeAttempt).mockReturnValue({
+      valid: true, side: 'right', fps: 30, phases: { setup: 0, dip: 1, release: 2, followThrough: 3 },
+      features: [], metrics: {} as never, canonicalYawDegrees: 0, diffs: {} as never,
+    });
+    const store = makeStore({
+      getVideoClipById: vi.fn().mockResolvedValue(makeClip()),
+      getReferenceBand: vi.fn().mockResolvedValue({ id: 'band-1', skill: 'basketball-free-throw', metrics: {}, source_extraction_ids: [], updated_at: '' }),
+    });
+    const app = buildServer(store, makeQueue());
+
+    // 20s at 30fps - the app's own MAX_ATTEMPT_DURATION_SECONDS cap, the
+    // longest clip that can reach this route at all.
+    const landmarks = Array.from({ length: 600 }, (_, frameIdx) => realisticFrame(frameIdx));
+    const payload = { skill: 'basketball-free-throw', landmarks };
+    expect(JSON.stringify(payload).length).toBeGreaterThan(1024 * 1024);
+
+    const res = await app.inject({ method: 'POST', url: '/v1/attempts/clip-1/submit-extraction', payload });
+
+    expect(res.statusCode).toBe(200);
+    expect(store.createPoseExtraction).toHaveBeenCalled();
   });
 
   it('re-derives via pipeline server-side rather than trusting a client-computed diff - on valid input, persists and enqueues evaluate_jobs', async () => {

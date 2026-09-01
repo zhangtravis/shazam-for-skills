@@ -1,6 +1,21 @@
 import type { FastifyInstance } from 'fastify';
 import type { SupabaseStore } from 'supabase-client';
+import type { SkillDefinition } from 'pipeline';
 import { loadSkill, listSkillIds } from 'skill-registry';
+
+/** Exactly `analyzeAttempt`'s fourth parameter, nothing wider. The app runs
+ * that function on-device (ADR 0015) and, having no skill to hand it, was
+ * passing `undefined` - which falls back to pipeline's
+ * PROTECTED_TEST_DEFAULT_* arrays, i.e. basketball. That is what made the app
+ * incapable of submitting a golf attempt as golf.
+ *
+ * `validity` is part of the contract, not an optional extra: analyzeAttempt
+ * reads it three ways - absent skill means the legacy `wristYImage` default,
+ * a declared `armRaiseSignal` means use that signal, and a skill that omits
+ * it means SKIP the arm-raise gate entirely. Golf needs that third case (it
+ * has no release phase), so dropping this field would hand golf basketball's
+ * gate rather than no gate. */
+type AnalysisDefinition = Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics' | 'validity'>;
 
 interface SkillContent {
   id: string;
@@ -17,6 +32,17 @@ interface SkillContent {
    * so a newly ingested skill rendered nothing. */
   phaseOrder: string[];
   metrics: Array<{ name: string; label: string; unit: 'deg' | 's' | 'ratio' }>;
+  /** What the app MEASURES with, as opposed to `metrics` above, which is what
+   * it LABELS rows with. Deliberately a separate key holding the full
+   * `MetricDecl`: one `metrics` field meaning two different shapes depending
+   * on the reader is the hand-synced-duplicate trap that made a newly
+   * ingested skill render nothing (see `phaseOrder`'s note above).
+   *
+   * Note `definition.phases` is RESOLUTION order (basketball detects
+   * `release` first and finds the rest relative to it) while `phaseOrder` is
+   * DISPLAY order. Serving one where the other belongs changes how phases are
+   * detected, silently. */
+  definition: AnalysisDefinition;
 }
 
 /** loadSkill (skill-registry) reads fresh per call, not cached - see its own
@@ -34,7 +60,13 @@ function loadSkillContent(skill: string): SkillContent | null {
             drillCatalog: entry.drillCatalog as SkillContent['drillCatalog'],
             laterality: entry.laterality as SkillContent['laterality'],
             phaseOrder: entry.phaseOrder,
-            metrics: entry.metrics.map((m) => ({ name: m.name, label: m.label, unit: m.unit })) };
+            metrics: entry.metrics.map((m) => ({ name: m.name, label: m.label, unit: m.unit })),
+            definition: {
+              frameSignals: entry.frameSignals,
+              phases: entry.phases,
+              metrics: entry.metrics,
+              validity: entry.validity,
+            } };
 }
 
 export function registerSkillRoutes(app: FastifyInstance, store: SupabaseStore): void {

@@ -35,3 +35,59 @@ describe('GET /v1/skills/:id/content', () => {
     expect(res.json().phaseOrder).toEqual(['address', 'top', 'impact', 'finish']);
   });
 });
+
+// ADR 0015 left the app running `analyzeAttempt` on-device with NO skill -
+// pipeline's basketball-shaped PROTECTED_TEST_DEFAULT_* fallbacks - because
+// this route served no skill definition to pass. That is what made the app
+// unable to submit a golf attempt AS golf. `definition` is that payload.
+describe('GET /v1/skills/:id/content - the on-device analysis definition', () => {
+  it('serves the four fields analyzeAttempt takes, off the real skill file', async () => {
+    const app = buildServer(store, queue);
+    const res = await app.inject({ method: 'GET', url: '/v1/skills/basketball-free-throw/content' });
+
+    const { definition } = res.json();
+    expect(definition.frameSignals.map((s: { name: string }) => s.name)).toContain('wristY');
+    // RESOLUTION order, not display order - `release` is detected first and
+    // the others are found relative to it. Serving phaseOrder here instead
+    // would silently change how phases are detected.
+    expect(definition.phases.map((p: { name: string }) => p.name)).toEqual(['release', 'dip', 'setup', 'followThrough']);
+    expect(definition.metrics.map((m: { name: string }) => m.name)).toContain('elbowAngle');
+  });
+
+  it('carries the full MetricDecl, not the trimmed display metadata alongside it', async () => {
+    const app = buildServer(store, queue);
+    const body = (await app.inject({ method: 'GET', url: '/v1/skills/basketball-free-throw/content' })).json();
+
+    // `metrics` (display) and `definition.metrics` (measurement) are two
+    // different shapes under two different keys on purpose - the app labels
+    // rows from the first and measures with the second.
+    expect(Object.keys(body.metrics[0]).sort()).toEqual(['label', 'name', 'unit']);
+    const measured = body.definition.metrics.find((m: { name: string }) => m.name === 'elbowAngle');
+    expect(Object.keys(measured).length).toBeGreaterThan(3);
+    expect(measured.phase).toBeDefined();
+  });
+
+  // The gate has three behaviours (see analyzeAttempt.ts): no skill at all ->
+  // the legacy 'wristYImage' default; armRaiseSignal set -> use it; skill
+  // passed WITHOUT armRaiseSignal -> skip the gate entirely. Golf must land in
+  // the third: it has no release phase, so "we didn't see your shooting arm
+  // rise" is not a thing that can be true or false about a swing. Dropping
+  // `validity` from this payload would put golf in the second-worst case.
+  it("passes basketball's arm-raise gate through, and leaves golf without one", async () => {
+    const app = buildServer(store, queue);
+    const basketball = (await app.inject({ method: 'GET', url: '/v1/skills/basketball-free-throw/content' })).json();
+    const golf = (await app.inject({ method: 'GET', url: '/v1/skills/golf-iron-swing/content' })).json();
+
+    expect(basketball.definition.validity).toEqual({ armRaiseSignal: 'wristY' });
+    expect(golf.definition.validity).toBeUndefined();
+  });
+
+  it("serves golf's own signals and phases, sharing nothing with basketball's", async () => {
+    const app = buildServer(store, queue);
+    const { definition } = (await app.inject({ method: 'GET', url: '/v1/skills/golf-iron-swing/content' })).json();
+
+    expect(definition.phases.map((p: { name: string }) => p.name)).toEqual(['address', 'top', 'impact', 'finish']);
+    expect(definition.frameSignals.map((s: { name: string }) => s.name)).toContain('handHeight');
+    expect(definition.metrics.map((m: { name: string }) => m.name)).toContain('headSway');
+  });
+});

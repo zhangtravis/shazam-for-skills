@@ -6,6 +6,119 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-09 — Richard (on-device MediaPipe extraction is now the production path — ADR 0015)
+
+**TL;DR:** Spent the prior session proving on-device MediaPipe (official iOS SDK, no third-party
+RN wrapper) is production-viable: 6/8 real clips match the Python server pipeline closely, the two
+that didn't were root-caused to a pipeline-level margin bug (not a platform difference - confirmed
+by re-testing on Python's own data alone), cross-device numbers are bit-identical, and a real Expo
+Native Module bridge adds zero measurable divergence. This session turned that into real
+production code: a native module, a Mac-side reference-ingestion tool sharing the exact same
+Swift source, and the full api/worker/app wiring - so reference clips (Mac) and attempts (iPhone)
+now run the identical extraction implementation, which was the whole point.
+
+**What changed**
+
+- `app/modules/pose-extractor/` — real Expo Native Module (Swift, official `MediaPipeTasksVision`
+  pod, CPU delegate default). `mac-reference-harness/` — a separate Xcode project whose
+  `project.yml` points straight at that module's Swift files (same file, two targets - no copy to
+  drift). `scripts/ingestReferencesIOS.ts` replaces `ingestReferences.ts` for new reference clips.
+- `api/`: new `POST /v1/attempts/:id/submit-extraction` takes raw on-device landmarks and
+  re-derives the diff server-side (never trusts the client's numbers) before persisting. `/submit`
+  now only triggers still-rendering, not extraction.
+- `workers/mocapWorker.ts`: no longer runs Python extraction for attempts - it's now a small
+  stills-only worker reading an already-persisted `pose_extractions` row.
+- `app/`: `uploadAndProcess` now extracts + validates on-device before ever hitting the network;
+  an invalid attempt (e.g. no shot detected) never leaves the phone.
+- `extractor/` (Python) and its callers are marked deprecated in header comments, not deleted or
+  behavior-changed - Travis's existing workflows still work exactly as before.
+- New migration `0009`: `pose_extractions.extraction_source` column, `render_stills_jobs` queue.
+- `docs/decisions/0015-on-device-ios-extraction.md` has the full decision + evidence; the raw
+  experiment log is `ondevice-parity-findings.md`.
+
+**What this means for you**
+
+1. **New reference clips should go through `npm run ingest-references-ios <skill>`, not the old
+   `ingest-references` script.** The old one still works and is fine for comparison experiments,
+   but nothing new should treat it as the source of truth going forward.
+2. **The actual `app/` binary was never built and run end-to-end this session** - this machine's
+   Xcode 16.2 can't satisfy Expo SDK 57's Swift-tools-6.2 requirement. Everything short of that
+   (the native module alone in the Simulator, the api/workers wiring, all unit tests) is verified;
+   the full JS+native app has not been. First real EAS dev build for this app should be treated as
+   the first real test of the whole path, not a formality.
+3. Laterality (#42) is still open - 2/8 clips still flip - and is what I'm picking up next. Not a
+   platform issue, a pipeline margin-calibration issue; see ADR 0015 and STATE.md's "In flight".
+4. GPU delegate is still CPU-only by default in production - it crashes hard in the iOS Simulator
+   (real Metal limitation), so nobody's actually run it on a physical device yet. Worth checking
+   once you have the app on a real phone; may just be a speedup with no accuracy change, but that's
+   still an inference, not a measurement.
+
+---
+
+## 2026-08-08 — Richard (upload chase resolved: it was never a fixable JS bug, moved to an EAS
+development build to restore the native upload API SDK 54 doesn't have)
+
+**TL;DR:** Four upload "fixes" in a row hadn't worked because none of them could work - the app
+was missing a real capability, not running buggy JS. Found by reviewing this session's own commit
+history on the user's suggestion: the ORIGINAL `app/lib/upload.ts` used `File.upload()` (native
+streaming, real progress, no memory tricks) and that's what the user remembered working. It was
+removed during the SDK 57→54 downgrade because `expo-file-system` only gained that API in a
+release newer than 54. Bumped back to SDK 57 and set up an EAS development build instead of
+continuing to patch around the gap.
+
+**The chase, for the record (each looked like "the fix" until actually run):**
+1. `new Blob([await file.arrayBuffer()])` - throws outright, RN's Blob polyfill can't construct
+   from raw JS data.
+2. `fetch(file://uri).blob()` then `fetch(uploadUrl, {body})` - worked for at least one clip, then
+   hit "Network request timed out" for both a large library-picked clip and (confirmed by the
+   user) a normal 720p recording - not a size problem specifically.
+3. Same Blob via raw `XMLHttpRequest` (explicit timeout, real `xhr.upload.onprogress`) - same
+   symptom, no improvement.
+4. A raw `ArrayBuffer` XHR body was considered and rejected without shipping it: read RN's own
+   `convertRequestBody.js` directly - an ArrayBuffer body gets synchronously base64-encoded on the
+   JS thread before sending. Worse for a large file, not better.
+
+None of these were wrong reasoning, exactly - each was a real, working RN pattern in general, just
+not for this. The actual fix was recognizing the pattern: every attempt was trying to reconstruct
+"stream a big file to a URL reliably" using web-platform primitives RN's bridge doesn't handle as
+well as a real native upload task does, because the real native upload task (`File.upload()`) was
+the one thing removed by the SDK downgrade.
+
+**What changed**
+
+- `app/package.json` back to `expo ~57.0.8` (same process as the downgrade, reversed:
+  `expo install --fix`, then a clean `node_modules`/lockfile reinstall - `expo-doctor` 20/20).
+- `app/lib/upload.ts` restored to `File.upload()`, keeping the caller-supplied `mimeType` fix from
+  later (the original hardcoded `video/mp4`; `mimeTypeFor()` correctly sends `video/quicktime` for
+  iOS's real `.mov` output - that later fix had to survive the revert, and does).
+- `app/app.config.js`: two new plugins SDK 57 requires (`expo-image`, `expo-status-bar` - couldn't
+  auto-write since this is a dynamic config); `owner`/`extra.eas.projectId` linking to an EAS
+  project that already existed for this app (`@rgu0114/shazam-for-skills`, presumably the original
+  hackathon plan's "insurance scaffold build," never actually used); `ITSAppUsesNonExemptEncryption:
+  false` (flagged by `eas build` - no custom encryption here, so the honest answer). New
+  `app/eas.json` - one `development` profile (`developmentClient: true`, `distribution: internal`).
+  `expo-dev-client` installed, required for that profile.
+- Also fixed two small light-theme leftovers found while touching this: `app.config.js`'s
+  `backgroundColor`/`userInterfaceStyle` and `_layout.tsx`'s `<StatusBar>` were both still at their
+  original dark-theme values (white status bar icons, dark splash) - now light/`dark`, matching
+  the actual theme pivot from earlier this week.
+
+**What this means for you**
+
+1. **`eas build --profile development --platform ios` needs to run once, interactively, in your
+   own terminal.** Ran it here `--non-interactive` and it failed cleanly: this project's iOS
+   credentials (distribution cert + provisioning profile) have never been created, and EAS can't
+   generate them without your Apple ID auth (2FA included) - not something scriptable from here.
+   Once you've done that once, credentials are stored on EAS's servers and later builds (mine or
+   yours) can run non-interactively.
+2. Once the build finishes, install it on your phone via the link/QR EAS gives you - it replaces
+   Expo Go for this app going forward. Start the dev server with `npx expo start --dev-client`
+   (not plain `expo start`) - `cd app` first still applies, same reasoning as before.
+3. This should be the last upload fix needed - `File.upload()` doesn't have the Blob/base64/timeout
+   problems every SDK-54 workaround hit, by construction, not by another guess.
+
+---
+
 ## 2026-08-08 — Travis (#3 reopened: storage RLS was open to anon the whole time)
 
 **TL;DR:** The 3 red tests in `rlsIsolation.test.ts` were not a flaky test or a missing

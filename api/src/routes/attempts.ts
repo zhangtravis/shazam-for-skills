@@ -7,6 +7,22 @@ import { stillUrlsFor, videoUrlFor } from '../media.js';
 const EVALUATE_JOBS_QUEUE = 'evaluate_jobs';
 const RENDER_STILLS_JOBS_QUEUE = 'render_stills_jobs';
 
+/**
+ * `POST /v1/attempts/:id/submit-extraction` carries EVERY frame's landmarks
+ * as one JSON body, so its size grows linearly with clip length - measured
+ * against a real 240-frame extraction, 5,020 bytes per frame. Fastify's 1 MiB
+ * default (still the rule for every OTHER route - see server.ts) therefore
+ * capped an attempt at ~209 frames, about 7 seconds at 30fps: a basketball
+ * free throw fits, a golf swing does not, and the app hung on
+ * FST_ERR_CTP_BODY_TOO_LARGE rather than surfacing it.
+ *
+ * Sized from the app's own cap, not a round guess: 20 seconds
+ * (`MAX_ATTEMPT_DURATION_SECONDS`, app/lib/clipDuration.ts) at 60fps is 1,200
+ * frames ~= 6.0 MB. 16 MiB leaves headroom for a higher frame rate while
+ * still bounding an ingest that has no auth in front of it.
+ */
+const SUBMIT_EXTRACTION_BODY_LIMIT_BYTES = 16 * 1024 * 1024;
+
 /** One signed upload URL per phase THIS attempt resolved, so the app can PUT
  * its on-device-extracted stills straight to Storage the same way it already
  * PUTs a video - see app/lib/upload.ts. Bucket is ensured here rather than
@@ -176,6 +192,7 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
   // (the math is 2-5ms, not worth a queue); enqueues evaluate_jobs directly.
   app.post<{ Params: { id: string }; Body: { skill: string; landmarks: FrameLandmarks[] } }>(
     '/v1/attempts/:id/submit-extraction',
+    { bodyLimit: SUBMIT_EXTRACTION_BODY_LIMIT_BYTES },
     async (req, reply) => {
       const clip = await store.getVideoClipById(req.params.id);
       if (!clip || clip.role !== 'attempt') return reply.code(404).send({ error: 'no such attempt' });

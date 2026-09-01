@@ -1,18 +1,68 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Phases } from 'pipeline';
+import type { LateralityConfig, Phases } from 'pipeline';
+import { analyzeAttempt } from 'pipeline';
 
 // The native module is an Expo Native Module (`requireNativeModule`), which
 // does not exist off-device - mocked with a factory so importing the module
 // under test never loads it at all.
 vi.mock('../modules/pose-extractor/src/PoseExtractorModule', () => ({
-  default: { extractStills: vi.fn() },
+  default: { extractStills: vi.fn(), extract: vi.fn(), probeFps: vi.fn(), bundledModelPath: vi.fn() },
 }));
 
+// Only analyzeAttempt is stubbed: these tests are about WHAT gets handed to
+// it, not what it computes - the math has its own 237-test suite.
+vi.mock('pipeline', async (importOriginal) => ({ ...(await importOriginal<object>()), analyzeAttempt: vi.fn() }));
+
 import PoseExtractor from '../modules/pose-extractor/src/PoseExtractorModule';
-import { extractPhaseStills } from './onDeviceExtraction';
+import type { ReferenceBand } from './api';
+import { analyzeOnDevice, extractPhaseStills } from './onDeviceExtraction';
 
 const GOLF_PHASES: Phases = { address: 0, top: 12, impact: 24, finish: 36 };
 const BASKETBALL_PHASES: Phases = { setup: 0, dip: 6, release: 12, followThrough: 18 };
+
+// The whole point of ADR 0015's follow-up: the app used to call
+// analyzeAttempt with `undefined` for the skill, which silently falls back to
+// pipeline's PROTECTED_TEST_DEFAULT_* arrays - basketball's signals, phases
+// and metrics. A golf swing analyzed that way is measured as a free throw.
+describe('analyzeOnDevice', () => {
+  const GOLF_DEFINITION = {
+    frameSignals: [{ name: 'handHeight' }],
+    phases: [{ name: 'address' }, { name: 'top' }, { name: 'impact' }, { name: 'finish' }],
+    metrics: [{ name: 'headSway' }],
+    validity: undefined,
+  } as never;
+  const LATERALITY = { basis: 'bilateral_symmetric' } as unknown as LateralityConfig;
+  const BAND: ReferenceBand = { id: 'band-1', skill: 'golf-iron-swing', metrics: {} as ReferenceBand['metrics'] };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(PoseExtractor.bundledModelPath).mockReturnValue('file:///model.task');
+    vi.mocked(PoseExtractor.probeFps).mockResolvedValue(30);
+    vi.mocked(PoseExtractor.extract).mockResolvedValue(JSON.stringify({ results: [{ frameIdx: 0, timestampMs: 0, detected: true }] }));
+    vi.mocked(analyzeAttempt).mockReturnValue({ valid: false, validity: { valid: false } } as never);
+  });
+
+  it("hands the skill it was given straight to analyzeAttempt, so golf is measured as golf", async () => {
+    await analyzeOnDevice('file:///swing.mov', BAND, LATERALITY, GOLF_DEFINITION);
+
+    expect(analyzeAttempt).toHaveBeenCalledWith(
+      [{ frameIdx: 0, timestampMs: 0, detected: true }],
+      BAND.metrics,
+      LATERALITY,
+      GOLF_DEFINITION,
+    );
+  });
+
+  // Belt and braces on top of the required parameter: the type stops a call
+  // site omitting it, this stops a SERVER that doesn't serve `definition`
+  // from putting golf back on basketball's defaults without anyone noticing.
+  it('refuses to analyze with no skill definition rather than falling back to basketball', async () => {
+    await expect(analyzeOnDevice('file:///swing.mov', BAND, LATERALITY, undefined as never)).rejects.toThrow(
+      /no skill definition/,
+    );
+    expect(analyzeAttempt).not.toHaveBeenCalled();
+  });
+});
 
 describe('extractPhaseStills', () => {
   beforeEach(() => {
