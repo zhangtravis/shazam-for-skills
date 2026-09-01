@@ -4,6 +4,20 @@ import { createStubCoachClient } from '../src/stubClient';
 import { JOINTS } from '../src/contract';
 import { makeDiff, makeSkill } from './fixtures';
 
+// The whole point of COACH_STUB is spending nothing, and "it doesn't call
+// Claude" is a claim worth a test rather than a code reading: the call site is
+// `opts.client ?? new Anthropic()`, one edit away from being constructed
+// eagerly or unconditionally. Detonating the constructor is the strongest
+// available proof - if the stub path so much as instantiates the SDK, this
+// throws, and no network stubbing is involved to be wrong about.
+vi.mock('@anthropic-ai/sdk', () => ({
+  default: class {
+    constructor() {
+      throw new Error('the Anthropic SDK was constructed on the stub path');
+    }
+  },
+}));
+
 // The dev stub (COACH_STUB=1 on coach-worker) exists so the phone -> api ->
 // worker -> stills loop can be exercised without paying for a Claude call per
 // attempt. These tests pin the two properties that make it safe to leave in
@@ -43,6 +57,29 @@ describe('generateFeedback with stub: true', () => {
     for (const phase of skill.phaseOrder) {
       expect(JOINTS).toContain(result.perPhaseFeedback[phase]!.priorityJoint);
     }
+  });
+
+  it('never constructs the Anthropic SDK - no API call, no spend', async () => {
+    // The mock at the top of this file throws from the constructor, so
+    // reaching `new Anthropic()` would surface as a fallback (the broad catch)
+    // rather than a thrown test. Assert on the source, which cannot lie about
+    // which path ran.
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const result = await generateFeedback({ diff: makeDiff(), skill: makeSkill(), stub: true });
+
+    expect(result.source).toBe('stub');
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
+  });
+
+  it('resolves drills without a model - names come from the skill catalog itself', async () => {
+    const skill = makeSkill();
+    const result = await generateFeedback({ diff: makeDiff(), skill, stub: true });
+
+    // Drill CONTENT (why/how) is never model-authored on any path; only the
+    // selection of names is, and the stub takes those from the catalog enum
+    // the tool schema was built from.
+    expect(result.drillNames.every((n) => skill.drills.some((d) => d.name === n))).toBe(true);
   });
 
   it('picks drills only from the skill catalog', async () => {
