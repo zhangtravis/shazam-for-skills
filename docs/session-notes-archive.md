@@ -6,6 +6,70 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-09 — Richard (laterality fix #42: root-caused and closed the flip mechanism)
+
+**TL;DR:** Same session as the on-device integration below, continued straight through per your
+instruction. The on-device parity experiment's "Recommendation" section named the exact fix -
+trim before resolving laterality, and recalibrate a margin threshold that was too permissive. Both
+are now in `pipeline/`, tested, and re-verified against the same 8-clip data that originally found
+the problem.
+
+**What changed**
+
+- New `longestLateralitySegment` (`pipeline/src/validity.ts`) - a ZERO-gap-tolerance longest run of
+  detected frames, used only to decide which frames laterality resolution trusts. Deliberately
+  stricter than the existing `longestDetectedSegment` (renamed-in-place with a new optional
+  `maxGapFrames` param): that function's gap-bridging is correct for "does a shot exist in this
+  clip" but was actively wrong here - on `free-throw-woman-right`, the camera pans away after
+  release and MediaPipe keeps returning isolated, plausible-looking detections on the empty
+  background, which gap-bridging was designed to reach past a real dropout and re-admit. Wired into
+  the three places that resolve laterality in production: `analyzeAttempt.ts`, `renderable.ts`'s
+  `deriveRenderableClip` (so every reference clip and every renderer gets it too), and
+  `reference-bands/rebuildBand.ts`.
+- `CONFIDENCE_MARGIN_RATIO` raised 1% → 5% (`pipeline/src/laterality.ts`). Measured, not guessed:
+  the two clips that flipped sides between Python and iOS extraction both cleared the old 1% floor
+  (1.1% and 2.2%), while every clean clip in the 8-clip set sits at 13%+ - a wide gap with real
+  room in it.
+- Updated two tests that were asserting the OLD (wrong) behavior as correct: `analyzeAttempt.test.ts`'s
+  woman-right case now expects `ambiguous_laterality` instead of a confident pick;
+  `realClipCoverage.test.ts`'s woman-left3 case now expects `lateralityConfident: false`. Both
+  document why the new behavior is right, not just what changed.
+- `scripts/ondeviceParityCompare.ts` now prints each platform's side/margin/confidence and marks a
+  metric comparison `ABSTAIN` (not `FLAGGED`) when either platform isn't confident - comparing
+  metrics from a pick neither platform trusts was never a real divergence question.
+- `ondevice-parity-findings.md`, `docs/PIPELINE.md`, ADR 0015: all updated with the re-run numbers
+  rather than left describing the bug as still-open.
+
+**What this means for you**
+
+1. **Re-run any comparison tooling using `content/skills.json`'s current `CONFIDENCE_MARGIN_RATIO`**
+   if you have anything hardcoding the old 1% - I didn't find any outside `pipeline/` itself, but
+   didn't exhaustively grep every script.
+2. **`free-throw-woman-right` and `free-throw-woman-left3` will now (correctly) report
+   `ambiguous_laterality` / get excluded from band-building** instead of contributing a
+   possibly-wrong-arm measurement. This is the fix working as intended, not a regression - if you
+   see either flagged, that's expected.
+3. **One honest residual, not swept under anything:** `woman-right`'s confidence classification
+   isn't perfectly symmetric across a re-run of Python vs. the original iOS run (python 3.83% not
+   confident, iOS 10.21% confident, on independently-re-extracted landmarks of the same clip) - see
+   the findings doc's "Update: the fix, verified" for the exact numbers and why I didn't chase the
+   threshold higher just to force that one clip clean.
+4. Nothing else in the on-device integration below changed - this landed as a second, separate
+   commit per your instruction, after the first was pushed and confirmed working.
+
+**Verified this session**
+
+- `npm test --workspace pipeline` → **143/143**. `npm test --workspace reference-bands` → **7/7**.
+  All other workspaces unaffected, re-ran full suite: 218/218 passing (`scripts`'s pre-existing
+  RLS-env-var skip aside).
+- `npx tsc --noEmit` clean in `pipeline`, `reference-bands`, `scripts` (unchanged pre-existing `api`
+  mock-typing error, not touched by this work).
+- Re-ran `scripts/ondeviceParityCompare.ts` against the ORIGINAL saved 8-clip landmark data (not
+  new synthetic numbers) - real before/after comparison, not a claim.
+- `npm run check-state --workspace scripts` → ok.
+
+---
+
 ## 2026-08-09 — Richard (on-device MediaPipe extraction is now the production path — ADR 0015)
 
 **TL;DR:** Spent the prior session proving on-device MediaPipe (official iOS SDK, no third-party

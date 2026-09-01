@@ -5,6 +5,54 @@ Plain language. If you use a term, use the real name of the thing.
 
 ---
 
+## 2026-09-01 (latest) — Travis (agent): empty COACH panels, and stills cropped to a third
+
+Two bugs off one screenshot of a real golf attempt on the phone. Unrelated causes, both the same
+family as everything else in this repo: something fitted to basketball that nobody re-checked.
+
+**1. Every COACH panel read "Not detected" for golf.** `api/src/media.ts` signs
+`rendered-frames/<skill>/<extractionId>/<phase>.png` from the primary reference clip's LATEST
+extraction. Golf's five reference clips have one extraction each and **none of them had stills**.
+The bucket did contain five golf folders with correct `address/top/impact/finish.png` — orphans,
+keyed to extraction ids that no longer exist in `pose_extractions`.
+
+Cause: **neither ingest script ever rendered reference stills.** It was a separate manual step
+(`npm run render-frames`), run for basketball back when ingestion was `download-references` →
+`extract-references` → `render-frames`, and never run for golf. So golf ingested, banded and
+analyzed perfectly and was still unrenderable, which is about the least visible way this could
+have failed.
+
+Fixed in two places. The data: `download-references golf-iron-swing` then
+`render-frames golf-iron-swing`, 4 stills × 5 clips uploaded, verified through the real route —
+`GET /v1/attempts/<golf attempt>` now returns four COACH urls where it returned four nulls. The
+cause: `scripts/referenceStills.ts` (new) caches stills as part of BOTH ingest paths, next to the
+extraction row that keys them, before the clip is archived. It never throws — the extraction row
+is already written and re-ingesting is a full Simulator cycle per clip, so it warns and names
+`render-frames` as the recovery.
+
+**2. Stills were cropped to ~32% of their width.** `AttemptComparisonCard` hardcoded
+`aspectRatio: 9/16` with `contentFit="cover"`. Measured, that constant is exactly basketball's
+reference clips (**720x1280**, 0.563) and exactly wrong for golf's (**1280x720**, 1.778):
+`0.5625 / 1.778 = 32%` of a landscape frame's width survives. The club, the hands and half the
+swing were cropped out of every golf still.
+
+Stills now size to the footage — `app/lib/stillAspect.ts` reads each image's real dimensions on
+load, both stills in a pair share one aspect taken from the athlete's own clip so they don't go
+ragged, and `contentFit` is `contain` regardless: a coaching still that crops the athlete's feet
+out of frame is worse than one with a letterbox.
+
+**What this means for you:** if you ingest a skill from now on, its COACH stills come with it —
+nothing extra to run. If you have a skill ingested BEFORE this, it needs `download-references` +
+`render-frames` once. And if you add a UI surface that shows stills, do not assume an aspect:
+reference clips are portrait for basketball and landscape for golf, and both are correct.
+
+Verified: `pipeline` 237, `api` 28, `app` 47 (+3), `scripts` 43 (+3), `check-state` ok, `tsc -p app`
+clean. `tsc -p scripts` errors are confined to `verifyRotationHandling.ts` (pre-existing, `5279a`).
+The COACH-still fix is verified against real storage through the real route; the crop fix is
+unit-verified only, since no agent here can render a screen.
+
+---
+
 ## 2026-09-01 (later) — Travis (agent): the app can submit a golf attempt AS golf now
 
 Follow-on from the body-limit fix below. With uploads unblocked, the app still sent every attempt
@@ -918,65 +966,3 @@ in the app is unchanged, per your instruction - only what happens underneath cha
    algorithm-tuned - see `ondevice-parity-findings.md`'s latest update for exactly which ones and
    why.
 4. Still true from earlier today: the actual `app/` binary has never been built on this machine.
-
-## 2026-08-09 — Richard (laterality fix #42: root-caused and closed the flip mechanism)
-
-**TL;DR:** Same session as the on-device integration below, continued straight through per your
-instruction. The on-device parity experiment's "Recommendation" section named the exact fix -
-trim before resolving laterality, and recalibrate a margin threshold that was too permissive. Both
-are now in `pipeline/`, tested, and re-verified against the same 8-clip data that originally found
-the problem.
-
-**What changed**
-
-- New `longestLateralitySegment` (`pipeline/src/validity.ts`) - a ZERO-gap-tolerance longest run of
-  detected frames, used only to decide which frames laterality resolution trusts. Deliberately
-  stricter than the existing `longestDetectedSegment` (renamed-in-place with a new optional
-  `maxGapFrames` param): that function's gap-bridging is correct for "does a shot exist in this
-  clip" but was actively wrong here - on `free-throw-woman-right`, the camera pans away after
-  release and MediaPipe keeps returning isolated, plausible-looking detections on the empty
-  background, which gap-bridging was designed to reach past a real dropout and re-admit. Wired into
-  the three places that resolve laterality in production: `analyzeAttempt.ts`, `renderable.ts`'s
-  `deriveRenderableClip` (so every reference clip and every renderer gets it too), and
-  `reference-bands/rebuildBand.ts`.
-- `CONFIDENCE_MARGIN_RATIO` raised 1% → 5% (`pipeline/src/laterality.ts`). Measured, not guessed:
-  the two clips that flipped sides between Python and iOS extraction both cleared the old 1% floor
-  (1.1% and 2.2%), while every clean clip in the 8-clip set sits at 13%+ - a wide gap with real
-  room in it.
-- Updated two tests that were asserting the OLD (wrong) behavior as correct: `analyzeAttempt.test.ts`'s
-  woman-right case now expects `ambiguous_laterality` instead of a confident pick;
-  `realClipCoverage.test.ts`'s woman-left3 case now expects `lateralityConfident: false`. Both
-  document why the new behavior is right, not just what changed.
-- `scripts/ondeviceParityCompare.ts` now prints each platform's side/margin/confidence and marks a
-  metric comparison `ABSTAIN` (not `FLAGGED`) when either platform isn't confident - comparing
-  metrics from a pick neither platform trusts was never a real divergence question.
-- `ondevice-parity-findings.md`, `docs/PIPELINE.md`, ADR 0015: all updated with the re-run numbers
-  rather than left describing the bug as still-open.
-
-**What this means for you**
-
-1. **Re-run any comparison tooling using `content/skills.json`'s current `CONFIDENCE_MARGIN_RATIO`**
-   if you have anything hardcoding the old 1% - I didn't find any outside `pipeline/` itself, but
-   didn't exhaustively grep every script.
-2. **`free-throw-woman-right` and `free-throw-woman-left3` will now (correctly) report
-   `ambiguous_laterality` / get excluded from band-building** instead of contributing a
-   possibly-wrong-arm measurement. This is the fix working as intended, not a regression - if you
-   see either flagged, that's expected.
-3. **One honest residual, not swept under anything:** `woman-right`'s confidence classification
-   isn't perfectly symmetric across a re-run of Python vs. the original iOS run (python 3.83% not
-   confident, iOS 10.21% confident, on independently-re-extracted landmarks of the same clip) - see
-   the findings doc's "Update: the fix, verified" for the exact numbers and why I didn't chase the
-   threshold higher just to force that one clip clean.
-4. Nothing else in the on-device integration below changed - this landed as a second, separate
-   commit per your instruction, after the first was pushed and confirmed working.
-
-**Verified this session**
-
-- `npm test --workspace pipeline` → **143/143**. `npm test --workspace reference-bands` → **7/7**.
-  All other workspaces unaffected, re-ran full suite: 218/218 passing (`scripts`'s pre-existing
-  RLS-env-var skip aside).
-- `npx tsc --noEmit` clean in `pipeline`, `reference-bands`, `scripts` (unchanged pre-existing `api`
-  mock-typing error, not touched by this work).
-- Re-ran `scripts/ondeviceParityCompare.ts` against the ORIGINAL saved 8-clip landmark data (not
-  new synthetic numbers) - real before/after comparison, not a claim.
-- `npm run check-state --workspace scripts` → ok.

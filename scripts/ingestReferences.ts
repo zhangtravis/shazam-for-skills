@@ -30,6 +30,7 @@ import { loadSkill } from 'skill-registry';
 import { rebuildReferenceBand } from 'reference-bands';
 import { SupabaseStore, VIDEO_CLIPS_BUCKET, videoClipPath, type GenerationMetadata } from 'supabase-client';
 import { extractClipLandmarks } from './pythonExtraction';
+import { cacheReferenceStills } from './referenceStills';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.join(HERE, '..');
@@ -183,6 +184,21 @@ async function main() {
         landmarks: frames,
       });
       console.log(`    pose_extractions.id=${extraction.id}`);
+
+      // Same reason as ingestReferencesIOS.ts's identical call: stills are
+      // cached next to the extraction row that keys them, before the clip is
+      // archived out from under this. Deprecated path, but a clip ingested
+      // through it must not land in the same "Not detected" state golf did.
+      await cacheReferenceStills({
+        store,
+        skill: SKILL_ID,
+        extractionId: extraction.id,
+        videoPath: mp4Path,
+        fps: analysis.fps,
+        landmarks: frames,
+        phases: analysis.phases,
+        side: analysis.side,
+      });
 
       archive(mp4Path, txtFiles);
       ingested++;

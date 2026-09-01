@@ -34,6 +34,7 @@ import { loadSkill } from 'skill-registry';
 import { rebuildReferenceBand } from 'reference-bands';
 import { SupabaseStore, VIDEO_CLIPS_BUCKET, videoClipPath, type GenerationMetadata } from 'supabase-client';
 import { extractClipLandmarksIOS } from './iosExtraction';
+import { cacheReferenceStills } from './referenceStills';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.join(HERE, '..');
@@ -174,6 +175,21 @@ async function main() {
         extractionSource: 'ios_ondevice',
       });
       console.log(`    pose_extractions.id=${extraction.id} (extraction_source=ios_ondevice)`);
+
+      // Before archiving: this needs the clip where it still is. Stills are
+      // written next to the extraction row that keys them so the two cannot
+      // diverge - an extraction with no stills renders as "Not detected" in
+      // every COACH panel, which is how golf shipped. See referenceStills.ts.
+      await cacheReferenceStills({
+        store,
+        skill: SKILL_ID,
+        extractionId: extraction.id,
+        videoPath: mp4Path,
+        fps: analysis.fps,
+        landmarks: frames,
+        phases: analysis.phases,
+        side: analysis.side,
+      });
 
       archive(mp4Path, txtFiles);
       ingested++;

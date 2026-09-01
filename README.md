@@ -138,7 +138,14 @@ npm run ingest-references <skillId>       # deprecated: Python extraction, for c
 
 Both read the same inbox, upload the same way, and rebuild the band from
 `source='synthetic'` clips only - they differ purely in which extractor
-produces the landmarks. `scripts/analyze-attempt -- --dry-run` runs the
+produces the landmarks. Both also cache each clip's skeleton stills into
+`rendered-frames` as part of ingestion (`scripts/referenceStills.ts`), which
+is what the app's COACH panels display. That used to be a separate manual
+`npm run render-frames <skill>` step, and skipping it produced a skill that
+ingested, banded and analyzed perfectly while showing "Not detected" in every
+COACH panel - `render-frames` remains the backfill for clips ingested before
+this, and the recovery if a render fails mid-ingest (it warns, it never fails
+the ingest over it). `scripts/analyze-attempt -- --dry-run` runs the
 (deprecated) Python attempt path against a downloaded clip for local
 rehearsal; the app itself extracts on-device, not through this script.
 

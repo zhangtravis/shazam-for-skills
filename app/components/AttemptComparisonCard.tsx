@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import type { AttemptView, DrillContent, SkillContent } from '../lib/api';
 import { groupDiffByPhase } from '../lib/metricInfo';
+import { FALLBACK_STILL_ASPECT, stillAspect } from '../lib/stillAspect';
 import { colors, layout, radii, spacing, type } from '../theme';
 import DrillCard from './DrillCard';
 import MetricRow from './MetricRow';
@@ -102,10 +103,11 @@ export default function AttemptComparisonCard({
         return (
           <View key={phase} style={styles.phaseBlock}>
             <Text style={type.label}>{PHASE_LABEL[phase] ?? phase}</Text>
-            <View style={styles.stillsRow}>
-              <Still uri={attempt.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null} tag="YOU" size={size} />
-              <Still uri={attempt.reference?.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null} tag="COACH" size={size} />
-            </View>
+            <PhaseStills
+              youUri={attempt.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null}
+              coachUri={attempt.reference?.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null}
+              size={size}
+            />
             {diffs ? (
               <View style={styles.metrics}>
                 {diffs.map(({ name, diff }) => (
@@ -165,17 +167,64 @@ function PendingRow({ label }: { label: string }) {
   );
 }
 
-function Still({ uri, tag, size }: { uri: string | null; tag: string; size: 'compact' | 'featured' }) {
+/**
+ * One phase's YOU/COACH pair, sized to the footage rather than to a constant.
+ *
+ * The aspect ratio used to be a hardcoded `9/16`, which is exactly
+ * basketball's reference clips (720x1280) and exactly wrong for golf's
+ * (1280x720): `contentFit="cover"` into a portrait box keeps only
+ * 0.5625/1.778 = 32% of a landscape frame's width, so the club, the hands
+ * and half the swing were cropped out of every still. Same
+ * basketball-shaped-constant family as the hardcoded phase lists.
+ *
+ * Both stills share ONE aspect, taken from the user's own footage, so the
+ * pair stays visually aligned instead of going ragged when the athlete's
+ * clip and the reference clip were filmed in different orientations.
+ * `contentFit` is `contain` regardless: a coaching still that crops the
+ * athlete's feet or club out of frame is worse than one with a letterbox.
+ */
+function PhaseStills({ youUri, coachUri, size }: { youUri: string | null; coachUri: string | null; size: 'compact' | 'featured' }) {
+  const [aspect, setAspect] = useState(FALLBACK_STILL_ASPECT);
+  return (
+    <View style={styles.stillsRow}>
+      <Still uri={youUri} tag="YOU" size={size} aspect={aspect} onAspect={setAspect} />
+      <Still uri={coachUri} tag="COACH" size={size} aspect={aspect} />
+    </View>
+  );
+}
+
+function Still({
+  uri,
+  tag,
+  size,
+  aspect,
+  onAspect,
+}: {
+  uri: string | null;
+  tag: string;
+  size: 'compact' | 'featured';
+  aspect: number;
+  onAspect?: (aspect: number) => void;
+}) {
   const [failed, setFailed] = useState(false);
   const showFallback = failed || !uri;
   return (
-    <View style={[styles.still, size === 'featured' && styles.stillFeatured]}>
+    <View style={[styles.still, { aspectRatio: aspect }, size === 'featured' && styles.stillFeatured]}>
       {showFallback ? (
         <View style={styles.stillFallback}>
           <Text style={styles.stillFallbackText}>{uri ? "Still didn't load" : 'Not detected'}</Text>
         </View>
       ) : (
-        <Image source={{ uri }} style={styles.stillImage} contentFit="cover" onError={() => setFailed(true)} />
+        <Image
+          source={{ uri }}
+          style={styles.stillImage}
+          contentFit="contain"
+          onError={() => setFailed(true)}
+          onLoad={({ source }) => {
+            const measured = stillAspect(source?.width, source?.height);
+            if (measured !== null) onAspect?.(measured);
+          }}
+        />
       )}
       <View style={styles.tag}>
         <Text style={type.label}>{tag}</Text>
@@ -198,7 +247,9 @@ const styles = StyleSheet.create({
   ribbonText: { ...type.label, color: colors.chalk },
   phaseBlock: { gap: spacing.sm },
   stillsRow: { flexDirection: 'row', gap: spacing.sm },
-  still: { flex: 1, aspectRatio: 9 / 16, borderRadius: radii.still, overflow: 'hidden', backgroundColor: colors.court, maxHeight: 160 },
+  // No aspectRatio here - PhaseStills supplies it per pair, from the real
+  // still's own dimensions. maxHeight only bites on portrait footage.
+  still: { flex: 1, borderRadius: radii.still, overflow: 'hidden', backgroundColor: colors.court, maxHeight: 160 },
   stillFeatured: { maxHeight: 280 },
   stillImage: { flex: 1 },
   stillFallback: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.sm },

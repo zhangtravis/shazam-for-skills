@@ -6,36 +6,36 @@
      3. Nothing enters "Works today" without the command that verified it.
      4. Never commit a conflict marker. -->
 
-**Last updated:** 2026-09-01 · Travis (agent): **the app can submit a golf attempt AS golf.**
-`/v1/skills/:id/content` now serves a `definition` (analyzeAttempt's 4th arg) and the record
-screen has a skill picker. Earlier same day: "stuck on Uploading" was `api`'s 1 MiB body limit —
-`submit-extraction` carries ~5 KB of landmarks per frame, so any clip past ~7s at 30fps 413'd
-mid-upload and the app, having no request timeout, hung instead of showing it. See SESSION-NOTES.
+**Last updated:** 2026-09-01 · Travis (agent): golf works on the phone now. Three fixes today —
+`api`'s 1 MiB body limit (any clip past ~7s 413'd mid-upload and the app hung), the app analyzing
+every attempt with basketball's defaults, and golf's COACH panels being empty because **no ingest
+path had ever rendered reference stills**. Stills also no longer crop. See SESSION-NOTES.
 
 ## Works today
 
 - **Extraction runs on-device via the official MediaPipe iOS SDK**, same Swift code on Mac
-  (`mac-reference-harness/`, ingested all 5 golf clips) and iPhone (`app/modules/pose-extractor`);
-  Python deprecated. Xcode 16.2 needs the iOS 18.3 runtime.
+  (`mac-reference-harness/`) and iPhone (`app/modules/pose-extractor`); Python deprecated.
 - **`golf-iron-swing` resolves purely from JSON, no skill-id branching anywhere.** Ingested +
   banded (`cd scripts && npx tsx ingestReferencesIOS.ts golf-iron-swing` → 5/5). **Proven END TO
-  END on real golf video** via `devtools/review` live-run (`rory-0s-7s`): `address=24 top=70
-  impact=102 finish=143`, `4/4 stills`, `complete`.
+  END on real golf video** via `devtools/review`: `address=24 top=70 impact=102 finish=143`, 4/4.
 - **The app analyzes each skill as itself.** `/v1/skills/:id/content` serves `definition`
-  (`frameSignals`/`phases`/`metrics`/`validity`); `analyzeOnDevice` requires it. Real stored golf
-  extraction: `address=25 top=70 impact=102 finish=143`, where the old `undefined` fallback THREW.
-  Basketball byte-identical. Picker on the preview stage, remembered (`app/lib/skillPreference.ts`).
+  (`frameSignals`/`phases`/`metrics`/`validity`); `analyzeOnDevice` requires it. Real golf
+  extraction: `address=25 top=70 impact=102 finish=143`, where old `undefined` THREW; basketball
+  byte-identical. Picker on the preview stage (`app/lib/skillPreference.ts`).
 - **A full-length attempt survives `submit-extraction`.** 16 MiB `bodyLimit` on that route only,
-  every other route at Fastify's 1 MiB (real socket: 20s@60fps = 5.33 MiB → 200; `/v1/attempts` at
-  2 MiB → 413). Clips capped at 20s on BOTH paths (`app/lib/clipDuration.ts`; iOS ignores
-  `videoMaxDuration` on a library pick).
+  others at Fastify's 1 MiB (real socket: 20s@60fps = 5.33 MiB → 200; `/v1/attempts` 2 MiB → 413).
+  Clips capped at 20s on BOTH paths (`app/lib/clipDuration.ts`; iOS ignores `videoMaxDuration`).
+- **Reference (COACH) stills are cached BY ingestion** (`scripts/referenceStills.ts`), not a
+  separate `render-frames` run — that being manual is why golf's COACH panels were empty. Golf
+  backfilled, verified through the real route (4/4 urls). Stills size to the real image
+  (`app/lib/stillAspect.ts`): basketball's are 720x1280, golf's 1280x720 — never assume an aspect.
 - **Attempt video never uploads (ADR 0015)** — only 4 on-device JPEGs, to `attempt-stills`.
   **Laterality (#42) fixed** (5% margin, tail trimmed): 6/8 clips confident, 2 abstain — replace.
 - Server never trusts client-computed diffs. Also still true: progressive rendering (ADR 0013),
   RLS reasserted (#3), #41 phase detection fixed. Migrations `0001`-`0010` applied.
-- `pipeline` 237, `skill-registry` 32, `reference-bands` 14, `scripts` 40, `coach` 40,
-  `supabase-client` 7, `api` 28, `workers` 18, `app` 44 — all passing. `tsc` clean except
-  `api/test/attempts.test.ts:13` (pre-existing stale mock, `54e5216`).
+- `pipeline` 237, `skill-registry` 32, `reference-bands` 14, `scripts` 43, `coach` 40,
+  `supabase-client` 7, `api` 28, `workers` 18, `app` 47 — all passing. `tsc` clean except
+  `attempts.test.ts:13` (`54e5216`) and `verifyRotationHandling.ts` (`5279ab3`), both pre-existing.
 
 ## Not built yet
 
