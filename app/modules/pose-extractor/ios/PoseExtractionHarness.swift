@@ -37,40 +37,10 @@ enum PoseExtractionHarness {
     /// float-equality bet on values the framework never promised to be exact.
     ///
     /// An unrotated track (identity transform) yields `.up`, which is why
-    /// applying this unconditionally is safe for the reference-clip path too -
+    /// consulting this unconditionally is safe for the reference-clip path too -
     /// `mac-reference-harness` shares this exact source file (via project.yml,
     /// not a copy) and ingests landscape YouTube footage, where this is a
     /// no-op.
-    /// Maps one normalised landmark from the DECODED BUFFER's coordinate space
-    /// into DISPLAY space.
-    ///
-    /// Needed because `orientation` on `MPImage` only tells MediaPipe how to
-    /// rotate the image before inference ("inference will be performed on a
-    /// rotated copy" - MPPImage.h); the landmarks it returns are still
-    /// expressed against the ORIGINAL, unrotated buffer. Measured on a real
-    /// clip: passing the orientation alone lifted detection from 102/130 to
-    /// 235/240 frames, and left every coordinate sideways.
-    ///
-    /// Display space is what the rest of the system already assumes:
-    /// `naturalSize` above (preferredTransform applied), the phase stills
-    /// (`AVAssetImageGenerator.appliesPreferredTrackTransform = true`), and
-    /// every vertical-axis metric in `pipeline` - wrist height, elbow flare
-    /// "from vertical" - which measure against the wrong axis otherwise.
-    /// `.right` means the stored data is rotated 90 degrees CLOCKWISE from
-    /// upright, so correcting it is a COUNTER-clockwise rotation - which maps
-    /// (x, y) to (y, 1 - x), not (1 - y, x). Getting this backwards produces
-    /// an upright skeleton that is upside down and mirrored, which is what the
-    /// first cut of this function did (caught by tmpRotationFixTest against
-    /// the same footage stored both ways).
-    static func toDisplaySpace(x: Double, y: Double, orientation: UIImage.Orientation) -> (x: Double, y: Double) {
-        switch orientation {
-        case .right: return (y, 1 - x)
-        case .left: return (1 - y, x)
-        case .down: return (1 - x, 1 - y)
-        default: return (x, y)
-        }
-    }
-
     static func displayOrientation(of transform: CGAffineTransform) -> UIImage.Orientation {
         let degrees = Int(round(atan2(transform.b, transform.a) * 180 / .pi))
         switch ((degrees % 360) + 360) % 360 {
@@ -78,6 +48,71 @@ enum PoseExtractionHarness {
         case 180: return .down
         case 270: return .left
         default: return .up
+        }
+    }
+
+    /// Rotates decoded frames into upright, correctly-sized buffers before they
+    /// reach MediaPipe.
+    ///
+    /// We do this ourselves rather than passing `orientation:` to `MPImage`,
+    /// which looks like the obvious fix and is not. Measured on a real
+    /// library-picked iPhone clip (1280x720 buffer, rotation -90), same
+    /// footage, same build, only this line differing:
+    ///
+    ///   raw buffer, no orientation  -> 102/130 frames, coherent but SIDEWAYS
+    ///   MPImage(orientation:)       ->  77/130 frames, subject collapsed small
+    ///   rotate here, orientation up -> see verifyRotationHandling.ts
+    ///
+    /// The middle row is the trap: MediaPipe rotates the image for inference
+    /// but appears to fit the result back into the ORIGINAL canvas dimensions,
+    /// so a 720x1280 upright frame is squeezed into 1280x720 - the subject
+    /// shrinks by ~0.56 and detection drops. No coordinate transform recovers
+    /// that, because the scale and letterbox offset are not reported.
+    ///
+    /// Rotating here sidesteps all of it: MediaPipe receives a genuine
+    /// 720x1280 upright frame, so its normalised landmarks are already in
+    /// display space - the space the phase stills
+    /// (`AVAssetImageGenerator.appliesPreferredTrackTransform = true`) and
+    /// every vertical-axis metric in `pipeline` already assume.
+    private final class FrameRotator {
+        private let context: CIContext
+        private let pool: CVPixelBufferPool
+        private let exifOrientation: Int32
+
+        /// - Returns: nil for an unrotated track, so the no-op case keeps the
+        ///   original zero-copy path rather than paying for a render per frame.
+        init?(orientation: UIImage.Orientation, uprightWidth: Int, uprightHeight: Int) {
+            switch orientation {
+            case .right: exifOrientation = 6
+            case .left: exifOrientation = 8
+            case .down: exifOrientation = 3
+            default: return nil
+            }
+            context = CIContext(options: [.useSoftwareRenderer: false])
+
+            let attributes: [String: Any] = [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: uprightWidth,
+                kCVPixelBufferHeightKey as String: uprightHeight,
+                kCVPixelBufferIOSurfacePropertiesKey as String: [:],
+            ]
+            var created: CVPixelBufferPool?
+            guard CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &created) == kCVReturnSuccess,
+                  let pool = created else {
+                return nil
+            }
+            self.pool = pool
+        }
+
+        func upright(_ source: CVPixelBuffer) throws -> CVPixelBuffer {
+            var rotated: CVPixelBuffer?
+            guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &rotated) == kCVReturnSuccess,
+                  let destination = rotated else {
+                throw NSError(domain: "PoseExtractionHarness", code: 4,
+                              userInfo: [NSLocalizedDescriptionKey: "could not allocate a rotated frame buffer"])
+            }
+            context.render(CIImage(cvPixelBuffer: source).oriented(forExifOrientation: exifOrientation), to: destination)
+            return destination
         }
     }
 
@@ -115,19 +150,19 @@ enum PoseExtractionHarness {
         // a landscape pixel buffer plus a `preferredTransform` on the track
         // meaning "rotate this for display". AVAssetReader hands back the raw,
         // untransformed buffer, so without this MediaPipe sees the subject
-        // lying on their side. That is exactly what shipped: stills were
-        // upright (PoseExtractorModule's generator sets
-        // appliesPreferredTrackTransform = true) while landmarks came back in
-        // the rotated frame, so every skeleton overlay was drawn sideways -
-        // and detection itself dropped to 102/130 frames on a real clip,
-        // because the model expects upright humans.
+        // lying on their side. That is what shipped: stills were upright
+        // (PoseExtractorModule's generator sets appliesPreferredTrackTransform
+        // = true) while landmarks came back in the rotated frame, so every
+        // skeleton overlay drew sideways, detection ran at 102/130 frames on a
+        // real clip, and every vertical-axis metric measured the wrong axis.
         //
-        // Passing the orientation rather than rotating the buffer ourselves
-        // keeps this a no-copy fix: MediaPipe applies it internally and
-        // returns landmarks already normalised to the UPRIGHT frame, which is
-        // the space `naturalSize` above (transform applied) and every
-        // downstream consumer already assumes.
-        let orientation = Self.displayOrientation(of: track.preferredTransform)
+        // `rotator` is nil for an already-upright track, which is every
+        // reference clip - that path is unchanged and pays nothing.
+        let rotator = FrameRotator(
+            orientation: Self.displayOrientation(of: track.preferredTransform),
+            uprightWidth: width,
+            uprightHeight: height
+        )
 
         // AVAssetReader does ONE sequential decode pass with no seeking -
         // deliberately, matching extract_poses.py's own top comment
@@ -167,16 +202,16 @@ enum PoseExtractionHarness {
                 continue
             }
             let timestampMs = frameTimestampMs(frameIdx: frameIdx, fps: fps)
-            let mpImage = try MPImage(pixelBuffer: pixelBuffer, orientation: orientation)
+            let uprightBuffer = try rotator?.upright(pixelBuffer) ?? pixelBuffer
+            let mpImage = try MPImage(pixelBuffer: uprightBuffer)
 
             do {
                 let result = try poseLandmarker.detect(videoFrame: mpImage, timestampInMilliseconds: timestampMs)
                 if let imageLandmarks = result.landmarks.first, let worldLandmarks = result.worldLandmarks.first {
-                    let image = imageLandmarks.map { landmark -> [Double] in
-                        let point = Self.toDisplaySpace(x: Double(landmark.x), y: Double(landmark.y), orientation: orientation)
-                        // z is depth, unaffected by an in-plane rotation.
-                        return [point.x, point.y, Double(landmark.z), Double(landmark.visibility ?? 0)]
-                    }
+                    // No coordinate mapping: the buffer handed to MediaPipe is
+                    // already upright and correctly sized, so these normalised
+                    // landmarks are display-space as they stand.
+                    let image = imageLandmarks.map { [Double($0.x), Double($0.y), Double($0.z), Double($0.visibility ?? 0)] }
                     let world = worldLandmarks.map { [Double($0.x), Double($0.y), Double($0.z)] }
                     results.append(FrameResult(frameIdx: frameIdx, timestampMs: timestampMs, detected: true, image: image, world: world))
                 } else {
