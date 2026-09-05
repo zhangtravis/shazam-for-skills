@@ -10,7 +10,7 @@ export function registerReferenceRoutes(app: FastifyInstance, store: SupabaseSto
     const clips = await store.getVideoClips(skill, 'reference');
     const views = await Promise.all(
       clips.map(async (clip) => {
-        const extraction = await store.getLatestPoseExtraction(clip.id);
+        const extraction = await store.getLatestPoseExtractionSummary(clip.id);
         const [videoUrl, stillUrls] = await Promise.all([
           videoUrlFor(store, clip.storage_path),
           extraction ? stillUrlsFor(store, skill, extraction.id, extraction.key_frames) : Promise.resolve(null),

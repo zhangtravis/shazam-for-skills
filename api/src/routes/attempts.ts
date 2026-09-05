@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify';
-import { SupabaseStore, QueueStore, ATTEMPT_STILLS_BUCKET, videoClipPath, attemptStillPath, type AttemptEvaluationRow, type VideoClipRow } from 'supabase-client';
+import { SupabaseStore, QueueStore, ATTEMPT_STILLS_BUCKET, videoClipPath, attemptStillPath, type AttemptEvaluationRow, type PoseExtractionSummary, type VideoClipRow } from 'supabase-client';
 import { analyzeAttempt, type FrameLandmarks, type LateralityConfig, type Phase, type Phases } from 'pipeline';
 import { loadSkill } from 'skill-registry';
-import { stillUrlsFor, videoUrlFor } from '../media.js';
+import { stillUrlsFor, stillUrlsForMany, videoUrlFor, videoUrlsFor } from '../media.js';
 
 const EVALUATE_JOBS_QUEUE = 'evaluate_jobs';
 const RENDER_STILLS_JOBS_QUEUE = 'render_stills_jobs';
@@ -82,7 +82,7 @@ interface AttemptView {
 async function loadReferenceMedia(store: SupabaseStore, skill: string): Promise<AttemptView['reference']> {
   const clip = await store.getPrimaryReferenceClip(skill);
   if (!clip) return null;
-  const extraction = await store.getLatestPoseExtraction(clip.id);
+  const extraction = await store.getLatestPoseExtractionSummary(clip.id);
   const [videoUrl, stillUrls] = await Promise.all([
     videoUrlFor(store, clip.storage_path),
     extraction ? stillUrlsFor(store, skill, extraction.id, extraction.key_frames) : Promise.resolve(null),
@@ -105,21 +105,39 @@ async function buildAttemptView(
   reference: AttemptView['reference'],
   knownEvaluation?: AttemptEvaluationRow | null,
 ): Promise<AttemptView> {
-  const extraction = await store.getLatestPoseExtraction(clip.id);
+  const extraction = await store.getLatestPoseExtractionSummary(clip.id);
   const [videoUrl, stillUrls] = await Promise.all([
     videoUrlFor(store, clip.storage_path),
     extraction ? stillUrlsFor(store, clip.skill, extraction.id, extraction.key_frames) : Promise.resolve(null),
   ]);
 
-  let diffs: unknown = null;
-  let coachOutput: unknown = null;
+  let evaluation: AttemptEvaluationRow | null = null;
   if (extraction) {
-    const evaluation = knownEvaluation !== undefined ? knownEvaluation : await store.getAttemptEvaluationByExtractionId(extraction.id);
-    if (evaluation) {
-      diffs = evaluation.diffs;
-      coachOutput = evaluation.coach_output;
-    }
+    evaluation = knownEvaluation !== undefined ? knownEvaluation : await store.getAttemptEvaluationByExtractionId(extraction.id);
   }
+
+  return assembleAttemptView({ clip, extraction, videoUrl, stillUrls, evaluation, reference });
+}
+
+/**
+ * The pure half of `buildAttemptView` - given everything already fetched,
+ * shape the response. Split out so the history list can fetch in BATCH (one
+ * query for every clip, one signing request for every still) and still
+ * produce byte-identical rows, instead of the list and single-attempt
+ * endpoints growing two subtly different notions of an attempt.
+ */
+function assembleAttemptView({
+  clip, extraction, videoUrl, stillUrls, evaluation, reference,
+}: {
+  clip: VideoClipRow;
+  extraction: PoseExtractionSummary | null;
+  videoUrl: string | null;
+  stillUrls: Partial<Record<Phase, string | null>> | null;
+  evaluation: AttemptEvaluationRow | null;
+  reference: AttemptView['reference'];
+}): AttemptView {
+  const diffs = extraction && evaluation ? evaluation.diffs : null;
+  const coachOutput = extraction && evaluation ? evaluation.coach_output : null;
 
   return {
     attemptId: clip.id,
@@ -250,18 +268,45 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
     const { skill, limit } = req.query;
     if (!skill) return reply.code(400).send({ error: 'missing ?skill=' });
 
+    // Batched end to end: this used to cost 176 Supabase round trips for 21
+    // attempts (110 of them one-still-at-a-time signing) and ~4s. Everything
+    // below is a fixed number of requests regardless of how many attempts
+    // come back - see the "bounded round trips" test in api/test.
     const evaluations = await store.listAttemptEvaluationsForSkill(skill, limit ? Number(limit) : 50);
-    const reference = await loadReferenceMedia(store, skill);
+    // `clipId` rides along on each evaluation from the join that already
+    // filtered by skill, so no per-row extraction lookup is needed to find it.
+    const clipIds = evaluations.map((evaluation) => evaluation.clipId);
 
-    const pairs = await Promise.all(
-      evaluations.map(async (evaluation) => {
-        const extraction = await store.getPoseExtractionById(evaluation.pose_extraction_id);
-        const clip = extraction ? await store.getVideoClipById(extraction.clip_id) : null;
-        return clip ? { clip, evaluation } : null;
+    const [reference, clipsById, extractionsByClip] = await Promise.all([
+      loadReferenceMedia(store, skill),
+      store.getVideoClipsByIds(clipIds),
+      store.getLatestPoseExtractionSummariesForClips(clipIds),
+    ]);
+
+    const rows = evaluations
+      .map((evaluation) => ({ evaluation, clip: clipsById.get(evaluation.clipId) }))
+      .filter((row): row is { evaluation: (typeof evaluations)[number]; clip: VideoClipRow } => !!row.clip);
+
+    const [videoUrls, stillUrlsByClip] = await Promise.all([
+      videoUrlsFor(store, rows.map(({ clip }) => clip.storage_path)),
+      stillUrlsForMany(
+        store,
+        rows.flatMap(({ clip }) => {
+          const extraction = extractionsByClip.get(clip.id);
+          return extraction ? [{ key: clip.id, skill: clip.skill, extractionId: extraction.id, phases: extraction.key_frames }] : [];
+        }),
+      ),
+    ]);
+
+    const views = rows.map(({ clip, evaluation }) =>
+      assembleAttemptView({
+        clip,
+        extraction: extractionsByClip.get(clip.id) ?? null,
+        videoUrl: videoUrls.get(clip.storage_path) ?? null,
+        stillUrls: stillUrlsByClip.get(clip.id) ?? null,
+        evaluation,
+        reference,
       }),
-    );
-    const views = await Promise.all(
-      pairs.filter((p): p is NonNullable<typeof p> => !!p).map(({ clip, evaluation }) => buildAttemptView(store, clip, reference, evaluation)),
     );
 
     return reply.send(views);

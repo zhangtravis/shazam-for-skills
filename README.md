@@ -73,9 +73,9 @@ real vs. a named interim stand-in.
    → coaching → stills stream in live. It does **not** watch files: restart it
    after changing code, or you will verify a stale build.
 
-7. **Adding a new sport?** Don't improvise it - use the
-   `adding-a-sport-skill` skill. See "Adding a new sport" at the bottom of
-   this file.
+7. **Adding a new movement** - a golf swing, a barbell squat, anything with
+   a body and one repetition? Don't improvise it: use the `adding-a-movement`
+   skill. See "Adding a new movement" at the bottom of this file.
 
 ## Setup
 
@@ -241,15 +241,22 @@ all. Getting to a real device build is blocked; `STATE.md` § Blocked has the
 current status.
 
 
-## Adding a new sport
+## Adding a new movement
 
-A new sport is a JSON declaration plus additions to the shared vocabulary -
+**On the word "skill".** This repo calls the coached thing a *skill*
+(`content/skills/*.json`, `skill-registry`, `SkillDefinition`), which collides
+with Claude Code's own meaning of the word. This section says **movement** for
+the product-domain thing and reserves *skill* for the Claude Code artifact.
+Nothing has to be athletic - the pipeline needs a body, one repetition, and a
+camera, not a sport.
+
+A new movement is a JSON declaration plus additions to the shared vocabulary -
 never a branch on skill id inside `pipeline/`
 (`docs/decisions/0016-skill-registry-verdict.md`). The workflow for getting
 there is packaged as a skill, built from what `golf-iron-swing` actually cost:
 
 ```
-.claude/skills/adding-a-sport-skill/
+.claude/skills/adding-a-movement/
   SKILL.md                        the 9-phase workflow, one gate per phase
   references/vocabulary.md        every declarable field, and what validateSkill enforces
   references/traps.md             what has already gone wrong, with the measured evidence
@@ -259,9 +266,9 @@ there is packaged as a skill, built from what `golf-iron-swing` actually cost:
 ### Using it
 
 **In Claude Code** (either machine - it is committed, so both sessions get it):
-ask for the work in plain language - *"add a tennis groundstroke skill"*,
+ask for the work in plain language - *"add a tennis groundstroke"*,
 *"golf's phase detection misfires on this clip"* - and the skill is picked up
-by its description. To force it, invoke it by name: `adding-a-sport-skill`.
+by its description. To force it, invoke it by name: `adding-a-movement`.
 Announce it and follow it in order; each phase has a gate that must pass
 before the next one starts.
 
@@ -286,20 +293,20 @@ through `devtools/review` · `8` `STATE.md` / `SESSION-NOTES.md` / `Closes #N`.
 Do them in that order. Phase 2 is what decides whether the skill works at all,
 and it is the one people skip.
 
-The two commands that prove a sport exists at all:
+The two commands that prove a movement exists at all:
 
 ```
 npx tsx -e "import {loadSkill} from 'skill-registry'; console.log(loadSkill('<id>').name)"
 npm test --workspace pipeline
 ```
 
-**Phases resolving is not the sport working.** Golf resolved all four phases
+**Phases resolving is not the movement working.** Golf resolved all four phases
 correctly for days while producing zero coaching and zero stills, and still
 reported `processing_status='complete'`. That is what phase 7 exists to catch.
 
 ### Known gap
 
 `app/components/AttemptComparisonCard.tsx` still holds a `PHASE_LABEL` map of
-basketball's four phase names and falls back to the raw id, so a new sport
+basketball's four phase names and falls back to the raw id, so a new movement
 renders raw phase ids in the app - unpolished, not wrong. `PhaseDecl` has no
 `label` field yet.

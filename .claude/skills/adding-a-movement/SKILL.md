@@ -1,13 +1,20 @@
 ---
-name: adding-a-sport-skill
-description: Use when adding a new physical skill to this repo (tennis groundstroke, barbell squat, golf iron swing) - authoring content/skills/<id>.json, extending the phase/measurement/metric vocabulary a new sport needs, ingesting its reference clips, or debugging phase detection that works on basketball but misfires on another sport.
+name: adding-a-movement
+description: Use when adding a new coachable movement to this repo (tennis groundstroke, barbell squat, golf iron swing, or any non-sport motion) - authoring content/skills/<id>.json, extending the phase/measurement/metric vocabulary the movement needs, ingesting its reference clips, or debugging phase detection that works on basketball but misfires on another movement.
 ---
 
-# Adding a sport skill
+# Adding a movement
 
 ## Overview
 
-A new sport is **a JSON declaration plus additions to the shared vocabulary**. It is never a
+**Naming, first.** This repo calls the thing being coached a *skill*
+(`content/skills/*.json`, `skill-registry`, `SkillDefinition`) - the same word Claude Code uses
+for the file you are reading. To keep them apart, this document says **movement** for the
+product-domain thing: a golf iron swing, a barbell squat, a violin bow stroke. Nothing about
+the motion has to be athletic; the pipeline only requires a body, one repetition, and a camera.
+The files on disk still say `skill`, and that is the name to use in code.
+
+A new movement is **a JSON declaration plus additions to the shared vocabulary**. It is never a
 branch on skill id inside `pipeline/` - that is the stated failure condition of the whole
 registry bet (`docs/decisions/0016-skill-registry-verdict.md`). If you find yourself writing
 `if (skill.id === ...)` anywhere in `pipeline/`, stop and redesign the declaration.
@@ -24,7 +31,7 @@ can and cannot express), `references/vocabulary.md` (what is declarable today),
 
 | Phase | Output | Gate before moving on |
 |---|---|---|
-| 0. Expressibility | go / no-go against ADR 0016's four limits | The sport fits, in writing |
+| 0. Expressibility | go / no-go against ADR 0016's four limits | The movement fits, in writing |
 | 1. Clips | 2 committed pose fixtures + 5-6 curated reference clips | You watched every clip |
 | 2. Ground truth | hand-read phase frames, smoothing sweep, metric spread | Numbers written down |
 | 3. Vocabulary | new measurements/strategies/metric fields, TDD | `npm test --workspace pipeline` green, basketball byte-identical |
@@ -36,7 +43,7 @@ can and cannot express), `references/vocabulary.md` (what is declarable today),
 
 ---
 
-## Phase 0 - Is the sport expressible?
+## Phase 0 - Is the movement expressible?
 
 Answer all four in writing before touching a file. Each is a hard limit today, not a
 preference (ADR 0016 § Scope of the claim):
@@ -75,7 +82,7 @@ Make the committed fixtures with the deprecated-but-working Python extractor:
 ```bash
 extractor/.venv/bin/python extractor/extract_poses.py \
   scripts/harvest-inbox/<label>/<clip>.mp4 \
-  --out pipeline/test/fixtures/real-clip-<sport>-<view>-<name>.json
+  --out pipeline/test/fixtures/real-clip-<movement>-<view>-<name>.json
 ```
 
 Expect `N/N frames detected (WxH @ FPSfps)` on stderr. Anything short of 100% detection means
@@ -205,7 +212,7 @@ Then re-run basketball on `flow-2026-08-02-right.mp4` as a regression. It must b
 **Be honest about what this proves.** The live-run uses the deprecated Python extractor and
 calls the pipeline in-process. It does not exercise `app/`'s on-device capture or the
 `api` -> `evaluate_jobs` -> `coachWorker` queue. Say so in STATE.md rather than claiming the
-sport is live.
+movement is live.
 
 ## Phase 8 - Handoff
 
@@ -219,8 +226,8 @@ npm run check-state --workspace scripts
 - Rewrite `STATE.md` to match reality. Nothing enters "Works today" without the command and
   its observed output.
 - Prepend one `SESSION-NOTES.md` entry. "What this means for you" is the only part that cannot
-  be reconstructed from `git log` - name every new vocabulary primitive, because the next sport
-  can use it.
+  be reconstructed from `git log` - name every new vocabulary primitive, because the next
+  movement can use it.
 - `Closes #N` in the commit message. Work lands on `main` directly (ADR 0008).
 
 ## Red flags - stop

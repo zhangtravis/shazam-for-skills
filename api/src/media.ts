@@ -25,15 +25,61 @@ export async function trySignedUrl(store: SupabaseStore, bucket: string, objectP
   }
 }
 
-/** `phases` is the extraction's own resolved `key_frames`, never a
- * hardcoded phase list: `renderedFramePath` is keyed by phase name, so any
- * other list signs URLs for objects that were never rendered and misses
- * every one that was. */
-export async function stillUrlsFor(store: SupabaseStore, skill: SkillId, extractionId: string, phases: Phases): Promise<Partial<Record<Phase, string | null>>> {
-  const entries = await Promise.all(
-    Object.keys(phases).map(async (phase) => [phase, await trySignedUrl(store, RENDERED_FRAMES_BUCKET, renderedFramePath(skill, extractionId, phase))] as const),
+/** One attempt's worth of stills to sign. `phases` is the extraction's own
+ * resolved `key_frames`, never a hardcoded phase list: `renderedFramePath`
+ * is keyed by phase name, so any other list signs URLs for objects that were
+ * never rendered and misses every one that was. */
+export interface StillUrlRequest {
+  /** Caller's own handle for this attempt - the returned map is keyed by it. */
+  key: string;
+  skill: SkillId;
+  extractionId: string;
+  phases: Phases;
+}
+
+/**
+ * Signs the stills for MANY attempts in a single storage request.
+ *
+ * One `createSignedUrl` per still meant five round trips per attempt - 110
+ * for a 21-attempt history page, which was most of that endpoint's ~4s. Every
+ * path across every attempt goes up in one call instead.
+ *
+ * A phase whose still could not be signed comes back `null`, exactly as it
+ * did per-call: an undetected key frame has no rendered image, and the app
+ * renders that as "Not detected" rather than an error.
+ */
+export async function stillUrlsForMany(
+  store: SupabaseStore,
+  requests: StillUrlRequest[],
+): Promise<Map<string, Partial<Record<Phase, string | null>>>> {
+  const paths = requests.flatMap((request) =>
+    Object.keys(request.phases).map((phase) => renderedFramePath(request.skill, request.extractionId, phase)),
   );
-  return Object.fromEntries(entries);
+  const signed = await store.createSignedUrls(RENDERED_FRAMES_BUCKET, paths, SIGNED_URL_TTL_SECONDS);
+
+  return new Map(
+    requests.map((request) => [
+      request.key,
+      Object.fromEntries(
+        Object.keys(request.phases).map((phase) => [
+          phase,
+          signed.get(renderedFramePath(request.skill, request.extractionId, phase)) ?? null,
+        ]),
+      ),
+    ]),
+  );
+}
+
+/** Single-attempt convenience over `stillUrlsForMany` - one implementation,
+ * two call shapes, so the batched and unbatched paths cannot drift. */
+export async function stillUrlsFor(store: SupabaseStore, skill: SkillId, extractionId: string, phases: Phases): Promise<Partial<Record<Phase, string | null>>> {
+  const urls = await stillUrlsForMany(store, [{ key: 'only', skill, extractionId, phases }]);
+  return urls.get('only') ?? {};
+}
+
+/** Signs many clips' videos in one request, keyed by storage path. */
+export async function videoUrlsFor(store: SupabaseStore, storagePaths: string[]): Promise<Map<string, string | null>> {
+  return store.createSignedUrls(VIDEO_CLIPS_BUCKET, storagePaths, SIGNED_URL_TTL_SECONDS);
 }
 
 export async function videoUrlFor(store: SupabaseStore, storagePath: string): Promise<string | null> {

@@ -6,6 +6,146 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-14 — Richard (tried the real device build, hit two real walls, then stress-tested the upload flow and found a real bug)
+
+**TL;DR:** Spent the first half of this session trying to get the app running on a real iPhone -
+first via EAS, then (your call, since we don't have a paid Apple Developer account) via local
+Xcode with a free personal team. Both are now confirmed, hard-blocked for independent reasons
+(details below) - neither is a quick fix. Rather than stop there, you asked me to stress-test the
+new video-upload-flow work some other way, using a demo video. I simulated the app's exact code
+path (real extraction, real native Swift stills-grabbing code, real API, real Supabase) end to
+end with two real clips, and found a genuine, previously-unexecuted bug: the on-device
+still-frame grabber was silently returning the same frame 4 times. Fixed and re-verified.
+
+**The two build walls, for the record**
+
+1. **Local Xcode** (`expo prebuild` + `xcodebuild`, with your personal Apple Team signing):
+   confirmed to fail on Swift Package Manager needing tools version 6.2, while this Mac's Xcode
+   16.2 only has 6.0 - and this hits identically for Simulator and device builds, so it's not a
+   signing issue at all. Fixing it needs macOS Tahoe 26 + Xcode 26 (a full OS upgrade) - I didn't
+   do this without asking first.
+2. **EAS build**: got as far as Apple ID login (using Travis's paid account, since ad-hoc
+   distribution to a real device needs one regardless of local toolchain issues) and stalled on a
+   stale Keychain password. Upgraded `eas-cli` (was several versions behind) in case that was the
+   real cause, but the login still needs Travis available to relay a 2FA code sent to his own
+   device - I couldn't push this further myself.
+
+**The bug, and how I found it without a device**
+
+Wrote a **standalone `swift` script** (`docs/ondevice-parity/verify-extract-stills.swift`) that
+runs the exact same `AVAssetImageGenerator` call as the app's native `extractStills` function, but
+as a plain script with no Xcode project - so it isn't blocked by wall #1 above. Ran it against a
+real demo clip at the 4 real phase timestamps `analyzeAttempt` had already computed for that clip.
+
+**All 4 output images were byte-identical.** `AVAssetImageGenerator`'s default tolerance
+(`.positiveInfinity` both directions) lets it snap every request to the nearest convenient
+keyframe for speed - for this clip, every one of the 4 requested timestamps snapped to the same
+frame. Every "phase" still in the app would have shown the same photo. Fixed with
+`requestedTimeToleranceBefore/After = .zero` in `PoseExtractorModule.swift`, re-ran the script -
+4 distinct images, each visually correct for its phase (checked the release frame by eye: ball
+mid-air, arm at full extension).
+
+**Then stress-tested the whole pipeline for real**, twice, with different clips: real MediaPipe
+extraction (via `mac-reference-harness`, the literal same Swift code the app uses) → real
+`submit-extraction` call → real corrected stills uploaded to real signed URLs → real
+`mocapWorker`/`coachWorker` runs, including a real Claude call → verified the rendered stills and
+flaw-callout circles were correct (including a real duplicate-timestamp case, where `setup` and
+`dip` land on the same frame - handled gracefully, not a bug) → cleaned up all test data
+afterward. Also found and fixed one small, real UI bug along the way: the upload-progress percent
+never reset between attempts, so a second upload would flash the previous attempt's leftover 100%
+before updating for real.
+
+**What this means for you**
+
+1. **The stills-extraction feature would have been completely broken on a real device** - every
+   attempt's 4 photos identical - and nothing short of an actual run would have caught it, since
+   it fails silently (no crash, no error, just wrong output). This is now fixed and independently
+   verified twice with different clips.
+2. **Building on a real device is still blocked**, but now for two specific, well-understood
+   reasons instead of one vague one - see STATE.md's "Blocked" section. The realistic paths
+   forward are: upgrade this Mac's OS (large, not attempted), get Travis to relay a 2FA code for
+   the stalled EAS login, or wait until either changes.
+3. **Cleaned up a few stray files this created**: a root-level `app.json`/`eas.json` got generated
+   by mistake during the EAS troubleshooting (wrong directory) and were deleted; `expo prebuild`
+   also flipped `app/package.json`'s `ios`/`android` scripts to the bare-workflow variants, which
+   I reverted since that's a real workflow decision, not mine to make unilaterally. `app/ios/` is
+   still on disk locally (gitignored) if you want to keep poking at the Xcode build yourself.
+4. **Found, incidentally**: real `mocap-worker`/`coach-worker` processes have been running in the
+   background on this machine since Sunday 10AM - not started by me. They picked up and processed
+   some of my test queue messages in real time alongside my own manual test runs (harmless -
+   idempotent, just created one duplicate DB row I had to clean up), but worth knowing they're
+   there if you didn't intend to leave them running.
+
+---
+
+## 2026-08-09 — Richard (quality pass: docs cleanup, laterality re-investigated, video stopped uploading)
+
+**TL;DR:** Same day as the two entries below, continued straight through on your request for a
+quality/correctness pass over everything from those two sessions. Four things landed: (1) every
+`.md` file describing the extraction architecture got checked and fixed where stale, (2) the
+on-device Swift/TS code got a real review pass (found and fixed a real bug, not just style), (3)
+the laterality fix got revisited and a genuinely important bug surfaced - 3 of the pipeline's own
+real-clip test fixtures had drifted from the current extractor - and (4) the attempt video now
+never reaches Supabase at all; only 4 small stills do. Everything below that could be tested
+without a real device build, was - including a real run against the live Supabase project, not
+just mocks.
+
+**Docs**
+
+- Root `CLAUDE.md`, `README.md`, and `docs/ARCHITECTURE.md` all still described Python/browser
+  extraction as current - all three rewritten. `docs/ARCHITECTURE.md`'s "Out of scope" section
+  used to call on-device extraction "a decided-against feature," the exact opposite of current
+  reality - replaced.
+- ADRs 0001, 0002, 0010, 0012, 0014 got their Status lines updated to point at ADR 0015 as the
+  decision that superseded or partially superseded them - their own Context/Decision text is
+  untouched, per this repo's "ADRs are historical, don't rewrite" rule.
+- New READMEs for `app/modules/pose-extractor/` and `mac-reference-harness/` - both were
+  undocumented production tools.
+
+**Laterality (#42) - a second, more important finding**
+
+Re-investigating this from scratch (visual frame inspection, occlusion-coverage analysis,
+comparing raw/canonical/trimmed landmark data directly) surfaced something bigger than the margin
+recalibration from earlier today: **3 of the 8 `pipeline/test/fixtures/real-clip-*.json` files had
+drifted from what the current `extract_poses.py` actually produces.** `right2` was the worst case
+- the checked-in fixture showed only 70/144 frames tracked (feeding a phantom "single_limb"
+laterality read and an entire family of tests asserting "loses tracking after 2.94s"); a fresh,
+independently-verified-deterministic extraction shows 144/144, fully tracked. All 3 stale fixtures
+were regenerated and every dependent test re-pinned to the corrected values. With correct data,
+6/8 clips resolve confidently and correctly (up from an effective 5/8 before). The remaining 2
+correctly abstain - traced to real, visually-confirmed issues in the source footage itself (a
+likely-mislabeled/ambiguous stock clip; a shooter whose arm is occluded for 60% of the clip), not
+an algorithm gap. A multi-signal combination approach was tested and explicitly rejected: it would
+have "fixed" both remaining clips but broken `free-throw-back`'s already-correct abstention.
+
+**Video stays local now**
+
+You asked for this explicitly: the attempt video should never reach Supabase, only the results of
+extraction/processing. Implemented: the app now extracts 4 raw JPEGs on-device at the phase
+timestamps (`app/modules/pose-extractor`'s new `extractStills`, using `AVAssetImageGenerator`) and
+uploads only those - to a new `attempt-stills` bucket (migration `0010`, applied). Both workers
+download from there instead of a video; the skeleton overlay is still drawn server-side (moving
+that on-device too is flagged as a future follow-up, not done). The "Upload & process" button/copy
+in the app is unchanged, per your instruction - only what happens underneath changed.
+
+**What this means for you**
+
+1. **Verified for real, not just typechecked**: I ran the actual flow against the live Supabase
+   project - created a real attempt, got real signed URLs back, uploaded real JPEGs, ran both
+   workers for real (including a real Claude call), confirmed the rendered stills looked correct,
+   and confirmed the raw stills were deleted after `'complete'`. Test data was cleaned up
+   afterward - nothing should be left in the live project from this.
+2. **`video_clips.storage_path` is now a placeholder for attempt rows** - the column is `not
+   null` so it still gets a well-formed value, but nothing is ever uploaded there anymore. Known,
+   documented debt (see `docs/ARCHITECTURE.md`'s data-model section), not an oversight. A real
+   fix is a schema migration, out of scope for this pass.
+3. **The 2 remaining laterality-fragile reference clips should be replaced**, not further
+   algorithm-tuned - see `ondevice-parity-findings.md`'s latest update for exactly which ones and
+   why.
+4. Still true from earlier today: the actual `app/` binary has never been built on this machine.
+
+---
+
 ## 2026-08-09 — Richard (laterality fix #42: root-caused and closed the flip mechanism)
 
 **TL;DR:** Same session as the on-device integration below, continued straight through per your

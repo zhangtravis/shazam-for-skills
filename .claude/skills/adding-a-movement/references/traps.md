@@ -104,7 +104,7 @@ error. All now derive the phase list from the **resolved** phases, deliberately 
 array literal.**
 
 **`app/components/AttemptComparisonCard.tsx` still holds a `PHASE_LABEL` map of basketball
-names**, falling back to the raw id. A new sport renders raw phase ids - unpolished, not
+names**, falling back to the raw id. A new movement renders raw phase ids - unpolished, not
 wrong. `PhaseDecl` has no `label` field yet.
 
 ## Verification
@@ -112,11 +112,12 @@ wrong. `PhaseDecl` has no `label` field yet.
 **`devtools/review` does not watch files.** A server left running since a previous session
 serves pre-fix code. Restart it after any change or you verify the wrong build.
 
-**Phases resolving is not the sport working.** Golf resolved phases correctly for days while
+**Phases resolving is not the movement working.** Golf resolved phases correctly for days while
 producing zero coaching (the empty `perPhaseFeedback` from `groupDiffByPhase`) and zero
 stills. Only the Phase 7 live-run catches that class.
 
 **The live-run does not prove the product path.** It uses the deprecated Python extractor and
 calls the pipeline in-process - not `app/`'s on-device capture, not the
 `api` -> `evaluate_jobs` -> `coachWorker` queue. Both remain unit-verified only, blocked on
-the `app/` binary. Write that distinction into STATE.md rather than claiming the sport is live.
+the `app/` binary. Write that distinction into STATE.md rather than claiming the movement is
+live.

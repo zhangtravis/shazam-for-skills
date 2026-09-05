@@ -26,6 +26,36 @@ export interface SupabaseStoreConfig {
 // service key only ever had one name here, so it needs no alias.
 const PUBLISHABLE_ENV_VARS = ['SUPABASE_PUBLISHABLE_KEY', 'SUPABASE_ANON_KEY'] as const;
 
+/**
+ * Every `pose_extractions` column except `landmarks`.
+ *
+ * `landmarks` is the raw per-frame image+world coordinates for the whole
+ * clip - measured at **2.73 MB for a 600-frame extraction**, against 0.6 KB
+ * for everything else in the row. Selecting it costs ~957ms per row versus
+ * ~177ms without, and nothing in `api/` reads it: the attempt and
+ * reference-clip views need only phases, metrics, side, fps and yaw.
+ *
+ * `GET /v1/attempts?skill=...&limit=50` fetched the full row TWICE per
+ * attempt and died with "canceling statement due to statement timeout".
+ * Postgres TOASTs the column out of line, so the row is cheap to FIND and
+ * expensive to RETURN - which is why an index does not help and only the
+ * projection does.
+ */
+export const POSE_EXTRACTION_SUMMARY_COLUMNS =
+  'id, clip_id, fps, canonical_yaw_degrees, shooting_side, side_corrected, key_frames, features, dtw_confidence, extraction_source, created_at';
+
+/** A `pose_extractions` row as the read paths see it - everything except the
+ * multi-megabyte `landmarks` array. Deliberately a distinct type from
+ * `PoseExtractionRow`: a caller that needs landmarks must not be handed one
+ * of these and discover the field is missing at runtime. */
+export type PoseExtractionSummary = Omit<PoseExtractionRow, 'landmarks'>;
+
+/** An attempt evaluation with the clip it belongs to already resolved. The
+ * query behind `listAttemptEvaluationsForSkill` joins through
+ * `pose_extractions` to filter by skill, so the clip id is already in the
+ * response - carrying it here saves the caller one lookup per row. */
+export type AttemptEvaluationWithClip = AttemptEvaluationRow & { clipId: string };
+
 function resolveKey(role: SupabaseRole, config: SupabaseStoreConfig): string {
   const key =
     role === 'anon'
@@ -189,8 +219,74 @@ export class SupabaseStore {
     return data;
   }
 
-  /** Most recent extraction for one clip - "current" per the versioning
-   * design (see supabase/migrations/0001_schema.sql's own comment). */
+  /** Most recent extraction for one clip, WITHOUT `landmarks` - "current"
+   * per the versioning design (see supabase/migrations/0001_schema.sql).
+   *
+   * Use this for anything that reads phases/metrics/side and does not draw a
+   * skeleton, which is every read path in `api/`. See
+   * POSE_EXTRACTION_SUMMARY_COLUMNS for what the full row costs. */
+  async getLatestPoseExtractionSummary(clipId: string): Promise<PoseExtractionSummary | null> {
+    const { data, error } = await this.client
+      .from('pose_extractions')
+      .select(POSE_EXTRACTION_SUMMARY_COLUMNS)
+      .eq('clip_id', clipId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) throw new Error(`getLatestPoseExtractionSummary: ${error.message}`);
+    return data as PoseExtractionSummary | null;
+  }
+
+  /** The newest extraction for each of many clips, WITHOUT `landmarks`, in
+   * ONE query - the batch form of `getLatestPoseExtractionSummary`, for the
+   * history list, which otherwise issues one query per attempt.
+   *
+   * Dedupes client-side for the same reason
+   * `getLatestPoseExtractionsForSkill` does: "distinct on (clip_id) order by
+   * created_at desc" is not expressible through the PostgREST client. The
+   * rows are ordered newest-first, so the first one seen per clip wins. Safe
+   * to fetch every extraction rather than just the newest because this
+   * projection excludes `landmarks` - a row here is ~0.6 KB, not 2.73 MB. */
+  async getLatestPoseExtractionSummariesForClips(clipIds: string[]): Promise<Map<string, PoseExtractionSummary>> {
+    if (clipIds.length === 0) return new Map();
+    const { data, error } = await this.client
+      .from('pose_extractions')
+      .select(POSE_EXTRACTION_SUMMARY_COLUMNS)
+      .in('clip_id', clipIds)
+      .order('created_at', { ascending: false });
+    if (error) throw new Error(`getLatestPoseExtractionSummariesForClips: ${error.message}`);
+    const byClip = new Map<string, PoseExtractionSummary>();
+    for (const row of (data ?? []) as unknown as PoseExtractionSummary[]) {
+      if (!byClip.has(row.clip_id)) byClip.set(row.clip_id, row);
+    }
+    return byClip;
+  }
+
+  /** Many clips in one query, keyed by id - the batch form of
+   * `getVideoClipById`. */
+  async getVideoClipsByIds(ids: string[]): Promise<Map<string, VideoClipRow>> {
+    if (ids.length === 0) return new Map();
+    const { data, error } = await this.client.from('video_clips').select('*').in('id', ids).order('created_at', { ascending: false });
+    if (error) throw new Error(`getVideoClipsByIds: ${error.message}`);
+    return new Map((data ?? []).map((row) => [row.id, row]));
+  }
+
+  /** One extraction by id, WITHOUT `landmarks` - same reasoning as
+   * `getLatestPoseExtractionSummary`. */
+  async getPoseExtractionSummaryById(id: string): Promise<PoseExtractionSummary | null> {
+    const { data, error } = await this.client
+      .from('pose_extractions')
+      .select(POSE_EXTRACTION_SUMMARY_COLUMNS)
+      .eq('id', id)
+      .maybeSingle();
+    if (error) throw new Error(`getPoseExtractionSummaryById: ${error.message}`);
+    return data as PoseExtractionSummary | null;
+  }
+
+  /** Most recent extraction for one clip, landmarks included. Only for
+   * callers that actually need every frame - mocapWorker and coachWorker
+   * draw skeleton overlays from them. Everything else wants
+   * `getLatestPoseExtractionSummary`. */
   async getLatestPoseExtraction(clipId: string): Promise<PoseExtractionRow | null> {
     const { data, error } = await this.client
       .from('pose_extractions')
@@ -345,7 +441,7 @@ export class SupabaseStore {
    * return fewer than `limit` distinct clips when duplicates land inside
    * the page) - cheap at today's volumes, revisit if this table gets large
    * enough for that widening to matter. */
-  async listAttemptEvaluationsForSkill(skill: SkillId, limit = 50): Promise<AttemptEvaluationRow[]> {
+  async listAttemptEvaluationsForSkill(skill: SkillId, limit = 50): Promise<AttemptEvaluationWithClip[]> {
     const { data, error } = await this.client
       .from('attempt_evaluations')
       .select('*, pose_extractions!inner(clip_id, video_clips!inner(skill, role))')
@@ -356,12 +452,16 @@ export class SupabaseStore {
     if (error) throw new Error(`listAttemptEvaluationsForSkill: ${error.message}`);
 
     const seenClips = new Set<string>();
-    const deduped: AttemptEvaluationRow[] = [];
+    const deduped: AttemptEvaluationWithClip[] = [];
     for (const row of data ?? []) {
       const clipId = (row as unknown as { pose_extractions: { clip_id: string } }).pose_extractions.clip_id;
       if (seenClips.has(clipId)) continue;
       seenClips.add(clipId);
-      deduped.push(row);
+      // Surfaced rather than left buried in the embedded join: the caller
+      // needs the clip, and re-deriving it cost one
+      // getPoseExtractionSummaryById per row - 21 queries for data the join
+      // above already returned.
+      deduped.push({ ...(row as AttemptEvaluationRow), clipId });
       if (deduped.length >= limit) break;
     }
     return deduped;
@@ -419,6 +519,26 @@ export class SupabaseStore {
   async deleteObject(bucket: string, path: string): Promise<void> {
     const { error } = await this.client.storage.from(bucket).remove([path]);
     if (error) throw new Error(`deleteObject(${bucket}/${path}): ${error.message}`);
+  }
+
+  /**
+   * Signs many objects in ONE request, keyed by path, with `null` for any
+   * path that could not be signed.
+   *
+   * The singular form below is a round trip per object, and the attempt
+   * history needs five per attempt (one video, four stills) - 110 calls for
+   * 21 attempts, which dominated that endpoint's ~4s.
+   *
+   * A `null` is a normal outcome, not an error: an undetected key frame has
+   * no still, and the plural API reports that per item rather than failing
+   * the whole call (verified against real storage). That is what preserves
+   * the app's "Not detected" panel instead of turning it into a 500.
+   */
+  async createSignedUrls(bucket: string, paths: string[], ttlSeconds: number): Promise<Map<string, string | null>> {
+    if (paths.length === 0) return new Map();
+    const { data, error } = await this.client.storage.from(bucket).createSignedUrls(paths, ttlSeconds);
+    if (error) throw new Error(`createSignedUrls(${bucket}, ${paths.length} paths): ${error.message}`);
+    return new Map((data ?? []).map((item) => [item.path ?? '', item.error ? null : item.signedUrl]));
   }
 
   async createSignedUrl(bucket: string, path: string, ttlSeconds: number): Promise<string> {

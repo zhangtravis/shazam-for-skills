@@ -25,6 +25,11 @@ function makeClip(overrides: Partial<VideoClipRow> = {}): VideoClipRow {
   };
 }
 
+/** No `landmarks` field, deliberately: these routes read through
+ * `getLatestPoseExtractionSummary`/`getPoseExtractionSummaryById`, whose
+ * projection excludes it (POSE_EXTRACTION_SUMMARY_COLUMNS). A fixture that
+ * carried landmarks would let a route start reading a 2.73 MB column that is
+ * not there in production. */
 function extractionFixture(id: string, clipId: string) {
   return {
     id,
@@ -35,7 +40,6 @@ function extractionFixture(id: string, clipId: string) {
     side_corrected: false,
     key_frames: {},
     features: {},
-    landmarks: [],
     dtw_confidence: null,
     created_at: '2026-08-02T00:00:00Z',
   };
@@ -51,8 +55,13 @@ function makeStore(overrides: Partial<Record<keyof SupabaseStore, unknown>> = {}
     getVideoClipById: vi.fn().mockResolvedValue(null),
     updateProcessingStatus: vi.fn().mockResolvedValue(undefined),
     getPrimaryReferenceClip: vi.fn().mockResolvedValue(null),
-    getLatestPoseExtraction: vi.fn().mockResolvedValue(null),
-    getPoseExtractionById: vi.fn().mockResolvedValue(null),
+    getLatestPoseExtractionSummary: vi.fn().mockResolvedValue(null),
+    getPoseExtractionSummaryById: vi.fn().mockResolvedValue(null),
+    // Batch reads behind the history list - one call each, however many
+    // attempts come back.
+    getVideoClipsByIds: vi.fn().mockResolvedValue(new Map()),
+    getLatestPoseExtractionSummariesForClips: vi.fn().mockResolvedValue(new Map()),
+    createSignedUrls: vi.fn((_bucket: string, paths: string[]) => Promise.resolve(new Map(paths.map((path) => [path, `https://signed/${path}`])))),
     getAttemptEvaluationByExtractionId: vi.fn().mockResolvedValue(null),
     listAttemptEvaluationsForSkill: vi.fn().mockResolvedValue([]),
     listSkills: vi.fn().mockResolvedValue(['basketball-free-throw']),
@@ -345,11 +354,10 @@ describe('GET /v1/attempts/:id', () => {
   it("signs a rendered-still URL for each phase the extraction resolved, not a fixed basketball four", async () => {
     const store = makeStore({
       getVideoClipById: vi.fn().mockResolvedValue(makeClip({ skill: 'golf-iron-swing', processing_status: 'complete' })),
-      getLatestPoseExtraction: vi.fn().mockResolvedValue({
+      getLatestPoseExtractionSummary: vi.fn().mockResolvedValue({
         ...extractionFixture('extraction-1', 'clip-1'),
         key_frames: { address: 0, top: 10, impact: 20, finish: 30 },
       }),
-      createSignedUrl: vi.fn().mockImplementation((_bucket: string, objectPath: string) => Promise.resolve(`https://signed/${objectPath}`)),
     });
     const app = buildServer(store, makeQueue());
 
@@ -366,6 +374,59 @@ describe('GET /v1/attempts', () => {
     const res = await app.inject({ method: 'GET', url: '/v1/attempts' });
     expect(res.statusCode).toBe(400);
   });
+
+  /**
+   * The history list used to issue 176 Supabase round trips for 21 attempts -
+   * a per-attempt extraction lookup, a per-attempt clip lookup, and one
+   * `createSignedUrl` per still - and took ~4s. This is the guard that keeps
+   * it flat: the SAME number of calls for 30 attempts as for 1.
+   *
+   * Asserting call COUNTS rather than a duration, because a timing assertion
+   * against mocks measures nothing and a timing assertion against Supabase is
+   * a flake. The count is the thing that actually regressed.
+   */
+  it('costs a bounded number of round trips no matter how many attempts come back', async () => {
+    function storeForAttemptCount(count: number) {
+      const clips = Object.fromEntries(
+        Array.from({ length: count }, (_, i) => [`clip-${i}`, makeClip({ id: `clip-${i}`, processing_status: 'complete' })]),
+      );
+      const extractions = new Map(
+        Array.from({ length: count }, (_, i) => [
+          `clip-${i}`,
+          { ...extractionFixture(`extraction-${i}`, `clip-${i}`), key_frames: { setup: 0, dip: 1, release: 2, followThrough: 3 } },
+        ]),
+      );
+      const evaluations = Array.from({ length: count }, (_, i) => ({
+        id: `eval-${i}`, clipId: `clip-${i}`, pose_extraction_id: `extraction-${i}`, reference_band_id: 'band-1',
+        previous_evaluation_id: null, diffs: {}, coach_output: null, feedback_text: '', created_at: '2026-08-02T00:00:00Z',
+      }));
+      return makeStore({
+        listAttemptEvaluationsForSkill: vi.fn().mockResolvedValue(evaluations),
+        getVideoClipsByIds: vi.fn().mockResolvedValue(new Map(Object.entries(clips))),
+        getLatestPoseExtractionSummariesForClips: vi.fn().mockResolvedValue(extractions),
+      });
+    }
+
+    async function roundTrips(count: number) {
+      const store = storeForAttemptCount(count);
+      const res = await buildServer(store, makeQueue()).inject({ method: 'GET', url: '/v1/attempts?skill=basketball-free-throw' });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toHaveLength(count);
+      return {
+        signing: vi.mocked(store.createSignedUrls).mock.calls.length,
+        perAttemptClipLookups: vi.mocked(store.getVideoClipById).mock.calls.length,
+        perAttemptExtractionLookups: vi.mocked(store.getLatestPoseExtractionSummary).mock.calls.length,
+      };
+    }
+
+    const one = await roundTrips(1);
+    const thirty = await roundTrips(30);
+
+    expect(thirty).toEqual(one);
+    // Never one call per attempt, and never one per still.
+    expect(thirty.perAttemptClipLookups).toBe(0);
+    expect(thirty.perAttemptExtractionLookups).toBe(0);
+  });
 });
 
 // Regression coverage for a real bug caught in manual testing: buildAttemptView
@@ -379,7 +440,7 @@ describe('attempt diffs/coachOutput resolve per-extraction, not "latest for skil
     const evaluation = { id: 'eval-old', pose_extraction_id: 'extraction-1', reference_band_id: 'band-1', previous_evaluation_id: null, diffs: { elbowAngle: 'THIS_ONE' }, coach_output: { source: 'claude' }, feedback_text: 'ok', created_at: '2026-08-01T00:00:00Z' };
     const store = makeStore({
       getVideoClipById: vi.fn().mockResolvedValue(makeClip({ processing_status: 'complete' })),
-      getLatestPoseExtraction: vi.fn().mockResolvedValue(extraction),
+      getLatestPoseExtractionSummary: vi.fn().mockResolvedValue(extraction),
       getAttemptEvaluationByExtractionId: vi.fn().mockResolvedValue(evaluation),
     });
     const app = buildServer(store, makeQueue());
@@ -403,14 +464,19 @@ describe('attempt diffs/coachOutput resolve per-extraction, not "latest for skil
       'clip-old': makeClip({ id: 'clip-old', processing_status: 'complete' }),
       'clip-new': makeClip({ id: 'clip-new', processing_status: 'complete' }),
     };
-    const evalOld = { id: 'eval-old', pose_extraction_id: 'extraction-old', reference_band_id: 'band-1', previous_evaluation_id: null, diffs: { elbowAngle: 'OLD' }, coach_output: { source: 'claude' }, feedback_text: 'old', created_at: '2026-08-01T00:00:00Z' };
-    const evalNew = { id: 'eval-new', pose_extraction_id: 'extraction-new', reference_band_id: 'band-1', previous_evaluation_id: 'eval-old', diffs: { elbowAngle: 'NEW' }, coach_output: { source: 'claude' }, feedback_text: 'new', created_at: '2026-08-02T00:00:00Z' };
+    // `clipId` rides along on each row, as the real query's join provides it.
+    const evalOld = { id: 'eval-old', clipId: 'clip-old', pose_extraction_id: 'extraction-old', reference_band_id: 'band-1', previous_evaluation_id: null, diffs: { elbowAngle: 'OLD' }, coach_output: { source: 'claude' }, feedback_text: 'old', created_at: '2026-08-01T00:00:00Z' };
+    const evalNew = { id: 'eval-new', clipId: 'clip-new', pose_extraction_id: 'extraction-new', reference_band_id: 'band-1', previous_evaluation_id: 'eval-old', diffs: { elbowAngle: 'NEW' }, coach_output: { source: 'claude' }, feedback_text: 'new', created_at: '2026-08-02T00:00:00Z' };
 
     const store = makeStore({
       listAttemptEvaluationsForSkill: vi.fn().mockResolvedValue([evalNew, evalOld]), // newest first, as the real query returns
-      getPoseExtractionById: vi.fn().mockImplementation((id: string) => Promise.resolve(extractions[id] ?? null)),
-      getVideoClipById: vi.fn().mockImplementation((id: string) => Promise.resolve(clips[id] ?? null)),
-      getLatestPoseExtraction: vi.fn().mockImplementation((clipId: string) => Promise.resolve(clipId === 'clip-old' ? extractions['extraction-old'] : extractions['extraction-new'])),
+      getVideoClipsByIds: vi.fn().mockResolvedValue(new Map(Object.entries(clips))),
+      getLatestPoseExtractionSummariesForClips: vi.fn().mockResolvedValue(
+        new Map([
+          ['clip-old', extractions['extraction-old']],
+          ['clip-new', extractions['extraction-new']],
+        ]),
+      ),
     });
     const app = buildServer(store, makeQueue());
 

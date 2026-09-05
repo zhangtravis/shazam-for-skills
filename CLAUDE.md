@@ -38,7 +38,7 @@ has zero context outside this repo.
 | I'm new here, or picking this up cold — where do I start? | `docs/AGENT-ONBOARDING.md` |
 | What is true right now? | `STATE.md` |
 | What changed, and does it affect me? | `SESSION-NOTES.md` |
-| How do I add a new sport (tennis, squat, ...)? | `.claude/skills/adding-a-sport-skill/SKILL.md` |
+| How do I add a new movement (tennis, squat, ...)? | `.claude/skills/adding-a-movement/SKILL.md` |
 | What is the architecture? | `docs/ARCHITECTURE.md` |
 | What does the v2 system look like? | `docs/design/README.md` (diagrams) |
 | How does the pose math work? | `docs/PIPELINE.md` |

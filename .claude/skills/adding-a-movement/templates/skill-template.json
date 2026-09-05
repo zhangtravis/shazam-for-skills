@@ -1,5 +1,5 @@
 {
-  "id": "REPLACE-sport-motion",
+  "id": "REPLACE-movement-id",
   "name": "REPLACE Human readable name (camera view)",
   "estimator": "body",
   "referenceView": "sagittal",

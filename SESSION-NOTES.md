@@ -5,7 +5,100 @@ Plain language. If you use a term, use the real name of the thing.
 
 ---
 
-## 2026-09-01 (latest) — Travis (agent): empty COACH panels, and stills cropped to a third
+## 2026-09-01 (latest) — Travis (agent): the history list is 9 round trips now, flat
+
+Follow-on from the statement-timeout fix below, which stopped the 500 but left
+`GET /v1/attempts?skill=…&limit=50` at ~4s and **176 Supabase round trips for 21 attempts**.
+
+Now **9 round trips, 1.3s — and the same 9 whether one attempt comes back or thirty.**
+
+| | before | after |
+|---|---|---|
+| golf (6 attempts) | 2752ms | **1166ms** |
+| basketball (21 attempts) | 4064ms, 176 trips | **1290ms, 9 trips** |
+
+Three separate N+1s, all gone:
+
+1. **110 `createSignedUrl` calls** — one per still, five per attempt. Supabase Storage has a plural
+   `createSignedUrls`, which signs every path in one request and, verified against real storage,
+   reports a missing object **per item** rather than failing the whole call. That last part is what
+   made batching safe: an undetected key frame has no rendered still, and "Not detected" has to stay
+   a normal outcome rather than becoming a 500. `stillUrlsFor` is now a one-item wrapper over
+   `stillUrlsForMany`, so the batched and single paths cannot drift.
+2. **21 `getPoseExtractionSummaryById` calls** — fetching an extraction *purely to read its
+   `clip_id`*, which the list query's own join already returned. `listAttemptEvaluationsForSkill`
+   now surfaces `clipId` on each row (`AttemptEvaluationWithClip`) and the lookups are gone
+   entirely, not batched.
+3. **21 clip + 21 extraction lookups** — `getVideoClipsByIds` and
+   `getLatestPoseExtractionSummariesForClips`, one query each. The latter dedupes newest-per-clip
+   client-side, same as `getLatestPoseExtractionsForSkill` already did, and can afford to fetch
+   every row because the summary projection excludes `landmarks`.
+
+`buildAttemptView` split into a fetching half and a pure `assembleAttemptView`, so the list builds
+rows from batched data and the single-attempt route from individual reads, with one definition of
+what an attempt row IS.
+
+**Verified two ways.** A call-count test (`costs a bounded number of round trips no matter how many
+attempts come back`) asserts 1 attempt and 30 issue identical call counts, and zero per-attempt
+lookups — a count assertion, not a timing one, because timing against mocks measures nothing and
+timing against Supabase flakes. And against the real database, every still every attempt reports
+was cross-checked one-by-one against storage: **84 objects, 0 mismatches.**
+
+**What this means for you:** if you add a field to an attempt row, add it in
+`assembleAttemptView` — both endpoints go through it. If you need a new per-attempt lookup in the
+list, batch it, or the round-trip test fails, which is the point of it.
+
+Verified: `pipeline` 237, `api` 29 (+1), `supabase-client` 18 (+6), `workers` 18, `app` 47,
+`scripts` 43, `coach` 40, `skill-registry` 32, `reference-bands` 14. `tsc` clean across `api`
+(bar the pre-existing `attempts.test.ts:13`), `supabase-client`, `workers`, `app`, `devtools/review`.
+
+---
+
+## 2026-09-01 — Travis (agent): the history list 500'd on a Postgres statement timeout
+
+`GET /v1/attempts?skill=golf-iron-swing&limit=50` died with
+`getLatestPoseExtraction: canceling statement due to statement timeout`.
+
+**Not a missing index** — `pose_extractions_clip_id_idx (clip_id, created_at desc)` has existed
+since `0001_schema.sql`. It was `select('*')`. `pose_extractions.landmarks` is every frame's raw
+image+world coordinates, and Postgres TOASTs it out of line, so the row is cheap to FIND and
+expensive to RETURN. Measured on a real 600-frame row:
+
+```
+select *     -> 2.73 MB landmarks, 957ms
+summary cols -> 0.6 KB,            177ms
+```
+
+The list endpoint fetched that full row **twice per attempt** (`getPoseExtractionById` for its
+`clip_id`, then `getLatestPoseExtraction` inside `buildAttemptView`) and read `landmarks`
+**zero times** — `AttemptView` only ever uses id/fps/side/key_frames/features/yaw.
+
+`SupabaseStore` now has `getLatestPoseExtractionSummary` / `getPoseExtractionSummaryById`,
+selecting `POSE_EXTRACTION_SUMMARY_COLUMNS` (everything but `landmarks`), returning a distinct
+`PoseExtractionSummary` type so a caller that needs landmarks cannot be handed one by accident.
+All four `api/` read paths use them. **The full-row reads stay** — `mocapWorker` and `coachWorker`
+draw skeleton overlays and genuinely need every frame.
+
+Verified on the real database: that exact URL is `200 in 2752ms` for golf and `200 in 4064ms` for
+basketball's 21 attempts, where both were 500s.
+
+**Still slow, and worth knowing before you hit it.** 21 attempts costs **176 Supabase round
+trips** — 110 of them `createSignedUrl` (one per still, five per attempt), plus 64 row lookups
+from an N+1 in the list route. It scales linearly, and `session.tsx`'s "Recent" filter calls this
+once PER SKILL. The fix is batching: Supabase Storage has a plural `createSignedUrls` that would
+collapse 110 calls into ~2, and the row lookups would collapse with `.in(...)`. Not done here —
+it changes `SupabaseStore`'s surface and the reported bug was the 500.
+
+**A wrong guess worth recording:** I assumed `videoUrl` was dead weight for attempts, since ADR
+0015 means an attempt video never uploads. It isn't — **10 of 21 attempts have a real video**,
+uploaded before ADR 0015 landed. Don't remove that call.
+
+Verified: `pipeline` 237, `api` 28, `supabase-client` 12 (+5), `workers` 18, `app` 47,
+`scripts` 43, `tsc -p supabase-client` clean.
+
+---
+
+## 2026-09-01 (later) — Travis (agent): empty COACH panels, and stills cropped to a third
 
 Two bugs off one screenshot of a real golf attempt on the phone. Unrelated causes, both the same
 family as everything else in this repo: something fitted to basketball that nobody re-checked.
@@ -830,139 +923,3 @@ watch them for real before anything moves to `reference-inbox/`. If you want mor
 from the same sources (some compilations, like the 35-minute `K49xtHv5VkQ`, have far more than
 the 2 reps I grabbed) or want this contact-sheet-and-trim process turned into a reusable script
 instead of the ad-hoc `ffmpeg` commands I ran by hand, say so.
-
-## 2026-08-14 — Richard (tried the real device build, hit two real walls, then stress-tested the upload flow and found a real bug)
-
-**TL;DR:** Spent the first half of this session trying to get the app running on a real iPhone -
-first via EAS, then (your call, since we don't have a paid Apple Developer account) via local
-Xcode with a free personal team. Both are now confirmed, hard-blocked for independent reasons
-(details below) - neither is a quick fix. Rather than stop there, you asked me to stress-test the
-new video-upload-flow work some other way, using a demo video. I simulated the app's exact code
-path (real extraction, real native Swift stills-grabbing code, real API, real Supabase) end to
-end with two real clips, and found a genuine, previously-unexecuted bug: the on-device
-still-frame grabber was silently returning the same frame 4 times. Fixed and re-verified.
-
-**The two build walls, for the record**
-
-1. **Local Xcode** (`expo prebuild` + `xcodebuild`, with your personal Apple Team signing):
-   confirmed to fail on Swift Package Manager needing tools version 6.2, while this Mac's Xcode
-   16.2 only has 6.0 - and this hits identically for Simulator and device builds, so it's not a
-   signing issue at all. Fixing it needs macOS Tahoe 26 + Xcode 26 (a full OS upgrade) - I didn't
-   do this without asking first.
-2. **EAS build**: got as far as Apple ID login (using Travis's paid account, since ad-hoc
-   distribution to a real device needs one regardless of local toolchain issues) and stalled on a
-   stale Keychain password. Upgraded `eas-cli` (was several versions behind) in case that was the
-   real cause, but the login still needs Travis available to relay a 2FA code sent to his own
-   device - I couldn't push this further myself.
-
-**The bug, and how I found it without a device**
-
-Wrote a **standalone `swift` script** (`docs/ondevice-parity/verify-extract-stills.swift`) that
-runs the exact same `AVAssetImageGenerator` call as the app's native `extractStills` function, but
-as a plain script with no Xcode project - so it isn't blocked by wall #1 above. Ran it against a
-real demo clip at the 4 real phase timestamps `analyzeAttempt` had already computed for that clip.
-
-**All 4 output images were byte-identical.** `AVAssetImageGenerator`'s default tolerance
-(`.positiveInfinity` both directions) lets it snap every request to the nearest convenient
-keyframe for speed - for this clip, every one of the 4 requested timestamps snapped to the same
-frame. Every "phase" still in the app would have shown the same photo. Fixed with
-`requestedTimeToleranceBefore/After = .zero` in `PoseExtractorModule.swift`, re-ran the script -
-4 distinct images, each visually correct for its phase (checked the release frame by eye: ball
-mid-air, arm at full extension).
-
-**Then stress-tested the whole pipeline for real**, twice, with different clips: real MediaPipe
-extraction (via `mac-reference-harness`, the literal same Swift code the app uses) → real
-`submit-extraction` call → real corrected stills uploaded to real signed URLs → real
-`mocapWorker`/`coachWorker` runs, including a real Claude call → verified the rendered stills and
-flaw-callout circles were correct (including a real duplicate-timestamp case, where `setup` and
-`dip` land on the same frame - handled gracefully, not a bug) → cleaned up all test data
-afterward. Also found and fixed one small, real UI bug along the way: the upload-progress percent
-never reset between attempts, so a second upload would flash the previous attempt's leftover 100%
-before updating for real.
-
-**What this means for you**
-
-1. **The stills-extraction feature would have been completely broken on a real device** - every
-   attempt's 4 photos identical - and nothing short of an actual run would have caught it, since
-   it fails silently (no crash, no error, just wrong output). This is now fixed and independently
-   verified twice with different clips.
-2. **Building on a real device is still blocked**, but now for two specific, well-understood
-   reasons instead of one vague one - see STATE.md's "Blocked" section. The realistic paths
-   forward are: upgrade this Mac's OS (large, not attempted), get Travis to relay a 2FA code for
-   the stalled EAS login, or wait until either changes.
-3. **Cleaned up a few stray files this created**: a root-level `app.json`/`eas.json` got generated
-   by mistake during the EAS troubleshooting (wrong directory) and were deleted; `expo prebuild`
-   also flipped `app/package.json`'s `ios`/`android` scripts to the bare-workflow variants, which
-   I reverted since that's a real workflow decision, not mine to make unilaterally. `app/ios/` is
-   still on disk locally (gitignored) if you want to keep poking at the Xcode build yourself.
-4. **Found, incidentally**: real `mocap-worker`/`coach-worker` processes have been running in the
-   background on this machine since Sunday 10AM - not started by me. They picked up and processed
-   some of my test queue messages in real time alongside my own manual test runs (harmless -
-   idempotent, just created one duplicate DB row I had to clean up), but worth knowing they're
-   there if you didn't intend to leave them running.
-
-## 2026-08-09 — Richard (quality pass: docs cleanup, laterality re-investigated, video stopped uploading)
-
-**TL;DR:** Same day as the two entries below, continued straight through on your request for a
-quality/correctness pass over everything from those two sessions. Four things landed: (1) every
-`.md` file describing the extraction architecture got checked and fixed where stale, (2) the
-on-device Swift/TS code got a real review pass (found and fixed a real bug, not just style), (3)
-the laterality fix got revisited and a genuinely important bug surfaced - 3 of the pipeline's own
-real-clip test fixtures had drifted from the current extractor - and (4) the attempt video now
-never reaches Supabase at all; only 4 small stills do. Everything below that could be tested
-without a real device build, was - including a real run against the live Supabase project, not
-just mocks.
-
-**Docs**
-
-- Root `CLAUDE.md`, `README.md`, and `docs/ARCHITECTURE.md` all still described Python/browser
-  extraction as current - all three rewritten. `docs/ARCHITECTURE.md`'s "Out of scope" section
-  used to call on-device extraction "a decided-against feature," the exact opposite of current
-  reality - replaced.
-- ADRs 0001, 0002, 0010, 0012, 0014 got their Status lines updated to point at ADR 0015 as the
-  decision that superseded or partially superseded them - their own Context/Decision text is
-  untouched, per this repo's "ADRs are historical, don't rewrite" rule.
-- New READMEs for `app/modules/pose-extractor/` and `mac-reference-harness/` - both were
-  undocumented production tools.
-
-**Laterality (#42) - a second, more important finding**
-
-Re-investigating this from scratch (visual frame inspection, occlusion-coverage analysis,
-comparing raw/canonical/trimmed landmark data directly) surfaced something bigger than the margin
-recalibration from earlier today: **3 of the 8 `pipeline/test/fixtures/real-clip-*.json` files had
-drifted from what the current `extract_poses.py` actually produces.** `right2` was the worst case
-- the checked-in fixture showed only 70/144 frames tracked (feeding a phantom "single_limb"
-laterality read and an entire family of tests asserting "loses tracking after 2.94s"); a fresh,
-independently-verified-deterministic extraction shows 144/144, fully tracked. All 3 stale fixtures
-were regenerated and every dependent test re-pinned to the corrected values. With correct data,
-6/8 clips resolve confidently and correctly (up from an effective 5/8 before). The remaining 2
-correctly abstain - traced to real, visually-confirmed issues in the source footage itself (a
-likely-mislabeled/ambiguous stock clip; a shooter whose arm is occluded for 60% of the clip), not
-an algorithm gap. A multi-signal combination approach was tested and explicitly rejected: it would
-have "fixed" both remaining clips but broken `free-throw-back`'s already-correct abstention.
-
-**Video stays local now**
-
-You asked for this explicitly: the attempt video should never reach Supabase, only the results of
-extraction/processing. Implemented: the app now extracts 4 raw JPEGs on-device at the phase
-timestamps (`app/modules/pose-extractor`'s new `extractStills`, using `AVAssetImageGenerator`) and
-uploads only those - to a new `attempt-stills` bucket (migration `0010`, applied). Both workers
-download from there instead of a video; the skeleton overlay is still drawn server-side (moving
-that on-device too is flagged as a future follow-up, not done). The "Upload & process" button/copy
-in the app is unchanged, per your instruction - only what happens underneath changed.
-
-**What this means for you**
-
-1. **Verified for real, not just typechecked**: I ran the actual flow against the live Supabase
-   project - created a real attempt, got real signed URLs back, uploaded real JPEGs, ran both
-   workers for real (including a real Claude call), confirmed the rendered stills looked correct,
-   and confirmed the raw stills were deleted after `'complete'`. Test data was cleaned up
-   afterward - nothing should be left in the live project from this.
-2. **`video_clips.storage_path` is now a placeholder for attempt rows** - the column is `not
-   null` so it still gets a well-formed value, but nothing is ever uploaded there anymore. Known,
-   documented debt (see `docs/ARCHITECTURE.md`'s data-model section), not an oversight. A real
-   fix is a schema migration, out of scope for this pass.
-3. **The 2 remaining laterality-fragile reference clips should be replaced**, not further
-   algorithm-tuned - see `ondevice-parity-findings.md`'s latest update for exactly which ones and
-   why.
-4. Still true from earlier today: the actual `app/` binary has never been built on this machine.
