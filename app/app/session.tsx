@@ -80,6 +80,17 @@ export default function SessionScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      {/* First thing on the screen, above the skill picker: this screen is
+          navigated to straight from "Upload & process", so the arriving user's
+          question is "is it working?", not "which skill?". Below the picker it
+          sat under a control that reads as interactive chrome, which buried the
+          one element that says the pipeline is running. */}
+      {justSubmittedAttemptId && !currentComplete && (
+        <View style={styles.processingCard}>
+          <ProcessingBar status={currentAttempt?.status ?? 'pending'} error={currentAttempt?.error} />
+        </View>
+      )}
+
       <View style={styles.header}>
         <SkillPicker value={skill} onChange={setSkill} />
       </View>
@@ -90,12 +101,6 @@ export default function SessionScreen() {
           <Pressable style={styles.retryButton} onPress={() => setSkillContentRetry((n) => n + 1)}>
             <Text style={styles.retryButtonText}>Retry</Text>
           </Pressable>
-        </View>
-      )}
-
-      {justSubmittedAttemptId && !currentComplete && (
-        <View style={styles.processingCard}>
-          <ProcessingBar status={currentAttempt?.status ?? 'pending'} error={currentAttempt?.error} />
         </View>
       )}
 

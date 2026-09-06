@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SupabaseStore } from 'supabase-client';
 import { generateFeedback } from 'coach';
 import { renderKeyFrameStills } from 'scripts/renderKeyFrameStills.ts';
-import { processEvaluateJob } from '../src/coachWorker';
+import { downloadRawStills, processEvaluateJob } from '../src/coachWorker';
 
 // Mocked so tests never touch the filesystem, a real Claude call, or ffmpeg-
 // based rendering - this test is about the CONTROL FLOW (does a failure
@@ -66,10 +66,16 @@ describe('processEvaluateJob', () => {
     expect(store.updateProcessingStatus).toHaveBeenCalledWith('clip-1', 'complete');
   });
 
-  // ADR 0015: the raw per-phase stills are scratch once an attempt
-  // completes - the rendered versions persist separately in rendered-frames,
-  // and the user's own recording never left the device in the first place.
-  it('deletes the raw per-phase stills from attempt-stills after marking the attempt complete', async () => {
+  // The regression this worker's cleanup loop caused, proven against clip
+  // 0163728f on 2026-09-05 with pgmq archive timestamps: evaluate_jobs is
+  // enqueued by POST /submit-extraction, BEFORE the app is even handed the
+  // upload URLs, while render_stills_jobs is enqueued by POST /submit, after
+  // the uploads land. So this worker regularly finishes first and deleted
+  // the four raw stills roughly a second after the phone finished uploading
+  // them - mocapWorker then had nothing to render and the attempt ended with
+  // no stills at all. Neither worker can know the other is done, so neither
+  // may delete: cleanup belongs to a separate sweep (issue #43).
+  it('never deletes the raw per-phase stills - mocapWorker may not have read them yet', async () => {
     vi.mocked(generateFeedback).mockResolvedValue({
       source: 'claude', perPhaseFeedback: {}, overallFeedback: 'good', drillNames: [], progressNote: null,
     });
@@ -77,20 +83,14 @@ describe('processEvaluateJob', () => {
 
     await processEvaluateJob(store, job);
 
-    expect(store.deleteObject).toHaveBeenCalledWith('attempt-stills', 'basketball-free-throw/clip-1/setup.jpg');
-    expect(store.deleteObject).toHaveBeenCalledWith('attempt-stills', 'basketball-free-throw/clip-1/followThrough.jpg');
-    // Order matters: a delete must never precede (and so never risk racing)
-    // the status update that tells the app the attempt is actually done.
-    const completedAt = vi.mocked(store.updateProcessingStatus).mock.invocationCallOrder[0];
-    const deletedAt = vi.mocked(store.deleteObject).mock.invocationCallOrder[0];
-    expect(deletedAt).toBeGreaterThan(completedAt);
+    expect(store.updateProcessingStatus).toHaveBeenCalledWith('clip-1', 'complete');
+    expect(store.deleteObject).not.toHaveBeenCalled();
   });
 
-  // The five-hardcoded-arrays regression, pass 2: both the raw-still
-  // download and the post-complete cleanup used basketball's four phase
-  // names for EVERY skill, so a golf attempt downloaded four 404s and left
-  // its four real stills in the bucket forever.
-  it("downloads and cleans up the phases the extraction resolved, not a fixed basketball four", async () => {
+  // The five-hardcoded-arrays regression, pass 2: the raw-still download
+  // used basketball's four phase names for EVERY skill, so a golf attempt
+  // downloaded four 404s and rendered no callouts at all.
+  it("downloads the phases the extraction resolved, not a fixed basketball four", async () => {
     vi.mocked(generateFeedback).mockResolvedValue({
       source: 'claude', perPhaseFeedback: {}, overallFeedback: 'good', drillNames: [], progressNote: null,
     });
@@ -111,25 +111,6 @@ describe('processEvaluateJob', () => {
       'golf-iron-swing/clip-1/impact.jpg',
       'golf-iron-swing/clip-1/top.jpg',
     ]);
-    const deletedPaths = vi.mocked(store.deleteObject).mock.calls.map((call) => call[1]);
-    expect(deletedPaths.sort()).toEqual([
-      'golf-iron-swing/clip-1/address.jpg',
-      'golf-iron-swing/clip-1/finish.jpg',
-      'golf-iron-swing/clip-1/impact.jpg',
-      'golf-iron-swing/clip-1/top.jpg',
-    ]);
-  });
-
-  it('still marks the attempt complete even when deleting a still fails - cleanup is best-effort, not load-bearing', async () => {
-    vi.mocked(generateFeedback).mockResolvedValue({
-      source: 'claude', perPhaseFeedback: {}, overallFeedback: 'good', drillNames: [], progressNote: null,
-    });
-    const store = makeStore({ deleteObject: vi.fn().mockRejectedValue(new Error('storage hiccup')) });
-
-    await processEvaluateJob(store, job);
-
-    expect(store.updateProcessingStatus).toHaveBeenCalledWith('clip-1', 'complete');
-    expect(store.updateProcessingStatus).not.toHaveBeenCalledWith('clip-1', 'error', expect.anything());
   });
 
   // The actual regression: this file originally only wrapped the pass-2
@@ -179,5 +160,39 @@ describe('processEvaluateJob', () => {
     await processEvaluateJob(store, job);
 
     expect(store.updateProcessingStatus).not.toHaveBeenCalled();
+  });
+});
+
+// evaluate_jobs is enqueued by POST /submit-extraction, which returns the
+// upload URLs in the SAME response - so at the instant this worker picks a
+// job up, the phone has not begun uploading and a first download attempt is
+// guaranteed to 404. Without the retry below, pass-2 flaw callouts could
+// never render on any attempt, which is exactly what production showed.
+describe('downloadRawStills', () => {
+  it('retries a still that is not in Storage yet - the phone is still uploading it', async () => {
+    const bytes = new ArrayBuffer(8);
+    const downloadObject = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Object not found'))
+      .mockRejectedValueOnce(new Error('Object not found'))
+      .mockResolvedValue(bytes);
+    const store = makeStore({ downloadObject });
+
+    const paths = await downloadRawStills(store, 'golf-iron-swing', 'clip-1', ['address'], { waitMs: 1_000, pollMs: 1 });
+
+    expect(paths.address).toContain('clip-1_address_pass2.jpg');
+    expect(downloadObject).toHaveBeenCalledTimes(3);
+  });
+
+  it('gives up on a phase once the wait window closes, without failing the others', async () => {
+    const downloadObject = vi.fn().mockImplementation((_bucket: string, objectPath: string) =>
+      objectPath.endsWith('top.jpg') ? Promise.reject(new Error('Object not found')) : Promise.resolve(new ArrayBuffer(8)),
+    );
+    const store = makeStore({ downloadObject });
+
+    const paths = await downloadRawStills(store, 'golf-iron-swing', 'clip-1', ['address', 'top'], { waitMs: 10, pollMs: 1 });
+
+    expect(paths.address).toBeDefined();
+    expect(paths.top).toBeUndefined();
   });
 });

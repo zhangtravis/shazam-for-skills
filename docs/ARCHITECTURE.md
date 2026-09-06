@@ -283,11 +283,13 @@ JPEGs do (ADR 0015's "on-device overlay rendering" follow-up):
                     and pure - not persisted twice) -> re-download the same
                     4 raw stills concurrently with generateFeedback()
                     (independent of each other - ADR 0012; Claude's own call
-                    is the slow part, decoupled from extraction on purpose)
+                    is the slow part, decoupled from extraction on purpose),
+                    RETRYING for up to 30s because this job is enqueued at
+                    step 4 above, before the app has uploaded anything
                     -> createAttemptEvaluation -> render the flaw-callout
                     pass onto them (two-pass rendering, docs/PIPELINE.md
-                    §11) -> mark 'complete' -> delete the raw stills
-                    (best-effort, same spirit as ADR 0014's video deletion)
+                    §11) -> mark 'complete'. Deletes nothing: mocapWorker
+                    may not have read the stills yet (ADR 0017, issue #43)
 7. App     polls GET /v1/attempts/:id every ~2s until status is terminal
 ```
 
@@ -336,7 +338,7 @@ supersedes every policy in `0002_storage_policies.sql`):
 | Bucket | Path convention |
 |---|---|
 | `video-clips` | `<skill>/<role>/<filename>` - e.g. `basketball-free-throw/reference/free-throw-back.mp4`. Reference clip videos only as of ADR 0015 - an attempt row still gets a `storage_path` value (the column is `not null`) but nothing ever uploads an object there, since the attempt video stays on-device and is never needed server-side at all. Reads are scoped to the owning user, with reference clips readable by any signed-in user. |
-| `attempt-stills` | `<skill>/<clip_id>/<phase>.jpg` - the raw (un-annotated) per-phase stills the app extracts on-device (ADR 0015). Segment 2 is a `video_clips` id, not a `pose_extractions` one - these are uploaded before that row exists. Both `mocapWorker.ts` and `coachWorker.ts` download from here independently; deleted once `coachWorker.ts` marks the attempt `'complete'` (same spirit as ADR 0014's now-moot video deletion), not before. |
+| `attempt-stills` | `<skill>/<clip_id>/<phase>.jpg` - the raw (un-annotated) per-phase stills the app extracts on-device (ADR 0015). Segment 2 is a `video_clips` id, not a `pose_extractions` one - these are uploaded before that row exists. Both `mocapWorker.ts` and `coachWorker.ts` download from here independently, and **neither deletes**: neither can see whether the other has run, and `coachWorker.ts` doing so destroyed `mocapWorker.ts`'s input in production (ADR 0017). Cleanup is a future sweep, issue #43, so this bucket currently grows without bound. |
 | `rendered-frames` | `<skill>/<pose_extraction_id>/<phase>.png` - cached skeleton-overlay stills, regenerable from a `pose_extractions` row at any time via `scripts/renderExtractionStills.ts`. Persist regardless of what happens to `attempt-stills` above. |
 
 None are client-writable: every upload uses the service-role key or a

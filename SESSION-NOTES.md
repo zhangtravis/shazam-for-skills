@@ -5,7 +5,68 @@ Plain language. If you use a term, use the real name of the thing.
 
 ---
 
-## 2026-09-01 (latest) — Travis (agent): the history list is 9 round trips now, flat
+## 2026-09-05 (latest) — Travis (agent): coachWorker was deleting the stills mocapWorker needed
+
+Both workers were logging `Object not found` for every phase of a golf attempt, and the attempt
+finished with no stills at all.
+
+**The two workers were fighting over the same four JPEGs, and one of them deletes.**
+
+- `render_stills_jobs` (mocapWorker) is enqueued by `POST /v1/attempts/:id/submit` — after the
+  phone's four PUTs resolve.
+- `evaluate_jobs` (coachWorker) is enqueued by `POST /v1/attempts/:id/submit-extraction` — the
+  route that *hands the app the upload URLs*. It is queued before the phone uploads a byte.
+
+coachWorker then deleted all four raw stills once it marked the attempt complete. From the pgmq
+archive tables for clip `0163728f`:
+
+| time (UTC) | event |
+|---|---|
+| 01:10:37.742 | `evaluate_jobs` enqueued |
+| 01:10:39.874 | `render_stills_jobs` enqueued — so all four stills had uploaded by now |
+| 01:10:40.860 | coachWorker finished and deleted all four |
+| 01:10:42.912 | mocapWorker ran, empty prefix, rendered nothing |
+
+**This got worse the faster coaching ran.** The 2026-09-01 and 2026-09-02 attempts rendered fine
+only because a real Claude call took 11s and mocapWorker slipped in first. `COACH_STUB=1` cuts
+coaching to 3s, so the stub breaks it every time — the stub did not cause the bug, it exposed one
+that had been there since ADR 0015.
+
+The same ordering also means **coachWorker's pass-2 flaw-callout render has never once had a still
+to draw on**, on any attempt ever processed. Invisible, because a phase with no still is
+legitimately skipped — a total miss looked identical to a clip with no detected key frames.
+
+Fixed ([ADR 0017](docs/decisions/0017-no-worker-deletes-raw-attempt-stills.md)):
+
+- **coachWorker no longer deletes raw stills.** Neither worker can see whether the other has run,
+  so neither may delete. Cleanup moves to a sweep — **issue #43**, not built.
+- **coachWorker waits for the stills** instead of assuming them: `downloadRawStills` retries each
+  phase for up to 30s, 1s apart. It overlaps the Claude call (the promise is started before
+  `generateFeedback`), so a healthy attempt pays nothing and the worst case stays inside the 60s
+  visibility timeout.
+- mocapWorker untouched — its job is only queued once the uploads are done.
+
+Also: the session screen now renders the processing bar **above** the skill picker, so an arriving
+user sees "is it working?" answered before anything else (`app/app/session.tsx`).
+
+**What this means for you:** if you have a worker running, restart it — an old coachWorker process
+will keep deleting stills out from under the new one. `attempt-stills` now grows unbounded (about
+four small JPEGs an attempt) until #43 lands; that is deliberate, not an oversight. And if you
+have ever wondered why the flaw-callout arrows never showed up on an attempt still, this is why —
+though whether they show up *now* is unverified, since it needs a real device run.
+
+Verified: `npm test --workspace workers` → 19 passed (two new tests: never deletes, and a still
+that arrives late is still picked up), `npm test --workspace pipeline` → 237, `npm test
+--workspace app` → 47, `npm run check-state --workspace scripts`. Not verified: anything on a
+phone.
+
+**Housekeeping:** this entry pushed the file to 16 entries and `STATE.md` past 60 non-blank lines,
+so Richard's 2026-08-23 entry (#39 self-grading guard) rotated into `docs/session-notes-archive.md`
+and some older `STATE.md` bullets got tightened. Nothing cut, only moved.
+
+---
+
+## 2026-09-01 — Travis (agent): the history list is 9 round trips now, flat
 
 Follow-on from the statement-timeout fix below, which stopped the 500 but left
 `GET /v1/attempts?skill=…&limit=50` at ~4s and **176 Supabase round trips for 21 attempts**.
@@ -800,126 +861,3 @@ anywhere near `reference-inbox/` - there is no golf skill defined either.
 non-blank lines, both one over the caps `scripts/checkState.ts` enforces. So the 2026-08-05 entry
 (laterality margin fix #42) rotated into `docs/session-notes-archive.md`, and I tightened the
 tennis bullet in `STATE.md` to fit. Nothing of yours was cut, only moved.
-
-## 2026-08-23 — Richard (picked up cold via the new onboarding doc; closed most of #39's self-grading gap)
-
-**TL;DR:** Fresh session, no prior context - read `docs/AGENT-ONBOARDING.md`, `STATE.md`, this
-file, then `gh issue list` (had to `gh auth login` first, wasn't set up on this machine) and
-picked #39 with you: a clip could be registered as `role='reference'` and then run as an attempt
-from the same `scripts/downloads/` folder, silently grading it against a band it helped define.
-Landed the code-level guard the issue asked for; left one checklist item open on purpose. Full
-writeup is in the [issue #39 comment thread](https://github.com/zhangtravis/shazam-for-skills/issues/39) - this is the short version.
-
-**What changed**
-
-- `analyzeAttempt.ts` now refuses to run any label carrying a `role='reference'` row for the
-  skill unless you pass `--force` - fails loud (`self_grading_refused`) instead of quietly
-  self-grading. Since the old no-args default was "every reference clip, as an attempt," the
-  no-args invocation now does nothing without `--force`.
-- `seedReferenceClips.ts`'s "no labels = register every mp4 in downloads/" default now requires
-  an explicit `--all` flag.
-- Verified both by hand against `free-throw-woman-left2` - the exact clip from the issue's
-  repro, still sitting in `scripts/downloads/` today. Refuses by default; `--force` still
-  produces a real, differentiated Claude critique (5/6 metrics OUT OF BAND), not a rubber-stamp.
-
-**Found incidentally, worth knowing:** the live band (`776c9ec1-...`, same one named in #39) is
-already built via `rebuildReferenceBand({ source: 'synthetic' })`, which only pools
-`source='synthetic'` extractions - the 8 legacy `downloads/`-seeded reference clips (including
-`free-throw-woman-left2`) all carry `source=null`, so they can't contribute to *today's* band
-regardless of this fix. The exact repro can't reproduce against the current band. But
-`extractReferencePoses.ts` still pools regardless of source and is still runnable, so the
-underlying risk was real via that path - the new guard closes it for real rather than relying on
-which script someone happens to run.
-
-**What this means for you:** one #39 checklist item is deliberately still open - splitting
-`analyzeAttempt.ts`/`seedReferenceClips.ts` onto separate source directories from the reference
-side. I didn't do it because the guard above already prevents the actual harm regardless of
-directory, and both scripts are explicitly marked deprecated/comparison-only already (the
-production path - `ingest-references-ios` + the app/API attempt flow - already has full
-directory separation, no folder in common at all). Left the issue open with that call spelled
-out in case you'd rather it done anyway. Also noticed you (I'm guessing, based on the new
-"Separately fixed" EAS-project-ownership paragraph in STATE.md's Blocked section) were working
-in this file concurrently - I only touched the `#39` bullet and the "Last updated" line, nothing
-else in that section.
-
-**Gates run:** `npm test --workspace pipeline` (143 passing, unchanged) and
-`npm run check-state --workspace scripts` (passing) before this push, per the rules.
-
-**Same session, continued - tennis harvest tool (#36/#22), prioritized on your request:**
-
-Landed stage 1 (SEARCH/DOWNLOAD) of #36's harvest pipeline - not the whole thing, just enough
-for you to start pulling candidate tennis-serve footage today. New: `npm run harvest-youtube
---workspace scripts -- "<query or URL>" [--limit N] [--out label]`, backed by a pinned `yt-dlp`
-in its own venv (`youtube-harvest/`, `uv venv --python 3.12 && uv pip install -e .` - `.venv/` is
-gitignored like `extractor/`'s, only the `pyproject.toml` is committed). Deliberately did **not**
-add a second from-scratch Python service - `yt-dlp` is a complete CLI already, called from a
-Node script (`scripts/harvestYoutubeClips.ts`) the same way `pythonExtraction.ts` already shells
-out to `extractor/.venv/bin/python`. See `youtube-harvest/README.md` for the reasoning and ADR
-0002's tradeoff, which this doesn't reopen.
-
-Ran it for real against `"tennis serve slow motion"` (`--limit 2`): pulled two real clips (a
-35s instructional and a 16min ATP compilation), wrote `manifest.json` mapping each to its
-YouTube URL/title/uploader/duration - #36's "committed, reproducible manifest" acceptance item.
-Output lands in `scripts/harvest-inbox/<label>/`, gitignored and **not** `reference-inbox/` -
-nothing here is reviewed. Watch a clip before trusting it, same rule as Flow-generated clips
-(`docs/GENERATING-REFERENCE-CLIPS.md`); hand-move only the good ones into
-`scripts/reference-inbox/tennis-serve/` once that skill exists.
-
-**What this means for you:** this is only stage 1 of 6 in #36's design (search/download).
-Segmentation, low-fps MediaPipe scoring, and automatic candidate selection (#36's own "stage 5
-has no oracle yet") are still unbuilt - I didn't attempt them without more direction on what
-"gold standard tennis serve" should mean. There's also no `tennis-serve` entry in
-`content/skills.json` yet (phases, metrics, laterality config, drill catalog) - that's #22's
-real work and needs domain input I don't have; I stayed scoped to "get footage onto disk." One
-odd thing I noticed and left alone: two untracked scratch files, `scripts/_rotation-compare.ts`
-and `scripts/_rotation-test.ts`, appeared in the working tree with today's timestamp - I didn't
-create them and don't know where they came from. Didn't touch or delete them; worth asking about
-if you didn't leave them running yourself. Same for an uncommitted change to
-`app/modules/pose-extractor/ios/PoseExtractionHarness.swift` (adding `imageOrientation(forTransform:)`
-- a real portrait-video rotation fix, mid-flight) - left untouched, not mine.
-
-**Same session, continued again - actually collecting the review batch you asked for:** ran the
-harvest tool for real against `"tennis forehand slow motion"` / `"tennis forehand technique
-atp"` (→ `scripts/harvest-inbox/tennis-forehand/`, 11 clips) and `"tennis backhand slow motion"`
-/ `"two handed backhand technique atp slow motion"` (→ `.../tennis-backhand/`, 10 clips) - 21
-total, mostly ATP/WTA slow-motion singles and compilations, ~1.2GB on disk, gitignored. Found a
-real bug doing this: one unavailable video in a search batch made yt-dlp exit non-zero, which
-made the script throw *before* writing the manifest - so every clip that HAD already downloaded
-in that run vanished from `manifest.json` even though the files themselves were fine on disk.
-Fixed with `--ignore-errors` on the yt-dlp call plus a try/catch around it so a hard failure logs
-and still salvages whatever's on disk, rather than losing the manifest; re-ran the query that hit
-this and confirmed all 4 previously-orphaned entries came back. **What this means for you:** the
-21 clips in `harvest-inbox/tennis-forehand/` and `.../tennis-backhand/` are ready for you to
-watch - nothing curated yet, that's the next step together. Gates re-run clean after the fix
-(`npm test --workspace pipeline`, `npm run check-state --workspace scripts`).
-
-**Same session, continued a third time - you asked if I could visually find and trim just the
-stroke from these, since most of the 21 are multi-minute tutorials/compilations, not clean 5-10s
-reps:** yes - I can't watch video directly, but `ffmpeg -vf tile=...` into a grid-of-thumbnails
-image is something I *can* read, so for each of the 21 I generated a coarse "contact sheet"
-(1 frame per few seconds, tiled into a grid), looked at it, picked the window(s) that actually
-show a clean stroke (no talking heads, no graphic overlays, no scene cuts), then `ffmpeg -ss/-to`
-cut just that window. Output: 20 trimmed clips (9 forehand, 11 backhand, 5-27s each, 93MB total)
-in `scripts/harvest-clips/tennis-forehand/` and `.../tennis-backhand/` (gitignored, still
-UNREVIEWED by you - I'm judging "is there a clean visible stroke", not "is this good form").
-Each folder has a `clips-manifest.json` mapping every trimmed file back to its source video
-URL/title and exact start/end seconds - #36's "manifest maps clip to source and time range"
-acceptance item, now actually satisfied instead of just the URL half.
-
-**4 of the 21 source videos got skipped entirely** - no clip extracted, because the contact
-sheet showed no clean isolated stroke to cut: `5arVdubK9Pg`/`kmwzGXRen3s` (talking-head
-technique/analysis videos, no real swing in frame), `TdlXwYS_Neo` (real footage cuts off ~23s
-into a reported 41s file, mostly a static loaded stance, not a swing), `53DI6ZSwUt4`/
-`i1k8MLOsOwI` (coaching sessions - captions covering the frame, or a presenter holding up a
-tablet rather than swinging). Also skipped as a source for extraction (but not deleted):
-`qkQmT4fXKD8`, a real "back view" broadcast compilation - didn't process because the wide
-broadcast angle makes the player small in frame, but flagging it since a back-view angle is
-exactly what #40 (camera angle) would eventually want more of.
-
-**What this means for you:** this was a judgment call on my part each time (frame-by-frame is
-not exhaustive - I sampled every few seconds, so a short flash of something off-camera between
-samples wouldn't show up). Treat `harvest-clips/` as a shortlist to confirm, not ground truth -
-watch them for real before anything moves to `reference-inbox/`. If you want more clips pulled
-from the same sources (some compilations, like the 35-minute `K49xtHv5VkQ`, have far more than
-the 2 reps I grabbed) or want this contact-sheet-and-trim process turned into a reusable script
-instead of the ad-hoc `ffmpeg` commands I ran by hand, say so.

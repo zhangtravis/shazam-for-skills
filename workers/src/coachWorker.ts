@@ -16,6 +16,7 @@
 // Run: npm run coach-worker --workspace workers
 import path from 'node:path';
 import fs from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { alignAndDiff, type Phase } from 'pipeline';
@@ -67,19 +68,54 @@ function derivePriorFlaws(previous: AttemptEvaluationRow | null): string[] | nul
 /** Same per-phase tolerance as mocapWorker.ts's identical helper - a
  * missing/failed phase is skipped, not fatal - and the same rule for
  * `phaseNames`: it comes from the extraction's own `key_frames` keys, never
- * a hardcoded list. */
-async function downloadRawStills(store: SupabaseStore, skill: string, clipId: string, phaseNames: Phase[]): Promise<Partial<Record<Phase, string>>> {
+ * a hardcoded list.
+ *
+ * Unlike mocapWorker's, this one RETRIES. evaluate_jobs is enqueued by POST
+ * /v1/attempts/:id/submit-extraction, which hands the app its upload URLs in
+ * the same response - so when this worker picks a job up, the phone has not
+ * started uploading and the first attempt at every phase is a guaranteed
+ * 404. mocapWorker needs no such wait: its render_stills_jobs message is
+ * only enqueued by POST /submit, which the app calls after all its PUTs
+ * resolve. Confirmed in production (clip 0163728f, 2026-09-05): evaluate
+ * enqueued at 01:10:37.7, stills finished uploading by 01:10:39.9 - so
+ * every pass-2 callout render this worker has ever done ran on zero stills.
+ *
+ * Giving up after `waitMs` degrades to what already happens for a phase with
+ * no still - it is skipped - rather than failing the attempt. */
+export interface RawStillWait {
+  /** How long to keep waiting for a still that is not in Storage yet. */
+  waitMs?: number;
+  pollMs?: number;
+}
+const RAW_STILL_WAIT_MS = 30_000; // comfortably past a slow phone's 4 small PUTs, well inside VISIBILITY_TIMEOUT_SECONDS
+const RAW_STILL_POLL_MS = 1_000;
+
+export async function downloadRawStills(
+  store: SupabaseStore,
+  skill: string,
+  clipId: string,
+  phaseNames: Phase[],
+  { waitMs = RAW_STILL_WAIT_MS, pollMs = RAW_STILL_POLL_MS }: RawStillWait = {},
+): Promise<Partial<Record<Phase, string>>> {
   const paths: Partial<Record<Phase, string>> = {};
+  const deadline = Date.now() + waitMs;
   await Promise.all(
     phaseNames.map(async (phase) => {
-      try {
-        const bytes = await store.downloadObject(ATTEMPT_STILLS_BUCKET, attemptStillPath(skill, clipId, phase));
-        const localPath = path.join(TMP_DIR, `${clipId}_${phase}_pass2.jpg`);
-        fs.writeFileSync(localPath, Buffer.from(bytes));
-        paths[phase] = localPath;
-      } catch (err) {
-        console.warn(`coachWorker: no raw still for ${phase} (clip ${clipId}) - skipping that phase:`, err);
+      let lastError: unknown;
+      while (true) {
+        try {
+          const bytes = await store.downloadObject(ATTEMPT_STILLS_BUCKET, attemptStillPath(skill, clipId, phase));
+          const localPath = path.join(TMP_DIR, `${clipId}_${phase}_pass2.jpg`);
+          fs.writeFileSync(localPath, Buffer.from(bytes));
+          paths[phase] = localPath;
+          return;
+        } catch (err) {
+          lastError = err;
+          if (Date.now() >= deadline) break;
+          await sleep(pollMs);
+        }
       }
+      console.warn(`coachWorker: no raw still for ${phase} (clip ${clipId}) after waiting ${waitMs}ms - skipping that phase:`, lastError);
     }),
   );
   return paths;
@@ -178,19 +214,14 @@ export async function processEvaluateJob(store: SupabaseStore, { extractionId, c
 
     await store.updateProcessingStatus(clipId, 'complete');
 
-    // Same spirit as ADR 0014's video deletion: nothing server-side reads
-    // these raw stills again once an attempt is complete (the rendered
-    // versions above persist separately in rendered-frames). Best-effort and
-    // deliberately AFTER marking 'complete' - a delete failure must not turn
-    // an otherwise-successful attempt into an error.
-    for (const phase of phaseNames) {
-      try {
-        await store.deleteObject(ATTEMPT_STILLS_BUCKET, attemptStillPath(skill, clipId, phase));
-      } catch (err) {
-        console.warn(`  could not delete ${ATTEMPT_STILLS_BUCKET}/${attemptStillPath(skill, clipId, phase)} (non-fatal):`, err);
-      }
-    }
-    console.log(`  deleted raw stills for clip ${clipId}`);
+    // This worker used to delete the raw stills here, in ADR 0014's spirit.
+    // It cannot: mocapWorker reads the same objects from its own queue, and
+    // neither worker can see whether the other has run yet. In production
+    // (clip 0163728f, 2026-09-05) this worker finished 2s before mocapWorker
+    // started and deleted its input, leaving the attempt with no stills at
+    // all - the faster this worker is, the more reliably it broke the other
+    // one. Cleanup now belongs to a sweep that runs when neither worker can
+    // still be mid-attempt: issue #43, ADR 0017.
   } catch (err) {
     console.error(`coachWorker: extraction ${extractionId} failed:`, err);
     await store.updateProcessingStatus(clipId, 'error', err instanceof Error ? err.message : String(err));
