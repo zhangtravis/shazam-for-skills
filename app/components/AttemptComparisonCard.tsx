@@ -10,9 +10,10 @@ import MetricRow from './MetricRow';
 
 const PHASE_LABEL: Record<string, string> = { setup: 'Setup', dip: 'Dip', release: 'Release', followThrough: 'Follow-Through' };
 
-// mocapWorker.ts writes extraction + base stills first (~9-10s), then
-// coachWorker.ts writes diffs/coachOutput once the Claude call finishes
-// (~13-15s more, currently the dominant chunk - see docs/decisions/0012-*.md).
+// The app writes extraction + base stills itself, on-device, before this
+// screen even mounts (ADR 0018) - there is no worker in that half any more.
+// coachWorker.ts writes diffs/coachOutput once its Claude call finishes
+// (~13-15s, currently the dominant chunk - see docs/decisions/0012-*.md).
 // Those two are independently nullable on AttemptView specifically so the
 // card can render whichever half exists rather than waiting for both -
 // stills and phase blocks appear as soon as extraction lands, the coaching

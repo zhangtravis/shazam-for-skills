@@ -284,9 +284,10 @@ export class SupabaseStore {
   }
 
   /** Most recent extraction for one clip, landmarks included. Only for
-   * callers that actually need every frame - mocapWorker and coachWorker
-   * draw skeleton overlays from them. Everything else wants
-   * `getLatestPoseExtractionSummary`. */
+   * callers that actually need every frame - as of ADR 0018 no worker draws
+   * an overlay from Storage any more (that moved on-device); the one
+   * production-code caller left is devtools/review's synchronous
+   * re-derivation. Everything else wants `getLatestPoseExtractionSummary`. */
   async getLatestPoseExtraction(clipId: string): Promise<PoseExtractionRow | null> {
     const { data, error } = await this.client
       .from('pose_extractions')
@@ -492,11 +493,17 @@ export class SupabaseStore {
 
   /** For the phone-uploads-directly-to-Storage step in docs/design/README.md's
    * system diagram - api/ mints this with the service key, the app PUTs the
-   * raw video bytes straight to the returned URL, the service key itself
-   * never reaches the client. The returned URL already carries its
-   * one-time token; no separate auth step needed on the PUT. */
-  async createSignedUploadUrl(bucket: string, path: string): Promise<string> {
-    const { data, error } = await this.client.storage.from(bucket).createSignedUploadUrl(path);
+   * bytes straight to the returned URL, the service key itself never reaches
+   * the client. The returned URL already carries its one-time token; no
+   * separate auth step needed on the PUT.
+   *
+   * `upsert` is required for issue #44's two-pass on-device rendering: pass 2
+   * re-draws the SAME rendered-frames object pass 1 wrote, and Storage
+   * rejects an upload over an existing object without it. Off by default, so
+   * a path that is only ever written once still fails loudly if something
+   * writes it twice. */
+  async createSignedUploadUrl(bucket: string, path: string, options?: { upsert: boolean }): Promise<string> {
+    const { data, error } = await this.client.storage.from(bucket).createSignedUploadUrl(path, options);
     if (error) throw new Error(`createSignedUploadUrl(${bucket}/${path}): ${error.message}`);
     return data.signedUrl;
   }

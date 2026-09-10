@@ -66,6 +66,19 @@ public class PoseExtractorModule: Module {
       let videoURL = PoseExtractorModule.fileURL(from: videoPath)
       return try PoseExtractorModule.extractStills(videoURL: videoURL, timestampsMs: timestampsMs)
     }
+
+    // Issue #44: draws pipeline's overlay plan onto a still the app already
+    // grabbed, so no attempt image ever round-trips through the server to
+    // get a skeleton on it. Takes a JSON string for the same reason
+    // `extract` RETURNS one - one JSON.parse/stringify at the boundary,
+    // never a bridge-specific shape.
+    AsyncFunction("renderOverlay") { (imagePath: String, planJson: String, outPath: String) -> String in
+      try OverlayRenderer.render(
+        imageURL: PoseExtractorModule.fileURL(from: imagePath),
+        planJson: planJson,
+        outURL: PoseExtractorModule.fileURL(from: outPath)
+      )
+    }
   }
 
   /// A local `file://` URI (what expo-camera/expo-image-picker/expo-asset

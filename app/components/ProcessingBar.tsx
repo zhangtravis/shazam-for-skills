@@ -15,8 +15,10 @@ const STAGE_COPY: Record<ProcessingStatus, string> = {
 const STAGE_ORDER: ProcessingStatus[] = ['pending', 'processing', 'analyzing', 'complete'];
 
 /** Real, staged progress driven by video_clips.processing_status - not a
- * fake percent bar. Stages flip on real pipeline milestones (api/'s submit
- * call, mocapWorker, coachWorker), read via useAttemptPolling. */
+ * fake percent bar. Stages flip on real pipeline milestones (api/'s
+ * submit-extraction moving pending -> processing -> analyzing synchronously,
+ * then coachWorker's Claude call moving analyzing -> complete - no worker
+ * renders anything any more, see ADR 0018), read via useAttemptPolling. */
 export default function ProcessingBar({ status, error }: { status: ProcessingStatus | null; error?: unknown }) {
   const failed = status === 'invalid' || status === 'error';
   const currentIdx = status ? STAGE_ORDER.indexOf(status) : -1;

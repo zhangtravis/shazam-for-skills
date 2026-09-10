@@ -47,11 +47,11 @@ api/                HTTP surface for the app - creates attempts, accepts
                     on-device extraction results, enqueues jobs, serves
                     reads with signed media URLs attached. Never touches
                     pipeline math directly; composes SupabaseStore/QueueStore.
-workers/            Two long-running queue consumers: mocapWorker.ts
-                    (render_stills_jobs -> base stills from an already-
-                    persisted extraction, no extraction of its own anymore)
-                    and coachWorker.ts (evaluate_jobs -> coaching +
-                    flaw-callout stills). See "API, workers, and the app" below.
+workers/            One long-running queue consumer: coachWorker.ts
+                    (evaluate_jobs -> coaching feedback only). Renders
+                    nothing and touches Storage not at all (ADR 0018) - the
+                    phone draws and uploads both overlay passes itself. See
+                    "API, workers, and the app" below.
 app/                Expo React Native frontend. Extracts + validates a shot
                     on-device before any network call; talks to api/ for
                     everything else - no Supabase client, no anon key (auth
@@ -257,8 +257,9 @@ The real end-to-end loop, running locally today (see
 `docs/decisions/0010-api-workers-interim-scope.md` for what's a deliberate
 stand-in vs. the eventual production shape from `docs/design/README.md`):
 
-The attempt video never reaches Supabase at all - only landmarks and 4 small
-JPEGs do (ADR 0015's "on-device overlay rendering" follow-up):
+Neither the attempt video nor a raw attempt still ever reaches Supabase - only
+landmarks and two passes of already-rendered PNGs do
+([ADR 0018](decisions/0018-on-device-overlay-rendering.md)):
 
 ```
 1. App     extracts + validates on-device (app/modules/pose-extractor +
@@ -270,48 +271,57 @@ JPEGs do (ADR 0015's "on-device overlay rendering" follow-up):
    api/    re-derives the diff server-side (analyzeAttempt again, never
             trusting the client's) -> invalid: mark 'invalid'. valid:
             createPoseExtraction, mark 'analyzing', enqueue evaluate_jobs,
-            mint one signed upload URL per phase -> {stillUploadUrls}
-4. App     extracts 4 stills locally at the phase timestamps
-            (PoseExtractor.extractStills) and PUTs each to its
-            stillUploadUrls entry, then POST /v1/attempts/:id/submit
-   api/    enqueues render_stills_jobs
-5. mocapWorker.ts   render_stills_jobs -> download the 4 raw stills from
-                    attempt-stills -> render BASE skeleton stills from the
-                    already-persisted extraction (no video, no extraction
-                    here)
-6. coachWorker.ts   evaluate_jobs -> re-derive the diff (alignAndDiff, cheap
-                    and pure - not persisted twice) -> re-download the same
-                    4 raw stills concurrently with generateFeedback()
-                    (independent of each other - ADR 0012; Claude's own call
-                    is the slow part, decoupled from extraction on purpose),
-                    RETRYING for up to 30s because this job is enqueued at
-                    step 4 above, before the app has uploaded anything
-                    -> createAttemptEvaluation -> render the flaw-callout
-                    pass onto them (two-pass rendering, docs/PIPELINE.md
-                    §11) -> mark 'complete'. Deletes nothing: mocapWorker
-                    may not have read the stills yet (ADR 0017, issue #43)
+            mint one signed upload URL per phase straight to
+            rendered-frames -> {stillUploadUrls}
+4. App     draws pass 1 on-device (pipeline's buildOverlayPlan ->
+            OverlayRenderer.swift, base skeleton only) from the landmarks
+            and stills it already has, then PUTs each finished PNG to the
+            stillUploadUrls entry step 3 already minted. The DRAWING needs
+            no round trip - it never waits on api/ - but the upload URLs it
+            PUTs to were minted back in step 3's submit-extraction response,
+            not fetched fresh here. Before drawing, persists this
+            attempt's raw stills + key-frame landmarks to
+            Paths.document/pending-stills/<attemptId>/ (app/lib/
+            pendingStills.ts), since pass 2 needs them and nothing server-
+            side can hand them back later (GET /v1/attempts never selects
+            `landmarks` - see the data model section below).
+5. coachWorker.ts   evaluate_jobs -> re-derive the diff (alignAndDiff, cheap
+                    and pure - not persisted twice) -> generateFeedback() ->
+                    createAttemptEvaluation -> mark 'complete'. Touches
+                    Storage not at all.
+6. App     polling GET /v1/attempts/:id (below) sees 'complete' with a
+            coachOutput, POSTs /v1/attempts/:id/still-upload-urls for a
+            fresh set of (single-use) upload URLs, draws pass 2 on-device -
+            the same still re-drawn with a flaw-callout circle around the
+            priority joint coaching named - then uploads, and only then
+            clears the persisted inputs (app/lib/renderCallout.ts,
+            app/components/CalloutRenderer.tsx). A failure here leaves the
+            inputs on disk for the next launch to retry, rather than losing
+            the callout.
 7. App     polls GET /v1/attempts/:id every ~2s until status is terminal
 ```
 
 - **`api/`** (Fastify) never touches pipeline math directly - every route
   composes `SupabaseStore`/`QueueStore` calls. No auth middleware anywhere;
   CORS is wide open. Endpoints: `POST /v1/attempts`, `POST
-  /v1/attempts/:id/submit`, `POST /v1/attempts/:id/submit-extraction`, `GET
-  /v1/attempts/:id`, `GET /v1/attempts?skill=`, `GET
-  /v1/reference-clips?skill=`, `GET /v1/reference-band?skill=`, `GET
-  /v1/skills`, `GET /v1/skills/:id/content` (instructions + drill catalog +
-  the skill's `laterality` config, which the app needs locally to run
-  `analyzeAttempt` on-device).
-- **`workers/`** are plain poll loops (`workers/src/queueLoop.ts`) against
+  /v1/attempts/:id/submit-extraction`, `POST
+  /v1/attempts/:id/still-upload-urls` (pass 2's own signed URLs, minted
+  fresh since Supabase's are single-use), `GET /v1/attempts/:id`, `GET
+  /v1/attempts?skill=`, `GET /v1/reference-clips?skill=`, `GET
+  /v1/reference-band?skill=`, `GET /v1/skills`, `GET /v1/skills/:id/content`
+  (instructions + drill catalog + the skill's `laterality` config, which the
+  app needs locally to run `analyzeAttempt` on-device). `POST
+  /v1/attempts/:id/submit` and the `render_stills_jobs` it used to enqueue
+  are gone (ADR 0018) - there is no raw still for anything to hand off.
+- **`workers/`** is one plain poll loop (`workers/src/queueLoop.ts`) against
   pgmq via Supabase's hosted Queues feature (`QueueStore`, `supabase-js`
   against the `pgmq_public` schema - no separate Postgres connection
-  needed). Requires a one-time manual step before either queue exists: enable
+  needed). Requires a one-time manual step before the queue exists: enable
   the `pgmq` extension and expose `pgmq_public` in the Supabase dashboard,
   then apply `supabase/migrations/0006_queues.sql` - see that file's header
-  for exact steps. Stateless by design: `coachWorker.ts` re-downloads the raw
-  stills from `attempt-stills` rather than assuming `mocapWorker.ts`'s temp
-  files still exist, since the two are independently scalable processes in
-  the real architecture, not a pipeline sharing local state.
+  for exact steps. `coachWorker.ts` is the only consumer left
+  (`evaluate_jobs`) and touches Storage not at all as of ADR 0018 - it
+  produces a diff and a coaching call, nothing else.
 - **`app/`** talks only to `api/` over HTTP - no Supabase client, no anon
   key. This is what makes skipping auth clean rather than a hack: the app
   never needed direct database access in the first place, `api/` (holding
@@ -321,25 +331,33 @@ JPEGs do (ADR 0015's "on-device overlay rendering" follow-up):
   `'analyzing'`, `diffs`/`coachOutput` only at `'complete'`, and the app
   shows each half as soon as its own data exists rather than waiting for
   both.
-- **Extraction happens on-device now** (ADR 0015) - `app/modules/pose-extractor`
-  for attempts, `mac-reference-harness/` for reference clips. Neither
-  `api/` nor `workers/` runs a pose model anymore; `mocapWorker.ts` was
-  repurposed to a stills-only worker (see the flow above). `extractor/`
-  (Python) and `scripts/browserExtraction.ts` still exist with no
-  production caller - kept deprecated/as an oracle respectively, not
+- **Extraction AND rendering both happen on-device now** (ADR 0015, ADR
+  0018) - `app/modules/pose-extractor` for attempts, `mac-reference-harness/`
+  for reference clips; `pipeline/src/overlay.ts` decides overlay geometry
+  once, consumed by `OverlayRenderer.swift` on the phone and
+  `scripts/renderAnnotatedFrame.ts` (node-canvas) on a Mac. Neither `api/`
+  nor `workers/` runs a pose model or draws a pixel any more - `mocapWorker.ts`
+  is deleted outright (see the flow above), not merely repurposed.
+  `extractor/` (Python) and `scripts/browserExtraction.ts` still exist with
+  no production caller - kept deprecated/as an oracle respectively, not
   deleted (see ADR 0015 and each file's own header).
 
 ## Storage buckets
 
 Two buckets, both private (signed URL or the service-role key required to
 read; see `supabase/migrations/0004_storage_access_scoping.sql`, which
-supersedes every policy in `0002_storage_policies.sql`):
+supersedes every policy in `0002_storage_policies.sql`). A third,
+`attempt-stills`, existed between ADR 0015 and ADR 0018 for the raw
+per-phase stills a worker used to render; it is gone now (migration `0011`
+drops its policy/function/queue - see `docs/decisions/0018-on-device-overlay-rendering.md`
+for the "needs-human, not yet applied" caveat, and
+`scripts/dropAttemptStillsBucket.ts` for the bucket removal itself, which
+has to go through the Storage API rather than raw SQL).
 
 | Bucket | Path convention |
 |---|---|
 | `video-clips` | `<skill>/<role>/<filename>` - e.g. `basketball-free-throw/reference/free-throw-back.mp4`. Reference clip videos only as of ADR 0015 - an attempt row still gets a `storage_path` value (the column is `not null`) but nothing ever uploads an object there, since the attempt video stays on-device and is never needed server-side at all. Reads are scoped to the owning user, with reference clips readable by any signed-in user. |
-| `attempt-stills` | `<skill>/<clip_id>/<phase>.jpg` - the raw (un-annotated) per-phase stills the app extracts on-device (ADR 0015). Segment 2 is a `video_clips` id, not a `pose_extractions` one - these are uploaded before that row exists. Both `mocapWorker.ts` and `coachWorker.ts` download from here independently, and **neither deletes**: neither can see whether the other has run, and `coachWorker.ts` doing so destroyed `mocapWorker.ts`'s input in production (ADR 0017). Cleanup is a future sweep, issue #43, so this bucket currently grows without bound. |
-| `rendered-frames` | `<skill>/<pose_extraction_id>/<phase>.png` - cached skeleton-overlay stills, regenerable from a `pose_extractions` row at any time via `scripts/renderExtractionStills.ts`. Persist regardless of what happens to `attempt-stills` above. |
+| `rendered-frames` | `<skill>/<pose_extraction_id>/<phase>.png` - finished skeleton-overlay stills, regenerable from a `pose_extractions` row at any time via `scripts/renderExtractionStills.ts`. As of ADR 0018 the app writes here directly, twice per attempt: the base skeleton right after on-device analysis, then the same still re-drawn with a flaw callout once coaching lands (`upsert: true` on the signed upload URL, since the second write overwrites the first). The app only ever gets these paths as signed upload URLs `api/` minted - it never builds one itself. |
 
 None are client-writable: every upload uses the service-role key or a
 signed upload URL minted with it.
@@ -422,16 +440,15 @@ function's signature changes.
   question is on-device (iOS) vs. Python parity, answered in
   `ondevice-parity-findings.md`.
 - **pgmq/pgmq queues deployed anywhere but this Supabase project's own
-  Postgres** and **real horizontal scaling of either worker** - both run as
-  a single local process today.
+  Postgres** and **real horizontal scaling of `coachWorker.ts`, the one
+  worker left** - it runs as a single local process today.
 - **Realtime push to the phone** - the app polls `api/` instead; Realtime
   needs an RLS-scoped signed-in user to subscribe as, which doesn't exist
   without auth.
-- **On-device SKELETON rendering.** The video itself never leaves the phone
-  (ADR 0015) - the app extracts 4 raw stills and uploads only those - but
-  drawing the skeleton overlay onto them still happens server-side
-  (`mocapWorker.ts`/`coachWorker.ts`, unchanged rendering code). Moving that
-  drawing on-device too is a real, smaller follow-up, not done yet.
 - **A physical iPhone.** Every on-device number so far comes from the iOS
   Simulator on Apple Silicon (a valid CPU-accuracy proxy, not a latency or
-  GPU-delegate proxy) - see ADR 0015's "Revisit when".
+  GPU-delegate proxy) - see ADR 0015's "Revisit when". This is also why
+  [ADR 0018](decisions/0018-on-device-overlay-rendering.md)'s
+  `OverlayRenderer.swift` has never drawn a pixel outside a typecheck -
+  attempt-vs-reference visual parity on a real screen remains issue #44's
+  one open acceptance criterion.

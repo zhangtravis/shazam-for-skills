@@ -1,13 +1,12 @@
 // Shared rendering step used by reference-clip caching
-// (renderExtractionStills.ts), live attempt processing (mocapWorker.ts,
-// coachWorker.ts), and the deprecated Python dev-loop (analyzeAttempt.ts):
-// for each key-frame phase the extraction resolved, draw the skeleton overlay (+
-// an optional flaw-callout circle) onto the phase's raw frame, and upload it
-// to `rendered-frames`. The raw frame itself comes from either a full video
-// (ffmpeg-grabbed, `source.kind === 'fromVideo'`) or an already-extracted
-// still (`source.kind === 'preExtracted'` - ADR 0015's on-device attempt
-// path, where the app grabbed the exact frame itself and only ~4 small
-// JPEGs, never the video, reached the server) - see StillSource in
+// (renderExtractionStills.ts) and the deprecated Python dev-loop
+// (analyzeAttempt.ts): for each key-frame phase the extraction resolved,
+// draw the skeleton overlay (+ an optional flaw-callout circle) onto the
+// phase's raw frame, and upload it to `rendered-frames`. The raw frame
+// itself is always ffmpeg-grabbed from a full video (`source.kind ===
+// 'fromVideo'`) - as of issue #44 attempts are rendered on-device instead,
+// so the other source this function once supported (an already-extracted
+// still the workers downloaded) is gone. See StillSource in
 // renderAnnotatedFrame.ts.
 //
 // Two-pass rendering per docs/PIPELINE.md §11: the base skeleton overlay
@@ -19,7 +18,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { FrameLandmarks, Phase, Phases, Side } from 'pipeline';
-import type { Joint } from 'coach';
 import { SupabaseStore, RENDERED_FRAMES_BUCKET, renderedFramePath, type SkillId } from 'supabase-client';
 import { renderAnnotatedFrame, type StillSource } from './renderAnnotatedFrame';
 
@@ -29,18 +27,15 @@ export interface RenderKeyFrameStillsInput {
   /** Keys the uploaded paths (`<skill>/<extractionId>/<phase>.png`) - the
    * `pose_extractions.id` this landmark data belongs to. */
   extractionId: string;
-  /** Where each phase's raw frame comes from - one video for every phase
-   * (`fromVideo`), or one already-extracted still per phase
-   * (`perPhase`, keyed the same as `phases`/`landmarks`). */
-  source:
-    | { kind: 'fromVideo'; videoPath: string; fps: number }
-    | { kind: 'perPhase'; stillPaths: Partial<Record<Phase, string>> };
+  /** Where each phase's raw frame comes from - one video, shared across
+   * every phase. */
+  source: { kind: 'fromVideo'; videoPath: string; fps: number };
   landmarks: FrameLandmarks[];
   phases: Phases;
   side: Side;
   /** Returns the joint to circle for a phase, or null for no callout.
    * Omit entirely for a reference clip - there is no flaw to flag. */
-  priorityJointFor?: (phase: Phase) => Joint | null;
+  priorityJointFor?: (phase: Phase) => string | null;
   /** Local scratch directory for the intermediate PNG before upload -
    * caller owns cleanup of this directory, matching every other script's
    * `output/` convention. */
@@ -66,12 +61,8 @@ export interface RenderKeyFrameStillsInput {
  * (renderAnnotatedFrame.ts's random temp filename is the OTHER half of
  * that fix - collision-proof either way, but this stops failures from
  * racing at all). */
-function sourceFor(source: RenderKeyFrameStillsInput['source'], phase: Phase, frameIdx: number): StillSource | null {
-  if (source.kind === 'fromVideo') {
-    return { kind: 'fromVideo', videoPath: source.videoPath, timestampSeconds: frameIdx / source.fps };
-  }
-  const stillPath = source.stillPaths[phase];
-  return stillPath ? { kind: 'preExtracted', stillPath } : null;
+function sourceFor(source: RenderKeyFrameStillsInput['source'], frameIdx: number): StillSource {
+  return { kind: 'fromVideo', videoPath: source.videoPath, timestampSeconds: frameIdx / source.fps };
 }
 
 export async function renderKeyFrameStills({
@@ -109,11 +100,7 @@ export async function renderKeyFrameStills({
         console.warn(`  ${phase}: frame ${frameIdx} not detected, skipping still`);
         return;
       }
-      const stillSource = sourceFor(source, phase, frameIdx);
-      if (!stillSource) {
-        console.warn(`  ${phase}: no pre-extracted still available, skipping`);
-        return;
-      }
+      const stillSource = sourceFor(source, frameIdx);
       const stillLocal = path.join(workDir, `${extractionId}_${phase}.png`);
       await renderAnnotatedFrame({
         source: stillSource,

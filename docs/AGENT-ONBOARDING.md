@@ -35,21 +35,25 @@ task actually touches that stage, not before.
 
 ## The one thing to internalize before anything else
 
-**Pose extraction moved on-device on 2026-08-09** ([ADR 0015](decisions/0015-on-device-ios-extraction.md)).
-If anything you read, remember, or infer from an older commit implies a server-side Python or
-browser/WASM extraction step in production, it's out of date. Current reality:
+**Pose extraction moved on-device on 2026-08-09** ([ADR 0015](decisions/0015-on-device-ios-extraction.md)),
+and **skeleton-overlay rendering followed it on-device on 2026-09-08**
+([ADR 0018](decisions/0018-on-device-overlay-rendering.md)). If anything you read, remember, or
+infer from an older commit implies a server-side Python/browser extraction step, or a worker that
+downloads a raw attempt still to draw on, it's out of date. Current reality:
 
 - Extraction runs via the **official MediaPipe iOS SDK**, in Swift, on the phone for attempts
   (`app/modules/pose-extractor`) and in the iOS Simulator on a Mac for reference clips
   (`mac-reference-harness/`) — the same source file (`PoseExtractionHarness.swift`), not two
   copies that can drift.
-- **The attempt video never reaches Supabase at all.** The app extracts 4 JPEG stills on-device
-  at the phase timestamps and uploads only those, plus the raw landmarks JSON.
-  `video_clips.storage_path` for an attempt row is a schema-required placeholder nothing ever
-  writes an object to — known debt, not a bug.
-- `mocapWorker.ts` **no longer extracts anything** — it only renders skeleton-overlay stills from
-  an already-persisted extraction. All extraction now happens client-side, before the app makes
-  its first network call.
+- **Overlay geometry lives in exactly one place, `pipeline/src/overlay.ts`**, and is drawn by two
+  rasterizers that decide none of it themselves: `OverlayRenderer.swift` on the phone (attempts)
+  and `scripts/renderAnnotatedFrame.ts` (node-canvas) on a Mac (reference clips).
+- **Neither the attempt video nor a raw attempt still ever reaches Supabase.** The app draws both
+  overlay passes itself and uploads finished PNGs straight to `rendered-frames`, plus the raw
+  landmarks JSON. `video_clips.storage_path` for an attempt row is a schema-required placeholder
+  nothing ever writes an object to — known debt, not a bug.
+- `workers/src/mocapWorker.ts` **is deleted, not merely repurposed.** There is one worker left,
+  `coachWorker.ts` (`evaluate_jobs` → coaching feedback only) — it touches Storage not at all.
 - **Dead as production paths, kept only for comparison/history** — don't build against these,
   don't be surprised they're still in the tree: `extractor/` (Python MediaPipe), `scripts/
   pythonExtraction.ts`, `scripts/ingestReferences.ts` (the non-iOS variant), `scripts/
@@ -58,7 +62,8 @@ browser/WASM extraction step in production, it's out of date. Current reality:
   re-derives the diff itself from the raw landmarks the app sends — it never trusts a
   client-computed result. That guarantee is why on-device extraction was safe to ship at all.
 - **Not yet done**: the full `app/` binary has never been built and run end-to-end on this
-  Swift/extraction code — see `STATE.md`'s "Blocked" section for the current reason (usually an
+  Swift/extraction code, and the Swift overlay rasterizer has never drawn a pixel outside a
+  typecheck — see `STATE.md`'s "Blocked" section for the current reasons (usually an
   Xcode/Swift-toolchain or EAS-credentials gap, but confirm, don't assume it's still the same one).
 
 ## Architecture in one screen
@@ -69,13 +74,12 @@ browser/WASM extraction step in production, it's out of date. Current reality:
 2. App        POST /v1/attempts {skill}              -> api/ creates video_clips row
 3. App        POST /v1/attempts/:id/submit-extraction {landmarks}
               -> api/ re-derives the diff server-side (never trusts the client) -> mints one
-                 signed upload URL per phase still
-4. App        uploads 4 raw stills, then POST /v1/attempts/:id/submit
-              -> api/ enqueues render_stills_jobs
-5. mocapWorker  render_stills_jobs -> downloads the raw stills -> renders BASE skeleton stills
-                (no extraction, no video, here)
-6. coachWorker  evaluate_jobs -> re-diffs (cheap, pure) -> real Claude call for feedback ->
-                renders the flaw-callout pass -> marks 'complete' -> deletes the raw stills
+                 signed upload URL per phase, straight to rendered-frames
+4. App        draws pass 1 (base skeleton) on-device from landmarks + stills it already has,
+              uploads the finished PNGs directly. No round trip for this pass.
+5. coachWorker  evaluate_jobs -> re-diffs (cheap, pure) -> real Claude call for feedback ->
+                marks 'complete'. Touches Storage not at all.
+6. App        sees 'complete', draws pass 2 (flaw callout) on-device, uploads over pass 1.
 7. App        polls GET /v1/attempts/:id every ~2s until status is terminal
 ```
 
@@ -93,7 +97,8 @@ caveat at the top of that file): `docs/design/README.md`.
 | `pipeline/src/laterality.ts`, `canonicalize.ts` | The two newest pipeline stages (which arm is "the" arm; rotating world landmarks into a body-relative frame). Both rewritten recently (issue #42) — don't trust an old mental model of `pickShootingSide`, it's gone. |
 | `supabase-client/src/SupabaseStore.ts` | Every real database/storage operation this repo performs, one method each. All Supabase access goes through here or `QueueStore` — never a raw client call. |
 | `api/src/` | Fastify routes. Thin on purpose — composes `SupabaseStore`/`QueueStore`, never touches pipeline math or the DB directly. |
-| `workers/src/mocapWorker.ts`, `coachWorker.ts` | The two queue consumers (`pgmq` via Supabase). Stateless by design — `coachWorker` re-downloads stills rather than assuming `mocapWorker`'s temp files exist. |
+| `workers/src/coachWorker.ts` | The one queue consumer left (`pgmq` via Supabase, `evaluate_jobs`). `mocapWorker.ts` is deleted (ADR 0018) — `coachWorker` produces a diff and a coaching call, touches Storage not at all. |
+| `pipeline/src/overlay.ts` | The one copy of skeleton-overlay geometry (ADR 0018), consumed by `OverlayRenderer.swift` (phone) and `scripts/renderAnnotatedFrame.ts` (Mac). |
 | `app/modules/pose-extractor/ios/PoseExtractionHarness.swift` | The one canonical extraction implementation. `mac-reference-harness/` sources this exact file by path, not a copy. |
 | `content/skills/basketball-free-throw.json`, loaded via `skill-registry` (`loadSkill`/`listSkillIds`) | The only skill declared today: frame signals, phases, metrics (each with its own inline tolerance width), laterality config, coaching instructions, drill catalog. |
 

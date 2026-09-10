@@ -1,11 +1,10 @@
 import type { FastifyInstance } from 'fastify';
-import { SupabaseStore, QueueStore, ATTEMPT_STILLS_BUCKET, videoClipPath, attemptStillPath, type AttemptEvaluationRow, type PoseExtractionSummary, type VideoClipRow } from 'supabase-client';
+import { SupabaseStore, QueueStore, RENDERED_FRAMES_BUCKET, videoClipPath, renderedFramePath, type AttemptEvaluationRow, type PoseExtractionSummary, type VideoClipRow } from 'supabase-client';
 import { analyzeAttempt, type FrameLandmarks, type LateralityConfig, type Phase, type Phases } from 'pipeline';
 import { loadSkill } from 'skill-registry';
 import { stillUrlsFor, stillUrlsForMany, videoUrlFor, videoUrlsFor } from '../media.js';
 
 const EVALUATE_JOBS_QUEUE = 'evaluate_jobs';
-const RENDER_STILLS_JOBS_QUEUE = 'render_stills_jobs';
 
 /**
  * `POST /v1/attempts/:id/submit-extraction` carries EVERY frame's landmarks
@@ -23,20 +22,29 @@ const RENDER_STILLS_JOBS_QUEUE = 'render_stills_jobs';
  */
 const SUBMIT_EXTRACTION_BODY_LIMIT_BYTES = 16 * 1024 * 1024;
 
-/** One signed upload URL per phase THIS attempt resolved, so the app can PUT
- * its on-device-extracted stills straight to Storage the same way it already
- * PUTs a video - see app/lib/upload.ts. Bucket is ensured here rather than
- * assumed to exist, since attempt-stills (ADR 0015) is newer than
- * video-clips.
+/** One signed upload URL per phase THIS attempt resolved, pointing straight
+ * at `rendered-frames` - the app draws its own overlays now (issue #44) and
+ * uploads finished PNGs, so there is no raw-still bucket and no worker in
+ * between. Keyed by `pose_extractions.id`, not `video_clips.id`: unlike the
+ * raw stills this replaces, these are written AFTER submit-extraction has
+ * created the extraction row, so the id exists and `rendered-frames`' own
+ * read policy (which scopes on exactly that id) applies unchanged.
+ *
+ * `upsert: true` because the app writes each path TWICE - base skeleton
+ * first, then the same still re-drawn with the flaw callout once coaching
+ * lands.
  *
  * `phases` comes from the analysis just run, never a hardcoded list: the app
- * iterates the KEYS of what this returns to decide what to upload, and the
- * workers later download by the extraction's own key_frames, so a phase
- * vocabulary invented here would break both ends at once. */
-async function mintStillUploadUrls(store: SupabaseStore, skill: string, clipId: string, phases: Phases): Promise<Record<Phase, string>> {
-  await store.ensureBucket(ATTEMPT_STILLS_BUCKET);
+ * iterates the KEYS of what this returns to decide what to render and
+ * upload, and GET /v1/attempts signs by the extraction's own key_frames, so
+ * a phase vocabulary invented here would break both ends at once. */
+async function mintStillUploadUrls(store: SupabaseStore, skill: string, extractionId: string, phases: Phases): Promise<Record<Phase, string>> {
+  await store.ensureBucket(RENDERED_FRAMES_BUCKET);
   const entries = await Promise.all(
-    Object.keys(phases).map(async (phase) => [phase, await store.createSignedUploadUrl(ATTEMPT_STILLS_BUCKET, attemptStillPath(skill, clipId, phase))] as const),
+    Object.keys(phases).map(
+      async (phase) =>
+        [phase, await store.createSignedUploadUrl(RENDERED_FRAMES_BUCKET, renderedFramePath(skill, extractionId, phase), { upsert: true })] as const,
+    ),
   );
   return Object.fromEntries(entries) as Record<Phase, string>;
 }
@@ -189,20 +197,6 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
     return reply.code(201).send({ attemptId: clip.id });
   });
 
-  // The app calls this once its 4 stillUploadUrls PUTs (from
-  // submit-extraction's response) all succeed - not a video PUT, ADR 0015
-  // means one never happens. Extraction already happened on-device and
-  // independently of this route; this just enqueues base-still rendering
-  // now that the raw stills it needs are actually in Storage.
-  app.post<{ Params: { id: string } }>('/v1/attempts/:id/submit', async (req, reply) => {
-    const clip = await store.getVideoClipById(req.params.id);
-    if (!clip || clip.role !== 'attempt') return reply.code(404).send({ error: 'no such attempt' });
-
-    await queue.send(RENDER_STILLS_JOBS_QUEUE, { clipId: clip.id, skill: clip.skill });
-
-    return reply.send({ status: 'stills uploaded' });
-  });
-
   // ADR 0015: the app calls this with landmarks already extracted on-device,
   // independent of the video upload above. Re-runs `analyzeAttempt` here
   // rather than trusting the client's result - the one integrity guarantee
@@ -246,10 +240,27 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
       await store.updateProcessingStatus(clip.id, 'analyzing');
       await queue.send(EVALUATE_JOBS_QUEUE, { extractionId: extraction.id, clipId: clip.id, skill });
 
-      const stillUploadUrls = await mintStillUploadUrls(store, skill, clip.id, result.phases);
+      const stillUploadUrls = await mintStillUploadUrls(store, skill, extraction.id, result.phases);
       return reply.send({ status: 'analyzing', extractionId: extraction.id, stillUploadUrls });
     },
   );
+
+  // Pass 2's upload URLs. A separate route rather than reusing
+  // submit-extraction's response because a Supabase signed upload token is
+  // SINGLE-USE: the callout render happens ~15s later, after coaching, and
+  // needs its own set. Looks the extraction up rather than taking it from the
+  // client - the app should not be trusted to name the storage prefix it
+  // writes to.
+  app.post<{ Params: { id: string } }>('/v1/attempts/:id/still-upload-urls', async (req, reply) => {
+    const clip = await store.getVideoClipById(req.params.id);
+    if (!clip || clip.role !== 'attempt') return reply.code(404).send({ error: 'no such attempt' });
+
+    const extraction = await store.getLatestPoseExtractionSummary(clip.id);
+    if (!extraction) return reply.code(404).send({ error: 'no extraction for this attempt yet' });
+
+    const stillUploadUrls = await mintStillUploadUrls(store, clip.skill, extraction.id, extraction.key_frames);
+    return reply.send({ stillUploadUrls });
+  });
 
   // What the app polls every ~2s until status is complete/invalid/error.
   app.get<{ Params: { id: string } }>('/v1/attempts/:id', async (req, reply) => {

@@ -104,9 +104,10 @@ export default function SessionScreen() {
         </View>
       )}
 
-      {/* Extraction (mocapWorker) lands well before coaching (coachWorker's
-          Claude call, currently the dominant ~13-15s chunk - docs/decisions/
-          0012-*.md) - render the card as soon as there's an extraction to
+      {/* Extraction lands synchronously in submit-extraction, well before
+          coaching (coachWorker's Claude call, currently the dominant
+          ~13-15s chunk - docs/decisions/0012-*.md) - render the card as
+          soon as there's an extraction to
           show rather than waiting for the whole attempt to reach 'complete'.
           AttemptComparisonCard itself renders each still-pending piece (a
           phase's comparison, the coaching text) as its own inline spinner,

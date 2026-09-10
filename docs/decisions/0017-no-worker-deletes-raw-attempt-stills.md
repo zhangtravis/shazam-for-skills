@@ -1,7 +1,13 @@
 # 0017. No worker deletes an attempt's raw stills
 
+> **Superseded by [ADR 0018](0018-on-device-overlay-rendering.md).** There are no
+> raw attempt stills any more — the phone draws its own overlays and uploads
+> finished PNGs, so the two-readers-one-bucket problem this ADR managed has no
+> bucket to occur in. Kept for the history of why it was ever needed.
+
 **Date:** 2026-09-05
-**Status:** Accepted
+**Status:** Accepted — superseded by [0018](0018-on-device-overlay-rendering.md); the bucket this
+ADR managed no longer exists. Kept as an accurate record of the race it fixed at the time.
 **Deciders:** Travis
 
 ## Context

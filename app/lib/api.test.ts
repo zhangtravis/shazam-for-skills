@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // and does not exist off-device - stubbed so importing api.ts works at all.
 vi.mock('expo-constants', () => ({ default: { expoConfig: { extra: { apiUrl: 'http://api.test' } } } }));
 
-import { listSkills, submitAttempt } from './api';
+import { getStillUploadUrls, listSkills } from './api';
 
 /** A fetch that never settles on its own, the way a request whose response
  * never arrives behaves - it resolves only if something aborts its signal. */
@@ -49,8 +49,8 @@ describe('request timeouts', () => {
   it('names the call that stalled - a bare "Aborted" says nothing about which request it was', async () => {
     vi.stubGlobal('fetch', hangingFetch());
 
-    const pending = submitAttempt('clip-1');
-    const assertion = expect(pending).rejects.toThrow(/POST \/v1\/attempts\/clip-1\/submit/);
+    const pending = getStillUploadUrls('clip-1');
+    const assertion = expect(pending).rejects.toThrow(/POST \/v1\/attempts\/clip-1\/still-upload-urls/);
     await vi.advanceTimersByTimeAsync(120_000);
     await assertion;
   });

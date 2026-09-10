@@ -24,6 +24,13 @@ declare class PoseExtractorModule extends NativeModule<{}> {
    * returned as `file://` paths - never uploads or holds full-video data,
    * so only these few small stills need to leave the device (ADR 0015). */
   extractStills(videoPath: string, timestampsMs: number[]): Promise<string[]>;
+
+  /** Draws `pipeline`'s overlay plan (JSON) onto a local image and writes a
+   * PNG to `outPath`, returning that path. The native side is a dumb
+   * rasterizer - all geometry comes from `buildOverlayPlan`, shared with the
+   * node-canvas renderer that draws the reference stills these sit beside
+   * (issue #44). */
+  renderOverlay(imagePath: string, planJson: string, outPath: string): Promise<string>;
 }
 
 export default requireNativeModule<PoseExtractorModule>('PoseExtractor');

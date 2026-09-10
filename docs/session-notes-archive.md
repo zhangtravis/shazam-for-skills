@@ -6,6 +6,50 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-23 — Travis (harvest tool was downloading AV1; now pinned to H.264)
+
+**TL;DR:** Set up the `youtube-harvest` venv, downloaded one golf video by URL to clip by hand,
+and the file came back AV1. Traced it to the format selector in `harvestYoutubeClips.ts` and
+fixed it. Not a criticism of the harvest tool - it does what it says, and the manifest work is
+solid. This is one flag that was easy to miss.
+
+**What changed**
+
+- New `scripts/harvestFormat.ts` holds the yt-dlp format selector, now with `[vcodec^=avc1]`.
+  `ext=mp4` only constrains the container; YouTube ships AV1 inside mp4 (formats 398/399) at a
+  smaller size, so yt-dlp ranked it first and we got AV1 every time.
+- The selector still ends in a bare `/b`. Making H.264 mandatory would abort a search partway
+  through on a video with no H.264 rendition, which is worse than the bug. So the last resort can
+  still produce AV1 - and `harvestYoutubeClips.ts` now prints a loud WARNING naming any such file
+  plus the ffmpeg re-encode line, instead of letting it pass unremarked.
+- `manifest.json` entries gained a `vcodec` field, so a stray AV1 clip stays traceable later.
+- New `scripts/test/harvestFormat.test.ts` (6 tests). It runs the real yt-dlp offline via
+  `--load-info-json` against a committed fixture of genuine YouTube format metadata, so it proves
+  the selector picks avc1 *and* pins the old behaviour: drop the predicate and the "would have
+  been AV1" test goes red. No network.
+
+**Why it matters:** pose extraction decodes through AVFoundation on-device (ADR 0015), which does
+not reliably decode AV1. A harvested clip would look completely fine on disk and then fail a
+whole stage later, a long way from the flag that caused it.
+
+**What this means for you:** if you harvested anything before this, check it -
+`ffprobe -v error -select_streams v:0 -show_entries stream=codec_name <file>`. If it says `av01`,
+re-download or re-encode; nothing already in `reference-inbox/` is affected unless it came from
+the harvester. Otherwise nothing changes about how you run the tool - same command, same output
+folder. Re-run `npm run harvest-youtube` and you now get H.264.
+
+**Verified:** `npm test --workspace pipeline` 143 pass / 19 files · `npm test --workspace scripts`
+31 pass / 3 files · `npm run check-state --workspace scripts` ok.
+
+**Still open, unchanged by me:** #36 stages 2-5, and there is still no `tennis-serve` entry in
+`content/skills.json` (#22). The golf clip I downloaded is mine to clip by hand and is not going
+anywhere near `reference-inbox/` - there is no golf skill defined either.
+
+**Housekeeping:** adding this entry pushed `SESSION-NOTES.md` to 16 entries and `STATE.md` to 61
+non-blank lines, both one over the caps `scripts/checkState.ts` enforces. So the 2026-08-05 entry
+(laterality margin fix #42) rotated into `docs/session-notes-archive.md`, and I tightened the
+tennis bullet in `STATE.md` to fit. Nothing of yours was cut, only moved.
+
 ## 2026-08-23 — Richard (picked up cold via the new onboarding doc; closed most of #39's self-grading gap)
 
 **TL;DR:** Fresh session, no prior context - read `docs/AGENT-ONBOARDING.md`, `STATE.md`, this

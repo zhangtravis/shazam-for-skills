@@ -75,6 +75,29 @@ describe('createSignedUrls', () => {
   });
 });
 
+function uploadUrlClient() {
+  const createSignedUploadUrl = vi.fn(async () => ({ data: { signedUrl: 'https://signed' }, error: null }));
+  return { createSignedUploadUrl, client: { storage: { from: vi.fn(() => ({ createSignedUploadUrl })) } } };
+}
+
+describe('createSignedUploadUrl', () => {
+  it('asks for an upsert-capable URL when told to, so pass 2 can overwrite pass 1', async () => {
+    const { createSignedUploadUrl, client } = uploadUrlClient();
+
+    await storeWith(client).createSignedUploadUrl('rendered-frames', 'skill/extraction/setup.png', { upsert: true });
+
+    expect(createSignedUploadUrl).toHaveBeenCalledWith('skill/extraction/setup.png', { upsert: true });
+  });
+
+  it('defaults to a non-upsert URL, so an accidental double-write still fails loudly', async () => {
+    const { createSignedUploadUrl, client } = uploadUrlClient();
+
+    await storeWith(client).createSignedUploadUrl('video-clips', 'a/b/c.mov');
+
+    expect(createSignedUploadUrl).toHaveBeenCalledWith('a/b/c.mov', undefined);
+  });
+});
+
 describe('getLatestPoseExtractionSummariesForClips', () => {
   it('fetches every clip in one query and keeps only the newest per clip', async () => {
     const { state, client } = tableClient([

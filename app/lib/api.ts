@@ -190,10 +190,11 @@ export async function createAttempt(skill: string, extension: string): Promise<{
   return request('/v1/attempts', { method: 'POST', body: JSON.stringify({ skill, extension }) });
 }
 
-/** Call once the 4 stills from a successful `submitOnDeviceExtraction` have
- * all uploaded to their `stillUploadUrls` - triggers base-still rendering. */
-export async function submitAttempt(attemptId: string): Promise<{ status: string }> {
-  return request(`/v1/attempts/${attemptId}/submit`, { method: 'POST' });
+/** A FRESH set of signed upload URLs for the flaw-callout pass. Separate
+ * from submit-extraction's set because a Supabase signed upload token is
+ * single-use, and pass 2 runs ~15s later, after coaching (issue #44). */
+export async function getStillUploadUrls(attemptId: string): Promise<{ stillUploadUrls: Record<Phase, string> }> {
+  return request(`/v1/attempts/${attemptId}/still-upload-urls`, { method: 'POST' });
 }
 
 /** ADR 0015: submits the landmarks the app already extracted on-device. The

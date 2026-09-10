@@ -43,10 +43,7 @@ function inputFor(skill: string, phases: Phases) {
     store: makeStore(),
     skill: skill as never,
     extractionId: 'extraction-1',
-    source: {
-      kind: 'perPhase' as const,
-      stillPaths: Object.fromEntries(Object.keys(phases).map((phase) => [phase, `/tmp/${phase}.jpg`])),
-    },
+    source: { kind: 'fromVideo' as const, videoPath: '/tmp/clip.mov', fps: 30 },
     landmarks: landmarksUpTo(Math.max(0, ...Object.values(phases))),
     phases,
     side: 'right' as const,

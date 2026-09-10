@@ -8,12 +8,14 @@ import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Phase } from 'pipeline';
 import SkillPicker from '../components/SkillPicker';
-import { createAttempt, getReferenceBand, getSkillContent, listSkills, submitAttempt, submitOnDeviceExtraction } from '../lib/api';
+import { createAttempt, getReferenceBand, getSkillContent, listSkills, submitOnDeviceExtraction } from '../lib/api';
 import { extensionOf } from '../lib/attemptPaths';
 import { MAX_ATTEMPT_DURATION_SECONDS, tooLongMessage } from '../lib/clipDuration';
 import { readStoredSkill, resolveInitialSkill, storeSkill } from '../lib/skillPreference';
 import { persistRecordingLocally } from '../lib/localVideoStorage';
 import { analyzeOnDevice, extractPhaseStills } from '../lib/onDeviceExtraction';
+import { renderPhaseOverlays } from '../lib/overlayRender';
+import { resolvePass1Inputs, savePendingStills, type PendingPhase } from '../lib/pendingStills';
 import { uploadFile } from '../lib/upload';
 import { colors, layout, radii, spacing, type } from '../theme';
 
@@ -309,18 +311,77 @@ export default function RecordScreen() {
       }
       const { stillUploadUrls } = submitResult;
 
-      const phases = Object.keys(stillUploadUrls) as Phase[];
+      // `stillUploadUrls`' keys (server, from the just-created extraction's
+      // key_frames) and `analysis.phases`/`localStills`' keys (local, from
+      // this device's own on-device analysis) SHOULD always agree, but
+      // nothing enforces that at the type level - indexing the server's set
+      // into the local maps for a phase the device never detected would
+      // throw (`frames[undefined]`), turning a partial, recoverable mismatch
+      // into a hard failure for the whole attempt. Intersect instead of
+      // trusting either side alone, and say so if they ever actually differ.
+      const serverPhases = Object.keys(stillUploadUrls) as Phase[];
+      const phases = serverPhases.filter((phase) => phase in analysis.phases && phase in localStills);
+      if (phases.length !== serverPhases.length) {
+        console.warn(
+          `[record] ${attemptId}: server minted upload URLs for phases the on-device analysis does not have ` +
+            `(server: ${serverPhases.join(',')}, local: ${Object.keys(analysis.phases).join(',')}); skipping the mismatched ones`,
+        );
+      }
       setStage('uploading');
+
+      // Built once, before the move: `phaseInputs[phase].stillPath` points at
+      // PoseExtractor's temp output, which savePendingStills is about to move
+      // out from under it. Doubles as pass 1's fallback input for any phase
+      // the save could not move (see resolvePass1Inputs below).
+      const phaseInputs: Record<Phase, PendingPhase> = Object.fromEntries(
+        phases.map((phase) => [phase, { stillPath: localStills[phase], landmarks: frames[analysis.phases[phase]].image! }]),
+      );
+
+      // Persist BEFORE rendering: these JPEGs are about to be moved out of
+      // PoseExtractor's temp directory, and everything pass 2 needs - stills,
+      // landmarks, side - has to survive this screen going away. NEVER
+      // throws, but is not fire-and-forget either: it returns exactly what
+      // it managed to persist, which pass 1 below renders from - see
+      // pendingStills.ts's doc comment on why a swallowed failure here must
+      // not also mean zero stills for pass 1.
+      const savedPhases = savePendingStills(attemptId, {
+        skill,
+        extractionId: submitResult.extractionId!,
+        side: analysis.side,
+        createdAt: Date.now(),
+        phases: phaseInputs,
+      });
+
+      // Pass 1: the base skeleton, drawn here and uploaded as a finished PNG.
+      // No attempt image round-trips through the server to get a skeleton on
+      // it any more (issue #44) - which is also why the user sees this one
+      // with no network round trip at all.
+      //
+      // Render from whatever savePendingStills actually persisted, falling
+      // back to the pre-move `phaseInputs` entry (still at its original,
+      // OS-reclaimable temp path) for any phase the save could not move - a
+      // storage failure must cost only pass 2's restart-survival guarantee,
+      // never pass 1 itself.
+      const rendered = await renderPhaseOverlays(
+        attemptId,
+        resolvePass1Inputs(phases, savedPhases, phaseInputs),
+        analysis.side,
+        () => null,
+      );
+
       let uploadedCount = 0;
       await Promise.all(
-        phases.map((phase) =>
-          uploadFile(localStills[phase], stillUploadUrls[phase], 'image/jpeg').then(() => {
-            uploadedCount += 1;
-            setUploadPct(uploadedCount / phases.length);
-          }),
-        ),
+        phases.flatMap((phase) => {
+          const localPath = rendered[phase];
+          if (!localPath) return [];
+          return [
+            uploadFile(localPath, stillUploadUrls[phase], 'image/png').then(() => {
+              uploadedCount += 1;
+              setUploadPct(uploadedCount / phases.length);
+            }),
+          ];
+        }),
       );
-      await submitAttempt(attemptId);
 
       router.push({ pathname: '/session', params: { justSubmittedAttemptId: attemptId, skill } });
       // Reset for next time this screen is revisited.

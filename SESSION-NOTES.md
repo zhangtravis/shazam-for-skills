@@ -5,7 +5,64 @@ Plain language. If you use a term, use the real name of the thing.
 
 ---
 
-## 2026-09-05 (latest) — Travis (agent): coachWorker was deleting the stills mocapWorker needed
+## 2026-09-08 (latest) — Travis (agent): the phone draws its own skeleton overlays now (#44)
+
+**TL;DR:** The round trip ADR 0017 was managing is gone, not patched. The app no longer uploads
+raw attempt stills for a worker to draw on - it draws both overlay passes itself and uploads
+finished PNGs straight to `rendered-frames`. `mocapWorker.ts`, the render round trip, and the
+`attempt-stills` bucket are deleted from the codebase (recoverable from `f7f4229` if ever needed).
+See [ADR 0018](docs/decisions/0018-on-device-overlay-rendering.md) for the full reasoning.
+
+**What changed**
+
+- `pipeline/src/overlay.ts` is new: pure geometry, no filesystem, no canvas. It decides what to
+  draw and hands back a renderer-agnostic plan. Two dumb rasterizers consume it -
+  `scripts/renderAnnotatedFrame.ts` (node-canvas, Mac, reference clips) and
+  `app/modules/pose-extractor/ios/OverlayRenderer.swift` (CoreGraphics, phone, attempts). Neither
+  decides any geometry of its own, so they cannot drift apart.
+- **Draw order changed on both rasterizers identically:** it used to interleave dim/confident
+  strokes and dots, so a confident stroke could draw over a dim joint's dot. Re-rendered stills
+  now always draw all strokes, then all dots, then the callout circle - joint dots sit on top,
+  every time. If a re-rendered still looks slightly different from an old one you remember, this
+  is why, not a bug.
+- Pass 2's inputs (the four raw JPEGs + key-frame landmarks) now live on-device at
+  `Paths.document/pending-stills/<attemptId>/` until the flaw-callout pass renders successfully.
+  `app/components/CalloutRenderer.tsx`, mounted in `_layout.tsx`, watches the live attempt and
+  also sweeps anything left pending from a previous launch.
+- Deleted: `workers/src/mocapWorker.ts` + its test, `coachWorker`'s render pass and its
+  `downloadRawStills` retry, `POST /v1/attempts/:id/submit`, the `render_stills_jobs` queue, the
+  `attempt-stills` bucket, `ATTEMPT_STILLS_BUCKET`/`attemptStillPath`. Migration `0011` drops the
+  policy/function/queue; `scripts/dropAttemptStillsBucket.ts` drops the bucket itself through the
+  Storage API (raw SQL can't touch the S3 bytes).
+- [ADR 0017](docs/decisions/0017-no-worker-deletes-raw-attempt-stills.md) is superseded - there's
+  no bucket left for the race it was managing to happen in.
+
+**What this means for you:**
+
+- **If you have a `mocap-worker` process running, stop it.** Its queue (`render_stills_jobs`) no
+  longer exists in the codebase; once migration `0011` is applied, the queue itself will be gone
+  too and a running worker will just error on every poll.
+- **Migration `0011` has NOT been applied yet, and `scripts/dropAttemptStillsBucket.ts` has NOT
+  been run.** Both are needs-human steps - apply the migration, then run the script (that order;
+  the script assumes the policy/function are already gone). Until you do, the app will work fine
+  against a project that still has the old bucket/queue sitting around unused - they're just dead
+  weight, not a blocker - but the code no longer references them, so a NEW project (or someone
+  else's) needs the migration applied before extraction round-trips will resolve cleanly.
+- Nothing on a device has actually been verified - the Swift rasterizer typechecks but has never
+  drawn a pixel. See `STATE.md`'s "Blocked" section.
+
+**Verified:** `pipeline` 244, `skill-registry` 32, `reference-bands` 14, `scripts` 73, `coach` 40,
+`supabase-client` 20, `api` 31, `workers` 10, `app` 73, all passing. `npm run check-state
+--workspace scripts` → ok. `npx tsc --noEmit -p app/tsconfig.json` → clean. Not verified: anything
+on a device or Simulator.
+
+**Housekeeping:** this entry pushed `SESSION-NOTES.md` back up against its 15-entry cap, so the
+oldest entry (2026-08-23, "harvest tool was downloading AV1") rotated into
+`docs/session-notes-archive.md`. Nothing cut, only moved.
+
+---
+
+## 2026-09-05 — Travis (agent): coachWorker was deleting the stills mocapWorker needed
 
 Both workers were logging `Object not found` for every phase of a golf attempt, and the attempt
 finished with no stills at all.
@@ -818,46 +875,3 @@ so the spec is worth twenty minutes first. Finding 1 is the one most likely to b
 **Verified:** `npm test --workspace pipeline` 143 pass / 19 files ·
 `npm run check-state --workspace scripts` ok.
 
-## 2026-08-23 — Travis (harvest tool was downloading AV1; now pinned to H.264)
-
-**TL;DR:** Set up the `youtube-harvest` venv, downloaded one golf video by URL to clip by hand,
-and the file came back AV1. Traced it to the format selector in `harvestYoutubeClips.ts` and
-fixed it. Not a criticism of the harvest tool - it does what it says, and the manifest work is
-solid. This is one flag that was easy to miss.
-
-**What changed**
-
-- New `scripts/harvestFormat.ts` holds the yt-dlp format selector, now with `[vcodec^=avc1]`.
-  `ext=mp4` only constrains the container; YouTube ships AV1 inside mp4 (formats 398/399) at a
-  smaller size, so yt-dlp ranked it first and we got AV1 every time.
-- The selector still ends in a bare `/b`. Making H.264 mandatory would abort a search partway
-  through on a video with no H.264 rendition, which is worse than the bug. So the last resort can
-  still produce AV1 - and `harvestYoutubeClips.ts` now prints a loud WARNING naming any such file
-  plus the ffmpeg re-encode line, instead of letting it pass unremarked.
-- `manifest.json` entries gained a `vcodec` field, so a stray AV1 clip stays traceable later.
-- New `scripts/test/harvestFormat.test.ts` (6 tests). It runs the real yt-dlp offline via
-  `--load-info-json` against a committed fixture of genuine YouTube format metadata, so it proves
-  the selector picks avc1 *and* pins the old behaviour: drop the predicate and the "would have
-  been AV1" test goes red. No network.
-
-**Why it matters:** pose extraction decodes through AVFoundation on-device (ADR 0015), which does
-not reliably decode AV1. A harvested clip would look completely fine on disk and then fail a
-whole stage later, a long way from the flag that caused it.
-
-**What this means for you:** if you harvested anything before this, check it -
-`ffprobe -v error -select_streams v:0 -show_entries stream=codec_name <file>`. If it says `av01`,
-re-download or re-encode; nothing already in `reference-inbox/` is affected unless it came from
-the harvester. Otherwise nothing changes about how you run the tool - same command, same output
-folder. Re-run `npm run harvest-youtube` and you now get H.264.
-
-**Verified:** `npm test --workspace pipeline` 143 pass / 19 files · `npm test --workspace scripts`
-31 pass / 3 files · `npm run check-state --workspace scripts` ok.
-
-**Still open, unchanged by me:** #36 stages 2-5, and there is still no `tennis-serve` entry in
-`content/skills.json` (#22). The golf clip I downloaded is mine to clip by hand and is not going
-anywhere near `reference-inbox/` - there is no golf skill defined either.
-
-**Housekeeping:** adding this entry pushed `SESSION-NOTES.md` to 16 entries and `STATE.md` to 61
-non-blank lines, both one over the caps `scripts/checkState.ts` enforces. So the 2026-08-05 entry
-(laterality margin fix #42) rotated into `docs/session-notes-archive.md`, and I tightened the
-tennis bullet in `STATE.md` to fit. Nothing of yours was cut, only moved.

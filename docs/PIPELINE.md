@@ -92,10 +92,11 @@ registered there.
 `loadSkill`/`listSkillIds`, by `workers/src/coachWorker.ts`,
 `api/src/routes/skills.ts`, and `scripts/ingestReferencesIOS.ts` (the
 deprecated Python-path equivalent, `scripts/ingestReferences.ts`, also reads
-it) — it is production configuration, not a fixture.
-`workers/src/mocapWorker.ts` no longer reads it: since ADR 0015 moved pose
-extraction and laterality resolution on-device, the worker only needs a
-skill id for storage paths, not the skill's declared content.
+it) — it is production configuration, not a fixture. `workers/src/mocapWorker.ts`,
+which used to need only a skill id for storage paths (not the declared
+content), is deleted outright as of ADR 0018 — extraction, laterality
+resolution, and now overlay rendering all moved on-device, leaving
+`coachWorker.ts` as the only worker.
 
 **A second skill can now be added with zero TypeScript changes, but only if
 it stays inside what's already registered.** `content/skills/` is one file
@@ -880,7 +881,11 @@ phase-label matching (§8) must always work standalone.
   coordinate math against already-known landmark positions — this is not a
   model task and should not be architected as one. The skeleton topology comes
   from the estimator (§3), so the base overlay is identical for every body
-  skill.
+  skill. That math lives in exactly one place, `pipeline/src/overlay.ts`'s
+  `buildOverlayPlan`, consumed by two dumb rasterizers (one on a Mac for
+  reference clips, one on the phone for attempts) that decide no geometry of
+  their own — see [ADR 0018](decisions/0018-on-device-overlay-rendering.md)
+  for why, and for the deliberate all-strokes-then-all-dots draw order.
 - **Sequencing matters:** the priority-joint pick (§10) is only available
   *after* feedback generation completes, which itself depends on the diffs
   from §8, which depend on phase detection (§6) and reference aggregation

@@ -140,37 +140,17 @@ describe('POST /v1/attempts', () => {
 });
 
 describe('POST /v1/attempts/:id/submit', () => {
-  it('404s for an attempt that does not exist', async () => {
-    const app = buildServer(makeStore({ getVideoClipById: vi.fn().mockResolvedValue(null) }), makeQueue());
-    const res = await app.inject({ method: 'POST', url: '/v1/attempts/missing/submit' });
-    expect(res.statusCode).toBe(404);
-  });
-
-  // Repurposed under ADR 0015: extraction now happens on-device and is
-  // submitted via POST .../submit-extraction (see below), independent of
-  // this route - this route's only remaining job is "the raw stills are up,
-  // go render base stills whenever you get to it."
-  it('enqueues render_stills_jobs once the stills are uploaded - does not touch processing_status (coachWorker owns that now)', async () => {
+  // ADR 0015 + issue #44: the app now renders its own skeleton overlays
+  // on-device and uploads finished PNGs straight to rendered-frames (see
+  // submit-extraction's stillUploadUrls below), so there is no worker-side
+  // render step left for this route to kick off. It is gone, not repurposed.
+  it('no longer exposes POST /submit - nothing renders server-side', async () => {
     const store = makeStore({ getVideoClipById: vi.fn().mockResolvedValue(makeClip()) });
-    const queue = makeQueue();
-    const app = buildServer(store, queue);
+    const app = buildServer(store, makeQueue());
 
-    const res = await app.inject({ method: 'POST', url: '/v1/attempts/clip-1/submit' });
+    const response = await app.inject({ method: 'POST', url: '/v1/attempts/clip-1/submit' });
 
-    expect(res.statusCode).toBe(200);
-    expect(queue.send).toHaveBeenCalledWith('render_stills_jobs', { clipId: 'clip-1', skill: 'basketball-free-throw' });
-    expect(store.updateProcessingStatus).not.toHaveBeenCalled();
-  });
-
-  it('will not enqueue a reference clip - only role=attempt rows are valid targets', async () => {
-    const store = makeStore({ getVideoClipById: vi.fn().mockResolvedValue(makeClip({ role: 'reference' })) });
-    const queue = makeQueue();
-    const app = buildServer(store, queue);
-
-    const res = await app.inject({ method: 'POST', url: '/v1/attempts/clip-1/submit' });
-
-    expect(res.statusCode).toBe(404);
-    expect(queue.send).not.toHaveBeenCalled();
+    expect(response.statusCode).toBe(404);
   });
 });
 
@@ -261,10 +241,10 @@ describe('POST /v1/attempts/:id/submit-extraction', () => {
     const res = await app.inject({ method: 'POST', url: '/v1/attempts/clip-1/submit-extraction', payload: landmarksBody });
 
     expect(res.statusCode).toBe(200);
-    expect(store.ensureBucket).toHaveBeenCalledWith('attempt-stills');
+    expect(store.ensureBucket).toHaveBeenCalledWith('rendered-frames');
     const { stillUploadUrls } = res.json();
     expect(Object.keys(stillUploadUrls).sort()).toEqual(['dip', 'followThrough', 'release', 'setup']);
-    expect(store.createSignedUploadUrl).toHaveBeenCalledWith('attempt-stills', 'basketball-free-throw/clip-1/setup.jpg');
+    expect(store.createSignedUploadUrl).toHaveBeenCalledWith('rendered-frames', 'basketball-free-throw/extraction-1/setup.png', { upsert: true });
   });
 
   // The five-hardcoded-arrays regression, at the route that MINTS the
@@ -290,7 +270,29 @@ describe('POST /v1/attempts/:id/submit-extraction', () => {
     expect(res.statusCode).toBe(200);
     const { stillUploadUrls } = res.json();
     expect(Object.keys(stillUploadUrls).sort()).toEqual(['address', 'finish', 'impact', 'top']);
-    expect(store.createSignedUploadUrl).toHaveBeenCalledWith('attempt-stills', 'golf-iron-swing/clip-1/address.jpg');
+    expect(store.createSignedUploadUrl).toHaveBeenCalledWith('rendered-frames', 'golf-iron-swing/extraction-1/address.png', { upsert: true });
+  });
+
+  it('mints upload URLs into rendered-frames, keyed by the extraction it just created', async () => {
+    vi.mocked(analyzeAttempt).mockReturnValue({
+      valid: true, side: 'right', fps: 24, phases: { setup: 0, dip: 1, release: 2, followThrough: 3 },
+      features: [], metrics: {} as never, canonicalYawDegrees: 0, diffs: {} as never,
+    });
+    const store = makeStore({
+      getVideoClipById: vi.fn().mockResolvedValue(makeClip()),
+      getReferenceBand: vi.fn().mockResolvedValue({ id: 'band-1', skill: 'basketball-free-throw', metrics: {}, source_extraction_ids: [], updated_at: '' }),
+      createPoseExtraction: vi.fn().mockResolvedValue({ id: 'extraction-1' }),
+    });
+    const app = buildServer(store, makeQueue());
+
+    await app.inject({ method: 'POST', url: '/v1/attempts/clip-1/submit-extraction', payload: landmarksBody });
+
+    expect(store.createSignedUploadUrl).toHaveBeenCalledWith(
+      'rendered-frames',
+      'basketball-free-throw/extraction-1/setup.png',
+      { upsert: true },
+    );
+    expect(store.createSignedUploadUrl).not.toHaveBeenCalledWith('attempt-stills', expect.anything(), expect.anything());
   });
 
   it('on an invalid attempt: marks invalid with the validity reason, does not persist or enqueue', async () => {
@@ -325,6 +327,86 @@ describe('POST /v1/attempts/:id/submit-extraction', () => {
 
     expect(res.statusCode).toBe(500);
     expect(store.updateProcessingStatus).toHaveBeenCalledWith('clip-1', 'error', expect.stringContaining('no reference_bands row'));
+  });
+});
+
+// The callout pass, ~15s after coaching lands: the app re-draws each still
+// with a flaw callout and needs a FRESH set of upload URLs, because a
+// Supabase signed upload token is single-use and submit-extraction's set
+// was already spent on the base skeleton render.
+describe('POST /v1/attempts/:id/still-upload-urls', () => {
+  it('mints a FRESH set of upload URLs for the callout pass', async () => {
+    const store = makeStore({
+      getVideoClipById: vi.fn().mockResolvedValue(makeClip()),
+      getLatestPoseExtractionSummary: vi.fn().mockResolvedValue({
+        ...extractionFixture('extraction-1', 'clip-1'),
+        key_frames: { setup: 0, dip: 1, release: 2, followThrough: 3 },
+      }),
+    });
+    const app = buildServer(store, makeQueue());
+
+    const response = await app.inject({ method: 'POST', url: '/v1/attempts/clip-1/still-upload-urls' });
+
+    expect(response.statusCode).toBe(200);
+    expect(Object.keys(response.json().stillUploadUrls).sort()).toEqual(['dip', 'followThrough', 'release', 'setup']);
+    expect(store.createSignedUploadUrl).toHaveBeenCalledWith(
+      'rendered-frames',
+      'basketball-free-throw/extraction-1/setup.png',
+      { upsert: true },
+    );
+  });
+
+  // Same regression as submit-extraction's "not a fixed basketball four"
+  // test (attempts.test.ts:266-291): a hardcoded basketball phase list here
+  // would pass the test above unchanged, since setup/dip/release/followThrough
+  // IS basketball's own vocabulary. Golf's distinct phase names are the only
+  // thing that can catch a route that ignores extraction.key_frames.
+  it('mints upload URLs for whatever phases THIS extraction resolved, not a fixed basketball four', async () => {
+    const store = makeStore({
+      getVideoClipById: vi.fn().mockResolvedValue(makeClip({ skill: 'golf-iron-swing' })),
+      getLatestPoseExtractionSummary: vi.fn().mockResolvedValue({
+        ...extractionFixture('extraction-1', 'clip-1'),
+        key_frames: { address: 0, top: 10, impact: 20, finish: 30 },
+      }),
+    });
+    const app = buildServer(store, makeQueue());
+
+    const response = await app.inject({ method: 'POST', url: '/v1/attempts/clip-1/still-upload-urls' });
+
+    expect(response.statusCode).toBe(200);
+    expect(Object.keys(response.json().stillUploadUrls).sort()).toEqual(['address', 'finish', 'impact', 'top']);
+    expect(store.createSignedUploadUrl).toHaveBeenCalledWith(
+      'rendered-frames',
+      'golf-iron-swing/extraction-1/address.png',
+      { upsert: true },
+    );
+    expect(store.createSignedUploadUrl).toHaveBeenCalledWith(
+      'rendered-frames',
+      'golf-iron-swing/extraction-1/top.png',
+      { upsert: true },
+    );
+    expect(store.createSignedUploadUrl).toHaveBeenCalledWith(
+      'rendered-frames',
+      'golf-iron-swing/extraction-1/impact.png',
+      { upsert: true },
+    );
+    expect(store.createSignedUploadUrl).toHaveBeenCalledWith(
+      'rendered-frames',
+      'golf-iron-swing/extraction-1/finish.png',
+      { upsert: true },
+    );
+  });
+
+  it('404s the callout-pass URLs when the attempt has no extraction yet', async () => {
+    const store = makeStore({
+      getVideoClipById: vi.fn().mockResolvedValue(makeClip()),
+      getLatestPoseExtractionSummary: vi.fn().mockResolvedValue(null),
+    });
+    const app = buildServer(store, makeQueue());
+
+    const response = await app.inject({ method: 'POST', url: '/v1/attempts/clip-1/still-upload-urls' });
+
+    expect(response.statusCode).toBe(404);
   });
 });
 
