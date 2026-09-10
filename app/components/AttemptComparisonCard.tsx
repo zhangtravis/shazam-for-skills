@@ -1,14 +1,13 @@
 import { Image } from 'expo-image';
-import { useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import type { AttemptView, DrillContent, SkillContent } from '../lib/api';
 import { groupDiffByPhase } from '../lib/metricInfo';
 import { FALLBACK_STILL_ASPECT, stillAspect } from '../lib/stillAspect';
 import { colors, layout, radii, spacing, type } from '../theme';
+import { skillLabel } from './SkillPicker';
 import DrillCard from './DrillCard';
 import MetricRow from './MetricRow';
-
-const PHASE_LABEL: Record<string, string> = { setup: 'Setup', dip: 'Dip', release: 'Release', followThrough: 'Follow-Through' };
 
 // The app writes extraction + base stills itself, on-device, before this
 // screen even mounts (ADR 0018) - there is no worker in that half any more.
@@ -46,6 +45,7 @@ export default function AttemptComparisonCard({
   size?: 'compact' | 'featured';
 }) {
   const featured = size === 'featured';
+  const wide = useWindowDimensions().width >= layout.wideBreakpoint;
   // `skillContent` is always the currently-*selected* skill's content
   // (session.tsx's own `skill` state), but `attempt` can be any skill's
   // attempt - the "Recent" filter renders across all skills via
@@ -94,16 +94,17 @@ export default function AttemptComparisonCard({
     <View style={[styles.card, featured && styles.cardFeatured]}>
       {featured && (
         <View style={styles.ribbon}>
-          <Text style={styles.ribbonText}>JUST FINISHED</Text>
+          <Text style={styles.ribbonText}>{attempt.status === 'complete' ? 'Latest attempt' : 'Your attempt is taking shape'}</Text>
         </View>
       )}
-      <Text style={type.data}>{new Date(attempt.createdAt).toLocaleString()}</Text>
-
+      <View style={styles.cardHeader}><Text style={type.headline}>{skillLabel(attempt.skill)}</Text><Text style={styles.date}>{new Date(attempt.createdAt).toLocaleString()}</Text></View>
+      {attempt.coachOutput && <View style={styles.overallQuote}><Text style={styles.coachLabel}>Your coaching takeaway</Text><Text style={styles.overallText}>{attempt.coachOutput.overallFeedback}</Text></View>}
+      <View style={[styles.phaseGrid, wide && styles.phaseGridWide]}>
       {knownPhases.map((phase) => {
         const diffs = diffsByPhase.get(phase);
         return (
-          <View key={phase} style={styles.phaseBlock}>
-            <Text style={type.label}>{PHASE_LABEL[phase] ?? phase}</Text>
+          <View key={phase} style={[styles.phaseBlock, wide && styles.phaseBlockWide]}>
+            <Text style={styles.phaseTitle}>{skillLabel(phase)}</Text>
             <PhaseStills
               youUri={attempt.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null}
               coachUri={attempt.reference?.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null}
@@ -121,18 +122,13 @@ export default function AttemptComparisonCard({
           </View>
         );
       })}
-
-      {attempt.coachOutput && (
-        <View style={styles.overallQuote}>
-          <Text style={styles.overallText}>{attempt.coachOutput.overallFeedback}</Text>
-        </View>
-      )}
+      </View>
 
       {coachingPending && knownPhases.length > 0 && <PendingRow label="Getting your coaching feedback…" />}
 
       {attempt.coachOutput?.progressNote && (
         <View style={styles.progressNoteCard}>
-          <Text style={styles.progressNoteEyebrow}>📈 Since last session</Text>
+          <Text style={styles.progressNoteEyebrow}>Since last session</Text>
           <Text style={styles.progressNoteText}>{attempt.coachOutput.progressNote}</Text>
         </View>
       )}
@@ -208,6 +204,7 @@ function Still({
   onAspect?: (aspect: number) => void;
 }) {
   const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [uri]);
   const showFallback = failed || !uri;
   return (
     <View style={[styles.still, { aspectRatio: aspect }, size === 'featured' && styles.stillFeatured]}>
@@ -218,6 +215,7 @@ function Still({
       ) : (
         <Image
           source={{ uri }}
+          accessibilityLabel={`${tag} phase frame`}
           style={styles.stillImage}
           contentFit="contain"
           onError={() => setFailed(true)}
@@ -228,49 +226,41 @@ function Still({
         />
       )}
       <View style={styles.tag}>
-        <Text style={type.label}>{tag}</Text>
+        <Text style={styles.tagText}>{tag === 'YOU' ? 'You' : 'Reference'}</Text>
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: { backgroundColor: colors.panel, borderRadius: radii.card, padding: layout.cardPadding, gap: spacing.md },
-  cardFeatured: { borderWidth: 2, borderColor: colors.telestrator },
+  card: { backgroundColor: colors.panel, borderRadius: radii.card, padding: layout.cardPadding, gap: spacing.xl, borderWidth: 1, borderColor: colors.line },
+  cardFeatured: { borderColor: colors.line },
+  cardHeader: { gap: spacing.xs },
+  date: { ...type.data, fontSize: 12, color: colors.slate },
   mismatchText: { ...type.body, color: colors.slate },
-  // Filled chip, not colored text directly on `panel` - yellow text on a
-  // light/white panel is poor contrast (fine on the old dark panel, not
-  // here).
-  ribbon: { alignSelf: 'flex-start', backgroundColor: colors.telestrator, borderRadius: radii.chip, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
-  // colors.chalk, not court - court used to be the dark background color
-  // (worked as on-accent text by coincidence in the old dark theme), but
-  // it's light now; chalk is the token that's actually dark.
-  ribbonText: { ...type.label, color: colors.chalk },
-  phaseBlock: { gap: spacing.sm },
+  ribbon: { alignSelf: 'flex-start', backgroundColor: colors.accentSoft, borderRadius: radii.chip, paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
+  ribbonText: { ...type.label, color: colors.accent },
+  phaseGrid: { gap: spacing.xxl },
+  phaseGridWide: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', columnGap: spacing.xl },
+  phaseBlock: { gap: spacing.md },
+  phaseBlockWide: { width: '48%', flexGrow: 1 },
+  phaseTitle: { ...type.headline, fontSize: 19 },
   stillsRow: { flexDirection: 'row', gap: spacing.sm },
-  // No aspectRatio here - PhaseStills supplies it per pair, from the real
-  // still's own dimensions. maxHeight only bites on portrait footage.
-  still: { flex: 1, borderRadius: radii.still, overflow: 'hidden', backgroundColor: colors.court, maxHeight: 160 },
-  stillFeatured: { maxHeight: 280 },
+  still: { flex: 1, borderRadius: radii.still, overflow: 'hidden', backgroundColor: colors.ink, maxHeight: 310 },
+  stillFeatured: { maxHeight: 340 },
   stillImage: { flex: 1 },
-  stillFallback: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.sm },
-  stillFallbackText: { ...type.label, textAlign: 'center' },
-  tag: {
-    position: 'absolute',
-    top: spacing.xs,
-    left: spacing.xs,
-    backgroundColor: colors.scrim,
-    borderRadius: radii.chip,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-  },
+  stillFallback: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.sm, minHeight: 110 },
+  stillFallbackText: { ...type.label, color: colors.mutedOnInk, textAlign: 'center', fontSize: 12 },
+  tag: { position: 'absolute', top: spacing.sm, left: spacing.sm, backgroundColor: colors.scrim, borderRadius: 6, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
+  tagText: { ...type.label, color: colors.onInk, fontSize: 11 },
   metrics: { gap: spacing.xs },
-  pendingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xs },
-  pendingText: { ...type.label, color: colors.slate, textTransform: 'none' },
-  overallQuote: { borderLeftWidth: 3, borderLeftColor: colors.telestrator, paddingLeft: spacing.md },
-  overallText: { ...type.body, fontSize: 18, color: colors.chalk },
-  progressNoteCard: { borderLeftWidth: 3, borderLeftColor: colors.improved, paddingLeft: spacing.md, gap: spacing.xs },
+  pendingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.sm },
+  pendingText: { ...type.label, color: colors.slate },
+  overallQuote: { backgroundColor: colors.accentSoft, borderRadius: radii.still, padding: spacing.xl, gap: spacing.sm },
+  coachLabel: { ...type.label, color: colors.accent },
+  overallText: { ...type.body, fontSize: 17, lineHeight: 28, color: colors.chalk, maxWidth: 850 },
+  progressNoteCard: { backgroundColor: colors.improvedSoft, borderRadius: radii.still, padding: spacing.xl, gap: spacing.sm },
   progressNoteEyebrow: { ...type.label, color: colors.improved },
   progressNoteText: { ...type.body, color: colors.chalk },
-  drills: { gap: spacing.sm },
+  drills: { gap: spacing.md },
 });

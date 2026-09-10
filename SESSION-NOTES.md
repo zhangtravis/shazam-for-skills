@@ -5,7 +5,116 @@ Plain language. If you use a term, use the real name of the thing.
 
 ---
 
-## 2026-09-09 (latest) — Travis (agent): `render-frames` stops claiming success when it renders nothing
+<!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
+
+## 2026-09-09 (latest) — Travis (agent): the UI redesign is merged into `main`
+
+**TL;DR:** `codex/ui-redesign` (two commits, built in the `/private/tmp/shazam-ui-redesign`
+worktree off `1b1b0ed`) is now merged into `main` alongside the on-device skeleton-overlay work
+that landed in parallel. Nine files were touched by both sides. Four conflicted textually; the
+one that mattered was a file git merged *cleanly* and still broke.
+
+**How the two sides overlapped**
+
+The redesign branched from `1b1b0ed`, before `acf0246`/`60cb21c` moved overlay rendering onto the
+phone (ADR 0018) and deleted `mocapWorker`. So the branch redesigned the same two screens whose
+data flow `main` had just rewritten underneath it.
+
+- `app/app/session.tsx` — conflicted. Took the redesign's whole render tree; `main`'s only change
+  there was a comment correcting "mocapWorker writes extraction" to "submit-extraction writes it
+  synchronously", so that comment is re-applied above the featured card.
+- `app/app/index.tsx` — **merged clean and was wrong.** Both sides edited it, in different hunks,
+  so git had nothing to complain about: `main`'s `savePendingStills` → `renderPhaseOverlays` →
+  upload-a-PNG sequence and the redesign's studio layout, camera flip and framing guide all
+  survived intact. What did not survive was the branch's own screen test.
+- `app/test/screens.test.tsx` (new on the branch) mocks every module that reaches
+  `expo-file-system`, because that package pulls in `expo-modules-core`, which needs a `__DEV__`
+  global that jsdom does not have. `main` then added two more such imports to the screen -
+  `../lib/overlayRender` and `../lib/pendingStills` - which the branch's test had no way to know
+  about. Post-merge it failed with `ReferenceError: __DEV__ is not defined`, and its upload
+  assertion still expected the pre-ADR-0018 behaviour (`file:///frame.jpg`, `image/jpeg`, plus a
+  `submitAttempt` call that no longer exists).
+- Fixed by mocking those two modules the way the file already mocks `upload` and
+  `localVideoStorage`, and by asserting the real merged contract: `renderPhaseOverlays` is called
+  with the attempt id, the pre-move still path and the detected side, and the PNG it returns is
+  what gets uploaded. `resolvePass1Inputs` is stubbed to return the fallback map - the real
+  function is unit-tested in `app/lib/pendingStills.test.ts`, and returning the fallback is
+  exactly what it does when `savePendingStills` persisted nothing, which is the case this test
+  sets up.
+- `app/components/AttemptComparisonCard.tsx`, `app/components/ProcessingBar.tsx`,
+  `app/app/_layout.tsx` — merged clean and correct. The redesign's visuals plus `main`'s
+  `CalloutRenderer` mount and corrected pipeline comments. `_layout.tsx` keeps the redesign's
+  `headerShown: false` on `/session`, since `StudioHeader` is the header now.
+- `STATE.md`, `SESSION-NOTES.md`, `docs/session-notes-archive.md` — conflicted, resolved by hand.
+  The branch's copy of the 2026-08-23 skill-registry-design entry was dropped: `main` had already
+  rotated it into the archive, so keeping it would have duplicated it.
+
+**What this means for you:** the app looks different from top to bottom - shared `StudioHeader`
+navigation, a framed viewfinder with corner guides, a front/back camera button (disabled while
+recording and without permission), an accessible `ProcessingBar` with a `progressbar` role, and a
+phase grid that goes two-up on wide screens. Nothing about the data flow changed: on-device
+extraction, pass-1/pass-2 overlay rendering, the 20-second clip cap and the coaching path are all
+still `main`'s. If you had `app/` open, expect the theme tokens to have moved -
+`colors.telestrator` is still there but the redesign's palette adds `accentSoft`, `improvedSoft`,
+`onInk` and `mutedOnInk`, and `layout.wideBreakpoint` is the new responsive switch. Phone
+rendering of both overlay passes is still device-unverified; a redesign does not change that.
+
+**Verified after the merge:** `npm install` at the root, then `pipeline` 244, `app` 121,
+`scripts` 83, `coach` 40, `supabase-client` 20, `api` 31, `workers` 10, `skill-registry` 32,
+`reference-bands` 14 - all passing. `npx tsc --noEmit -p app/tsconfig.json` → exit 0.
+`npm run check-state --workspace scripts` → ok.
+
+Housekeeping: this entry and the redesign's own entry put the file at 17, so the two oldest
+(2026-08-24 "final review of #11 steps 1-5" and 2026-08-23 "#11 steps 1-5 done") rotated into
+`docs/session-notes-archive.md`. Nothing cut, only moved. The prepend anchor had drifted to the
+middle of the file on `main`; it is back at the top.
+
+---
+
+## 2026-09-09 — Travis (agent): isolated app UI redesign
+
+Redesigned Record and Sessions in the user-requested separate worktree,
+`/private/tmp/shazam-ui-redesign`, on `codex/ui-redesign` from `1b1b0ed`.
+The main checkout had active edits, so its attempted `git pull` refused;
+nothing was stashed, overwritten, merged or pushed there.
+
+The app now has shared studio navigation, a framed viewfinder, a compact phone
+layout, readable capture controls, session history and larger frame comparisons.
+Metrics pair the reference range with explicit “In range” / “Focus here” labels.
+The underlying recording, 20-second clip limit, analysis, uploads and coaching
+remain the existing flow. The camera releases on blur, and returning to Record
+reuses its screen rather than stacking new recording routes.
+
+Follow-up: Record now has a front/back camera button, disabled during capture
+and without permission. Retake retains the camera choice. The guide asks for
+the relevant body parts, including hands; analysis models remain unchanged.
+At Travis's request, stopped the web Expo server on 8083. The phone Expo server
+on 8084 and API on 8789 remain running; reload the phone demo for this change.
+
+Real browser checks exposed two presentation problems: history thumbnails assumed
+“setup”, and cross-skill review pointed to a picker hidden behind its modal.
+Thumbnails now use the earliest detected phase. The modal loads its own matching
+skill content, including a loading/error/retry state. No backend or native module
+changes; the demo displays real records, including existing stub feedback.
+
+**What this means for you:** this is now on `main` - see the merge entry above for how it
+landed alongside the on-device overlay work.
+Startup instructions and platform limits are in [app/README.md](app/README.md) - the port
+numbers in it are whatever you pass to `expo start` / `api`, not fixed. No new native build
+dependency. Do not treat browser review as proof of native capture or on-device extraction.
+
+Verified: `npm test --workspace app` → 85 passed; `npx tsc --noEmit -p app/tsconfig.json`
+→ clean; `npm test --workspace pipeline` → 237 passed;
+`npm run check-state --workspace scripts` → ok; Expo web export succeeded. Browser review: desktop and 375/320-pixel layouts, live basketball/golf
+history, filtering, skill selection and review modals. Independent review findings
+were fixed. Native iPhone recording/extraction remains unverified this session.
+
+Housekeeping: moved the oldest entry to the archive and restored the prepend
+anchor above the newest entry; it had drifted halfway down this file.
+
+---
+
+## 2026-09-09 — Travis (agent): `render-frames` stops claiming success when it renders nothing
 
 **TL;DR:** `scripts/renderExtractionStills.ts` skipped every reference clip whose video was not in
 `scripts/downloads/`, then printed `Done. Reference stills cached in the rendered-frames bucket.`
@@ -59,6 +168,8 @@ it did nothing. `scripts/downloadReferenceClips.ts` had the same shape and got t
   needing `SUPABASE_PUBLISHABLE_KEY` in `scripts/.env`. That key is set now and those 12 tests
   pass. If you were counting on that row, it was out of date before this session.
 - Nothing else changed. No schema change, no migration, no `app/` or `pipeline/` change.
+
+---
 
 ---
 
@@ -116,6 +227,8 @@ on a device or Simulator.
 **Housekeeping:** this entry pushed `SESSION-NOTES.md` back up against its 15-entry cap, so the
 oldest entry (2026-08-23, "harvest tool was downloading AV1") rotated into
 `docs/session-notes-archive.md`. Nothing cut, only moved.
+
+---
 
 ---
 
@@ -180,6 +293,8 @@ and some older `STATE.md` bullets got tightened. Nothing cut, only moved.
 
 ---
 
+---
+
 ## 2026-09-01 — Travis (agent): the history list is 9 round trips now, flat
 
 Follow-on from the statement-timeout fix below, which stopped the 500 but left
@@ -229,6 +344,8 @@ Verified: `pipeline` 237, `api` 29 (+1), `supabase-client` 18 (+6), `workers` 18
 
 ---
 
+---
+
 ## 2026-09-01 — Travis (agent): the history list 500'd on a Postgres statement timeout
 
 `GET /v1/attempts?skill=golf-iron-swing&limit=50` died with
@@ -270,6 +387,8 @@ uploaded before ADR 0015 landed. Don't remove that call.
 
 Verified: `pipeline` 237, `api` 28, `supabase-client` 12 (+5), `workers` 18, `app` 47,
 `scripts` 43, `tsc -p supabase-client` clean.
+
+---
 
 ---
 
@@ -318,6 +437,8 @@ Verified: `pipeline` 237, `api` 28, `app` 47 (+3), `scripts` 43 (+3), `check-sta
 clean. `tsc -p scripts` errors are confined to `verifyRotationHandling.ts` (pre-existing, `5279a`).
 The COACH-still fix is verified against real storage through the real route; the crop fix is
 unit-verified only, since no agent here can render a screen.
+
+---
 
 ---
 
@@ -381,6 +502,8 @@ Verified: `pipeline` 237, `api` 28 (+4), `app` 44 (+13), `coach` 40, `workers` 1
 `skill-registry` 32, `supabase-client` 7, `check-state` ok, `tsc -p app` clean. The before/after
 table above is a real Supabase extraction through the real route, not a fixture. **Not verified on
 a device** — no agent here can drive one.
+
+---
 
 ---
 
@@ -455,6 +578,8 @@ of this is unit-verified only, same standing blocker as everything else in
 
 ---
 
+---
+
 ## 2026-08-30 (later still) — Travis (agent): the review UI itself was still basketball-shaped
 
 The server was returning golf's phases correctly but `devtools/review/public/app.js` had its own
@@ -501,6 +626,8 @@ macOS 15.0.1 here, and Expo SDK 57 wants Swift tools 6.2. EAS Build is the way a
 compiles on Expo's own runners, so the local toolchain stops mattering — and `app/eas.json`
 already has the `development` profile. It needs an Apple Developer login + 2FA, which is a
 `needs-human` step.
+
+---
 
 ---
 
@@ -571,6 +698,8 @@ verify the wrong build.
 
 ---
 
+---
+
 ## 2026-08-30 — Travis (agent): the hardcoded basketball phase arrays are gone from every server path
 
 Golf's live attempt path used to render zero key-frame stills, silently, and still mark the
@@ -638,6 +767,8 @@ in the data model to replace it with; it degrades to the raw phase id, so golf r
 
 ---
 
+---
+
 ## 2026-08-27 — Travis (agent): coach's basketball literals gone — golf produces real coaching
 
 The plan named in ADR 0016 scope item 5 landed: `coach/src/contract.ts`'s hardcoded
@@ -682,6 +813,8 @@ bug — and that fallback coaching text names golf's actual metric labels). Bask
 output is unchanged; no test assertions there moved. Not done: an actual attempt through the live
 app — `app/` binary is still blocked (see STATE.md § Blocked), so this is coach-layer-verified
 only, not end-to-end-app-verified.
+
+---
 
 ---
 
@@ -780,109 +913,3 @@ reconstructed from `git log`. That part cannot.
 For "what is true right now" rather than "what changed", read `STATE.md` instead.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
-
-## 2026-08-24 — Travis via agent (final review of #11 steps 1-5: two Critical bugs found and fixed)
-
-**TL;DR:** A whole-branch review of all 10 commits found **two Critical defects the per-task
-reviews could not see**, because each of those only ever looked at one task's diff. Both are
-fixed (`959f01f`). If you pulled anything between yesterday and now, pull again.
-
-**What was broken, and why it was invisible**
-
-1. **A validity gate was silently passing everything.** `checkReleaseIsRaise` compared
-   `values.wristYImage`, but the real skill file names that signal `wristY`. Since the
-   `devtools/review` runner started passing skill-driven features, both sides were `undefined`,
-   and `undefined >= undefined` is `false` - so the check returned "valid" for every clip,
-   including ones it should reject. Proven by inverting its arguments: the case that *must*
-   fail passed.
-   **The root cause generalises and is worth internalising:** replacing named `FrameFeatures`
-   fields with `values: Record<string, number>` turned what used to be a TS2339 compile error
-   into a silent runtime `undefined`. We have no `noUncheckedIndexedAccess`. Any code reading a
-   signal by name can now miss silently. It now takes the signal name as a parameter and throws
-   if the key is absent.
-
-2. **The drift guard between the skill file and the in-code defaults had quietly expired.** The
-   `PROTECTED_TEST_DEFAULT_*` tables are hand copies of `content/skills/basketball-free-throw.json`.
-   An assertion pinning them together was added earlier, then removed when the constants were
-   renamed - so at branch head you could set `seconds: 0.31` **and** corrupt two tolerance blocks
-   and still get 180/180 green. Three structural `toEqual` assertions are back, and both
-   mutations were re-run to confirm they now fail.
-
-**Also fixed:** every stale pointer to the deleted `content/skills.json` in `README.md`,
-`docs/AGENT-ONBOARDING.md`, `docs/ARCHITECTURE.md`, `docs/PIPELINE.md` and a runtime error string
-in `pipeline/src/diff.ts`. Several of those needed rewriting, not repointing - the old top-level
-`metricTolerances` block does not exist in any form now; tolerances live per-metric inside
-`metrics[]`.
-
-**What this means for you:** if you are starting a session cold, the docs `CLAUDE.md` sends you
-to are accurate again - before this they pointed at a file this branch deleted. If you are
-writing tennis, read the honest scope note below before assuming a skill file is enough.
-
-**Honest scope, unchanged by this fix wave:** authoring a skill JSON is roughly 20% of adding a
-sport. `validateSkill` checks four things and will happily accept `estimator: "kangaroo"`, a
-nonsense `laterality` block, and a `phaseOrder` naming phases that do not exist. `phaseOrder` and
-`alignmentSignal` have **zero production readers** - phase order is hardcoded in nine modules
-across `coach`, `app`, `api`, `workers`, `devtools` and `scripts`. `computePhaseMetrics` hardcodes
-`phases.release` for any `unit: 's'` metric. And `analyzeAttempt`/`analyzeReferenceClip` still take
-no skill at all, so a skill-file edit does not reach a live attempt. Those are the first things
-the next slice should fix, before anyone writes a second skill file.
-
-**Verified:** `npm test --workspace pipeline` 186 pass / 23 files (was 180 - the 6 new tests are
-the two fixes above) - `npm run check-state --workspace scripts` ok - golden oracle 9/9 with its
-frozen fixture untouched across all 11 commits.
-
-## 2026-08-23 — Travis via agent (skill-registry #11 steps 1-5 done: deleted `content/skills.json`, killed the LEGACY_DEFAULT_* shim)
-
-**TL;DR:** This closes out the plan Tasks 1-6 started. Every real caller now loads the skill
-through `skill-registry` instead of reading `content/skills.json` directly, and that file is
-gone (`git rm`'d). The `LEGACY_DEFAULT_*` constants Task 5 left behind (no scheduled removal,
-flagged in review as an unguarded second source of truth) are also gone by name - though not
-entirely in substance, see below. Basketball's output is still byte-identical: the golden oracle
-(9/9) stayed green through every step, including right after the constants were deleted.
-
-**What changed**
-
-- **10 remaining `content/skills.json` readers migrated**, then the file deleted:
-  `pipeline/test/lateralityDeclarations.test.ts` (points at
-  `content/skills/basketball-free-throw.json` now, still plain `fs` - `pipeline/` stays pure),
-  `devtools/review/server.ts`, `api/src/routes/attempts.ts`, and six `scripts/` files
-  (`rebuildBand.ts`, `extractReferencePoses.ts`, `ingestReferences.ts`, `analyzeAttempt.ts`,
-  `rnBridgeCompare.ts`, `deviceConsistencyCompare.ts`). Most just needed `.laterality`; a few
-  (`rebuildBand.ts`, `extractReferencePoses.ts`, `ingestReferences.ts`) needed the old top-level
-  `metricTolerances` block rebuilt from `skill.metrics.map(m => [m.name, m.tolerance])` - same
-  derivation Task 6 already used in `ingestReferencesIOS.ts`.
-- **The 5 no-skill call sites** (`devtools/review/stages.ts` + 4 `scripts/` device-parity tools)
-  now pass `loadSkill('basketball-free-throw')` explicitly instead of relying on a default.
-- **`LEGACY_DEFAULT_PHASES`/`LEGACY_DEFAULT_FRAME_SIGNALS`/`LEGACY_DEFAULT_METRICS` renamed to
-  `PROTECTED_TEST_DEFAULT_*` and kept, not deleted** - see "The one thing I didn't do" below.
-- **`deriveRenderableClip` (pipeline/src/renderable.ts) gained an optional third `skill` param.**
-  Additive only (omitted, behaves exactly as before) - needed because 4 of the 5 no-skill call
-  sites go through it rather than calling `extractFeatureSeries`/`detectPhases` directly, and
-  passing a skill to `computePhaseMetrics` alone (without also threading it into feature
-  extraction) would have silently looked up the wrong signal key (a real skill names it `wristY`;
-  the old default names it `wristYImage`).
-
-**The one thing I didn't do: `analyzeAttempt.ts`/`analyzeReferenceClip.ts` still don't take a
-skill at all.** Both (pipeline/src, the real production entrypoints workers/api/scripts all
-call) still hit the same `PROTECTED_TEST_DEFAULT_*` fallback internally, same as before this
-task. This was flagged once already, by Task 5 itself ("to be deleted once
-renderable/analyzeAttempt/analyzeReferenceClip pass a real skill") and my brief's 5 named call
-sites never included these two, so I left them alone rather than widening scope unbidden.
-Concretely: a real user attempt today is still analyzed against the hardcoded pre-Task-5
-defaults, not `content/skills/basketball-free-throw.json` - they happen to currently agree
-(that's what the golden oracle proves), but nothing enforces that they keep agreeing if someone
-edits the skill file without also editing the default. Filing this as the natural next slice of
-#11 rather than fixing it here.
-
-**What this means for you:** nothing breaks. If you're about to touch `analyzeAttempt.ts`,
-`analyzeReferenceClip.ts`, or `renderable.ts`, know that the "current skill" path and the
-"default" path are still two different things under the hood for those three - read this
-entry's "one thing I didn't do" before assuming a skill-file edit reaches live attempts. Every
-other file in the repo that used to read `content/skills.json` now goes through `loadSkill`.
-
-**Verified:** full green suite (`pipeline` 180, `skill-registry` 10, `coach` 18,
-`supabase-client` 7, `reference-bands` 7, `api` 19, `workers` 16, `scripts` 31, `app` 12) run
-BOTH with `content/skills.json` still present and again after deleting it - not just "tests pass
-after deletion" (which only proves nothing reads a file that no longer exists), but "every
-suite still passed with the old file sitting right there, unread." `npm run check-state
---workspace scripts` ok.

@@ -55,7 +55,8 @@ workers/            One long-running queue consumer: coachWorker.ts
 app/                Expo React Native frontend. Extracts + validates a shot
                     on-device before any network call; talks to api/ for
                     everything else - no Supabase client, no anon key (auth
-                    doesn't exist yet).
+                    doesn't exist yet). Screen structure, theme tokens and how
+                    to run it: app/README.md.
 devtools/           Standing local tools for human QA (e.g. devtools/review,
                     a stage-by-stage pipeline debugger - re-derives every
                     pipeline stage for a stored clip, or runs a fresh upload

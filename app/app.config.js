@@ -36,7 +36,7 @@ module.exports = {
   // theme.ts's own comment on that). Controls the native bootstrap/splash
   // background shown before JS loads, so a mismatch here would show a
   // dark flash ahead of the light UI.
-  backgroundColor: '#F5F6F8',
+  backgroundColor: '#F3F6FA',
   plugins: [
     'expo-router',
     'expo-video',

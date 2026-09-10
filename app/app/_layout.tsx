@@ -22,7 +22,7 @@ export default function RootLayout() {
         }}
       >
         <Stack.Screen name="index" options={{ headerShown: false }} />
-        <Stack.Screen name="session" options={{ title: 'Film Session' }} />
+        <Stack.Screen name="session" options={{ headerShown: false }} />
       </Stack>
       {/* Renders nothing. Mounted here rather than in session.tsx so the
           flaw-callout pass survives the user navigating away mid-coaching -

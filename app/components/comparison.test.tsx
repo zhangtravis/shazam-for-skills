@@ -1,0 +1,91 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AttemptView, SkillContent } from '../lib/api';
+import AttemptComparisonCard from './AttemptComparisonCard';
+import AttemptSummaryRow from './AttemptSummaryRow';
+import MetricRow from './MetricRow';
+import ProcessingBar from './ProcessingBar';
+import golf from '../../content/skills/golf-iron-swing.json';
+
+vi.mock('expo-image', () => ({ Image: ({ source, accessibilityLabel, onError }: { source: { uri: string }; accessibilityLabel: string; onError: () => void }) => <img src={source.uri} alt={accessibilityLabel} onError={onError} /> }));
+vi.mock('../lib/api', () => ({ listSkills: vi.fn().mockResolvedValue([]) }));
+afterEach(cleanup);
+
+const content = { ...golf, definition: golf } as unknown as SkillContent;
+const attempt: AttemptView = {
+  attemptId: 'test-attempt', skill: golf.id, status: 'complete', error: null,
+  createdAt: '2026-09-01T12:00:00Z', videoUrl: null,
+  extraction: { id: 'test-extraction', fps: 30, side: 'right', phases: { top: 70, address: 25, impact: 102, finish: 143 }, metrics: {}, canonicalYawDegrees: null },
+  diffs: { spineTilt: { phase: 'address', userValue: 32, referenceMean: 35, referenceRange: [31, 39], deltaFromMean: -3, inBand: true } },
+  coachOutput: { source: 'claude', perPhaseFeedback: {}, overallFeedback: 'Keep your head centered.', drillNames: [], progressNote: 'Your posture is more consistent.' },
+  stillUrls: { address: '/address.jpg', top: '/top.jpg' } as unknown as AttemptView['stillUrls'],
+  reference: { videoUrl: null, stillUrls: { address: '/reference.jpg' } as unknown as AttemptView['stillUrls'] },
+};
+
+describe('attempt presentation', () => {
+  it('opens the history row and uses the earliest real phase for its thumbnail', () => {
+    const onPress = vi.fn();
+    render(<AttemptSummaryRow attempt={attempt} onPress={onPress} />);
+    expect(screen.getByAltText('You attempt thumbnail').getAttribute('src')).toBe('/address.jpg');
+    fireEvent.click(screen.getByRole('button', { name: /Review Golf Iron Swing/ }));
+    expect(onPress).toHaveBeenCalledOnce();
+  });
+  it('shows an explicit fallback if a thumbnail fails', () => {
+    render(<AttemptSummaryRow attempt={attempt} onPress={vi.fn()} />);
+    fireEvent.error(screen.getByAltText('You attempt thumbnail'));
+    expect(screen.getByText('No frame')).toBeTruthy();
+  });
+  it('renders the declared golf phases, coaching and progress', () => {
+    render(<AttemptComparisonCard attempt={attempt} skillContent={content} />);
+    for (const phase of ['Address', 'Top', 'Impact', 'Finish']) expect(screen.getByText(phase)).toBeTruthy();
+    expect(screen.getByText('Keep your head centered.')).toBeTruthy();
+    expect(screen.getByText('Your posture is more consistent.')).toBeTruthy();
+    expect(screen.getByText('Reference 31–39°')).toBeTruthy();
+    expect(screen.getByText('In range')).toBeTruthy();
+  });
+  it('shows progressive comparisons without falsely saying the attempt finished', () => {
+    render(<AttemptComparisonCard attempt={{ ...attempt, status: 'analyzing', diffs: null, coachOutput: null }} skillContent={content} size="featured" />);
+    expect(screen.getByText('Your attempt is taking shape')).toBeTruthy();
+    expect(screen.getAllByText('Comparing to reference…')).toHaveLength(4);
+    expect(screen.getByText('Getting your coaching feedback…')).toBeTruthy();
+    expect(screen.queryByText('Latest attempt')).toBeNull();
+  });
+  it('does not pretend failed attempts are still getting coaching', () => {
+    render(<AttemptComparisonCard attempt={{ ...attempt, status: 'error', diffs: null, coachOutput: null }} skillContent={content} />);
+    expect(screen.queryByText('Getting your coaching feedback…')).toBeNull();
+  });
+  it('guards mismatched skill content without rendering incorrect measurements', () => {
+    render(<AttemptComparisonCard attempt={attempt} skillContent={{ ...content, id: 'basketball-free-throw' }} />);
+    expect(screen.getByText(/different skill/)).toBeTruthy();
+    expect(screen.queryByText('32°')).toBeNull();
+  });
+  it('waits for content when the measurements arrive first', () => {
+    expect(() => render(<AttemptComparisonCard attempt={attempt} skillContent={null} />)).not.toThrow();
+    expect(screen.queryByText('Spine tilt at address')).toBeNull();
+  });
+  it('renders known drills and skips unresolved names', () => {
+    render(<AttemptComparisonCard attempt={{ ...attempt, coachOutput: { ...attempt.coachOutput!, drillNames: ['Steady head', 'unknown'] } }} skillContent={{ ...content, drillCatalog: [{ name: 'Steady head', why: 'Build consistency.', how: 'Practice slowly.', fixes: [] }] }} />);
+    expect(screen.getByText('Practice drill 1')).toBeTruthy();
+    expect(screen.getByText('Practice slowly.')).toBeTruthy();
+    expect(screen.queryByText('unknown')).toBeNull();
+  });
+});
+
+describe('measurements and processing', () => {
+  it('uses words as well as color for out-of-range metrics and single targets', () => {
+    render(<MetricRow name="spineTilt" metrics={content.metrics} diff={{ ...attempt.diffs!.spineTilt, referenceRange: [35, 35], inBand: false }} />);
+    expect(screen.getByText('Reference 35°')).toBeTruthy();
+    expect(screen.getByText('Focus here')).toBeTruthy();
+  });
+  it.each(['pending', 'processing', 'analyzing', 'complete'] as const)('renders the real %s stage', (status) => {
+    render(<ProcessingBar status={status} />);
+    expect(screen.getByRole('progressbar', { name: 'Attempt processing' })).toBeTruthy();
+    expect(screen.getByText(status === 'complete' ? 'Ready to review' : 'Finding your next step')).toBeTruthy();
+  });
+  it('shows a processing failure with actionable copy', () => {
+    render(<ProcessingBar status="error" />);
+    expect(screen.getByText('Let’s try that again')).toBeTruthy();
+    expect(screen.getByText(/re-record a fresh clip/)).toBeTruthy();
+  });
+});

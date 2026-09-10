@@ -50,3 +50,12 @@ __pycache__/
 # Never committed historically; ignored explicitly so a local `npm run build`
 # does not show up as untracked noise or get swept into a commit.
 dist/
+
+# One-off task briefs written for a cold Claude session on the other machine.
+# They are scaffolding for a single piece of work, not a record of it - the
+# record goes in SESSION-NOTES.md and the ADRs. Kept locally so the session
+# that is mid-task can still read its brief; never pushed, so the repo root
+# does not accumulate finished to-do files. Listed by name rather than as a
+# glob, so a real root-level doc is never swallowed by accident.
+/fix-reference-stills-silent-success.md
+/rename-macbook-and-verify.md

@@ -5,9 +5,16 @@ their joints, and the pipeline compares the measured form against a
 gold-standard reference, frame by frame.
 
 **Current scope: pipeline, coaching, data layer, a real API/worker pair, and
-a first Expo app — minus auth.** See `docs/ARCHITECTURE.md` for what's here
+an Expo app with a redesigned recording studio and film room — minus auth.**
+See `docs/ARCHITECTURE.md` for what's here
 and `docs/decisions/0010-api-workers-interim-scope.md` for exactly what's
 real vs. a named interim stand-in.
+
+The app keeps its existing capture, analysis and coaching flow with clearer
+navigation, responsive layouts and larger frame comparisons. Recording includes
+a front/back camera button and framing guidance for the relevant body parts,
+including hands. See the
+[app README](app/README.md) for the isolated UI demo and verification steps.
 
 ## Start here
 
@@ -195,19 +202,21 @@ authored will not appear there until you ingest at least one clip for it. See
 **3. The app against a real local backend** - needs the reference clips above
 already seeded, plus `0005_attempt_processing_status.sql` through
 `0009_pose_extraction_source_and_stills_queue.sql` applied (see `0006`'s header
-for a manual dashboard step it needs first). `mocap-worker` no longer extracts
-(ADR 0015) - it only renders stills from an already-persisted extraction.
+for a manual dashboard step it needs first). `coach-worker` is the only worker
+left: the phone extracts (ADR 0015) and draws its own overlays (ADR 0018), and
+`mocapWorker` is deleted, so there is no `mocap-worker` command to run.
 
 ```
 npm run start --workspace api                  # terminal 1
-npm run mocap-worker --workspace workers       # terminal 2
-npm run coach-worker --workspace workers       # terminal 3
+npm run coach-worker --workspace workers       # terminal 2
 cd app && cp .env.example .env                 # fill in EXPO_PUBLIC_API_URL
-npx expo start --dev-client                    # terminal 4
+npx expo start --dev-client                    # terminal 3
 ```
 
-Run Expo from an actual `cd app`, not through the npm workspace - the
-workspace indirection has broken the dev server before.
+Run the device dev server from an actual `cd app`, not through the npm
+workspace - the workspace indirection has broken it before. The
+workspace-based **web** command in [app/README.md](app/README.md) is the one
+exception, and is verified for the UI demo only.
 
 **Attempt clips are capped at 20 seconds**, on both the record and the library
 path (`MAX_ATTEMPT_DURATION_SECONDS`, `app/lib/clipDuration.ts`). This is not a
@@ -327,9 +336,8 @@ npm test --workspace pipeline
 correctly for days while producing zero coaching and zero stills, and still
 reported `processing_status='complete'`. That is what phase 7 exists to catch.
 
-### Known gap
+### Phase labels
 
-`app/components/AttemptComparisonCard.tsx` still holds a `PHASE_LABEL` map of
-basketball's four phase names and falls back to the raw id, so a new movement
-renders raw phase ids in the app - unpolished, not wrong. `PhaseDecl` has no
-`label` field yet.
+The app formats hyphenated and camel-case phase names for display rather than
+maintaining a basketball-only label map. `PhaseDecl` still has no custom
+`label` field. See [app/README.md](app/README.md) for the presentation structure.

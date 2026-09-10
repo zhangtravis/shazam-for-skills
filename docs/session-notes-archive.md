@@ -50,6 +50,8 @@ non-blank lines, both one over the caps `scripts/checkState.ts` enforces. So the
 (laterality margin fix #42) rotated into `docs/session-notes-archive.md`, and I tightened the
 tennis bullet in `STATE.md` to fit. Nothing of yours was cut, only moved.
 
+---
+
 ## 2026-08-23 — Richard (picked up cold via the new onboarding doc; closed most of #39's self-grading gap)
 
 **TL;DR:** Fresh session, no prior context - read `docs/AGENT-ONBOARDING.md`, `STATE.md`, this
@@ -2018,3 +2020,113 @@ so the spec is worth twenty minutes first. Finding 1 is the one most likely to b
 
 **Verified:** `npm test --workspace pipeline` 143 pass / 19 files ·
 `npm run check-state --workspace scripts` ok.
+
+---
+
+## 2026-08-24 — Travis via agent (final review of #11 steps 1-5: two Critical bugs found and fixed)
+
+**TL;DR:** A whole-branch review of all 10 commits found **two Critical defects the per-task
+reviews could not see**, because each of those only ever looked at one task's diff. Both are
+fixed (`959f01f`). If you pulled anything between yesterday and now, pull again.
+
+**What was broken, and why it was invisible**
+
+1. **A validity gate was silently passing everything.** `checkReleaseIsRaise` compared
+   `values.wristYImage`, but the real skill file names that signal `wristY`. Since the
+   `devtools/review` runner started passing skill-driven features, both sides were `undefined`,
+   and `undefined >= undefined` is `false` - so the check returned "valid" for every clip,
+   including ones it should reject. Proven by inverting its arguments: the case that *must*
+   fail passed.
+   **The root cause generalises and is worth internalising:** replacing named `FrameFeatures`
+   fields with `values: Record<string, number>` turned what used to be a TS2339 compile error
+   into a silent runtime `undefined`. We have no `noUncheckedIndexedAccess`. Any code reading a
+   signal by name can now miss silently. It now takes the signal name as a parameter and throws
+   if the key is absent.
+
+2. **The drift guard between the skill file and the in-code defaults had quietly expired.** The
+   `PROTECTED_TEST_DEFAULT_*` tables are hand copies of `content/skills/basketball-free-throw.json`.
+   An assertion pinning them together was added earlier, then removed when the constants were
+   renamed - so at branch head you could set `seconds: 0.31` **and** corrupt two tolerance blocks
+   and still get 180/180 green. Three structural `toEqual` assertions are back, and both
+   mutations were re-run to confirm they now fail.
+
+**Also fixed:** every stale pointer to the deleted `content/skills.json` in `README.md`,
+`docs/AGENT-ONBOARDING.md`, `docs/ARCHITECTURE.md`, `docs/PIPELINE.md` and a runtime error string
+in `pipeline/src/diff.ts`. Several of those needed rewriting, not repointing - the old top-level
+`metricTolerances` block does not exist in any form now; tolerances live per-metric inside
+`metrics[]`.
+
+**What this means for you:** if you are starting a session cold, the docs `CLAUDE.md` sends you
+to are accurate again - before this they pointed at a file this branch deleted. If you are
+writing tennis, read the honest scope note below before assuming a skill file is enough.
+
+**Honest scope, unchanged by this fix wave:** authoring a skill JSON is roughly 20% of adding a
+sport. `validateSkill` checks four things and will happily accept `estimator: "kangaroo"`, a
+nonsense `laterality` block, and a `phaseOrder` naming phases that do not exist. `phaseOrder` and
+`alignmentSignal` have **zero production readers** - phase order is hardcoded in nine modules
+across `coach`, `app`, `api`, `workers`, `devtools` and `scripts`. `computePhaseMetrics` hardcodes
+`phases.release` for any `unit: 's'` metric. And `analyzeAttempt`/`analyzeReferenceClip` still take
+no skill at all, so a skill-file edit does not reach a live attempt. Those are the first things
+the next slice should fix, before anyone writes a second skill file.
+
+**Verified:** `npm test --workspace pipeline` 186 pass / 23 files (was 180 - the 6 new tests are
+the two fixes above) - `npm run check-state --workspace scripts` ok - golden oracle 9/9 with its
+frozen fixture untouched across all 11 commits.
+
+---
+
+## 2026-08-23 — Travis via agent (skill-registry #11 steps 1-5 done: deleted `content/skills.json`, killed the LEGACY_DEFAULT_* shim)
+
+**TL;DR:** This closes out the plan Tasks 1-6 started. Every real caller now loads the skill
+through `skill-registry` instead of reading `content/skills.json` directly, and that file is
+gone (`git rm`'d). The `LEGACY_DEFAULT_*` constants Task 5 left behind (no scheduled removal,
+flagged in review as an unguarded second source of truth) are also gone by name - though not
+entirely in substance, see below. Basketball's output is still byte-identical: the golden oracle
+(9/9) stayed green through every step, including right after the constants were deleted.
+
+**What changed**
+
+- **10 remaining `content/skills.json` readers migrated**, then the file deleted:
+  `pipeline/test/lateralityDeclarations.test.ts` (points at
+  `content/skills/basketball-free-throw.json` now, still plain `fs` - `pipeline/` stays pure),
+  `devtools/review/server.ts`, `api/src/routes/attempts.ts`, and six `scripts/` files
+  (`rebuildBand.ts`, `extractReferencePoses.ts`, `ingestReferences.ts`, `analyzeAttempt.ts`,
+  `rnBridgeCompare.ts`, `deviceConsistencyCompare.ts`). Most just needed `.laterality`; a few
+  (`rebuildBand.ts`, `extractReferencePoses.ts`, `ingestReferences.ts`) needed the old top-level
+  `metricTolerances` block rebuilt from `skill.metrics.map(m => [m.name, m.tolerance])` - same
+  derivation Task 6 already used in `ingestReferencesIOS.ts`.
+- **The 5 no-skill call sites** (`devtools/review/stages.ts` + 4 `scripts/` device-parity tools)
+  now pass `loadSkill('basketball-free-throw')` explicitly instead of relying on a default.
+- **`LEGACY_DEFAULT_PHASES`/`LEGACY_DEFAULT_FRAME_SIGNALS`/`LEGACY_DEFAULT_METRICS` renamed to
+  `PROTECTED_TEST_DEFAULT_*` and kept, not deleted** - see "The one thing I didn't do" below.
+- **`deriveRenderableClip` (pipeline/src/renderable.ts) gained an optional third `skill` param.**
+  Additive only (omitted, behaves exactly as before) - needed because 4 of the 5 no-skill call
+  sites go through it rather than calling `extractFeatureSeries`/`detectPhases` directly, and
+  passing a skill to `computePhaseMetrics` alone (without also threading it into feature
+  extraction) would have silently looked up the wrong signal key (a real skill names it `wristY`;
+  the old default names it `wristYImage`).
+
+**The one thing I didn't do: `analyzeAttempt.ts`/`analyzeReferenceClip.ts` still don't take a
+skill at all.** Both (pipeline/src, the real production entrypoints workers/api/scripts all
+call) still hit the same `PROTECTED_TEST_DEFAULT_*` fallback internally, same as before this
+task. This was flagged once already, by Task 5 itself ("to be deleted once
+renderable/analyzeAttempt/analyzeReferenceClip pass a real skill") and my brief's 5 named call
+sites never included these two, so I left them alone rather than widening scope unbidden.
+Concretely: a real user attempt today is still analyzed against the hardcoded pre-Task-5
+defaults, not `content/skills/basketball-free-throw.json` - they happen to currently agree
+(that's what the golden oracle proves), but nothing enforces that they keep agreeing if someone
+edits the skill file without also editing the default. Filing this as the natural next slice of
+#11 rather than fixing it here.
+
+**What this means for you:** nothing breaks. If you're about to touch `analyzeAttempt.ts`,
+`analyzeReferenceClip.ts`, or `renderable.ts`, know that the "current skill" path and the
+"default" path are still two different things under the hood for those three - read this
+entry's "one thing I didn't do" before assuming a skill-file edit reaches live attempts. Every
+other file in the repo that used to read `content/skills.json` now goes through `loadSkill`.
+
+**Verified:** full green suite (`pipeline` 180, `skill-registry` 10, `coach` 18,
+`supabase-client` 7, `reference-bands` 7, `api` 19, `workers` 16, `scripts` 31, `app` 12) run
+BOTH with `content/skills.json` still present and again after deleting it - not just "tests pass
+after deletion" (which only proves nothing reads a file that no longer exists), but "every
+suite still passed with the old file sitting right there, unread." `npm run check-state
+--workspace scripts` ok.
