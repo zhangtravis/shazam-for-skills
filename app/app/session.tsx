@@ -1,7 +1,10 @@
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import StudioHeader from '../components/StudioHeader';
 import AttemptComparisonCard from '../components/AttemptComparisonCard';
+import AttemptReview from '../components/AttemptReview';
 import AttemptSummaryRow from '../components/AttemptSummaryRow';
 import ProcessingBar from '../components/ProcessingBar';
 import SkillPicker from '../components/SkillPicker';
@@ -27,6 +30,9 @@ export default function SessionScreen() {
   const [filter, setFilter] = useState<HistoryFilter>('all');
   const [history, setHistory] = useState<AttemptView[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
+  const insets = useSafeAreaInsets();
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyRetry, setHistoryRetry] = useState(0);
   const [expandedAttempt, setExpandedAttempt] = useState<AttemptView | null>(null);
 
   const { attempt: currentAttempt } = useAttemptPolling(justSubmittedAttemptId ?? null);
@@ -55,6 +61,7 @@ export default function SessionScreen() {
   useEffect(() => {
     let cancelled = false;
     setHistoryLoading(true);
+    setHistoryError(null);
 
     async function load() {
       try {
@@ -65,6 +72,7 @@ export default function SessionScreen() {
         if (!cancelled) setHistory(attempts.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
       } catch (err) {
         console.error('[session] loading attempts failed:', err);
+        if (!cancelled) setHistoryError('Your sessions couldn’t load. Check your connection and try again.');
       } finally {
         if (!cancelled) setHistoryLoading(false);
       }
@@ -76,73 +84,50 @@ export default function SessionScreen() {
     // Re-fetches once the just-submitted attempt completes, so it also
     // appears (or updates) in the history list below, not just the
     // featured card above.
-  }, [skill, filter, currentComplete]);
+  }, [skill, filter, currentComplete, historyRetry]);
+
+  const visibleHistory = history.filter((attempt) => attempt.attemptId !== currentAttempt?.attemptId);
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      {/* First thing on the screen, above the skill picker: this screen is
-          navigated to straight from "Upload & process", so the arriving user's
-          question is "is it working?", not "which skill?". Below the picker it
-          sat under a control that reads as interactive chrome, which buried the
-          one element that says the pipeline is running. */}
-      {justSubmittedAttemptId && !currentComplete && (
-        <View style={styles.processingCard}>
-          <ProcessingBar status={currentAttempt?.status ?? 'pending'} error={currentAttempt?.error} />
+    <View style={styles.container}>
+      <StudioHeader active="session" skill={skill} />
+      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xxl }]}>
+        {justSubmittedAttemptId && !currentComplete && <View style={styles.processingCard}><ProcessingBar status={currentAttempt?.status ?? 'pending'} error={currentAttempt?.error} /></View>}
+        <View style={styles.heading}>
+          <View style={styles.headingCopy}>
+            <Text accessibilityRole="header" style={type.display}>Your film room.</Text>
+            <Text style={styles.description}>Look closer. Learn something. Take it into your next attempt.</Text>
+          </View>
+          <SkillPicker value={skill} onChange={setSkill} />
         </View>
-      )}
-
-      <View style={styles.header}>
-        <SkillPicker value={skill} onChange={setSkill} />
-      </View>
-
-      {skillContentError && (
-        <View style={styles.errorBanner}>
-          <Text style={styles.errorBannerText}>{skillContentError}</Text>
-          <Pressable style={styles.retryButton} onPress={() => setSkillContentRetry((n) => n + 1)}>
-            <Text style={styles.retryButtonText}>Retry</Text>
-          </Pressable>
+        {skillContentError && <View accessibilityRole="alert" style={styles.errorBanner}><Text style={styles.errorBannerText}>{skillContentError}</Text><Pressable accessibilityRole="button" style={styles.retryButton} onPress={() => setSkillContentRetry((n) => n + 1)}><Text style={styles.retryButtonText}>Retry</Text></Pressable></View>}
+        {currentAttempt?.extraction && <AttemptComparisonCard attempt={currentAttempt} skillContent={skillContent} size="featured" />}
+        <View style={styles.historyHeader}>
+          <View style={styles.historyTitle}><Text style={type.headline}>Previous attempts</Text>{!historyLoading && !historyError && <Text style={styles.count}>{visibleHistory.length}</Text>}</View>
+          <View style={styles.filterRow}>
+            <FilterChip label="Recent" active={filter === 'all'} onPress={() => setFilter('all')} />
+            <FilterChip label="This skill" active={filter === 'skill'} onPress={() => setFilter('skill')} />
+          </View>
         </View>
-      )}
-
-      {/* Extraction (mocapWorker) lands well before coaching (coachWorker's
-          Claude call, currently the dominant ~13-15s chunk - docs/decisions/
-          0012-*.md) - render the card as soon as there's an extraction to
-          show rather than waiting for the whole attempt to reach 'complete'.
-          AttemptComparisonCard itself renders each still-pending piece (a
-          phase's comparison, the coaching text) as its own inline spinner,
-          so this doesn't jump the gun on data that isn't there yet. */}
-      {currentAttempt?.extraction && (
-        <AttemptComparisonCard attempt={currentAttempt} skillContent={skillContent} size="featured" />
-      )}
-
-      <View style={styles.divider} />
-
-      <View style={styles.historyHeader}>
-        <Text style={type.headline}>Previous attempts</Text>
-        <View style={styles.filterRow}>
-          <FilterChip label="Recent" active={filter === 'all'} onPress={() => setFilter('all')} />
-          <FilterChip label="This skill" active={filter === 'skill'} onPress={() => setFilter('skill')} />
-        </View>
-      </View>
-
-      {historyLoading && <Text style={styles.emptyText}>Loading…</Text>}
-      {!historyLoading && history.length === 0 && <Text style={styles.emptyText}>No film yet. Record your first attempt.</Text>}
-
-      {history
-        .filter((a) => a.attemptId !== currentAttempt?.attemptId)
-        .map((attempt) => (
-          <AttemptSummaryRow key={attempt.attemptId} attempt={attempt} onPress={() => setExpandedAttempt(attempt)} />
-        ))}
-
+        {historyLoading && <View style={styles.emptyPanel}><ActivityIndicator color={colors.accent} /><Text style={styles.emptyText}>Loading your sessions…</Text></View>}
+        {!historyLoading && historyError && <View accessibilityRole="alert" style={styles.errorBanner}><Text style={styles.errorBannerText}>{historyError}</Text><Pressable accessibilityRole="button" style={styles.retryButton} onPress={() => setHistoryRetry((n) => n + 1)}><Text style={styles.retryButtonText}>Retry history</Text></Pressable></View>}
+        {!historyLoading && !historyError && visibleHistory.length === 0 && <View style={styles.emptyPanel}>
+          <Text style={type.headline}>Your next chapter starts with a clip.</Text>
+          <Text style={styles.emptyText}>Record an attempt to see your form, get coaching, and build on each session.</Text>
+          <Pressable accessibilityRole="button" style={styles.primaryButton} onPress={() => router.dismissTo('/')}><Text style={styles.primaryButtonText}>Record an attempt</Text></Pressable>
+        </View>}
+        {!historyLoading && !historyError && <View style={styles.historyList}>{visibleHistory.map((attempt) => <AttemptSummaryRow key={attempt.attemptId} attempt={attempt} onPress={() => setExpandedAttempt(attempt)} />)}</View>}
+        <Text style={styles.footer}>Every attempt is something to build on.</Text>
+      </ScrollView>
       <Modal visible={!!expandedAttempt} animationType="slide" onRequestClose={() => setExpandedAttempt(null)}>
-        <ScrollView style={styles.container} contentContainerStyle={styles.modalContent}>
-          <Pressable style={styles.closeButton} onPress={() => setExpandedAttempt(null)}>
-            <Text style={styles.closeButtonText}>Close</Text>
-          </Pressable>
-          {expandedAttempt && <AttemptComparisonCard attempt={expandedAttempt} skillContent={skillContent} size="compact" />}
-        </ScrollView>
+        <View style={[styles.container, { paddingTop: insets.top }]}>
+          <View style={styles.modalHeader}><Text style={type.headline}>Attempt review</Text><Pressable accessibilityRole="button" style={styles.closeButton} onPress={() => setExpandedAttempt(null)}><Text style={styles.closeButtonText}>Close ×</Text></Pressable></View>
+          <ScrollView contentContainerStyle={[styles.modalContent, { paddingBottom: insets.bottom + spacing.xxl }]}>
+            {expandedAttempt && <AttemptReview key={expandedAttempt.attemptId} attempt={expandedAttempt} initialContent={skillContent} />}
+          </ScrollView>
+        </View>
       </Modal>
-    </ScrollView>
+    </View>
   );
 }
 
@@ -154,7 +139,7 @@ async function listAcrossAllSkills(): Promise<AttemptView[]> {
 
 function FilterChip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
   return (
-    <Pressable style={[styles.chip, active && styles.chipActive]} onPress={onPress}>
+    <Pressable accessibilityRole="button" accessibilityState={{ selected: active }} style={[styles.chip, active && styles.chipActive]} onPress={onPress}>
       <Text style={[type.label, active && styles.chipTextActive]}>{label}</Text>
     </Pressable>
   );
@@ -162,38 +147,30 @@ function FilterChip({ label, active, onPress }: { label: string; active: boolean
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.court },
-  content: { padding: layout.screenGutter, gap: spacing.lg, paddingBottom: spacing.xxl },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  // Same errorBanner/errorBannerText convention as app/app/index.tsx's
-  // record-screen errors: a scrim chip, colors.flag text - this is the
-  // screen's existing error pattern, not a new one invented for this fetch.
-  errorBanner: {
-    backgroundColor: colors.scrim,
-    borderRadius: radii.card,
-    padding: layout.cardPadding,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
+  content: { width: '100%', maxWidth: layout.maxWidth, alignSelf: 'center', padding: layout.screenGutter, gap: spacing.xl },
+  heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xl, paddingVertical: spacing.xl },
+  headingCopy: { gap: spacing.md, flexShrink: 1 },
+  description: { ...type.body, color: colors.slate },
+  processingCard: { backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.line, borderRadius: radii.card, padding: layout.cardPadding },
+  historyHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: spacing.lg },
+  historyTitle: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  count: { ...type.label, backgroundColor: colors.line, minWidth: 28, textAlign: 'center', padding: spacing.xs, borderRadius: radii.chip },
+  filterRow: { flexDirection: 'row', padding: spacing.xs, backgroundColor: colors.line, borderRadius: radii.button },
+  chip: { minHeight: layout.minTouchTarget, justifyContent: 'center', paddingHorizontal: spacing.lg, borderRadius: 10 },
+  chipActive: { backgroundColor: colors.panel },
+  chipTextActive: { color: colors.accent },
+  historyList: { gap: spacing.md },
+  errorBanner: { backgroundColor: colors.flagSoft, borderRadius: radii.button, padding: spacing.lg, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
   errorBannerText: { ...type.body, color: colors.flag, flex: 1 },
-  retryButton: { paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: radii.chip, backgroundColor: colors.telestrator },
-  retryButtonText: { ...type.label, color: colors.chalk },
-  processingCard: { backgroundColor: colors.panel, borderRadius: 14, padding: layout.cardPadding },
-  divider: { height: 1, backgroundColor: colors.line },
-  historyHeader: { gap: spacing.sm },
-  filterRow: { flexDirection: 'row', gap: spacing.sm },
-  chip: { paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: 999, backgroundColor: colors.panel },
-  modalContent: { padding: layout.screenGutter, gap: spacing.lg, paddingBottom: spacing.xxl },
-  closeButton: { alignSelf: 'flex-end', paddingHorizontal: spacing.md, paddingVertical: spacing.sm, minHeight: layout.minTouchTarget, justifyContent: 'center' },
-  // colors.chalk, not telestrator - same reasoning as AttemptComparisonCard's
-  // ribbon fix: that yellow reads fine as a background/border accent, not as
-  // plain text directly on the light court/panel background.
+  retryButton: { paddingHorizontal: spacing.md, minHeight: layout.minTouchTarget, justifyContent: 'center' },
+  retryButtonText: { ...type.label, color: colors.flag },
+  emptyPanel: { alignItems: 'center', gap: spacing.lg, padding: spacing.xxl, backgroundColor: colors.panel, borderRadius: radii.card, borderWidth: 1, borderColor: colors.line },
+  emptyText: { ...type.body, color: colors.slate, textAlign: 'center', maxWidth: 430 },
+  primaryButton: { backgroundColor: colors.accent, borderRadius: radii.button, minHeight: layout.buttonHeight, paddingHorizontal: spacing.xl, justifyContent: 'center' },
+  primaryButtonText: { ...type.label, color: colors.onInk },
+  modalHeader: { width: '100%', maxWidth: layout.maxWidth, alignSelf: 'center', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: layout.screenGutter, minHeight: 80 },
+  modalContent: { width: '100%', maxWidth: layout.maxWidth, alignSelf: 'center', paddingHorizontal: layout.screenGutter, paddingBottom: spacing.xxl },
+  closeButton: { minHeight: layout.minTouchTarget, paddingHorizontal: spacing.lg, justifyContent: 'center', backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.line, borderRadius: radii.button },
   closeButtonText: { ...type.label, color: colors.chalk },
-  chipActive: { backgroundColor: colors.telestrator },
-  // colors.chalk, not court - court used to be the dark background color
-  // (worked as inverted/on-accent text by coincidence in the old dark
-  // theme), but it's light now; chalk is the token that's actually dark.
-  chipTextActive: { color: colors.chalk },
-  emptyText: { ...type.body, color: colors.slate, textAlign: 'center', paddingVertical: spacing.xl },
+  footer: { ...type.label, textAlign: 'center', fontWeight: '400', paddingVertical: spacing.xl },
 });

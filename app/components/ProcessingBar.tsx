@@ -4,10 +4,10 @@ import { errorMessageFrom } from '../lib/processingError';
 import { colors, radii, spacing, type } from '../theme';
 
 const STAGE_COPY: Record<ProcessingStatus, string> = {
-  pending: 'Uploading your attempt…',
+  pending: 'Preparing your attempt…',
   processing: 'Tracking your joints through every frame…',
   analyzing: 'Comparing you to the reference and writing feedback…',
-  complete: 'Done.',
+  complete: 'Your coaching is ready.',
   invalid: "That clip didn't look like a full attempt.",
   error: 'Something went wrong processing that attempt. Try again, and if it keeps failing, re-record a fresh clip.',
 };
@@ -24,9 +24,10 @@ export default function ProcessingBar({ status, error }: { status: ProcessingSta
   const label = status ? (failed ? (errorMessageFrom(error, status) ?? STAGE_COPY[status]) : STAGE_COPY[status]) : 'Starting…';
 
   return (
-    <View style={styles.container}>
-      <View style={styles.track}>
-        <View style={[styles.fill, { width: `${progressPct}%`, backgroundColor: failed ? colors.flag : colors.telestrator }]} />
+    <View style={styles.container} accessibilityLiveRegion="polite">
+      <Text style={type.headline}>{failed ? 'Let’s try that again' : status === 'complete' ? 'Ready to review' : 'Finding your next step'}</Text>
+      <View style={styles.track} accessibilityRole="progressbar" accessibilityLabel="Attempt processing" accessibilityValue={{ min: 0, max: STAGE_ORDER.length, now: failed ? 0 : Math.max(0, currentIdx + 1) }}>
+        <View style={[styles.fill, { width: `${progressPct}%`, backgroundColor: failed ? colors.flag : colors.accent }]} />
       </View>
       <Text style={[type.label, failed && styles.failedText]}>{label}</Text>
     </View>
@@ -34,8 +35,8 @@ export default function ProcessingBar({ status, error }: { status: ProcessingSta
 }
 
 const styles = StyleSheet.create({
-  container: { gap: spacing.xs },
-  track: { height: 3, backgroundColor: colors.line, borderRadius: radii.chip, overflow: 'hidden' },
+  container: { gap: spacing.md },
+  track: { height: 6, backgroundColor: colors.line, borderRadius: radii.chip, overflow: 'hidden' },
   fill: { height: '100%' },
   failedText: { color: colors.flag },
 });

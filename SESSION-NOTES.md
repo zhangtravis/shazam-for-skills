@@ -5,6 +5,45 @@ Plain language. If you use a term, use the real name of the thing.
 
 ---
 
+<!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
+
+## 2026-09-09 — Travis (agent): isolated app UI redesign
+
+Redesigned Record and Sessions in the user-requested separate worktree,
+`/private/tmp/shazam-ui-redesign`, on `codex/ui-redesign` from `1b1b0ed`.
+The main checkout had active edits, so its attempted `git pull` refused;
+nothing was stashed, overwritten, merged or pushed there.
+
+The app now has shared studio navigation, a framed viewfinder, a compact phone
+layout, readable capture controls, session history and larger frame comparisons.
+Metrics pair the reference range with explicit “In range” / “Focus here” labels.
+The underlying recording, 20-second clip limit, analysis, uploads and coaching
+remain the existing flow. The camera releases on blur, and returning to Record
+reuses its screen rather than stacking new recording routes.
+
+Real browser checks exposed two presentation problems: history thumbnails assumed
+“setup”, and cross-skill review pointed to a picker hidden behind its modal.
+Thumbnails now use the earliest detected phase. The modal loads its own matching
+skill content, including a loading/error/retry state. No backend or native module
+changes; the demo displays real records, including existing stub feedback.
+
+**What this means for you:** nothing changes on main until this branch is integrated.
+The demo uses separate ports 8083 (Expo) and 8788 (API); startup instructions and
+platform limits are in [app/README.md](app/README.md). No new native build dependency.
+Do not treat browser review as proof of native capture or on-device extraction.
+Keep the branch isolated from concurrent skeleton-overlay and harvesting work.
+
+Verified: `npm test --workspace app` → 81 passed; `npx tsc --noEmit -p app/tsconfig.json`
+→ clean; `npm test --workspace pipeline` → 237 passed;
+`npm run check-state --workspace scripts` → ok; Expo web export succeeded. Browser review: desktop and 375/320-pixel layouts, live basketball/golf
+history, filtering, skill selection and review modals. Independent review findings
+were fixed. Native iPhone recording/extraction remains unverified this session.
+
+Housekeeping: moved the oldest entry to the archive and restored the prepend
+anchor above the newest entry; it had drifted halfway down this file.
+
+---
+
 ## 2026-09-05 (latest) — Travis (agent): coachWorker was deleting the stills mocapWorker needed
 
 Both workers were logging `Object not found` for every phase of a golf attempt, and the attempt
@@ -665,7 +704,6 @@ reconstructed from `git log`. That part cannot.
 
 For "what is true right now" rather than "what changed", read `STATE.md` instead.
 
-<!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
 ## 2026-08-24 — Travis via agent (final review of #11 steps 1-5: two Critical bugs found and fixed)
 
@@ -817,47 +855,3 @@ so the spec is worth twenty minutes first. Finding 1 is the one most likely to b
 
 **Verified:** `npm test --workspace pipeline` 143 pass / 19 files ·
 `npm run check-state --workspace scripts` ok.
-
-## 2026-08-23 — Travis (harvest tool was downloading AV1; now pinned to H.264)
-
-**TL;DR:** Set up the `youtube-harvest` venv, downloaded one golf video by URL to clip by hand,
-and the file came back AV1. Traced it to the format selector in `harvestYoutubeClips.ts` and
-fixed it. Not a criticism of the harvest tool - it does what it says, and the manifest work is
-solid. This is one flag that was easy to miss.
-
-**What changed**
-
-- New `scripts/harvestFormat.ts` holds the yt-dlp format selector, now with `[vcodec^=avc1]`.
-  `ext=mp4` only constrains the container; YouTube ships AV1 inside mp4 (formats 398/399) at a
-  smaller size, so yt-dlp ranked it first and we got AV1 every time.
-- The selector still ends in a bare `/b`. Making H.264 mandatory would abort a search partway
-  through on a video with no H.264 rendition, which is worse than the bug. So the last resort can
-  still produce AV1 - and `harvestYoutubeClips.ts` now prints a loud WARNING naming any such file
-  plus the ffmpeg re-encode line, instead of letting it pass unremarked.
-- `manifest.json` entries gained a `vcodec` field, so a stray AV1 clip stays traceable later.
-- New `scripts/test/harvestFormat.test.ts` (6 tests). It runs the real yt-dlp offline via
-  `--load-info-json` against a committed fixture of genuine YouTube format metadata, so it proves
-  the selector picks avc1 *and* pins the old behaviour: drop the predicate and the "would have
-  been AV1" test goes red. No network.
-
-**Why it matters:** pose extraction decodes through AVFoundation on-device (ADR 0015), which does
-not reliably decode AV1. A harvested clip would look completely fine on disk and then fail a
-whole stage later, a long way from the flag that caused it.
-
-**What this means for you:** if you harvested anything before this, check it -
-`ffprobe -v error -select_streams v:0 -show_entries stream=codec_name <file>`. If it says `av01`,
-re-download or re-encode; nothing already in `reference-inbox/` is affected unless it came from
-the harvester. Otherwise nothing changes about how you run the tool - same command, same output
-folder. Re-run `npm run harvest-youtube` and you now get H.264.
-
-**Verified:** `npm test --workspace pipeline` 143 pass / 19 files · `npm test --workspace scripts`
-31 pass / 3 files · `npm run check-state --workspace scripts` ok.
-
-**Still open, unchanged by me:** #36 stages 2-5, and there is still no `tennis-serve` entry in
-`content/skills.json` (#22). The golf clip I downloaded is mine to clip by hand and is not going
-anywhere near `reference-inbox/` - there is no golf skill defined either.
-
-**Housekeeping:** adding this entry pushed `SESSION-NOTES.md` to 16 entries and `STATE.md` to 61
-non-blank lines, both one over the caps `scripts/checkState.ts` enforces. So the 2026-08-05 entry
-(laterality margin fix #42) rotated into `docs/session-notes-archive.md`, and I tightened the
-tennis bullet in `STATE.md` to fit. Nothing of yours was cut, only moved.

@@ -6,13 +6,13 @@
      3. Nothing enters "Works today" without the command that verified it.
      4. Never commit a conflict marker. -->
 
-**Last updated:** 2026-09-05 · Travis (agent): `coachWorker` was **deleting the raw stills
-`mocapWorker` still needed** — a real race, proven from pgmq timestamps, that got worse the faster
-coaching ran (`COACH_STUB=1` broke it every time). Nothing deletes raw stills now (ADR 0017, sweep
-in #43), and `coachWorker` waits for them. Session screen shows the progress bar first.
+**Last updated:** 2026-09-09 · Travis (agent): isolated UI redesign on `codex/ui-redesign`,
+not merged into main. Demo/setup: [app/README.md](app/README.md). Native capture unverified.
 
 ## Works today
 
+- **Redesigned app in this worktree:** `npm test --workspace app` → 81 passed;
+  `npx tsc --noEmit -p app/tsconfig.json` → clean. Browser-reviewed desktop + 375/320px.
 - **Extraction runs on-device via the official MediaPipe iOS SDK**, same Swift code on Mac
   (`mac-reference-harness/`) and iPhone (`app/modules/pose-extractor`); Python deprecated.
 - **`golf-iron-swing` resolves purely from JSON, no skill-id branching.** Ingested + banded
@@ -36,7 +36,7 @@ in #43), and `coachWorker` waits for them. Session screen shows the progress bar
   (`npm test --workspace workers` → 19); on a device this is UNVERIFIED.
 - Server never trusts client-computed diffs. Also still true: progressive rendering (ADR 0013),
   RLS reasserted (#3), #41 phase detection fixed. Migrations `0001`-`0010` applied.
-- All passing: `pipeline` 237, `skill-registry` 32, `reference-bands` 14, `scripts` 43, `coach` 40, `supabase-client` 18, `api` 29, `workers` 19, `app` 47.
+- All passing: `pipeline` 237, `skill-registry` 32, `reference-bands` 14, `scripts` 43, `coach` 40, `supabase-client` 18, `api` 29, `workers` 19, `app` 81.
   `tsc` clean except `attempts.test.ts:13` (`54e5216`) and `verifyRotationHandling.ts` (`5279ab3`), both pre-existing.
 
 ## Not built yet
@@ -61,7 +61,7 @@ remembering the skill choice ACROSS SCREENS (session's picker is its own state).
 ## Blocked / needs a human
 
 - **The app runs on a real device via EAS**; local builds stay blocked (Expo SDK 57 wants Swift
-  tools 6.2, Xcode 16.2 ships 6.0). No agent here can drive a device: `app/` is unit-verified only.
+  tools 6.2, Xcode 16.2 ships 6.0). Native capture still needs device verification; UI is also browser-reviewed.
 - **`scripts/harvest-inbox/` clips are UNREVIEWED**; `pga-11s-24s.mp4` collapses `address`/`top`
   onto frame 1. Detector is fine — curated `rory-0s-7s` resolves all four. Review before use.
 - **Camera angle computed, stored, ignored (#40)** — a whole-clip yaw average is meaningless for a

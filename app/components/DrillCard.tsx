@@ -7,7 +7,7 @@ import { colors, layout, radii, spacing, type } from '../theme';
 export default function DrillCard({ drill, order }: { drill: DrillContent; order: number }) {
   return (
     <View style={styles.card}>
-      <Text style={type.label}>DRILL {String(order).padStart(2, '0')}</Text>
+      <Text style={type.label}>Practice drill {order}</Text>
       <Text style={styles.name}>{drill.name}</Text>
       <Text style={styles.why}>{drill.why}</Text>
       <Text style={styles.how}>{drill.how}</Text>
@@ -16,7 +16,7 @@ export default function DrillCard({ drill, order }: { drill: DrillContent; order
 }
 
 const styles = StyleSheet.create({
-  card: { backgroundColor: colors.panel, borderRadius: radii.card, padding: layout.cardPadding, gap: spacing.xs },
+  card: { backgroundColor: colors.court, borderRadius: radii.card, padding: layout.cardPadding, gap: spacing.sm },
   name: { ...type.headline, color: colors.chalk },
   why: { ...type.body, color: colors.slate },
   how: { ...type.body, color: colors.chalk },

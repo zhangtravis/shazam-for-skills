@@ -15,7 +15,7 @@ export default function RootLayout() {
         }}
       >
         <Stack.Screen name="index" options={{ headerShown: false }} />
-        <Stack.Screen name="session" options={{ title: 'Film Session' }} />
+        <Stack.Screen name="session" options={{ headerShown: false }} />
       </Stack>
       {/* "dark" = dark icons/text, correct for the app's light theme (see
           theme.ts) - was "light" from before that pivot, invisible on a

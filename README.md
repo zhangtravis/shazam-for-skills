@@ -5,9 +5,13 @@ their joints, and the pipeline compares the measured form against a
 gold-standard reference, frame by frame.
 
 **Current scope: pipeline, coaching, data layer, a real API/worker pair, and
-a first Expo app — minus auth.** See `docs/ARCHITECTURE.md` for what's here
+an Expo app with a redesigned recording studio and film room — minus auth.** See `docs/ARCHITECTURE.md` for what's here
 and `docs/decisions/0010-api-workers-interim-scope.md` for exactly what's
 real vs. a named interim stand-in.
+
+The app keeps its existing capture, analysis and coaching flow with clearer
+navigation, responsive layouts and larger frame comparisons. See the
+[app README](app/README.md) for the isolated UI demo and verification steps.
 
 ## Start here
 
@@ -195,8 +199,8 @@ cd app && cp .env.example .env                 # fill in EXPO_PUBLIC_API_URL
 npx expo start --dev-client                    # terminal 4
 ```
 
-Run Expo from an actual `cd app`, not through the npm workspace - the
-workspace indirection has broken the dev server before.
+The existing device commands above run from `app/`. The workspace-based web
+command in [app/README.md](app/README.md) is also verified for the UI demo.
 
 **Attempt clips are capped at 20 seconds**, on both the record and the library
 path (`MAX_ATTEMPT_DURATION_SECONDS`, `app/lib/clipDuration.ts`). This is not a
@@ -304,9 +308,8 @@ npm test --workspace pipeline
 correctly for days while producing zero coaching and zero stills, and still
 reported `processing_status='complete'`. That is what phase 7 exists to catch.
 
-### Known gap
+### Phase labels
 
-`app/components/AttemptComparisonCard.tsx` still holds a `PHASE_LABEL` map of
-basketball's four phase names and falls back to the raw id, so a new movement
-renders raw phase ids in the app - unpolished, not wrong. `PhaseDecl` has no
-`label` field yet.
+The app formats hyphenated and camel-case phase names for display rather than
+maintaining a basketball-only label map. `PhaseDecl` still has no custom
+`label` field. See [app/README.md](app/README.md) for the presentation structure.
