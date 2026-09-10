@@ -6,9 +6,9 @@
      3. Nothing enters "Works today" without the command that verified it.
      4. Never commit a conflict marker. -->
 
-**Last updated:** 2026-09-09 · Travis (agent): whole-branch review of on-device overlay
-rendering (#44) found three cross-task defects (final-fix-report.md has the detail); all three
-are fixed and proven. Phone-side rendering moved out of "Works today" below — unverified on device.
+**Last updated:** 2026-09-09 · Travis (agent): `render-frames`/`download-references` no longer exit
+0 after doing nothing (`scripts/runReport.ts`). Earlier: #44's three review defects are fixed and
+proven (final-fix-report.md); phone-side rendering is still unverified on device.
 
 ## Works today
 
@@ -16,7 +16,7 @@ are fixed and proven. Phone-side rendering moved out of "Works today" below — 
   drives both rasterizers, so they cannot drift on connection lists or draw order by construction.
   Verified: `pipeline` 244 passing.
 - **The Mac rasterizer draws real pixels from that plan** for reference-clip stills, in
-  production. Verified: `scripts` 73 passing.
+  production. Verified: `scripts` 83 passing.
 - **The Swift rasterizer typechecks** against the same plan (`swiftc -typecheck`, iOS Simulator
   SDK, exit 0) — has not run; see Blocked.
 - **`mocapWorker.ts` and the render round trip are deleted** — no worker renders an attempt still
@@ -33,7 +33,7 @@ are fixed and proven. Phone-side rendering moved out of "Works today" below — 
   (#3), read paths never select `landmarks` (TOASTed, 2.73 MB/row). Migrations `0001`-`0010`
   applied.
 - All passing, re-run after this session's fixes: `pipeline` 244, `skill-registry` 32,
-  `reference-bands` 14, `scripts` 73, `coach` 40, `supabase-client` 20, `api` 31, `workers` 10,
+  `reference-bands` 14, `scripts` 83, `coach` 40, `supabase-client` 20, `api` 31, `workers` 10,
   `app` 83. `npm run check-state --workspace scripts` → ok. `npx tsc --noEmit -p app/tsconfig.json`
   → clean.
 
@@ -41,11 +41,12 @@ are fixed and proven. Phone-side rendering moved out of "Works today" below — 
   sets no `x-upsert` header itself, so this was the open risk that would have made every pass-2
   callout upload 409. Proven against the real project: mint, PUT twice at one path, both `200 OK`.
 
-- **Every cached reference still is re-rendered in the new draw order.**
-  `npm run render-frames --workspace scripts -- basketball-free-throw` → 44 stills (11 clips x 4
-  phases); `-- golf-iron-swing` → 20 (5 x 4); 0 skips. Needed because the old renderer interleaved
-  passes and cached stills do not self-correct (ADR 0018) - without it a device parity check
-  compares new-order against old-order and shows a difference that is not a defect.
+- **Every cached reference still is re-rendered in the new draw order, and the re-render now proves
+  itself.** `npm run render-frames --workspace scripts -- basketball-free-throw` → `Rendered 11
+  extraction(s), skipped 0.`, 44 uploads, exit 0; `-- golf-iron-swing` → 5 / 20 / exit 0; cached stills
+  do not self-correct after ADR 0018's draw-order change. `render-frames` and `download-references` now
+  tally completed vs skipped and exit 1 when nothing was done and something was skipped, a partial run
+  still 0 on purpose (`scripts/runReport.ts`, 10 tests; 11 clips aside → exit 1, 10 of 11 → exit 0).
 
 ## Not built yet
 
@@ -68,7 +69,6 @@ choice ACROSS SCREENS.
   6.2, Xcode 16.2 ships 6.0). No agent here can drive a device: `app/` is unit-verified only.
 - **`scripts/harvest-inbox/` clips are UNREVIEWED**; review before use.
 - **Camera angle computed, stored, ignored (#40)** — ADVISORY ONLY.
-- `rlsIsolation.test.ts` needs `SUPABASE_PUBLISHABLE_KEY` in `scripts/.env`; not set.
 - Apple Developer account available, Google OAuth is not — bears on #4 and #8.
 
 ## Process

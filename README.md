@@ -145,7 +145,18 @@ is what the app's COACH panels display. That used to be a separate manual
 ingested, banded and analyzed perfectly while showing "Not detected" in every
 COACH panel - `render-frames` remains the backfill for clips ingested before
 this, and the recovery if a render fails mid-ingest (it warns, it never fails
-the ingest over it). `scripts/analyze-attempt -- --dry-run` runs the
+the ingest over it).
+
+`render-frames` and `download-references` both close with a tally
+(`Rendered 11 extraction(s), skipped 0.`) and **exit 1 when they did nothing at
+all** - every clip skipped, typically because `scripts/downloads/` is empty and
+`download-references` has not been run. A partial run stays exit 0 on purpose,
+since having only one skill's clips on disk is a normal working state; the skip
+count in the summary is what makes it visible. The rule and its wording live in
+`scripts/runReport.ts` (unit-tested), so any other looping script in `scripts/`
+can adopt it in three lines.
+
+`scripts/analyze-attempt -- --dry-run` runs the
 (deprecated) Python attempt path against a downloaded clip for local
 rehearsal; the app itself extracts on-device, not through this script.
 
@@ -262,6 +273,18 @@ there is packaged as a skill, built from what `golf-iron-swing` actually cost:
   references/traps.md             what has already gone wrong, with the measured evidence
   templates/skill-template.json   a starting point that already passes validateSkill
 ```
+
+Phase 1 is a **human-in-the-loop** step, and the three tools it runs on live in `scripts/`:
+
+| Command | Answers |
+|---|---|
+| `npm run harvest-youtube --workspace scripts -- "<movement> slow motion side view"` | Candidate footage onto disk, raw and unreviewed. |
+| `npm run probe-movement --workspace scripts -- <landmarks.json>` | Is this clip usable? Detection rate, body continuity, how far the athlete travels, every signal's extrema, an ASCII trace for locating repetitions. |
+| `npm run overlay-frames --workspace scripts -- <video> <landmarks.json> <frames...>` | Is the pipeline tracking the person you think it is? Draws the extracted skeleton back onto real frames. No numeric check replaces looking. |
+| `npm run cut-segment --workspace scripts -- <video> --start S --end E --skill <id> --out <name>` | Cut one repetition, with provenance, without a keyframe shift. Optional `--crop` removes a second body; `--preview` judges the crop first. |
+
+The agent harvests, screens and verifies; **you pick which range is the repetition to coach**,
+because only a person can say that. Then the agent verifies what came back.
 
 ### Using it
 

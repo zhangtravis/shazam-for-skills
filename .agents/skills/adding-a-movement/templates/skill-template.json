@@ -1,0 +1,51 @@
+{
+  "id": "REPLACE-movement-id",
+  "name": "REPLACE Human readable name (camera view)",
+  "estimator": "body",
+  "referenceView": "sagittal",
+  "laterality": {
+    "model": "bilateral_symmetric",
+    "limbSet": "arms",
+    "signal": "excursion",
+    "landmark": "wrist"
+  },
+  "frameSignals": [
+    { "name": "REPLACE-anchorSignal", "fn": "wristCenterHeightImage" },
+    { "name": "REPLACE-measureSignal", "fn": "spineTiltFromVertical" },
+    { "name": "REPLACE-normalizer", "fn": "torsoLengthImage" },
+    { "name": "REPLACE-visibility", "fn": "torsoVisibility" }
+  ],
+  "phases": [
+    { "name": "REPLACE-anchorPhase", "strategy": "initial_plateau", "params": { "signal": "REPLACE-anchorSignal", "tolerance": 0.06, "window": 25 } },
+    { "name": "REPLACE-secondPhase", "strategy": "nearest_local_extremum_forward", "params": { "signal": "REPLACE-anchorSignal", "from": "REPLACE-anchorPhase", "extremum": "max", "window": 25 } }
+  ],
+  "phaseOrder": ["REPLACE-anchorPhase", "REPLACE-secondPhase"],
+  "metrics": [
+    {
+      "name": "REPLACE-readingMetric",
+      "label": "REPLACE What the athlete sees",
+      "unit": "deg",
+      "phase": "REPLACE-anchorPhase",
+      "signal": "REPLACE-measureSignal",
+      "visibility": "REPLACE-visibility",
+      "tolerance": { "tolerance": 4, "ceiling": 10, "min": 0, "max": 90 }
+    },
+    {
+      "name": "REPLACE-displacementMetric",
+      "label": "REPLACE How far something moved",
+      "unit": "ratio",
+      "phase": "REPLACE-secondPhase",
+      "signal": "REPLACE-measureSignal",
+      "baselinePhase": "REPLACE-anchorPhase",
+      "normalizeBy": "REPLACE-normalizer",
+      "tolerance": { "tolerance": 0.05, "ceiling": 0.12, "min": -1 }
+    }
+  ],
+  "alignmentSignal": ["REPLACE-anchorSignal", "REPLACE-measureSignal"],
+  "instructions": [
+    "REPLACE Where to stand, camera height, what must stay in frame.",
+    "REPLACE One repetition per clip; start with the athlete still.",
+    "REPLACE Any restriction the metrics assume - e.g. right-handed only, because the displacement metrics use raw image x with no facing resolution."
+  ],
+  "drillCatalog": []
+}

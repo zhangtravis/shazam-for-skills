@@ -1971,3 +1971,50 @@ need attention before the app can exist, one of them is in your area.
   **Decided: Mermaid is the source, no committed images.** A PNG is opaque to review and can
   drift from reality without any diff saying so. If you want to edit one visually, paste it
   into draw.io (`Arrange → Insert → Advanced → Mermaid`) and bring the change back as Mermaid.
+
+---
+
+## 2026-08-23 — Travis (skill-registry design for #11, grounded against real golf clips)
+
+**TL;DR:** Approved design for #11 (skills as data) is now in
+`docs/superpowers/specs/2026-08-23-skill-registry-design.md`. **It is a design, not code — nothing
+is implemented.** Richard: if you're doing tennis, read it before building, because steps 1-5 of
+its sequencing are the part tennis and golf share, and they need no footage at all.
+
+**The decisions that matter**
+
+- Metrics stop being a closed TypeScript union and become **data**: a skill declares each metric by
+  selecting and parameterising a named function from a fixed measurement library in `pipeline/`.
+  Adding a sport is JSON; adding a *kind of* measurement is one tested library function.
+- Phases likewise, via the four strategies #11 names. These must be **extracted** from
+  `keyEvents.ts`, never reimplemented from its comments — that file's smoothing-window reasoning
+  was paid for in debugging. `keyEvents.test.ts` and `keyEventsSmoothingBoundary.test.ts` stay
+  unedited as the proof.
+- `content/skills.json` becomes `content/skills/<id>.json`, one file per skill, so two people
+  editing two sports never conflict.
+- **No DB migration.** No metric name appears anywhere in `supabase/migrations/`.
+- Basketball output must stay byte-identical. That is the regression oracle for the whole refactor.
+
+**Findings from real clips that probably hit tennis too**
+
+Three golf clips were extracted and measured, and two of these are not golf-specific:
+
+1. **`computeCameraOrientation` is invalid for a sport that rotates.** It averages the shoulder
+   vector over every frame, justified in its own docstring by free throws having little yaw
+   rotation. A golf swing rotates ~356 deg, so the average is meaningless and one clip classified
+   CORONAL whole-clip but SAGITTAL at address. **A tennis serve rotates too** — classify view at
+   the setup/address phase, not whole-clip. `canonical_yaw_degrees` inherits this.
+2. **Duration metrics die on broadcast footage.** Reference clips ran at ~1x, ~4x and ~12x slow
+   motion. Anything measured in seconds compares video-time to wall-time. Golf drops its hold
+   metric entirely; a tennis equivalent would have the same problem.
+3. Side-on views occlude the lead limbs badly (lead wrist visibility 0.34-0.64), while nose,
+   shoulders and hips track at ~1.00. Build metrics on the torso, not the limbs, for side views.
+4. A reference clip must contain **exactly one attempt, including the setup phase**. Two of three
+   candidate clips failed this and it is invisible until you measure.
+
+**What this means for you:** nothing you have already built breaks — this is design only. But if
+you are about to write per-sport TypeScript for tennis, that is the thing #11 exists to prevent,
+so the spec is worth twenty minutes first. Finding 1 is the one most likely to bite you directly.
+
+**Verified:** `npm test --workspace pipeline` 143 pass / 19 files ·
+`npm run check-state --workspace scripts` ok.

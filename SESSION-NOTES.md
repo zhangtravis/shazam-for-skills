@@ -5,7 +5,64 @@ Plain language. If you use a term, use the real name of the thing.
 
 ---
 
-## 2026-09-08 (latest) — Travis (agent): the phone draws its own skeleton overlays now (#44)
+## 2026-09-09 (latest) — Travis (agent): `render-frames` stops claiming success when it renders nothing
+
+**TL;DR:** `scripts/renderExtractionStills.ts` skipped every reference clip whose video was not in
+`scripts/downloads/`, then printed `Done. Reference stills cached in the rendered-frames bucket.`
+and exited 0. Eleven of eleven clips skipped, zero stills uploaded, and the only thing the caller
+saw was a success line. It now counts what actually happened, says both numbers, and exits 1 when
+it did nothing. `scripts/downloadReferenceClips.ts` had the same shape and got the same fix.
+
+**What changed**
+
+- `scripts/runReport.ts` is new and tiny: a `RunTally` of `{ completed, skipped }`, `runExitCode`
+  (the rule), and `formatRunSummary` (the closing line). It exists as a shared module rather than
+  a copy in each script because the exit-code rule is the part worth unit-testing, and a
+  `scripts/*.ts` entry point cannot be. `scripts/test/runReport.test.ts` covers it, 10 tests.
+- Both scripts now increment a tally in their loop, close with e.g.
+  `Rendered 11 extraction(s), skipped 0.`, and set `process.exitCode` from the tally.
+  `process.exitCode` rather than `process.exit()` on purpose: `process.exit` can cut off buffered
+  stdout, and the summary line is the whole point of the change.
+- When the run accomplished nothing the line says so in words too:
+  `Rendered 0 extraction(s), skipped 11. FAILED - nothing was rendered.` An exit code is invisible
+  in scrollback and in a pasted log; the words are not.
+- **A partial run still exits 0.** Having only one skill's clips present locally is a normal
+  working state, and failing the whole run for it would make a non-zero exit too noisy to mean
+  anything. The skip count in the summary is what keeps a partial run from hiding.
+- `downloadReferenceClips.ts`'s "no rows for this skill" early return is untouched. It already
+  said `nothing to download` rather than claiming success, so there was nothing dishonest to fix.
+- Nothing about the rendering itself changed. `renderKeyFrameStills.ts`, `renderAnnotatedFrame.ts`
+  and everything under `pipeline/` are byte-identical.
+
+**How it was proven** (no test suite can cover an entry point, so these were real runs)
+
+- Before the fix, all 11 basketball clips moved out of `scripts/downloads/`: 11 skip lines, the
+  `Done.` line, `echo $?` → **0**. That is the defect, observed.
+- After the fix, same state: `Rendered 0 extraction(s), skipped 11. FAILED - nothing was
+  rendered.`, exit **1**.
+- 10 of 11 present: `Rendered 10 extraction(s), skipped 1.`, exit **0**.
+- All clips restored (`ls scripts/downloads/*.mp4 | wc -l` → 16; 11 basketball + 5 golf), then the
+  real runs: basketball → `Rendered 11 extraction(s), skipped 0.`, 44 uploads, 0 skips, exit 0;
+  golf → `Rendered 5 extraction(s), skipped 0.`, 20 uploads, 0 skips, exit 0. Both match the
+  counts STATE.md had recorded for the last known-good run.
+- `npx tsx downloadReferenceClips.ts golf-iron-swing` → `Downloaded 5 clip(s), skipped 0.`, exit 0.
+- Gates: `pipeline` 244 passing, `scripts` 83 passing (was 73), `npm run check-state --workspace
+  scripts` → ok.
+
+**What this means for you:**
+
+- If you have a script in `scripts/` that loops and `continue`s past items it cannot handle, it is
+  probably lying about its exit code too. `runReport.ts` is three lines of wiring to fix it.
+- A `render-frames` run that exits non-zero now means *nothing was rendered*, not "something was
+  odd". Read the summary line for the split.
+- I removed one stale row from STATE.md's Blocked list: `rlsIsolation.test.ts` was listed as
+  needing `SUPABASE_PUBLISHABLE_KEY` in `scripts/.env`. That key is set now and those 12 tests
+  pass. If you were counting on that row, it was out of date before this session.
+- Nothing else changed. No schema change, no migration, no `app/` or `pipeline/` change.
+
+---
+
+## 2026-09-08 — Travis (agent): the phone draws its own skeleton overlays now (#44)
 
 **TL;DR:** The round trip ADR 0017 was managing is gone, not patched. The app no longer uploads
 raw attempt stills for a worker to draw on - it draws both overlay passes itself and uploads
@@ -829,49 +886,3 @@ BOTH with `content/skills.json` still present and again after deleting it - not 
 after deletion" (which only proves nothing reads a file that no longer exists), but "every
 suite still passed with the old file sitting right there, unread." `npm run check-state
 --workspace scripts` ok.
-
-## 2026-08-23 — Travis (skill-registry design for #11, grounded against real golf clips)
-
-**TL;DR:** Approved design for #11 (skills as data) is now in
-`docs/superpowers/specs/2026-08-23-skill-registry-design.md`. **It is a design, not code — nothing
-is implemented.** Richard: if you're doing tennis, read it before building, because steps 1-5 of
-its sequencing are the part tennis and golf share, and they need no footage at all.
-
-**The decisions that matter**
-
-- Metrics stop being a closed TypeScript union and become **data**: a skill declares each metric by
-  selecting and parameterising a named function from a fixed measurement library in `pipeline/`.
-  Adding a sport is JSON; adding a *kind of* measurement is one tested library function.
-- Phases likewise, via the four strategies #11 names. These must be **extracted** from
-  `keyEvents.ts`, never reimplemented from its comments — that file's smoothing-window reasoning
-  was paid for in debugging. `keyEvents.test.ts` and `keyEventsSmoothingBoundary.test.ts` stay
-  unedited as the proof.
-- `content/skills.json` becomes `content/skills/<id>.json`, one file per skill, so two people
-  editing two sports never conflict.
-- **No DB migration.** No metric name appears anywhere in `supabase/migrations/`.
-- Basketball output must stay byte-identical. That is the regression oracle for the whole refactor.
-
-**Findings from real clips that probably hit tennis too**
-
-Three golf clips were extracted and measured, and two of these are not golf-specific:
-
-1. **`computeCameraOrientation` is invalid for a sport that rotates.** It averages the shoulder
-   vector over every frame, justified in its own docstring by free throws having little yaw
-   rotation. A golf swing rotates ~356 deg, so the average is meaningless and one clip classified
-   CORONAL whole-clip but SAGITTAL at address. **A tennis serve rotates too** — classify view at
-   the setup/address phase, not whole-clip. `canonical_yaw_degrees` inherits this.
-2. **Duration metrics die on broadcast footage.** Reference clips ran at ~1x, ~4x and ~12x slow
-   motion. Anything measured in seconds compares video-time to wall-time. Golf drops its hold
-   metric entirely; a tennis equivalent would have the same problem.
-3. Side-on views occlude the lead limbs badly (lead wrist visibility 0.34-0.64), while nose,
-   shoulders and hips track at ~1.00. Build metrics on the torso, not the limbs, for side views.
-4. A reference clip must contain **exactly one attempt, including the setup phase**. Two of three
-   candidate clips failed this and it is invisible until you measure.
-
-**What this means for you:** nothing you have already built breaks — this is design only. But if
-you are about to write per-sport TypeScript for tennis, that is the thing #11 exists to prevent,
-so the spec is worth twenty minutes first. Finding 1 is the one most likely to bite you directly.
-
-**Verified:** `npm test --workspace pipeline` 143 pass / 19 files ·
-`npm run check-state --workspace scripts` ok.
-

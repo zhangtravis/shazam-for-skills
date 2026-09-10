@@ -32,7 +32,7 @@ can and cannot express), `references/vocabulary.md` (what is declarable today),
 | Phase | Output | Gate before moving on |
 |---|---|---|
 | 0. Expressibility | go / no-go against ADR 0016's four limits | The movement fits, in writing |
-| 1. Clips | 2 committed pose fixtures + 5-6 curated reference clips | You watched every clip |
+| 1. Clips | 2 committed pose fixtures + 5-6 curated reference clips | The human picked every range, and you verified tracking on each by overlay |
 | 2. Ground truth | hand-read phase frames, smoothing sweep, metric spread | Numbers written down |
 | 3. Vocabulary | new measurements/strategies/metric fields, TDD | `npm test --workspace pipeline` green, basketball byte-identical |
 | 4. Author | `content/skills/<id>.json` | `loadSkill('<id>')` returns without throwing |
@@ -60,33 +60,123 @@ preference (ADR 0016 § Scope of the claim):
 Any "no" means the shared library needs real design work first. Open an issue; do not
 work around it in the skill file.
 
-## Phase 1 - Clips
+**Two more the library does not check, and neither does ADR 0016.** They decide whether usable
+footage exists at all, so answer them before harvesting anything:
 
-Two different clip sets, for two different purposes. Do not mix them up.
+5. **Does the athlete stay in one place?** Golf and a free throw do. A volleyball approach, a
+   run-up, a skating stride do not. An athlete who crosses the frame breaks image-x
+   displacement metrics (they measure where he ran) and makes `torsoLengthImage` drift with
+   distance from camera, so it cannot normalize anything. Measured on real volleyball footage:
+   hip centre travels 0.35-0.75 of frame width. Golf's stays inside a few percent.
+6. **Is the athlete alone in frame - in reference footage AND in a real user's attempt?**
+   MediaPipe Pose returns exactly ONE person and does not track identity across frames. A team
+   sport has other players in shot by nature, and coaching footage usually has a coach in it.
+   You can curate around this for reference clips; you cannot curate a user's own video.
 
-- **Pose fixtures** (committed, 2 clips) - drive `pipeline/test/<id>Skill.test.ts`. Pick one
-  ordinary clip and one **adversarial** clip: golf's slow-motion fixture is the only one that
-  inverts `top` and `finish`, and it is what exposed the global-extremum anchor as coincidence.
-  A synthetic fixture cannot do this - `CLAUDE.md`'s real-clip rule.
+## Phase 1 - Clips: you harvest, the human chooses, you verify
+
+Two clip sets, for two purposes. Do not mix them up.
+
+- **Pose fixtures** (committed, 2) - drive `pipeline/test/<id>Skill.test.ts`. One ordinary clip
+  and one **adversarial** one: golf's slow-motion fixture is the only clip that inverts `top`
+  and `finish`, and it is what exposed the global-extremum anchor as coincidence. A synthetic
+  fixture cannot do that - `CLAUDE.md`'s real-clip rule.
 - **Reference clips** (gitignored, 5-6) - become the tolerance band every user is graded
-  against. `docs/GENERATING-REFERENCE-CLIPS.md` is the human half: Flow prompts, the
-  accept/reject checklist, why the band is `[min, max]` so one bad clip silences a metric.
+  against. `docs/GENERATING-REFERENCE-CLIPS.md` is the accept/reject standard and the reason
+  the band is `[min, max]`, so one bad clip silences a metric.
 
-Harvest real footage with `npm run harvest-youtube --workspace scripts -- "<query>" --out <label>`.
-It lands in `scripts/harvest-inbox/<label>/`, **raw and UNREVIEWED**. Watch each clip. Only
-hand-copy keepers into `scripts/reference-inbox/<skill-id>/`, each `.mp4` paired with a
-same-basename `.txt` (`cohort:` + `prompt:` lines).
+**Step 5 belongs to the human and cannot be delegated.** Only a person can say which range is
+the repetition they want coached. Your job is to make that choice cheap: hand them screened
+sources, real frame numbers, and a command to run.
 
-Make the committed fixtures with the deprecated-but-working Python extractor:
+### 1. Harvest
 
 ```bash
-extractor/.venv/bin/python extractor/extract_poses.py \
-  scripts/harvest-inbox/<label>/<clip>.mp4 \
-  --out pipeline/test/fixtures/real-clip-<movement>-<view>-<name>.json
+npm run harvest-youtube --workspace scripts -- "<movement> slow motion side view" --limit 6 --out <movement>-source
 ```
 
-Expect `N/N frames detected (WxH @ FPSfps)` on stderr. Anything short of 100% detection means
-pick a different clip.
+Run **two differently-worded queries**; the second returns mostly the same videos, which is
+itself the signal that the niche is exhausted. Prefer **slow motion** - more frames through the
+fast part of the motion is strictly better for phase detection, and slow-motion clips are
+common for exactly the movements people want coached. Everything lands in
+`scripts/harvest-inbox/<label>/`, raw and UNREVIEWED.
+
+### 2. Screen by contact sheet
+
+You cannot watch a video, so make one image per clip and look at it:
+
+```bash
+ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate \
+  -show_entries format=duration -of default=nw=1:nk=1 <clip>.mp4
+ffmpeg -v error -i <clip>.mp4 -vf "fps=16/<durationSeconds>,scale=240:-1,tile=4x4" -frames:v 1 sheet.png -y
+```
+
+Read `sheet.png`. Reject outright: compilations and highlight reels (a cut every few seconds),
+broadcast footage (pans, zooms, replays), anything where the subject is small in frame, and
+anything where the athlete leaves frame. Keep: one athlete, static camera, side-on, whole body.
+Expect to reject over half. **Record the frame rate per clip** - it differs (29.97 / 30 / 59.94
+in one harvest) and every frame-to-timestamp conversion below needs the real one.
+
+### 3. Extract and probe the survivors
+
+```bash
+extractor/.venv/bin/python extractor/extract_poses.py <clip>.mp4 --out <clip>.json
+npm run probe-movement --workspace scripts -- <clip>.json --trace wristCenterHeightImage --step 5
+```
+
+`probeMovement.ts` reports detection rate, body continuity, how far the athlete travels, every
+measurement's extrema and the frame each lands on, and an ASCII trace for locating repetitions.
+Below 100% detection, or a travel figure over ~0.15, is a finding to report, not to absorb.
+
+### 4. Verify the right person was tracked - by looking
+
+```bash
+npm run overlay-frames --workspace scripts -- <clip>.mp4 <clip>.json 760 850 940
+```
+
+Draws the extracted skeleton back onto those real frames. **Read the images.** This step is not
+optional and no numeric check replaces it: a slow identity switch between two bodies moves
+~0.036 of frame width per frame, under any per-frame threshold loose enough to survive a real
+jump. `continuityReport` says so itself, and `scripts/test/clipScreening.test.ts` pins the
+limitation with a test named for it.
+
+Pick frames spanning the repetition - before, at, and after the moment of interest.
+
+### 5. Hand the ranges to the human
+
+Give them a table and stop. Per source: path, **frame rate**, the range you believe holds one
+repetition **in seconds**, what you verified about it, and what is wrong with it. Then the
+command, filled in:
+
+```bash
+npm run cut-segment --workspace scripts -- <video> --start 43.0 --end 48.5 \
+  --skill <movement-id> --out <name>              # [--crop W:H:X:Y to remove a second body]
+```
+
+It writes `scripts/reference-inbox/<movement-id>/<name>.mp4` plus a `.txt` sidecar carrying the
+source URL and range, and always re-encodes - `-c copy` snaps to the nearest keyframe and
+silently shifts the range. A crop can be judged first with `--at <seconds> --preview`. **Crop
+every clip of a movement the same way**, or the band pools clips whose normalization differs.
+
+Tell them what makes a range bad: a cut, dissolve or zoom inside it; a hand or foot leaving
+frame; a second person crossing the athlete; more or fewer than exactly one repetition; a start
+that is already mid-motion.
+
+### 6. Verify what came back, then build the fixtures
+
+Re-run steps 3 and 4 on each cut clip - a range can be right about the motion and still contain
+a transition. Then extract the two you want as fixtures into
+`pipeline/test/fixtures/real-clip-<movement>-<view>-<name>.json` and commit those.
+
+**Every `npm run ... --workspace scripts` command executes from `scripts/`**, so paths you pass
+are resolved relative to that directory, not the repo root. Pass absolute paths, or `cd scripts`
+first - the same trap that already bites `ingest-references-ios`.
+
+| Tool | Answers |
+|---|---|
+| `npm run probe-movement --workspace scripts --` | Is this clip usable, and what do its signals do? |
+| `npm run overlay-frames --workspace scripts --` | Is the pipeline tracking the person I think it is? |
+| `npm run cut-segment --workspace scripts --` | Cut one repetition, with provenance, without a keyframe shift. |
 
 ## Phase 2 - Ground truth, before you author anything
 
@@ -239,5 +329,8 @@ npm run check-state --workspace scripts
 | "A synthetic fixture proves the phases" | It cannot reproduce the case that breaks you. Real clips. |
 | "Just one `if (skill.id === ...)` in pipeline/" | That is the registry bet's stated failure condition. |
 | "The harvested clip looks fine" | `pga-11s-24s.mp4` looked fine and collapses address onto frame 1. |
+| "Continuity is clean, so tracking is fine" | A slow identity switch moves ~0.036/frame and evades it. Overlay the frames and look. |
+| "I'll pick the clip ranges myself" | Which repetition gets coached is the human's call. Hand them frame numbers and a command. |
+| "Detection is 96%, close enough" | The missing 4% is usually the transition that ends the usable range. Find out where it is. |
 | "Phases resolve, so it works" | Golf resolved phases for days while producing zero coaching. Phase 7. |
 | "I'll write STATE.md as code-complete" | That is two statuses. Run the command or do not claim it. |

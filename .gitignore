@@ -27,6 +27,10 @@ node_modules/
 # awaiting human review - never point ingest-references-ios at this folder.
 /scripts/harvest-inbox/*/
 
+# scratch still written by scripts/cutSegment.ts --preview, for judging a crop
+# before cutting with it. Overwritten every run; never an input to anything.
+/scripts/preview.png
+
 # trimmed candidate stroke windows cut from the above with ffmpeg - still
 # UNREVIEWED (Richard is watching these next), still not reference-inbox/.
 /scripts/harvest-clips/*/

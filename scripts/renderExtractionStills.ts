@@ -22,6 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SupabaseStore } from 'supabase-client';
 import { probeVideo } from './probeVideo';
+import { formatRunSummary, runExitCode, type RunTally } from './runReport';
 import { renderKeyFrameStills } from './renderKeyFrameStills';
 
 const SKILL_ID = process.argv[2] || 'basketball-free-throw';
@@ -34,15 +35,19 @@ async function main() {
   const extractions = await store.getLatestPoseExtractionsForSkill(SKILL_ID, 'reference');
   if (extractions.length === 0) throw new Error(`no reference pose_extractions for skill "${SKILL_ID}" - run "npm run extract-references" first`);
 
+  const tally: RunTally = { completed: 0, skipped: 0 };
+
   for (const extraction of extractions) {
     const label = extraction.clip.label ?? extraction.clip.id;
     const clipPath = path.join(DOWNLOADS_DIR, `${label}.mp4`);
     if (!fs.existsSync(clipPath)) {
       console.warn(`skip ${label}: ${clipPath} missing - run "npm run download-references" first`);
+      tally.skipped++;
       continue;
     }
     if (!extraction.shooting_side) {
       console.warn(`skip ${label}: extraction ${extraction.id} has no shooting_side recorded`);
+      tally.skipped++;
       continue;
     }
 
@@ -59,9 +64,13 @@ async function main() {
       side: extraction.shooting_side,
       workDir: WORK_DIR,
     });
+    tally.completed++;
   }
 
-  console.log('\nDone. Reference stills cached in the rendered-frames bucket.');
+  console.log(`\n${formatRunSummary(tally, { verb: 'Rendered', noun: 'extraction' })}`);
+  // process.exitCode, not process.exit: the summary line above still has to
+  // flush, and it is the entire point of the run.
+  process.exitCode = runExitCode(tally);
 }
 
 main().catch((e) => {

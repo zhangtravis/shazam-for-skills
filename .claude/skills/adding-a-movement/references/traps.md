@@ -51,6 +51,49 @@ clip with a 40 degree elbow against real form of 85-95 gives a band of `[40, 95]
 every user passes and coaching for that metric goes silent with nothing reporting it. Minimum
 5 clips; below that ingest warns loudly.
 
+## Screening harvested footage
+
+Measured 2026-09-06 while screening volleyball spike footage.
+
+**MediaPipe Pose returns ONE person and does not track identity.** In footage with a second
+body the extraction can become an extraction of someone else, with confident landmarks
+throughout. A hard switch shows up as a one-frame teleport. **A slow one does not:** on
+`Dd81zHyH8QU` the tracked body moved between two people over roughly twenty frames at ~0.036 of
+frame width per step - under any per-frame threshold loose enough to survive a real jump.
+`continuityReport` (`scripts/clipScreening.ts`) says so in its own doc comment, and
+`scripts/test/clipScreening.test.ts` has a test named for the limitation so nobody "fixes" the
+threshold and trusts the check. **Only `overlayFrames.ts` settles it. Look at the pictures.**
+
+**A cross-dissolve looks exactly like an identity switch in the numbers, and is not one.** On
+that same clip the tracked hip drifted 0.582 -> 0.825 and then landed at 0.104, which reads as
+the extraction wandering onto a bystander. Overlaying the frames showed the skeleton locked
+correctly on the spiker at f760 and f850, and the anomaly at f940 was the video **dissolving
+into the next shot**. The clip was fine; the range simply had to end before the transition.
+This was diagnosed wrongly from numbers first and corrected only by looking - which is the
+whole argument for step 4 of Phase 1.
+
+**Two differently-worded harvest queries returning the same videos means the niche is
+exhausted, not that the query was bad.** A second targeted query returned five of the same six
+videos plus one new. Three usable sources, all from one producer, one athlete, one gym - a band
+built from those is one man's form with near-zero variance, which is the degenerate case
+`aggregateToleranceBand` warns about (flags essentially every attempt as wrong). Check clip
+supply BEFORE doing extraction work, not after.
+
+**An athlete who crosses the frame breaks two things quietly.** Measured hip travel: 0.345 of
+frame width on one volleyball clip, 0.748 on another, against a few percent for golf. Raw
+image-x displacement metrics then measure where he ran rather than how he moved, and
+`torsoLengthImage` - the normalizer that is supposed to cancel camera distance - itself swung
+0.175 -> 0.545 as he approached the net. `probeMovement.ts` prints the travel figure and warns
+past 0.15.
+
+**A Phase 1/2 instrument has to live in `scripts/`.** A script under a scratch directory cannot
+resolve `pipeline` or `skill-registry`; workspace deps only resolve inside the repo. Two tools
+were written twice before this was obvious.
+
+**ffmpeg may be built without `drawtext`** (no libfreetype), so frame-labelling filters fail
+with `No such filter: 'drawtext'`. Stack frames in a known order and say the order in the log
+instead.
+
 ## Ingest
 
 **Run it from `scripts/`.** `npm run ingest-references-ios` does not resolve from the repo
