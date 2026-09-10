@@ -10,6 +10,24 @@ describe('skill registry', () => {
     expect(loadSkill('basketball-free-throw').name).toBe('Basketball Free Throw');
   });
 
+  // validateSkill checks that `fixes` is an array of STRINGS, not that each
+  // string names a real metric. A typo therefore loads clean and then goes
+  // silently unmatched in coach/src/fallback.ts's `d.fixes.some(...)`, so that
+  // drill is simply never offered on the fallback path - no throw, no log.
+  // Until that check exists, this pins the invariant across every skill on disk.
+  it('every drill fixes a metric the skill actually declares', () => {
+    for (const id of listSkillIds()) {
+      const skill = loadSkill(id);
+      const declared = new Set(skill.metrics.map((m) => m.name));
+      for (const entry of skill.drillCatalog) {
+        const drill = entry as { name: string; fixes: string[] };
+        for (const fix of drill.fixes) {
+          expect(declared, `${id}: drill "${drill.name}" fixes unknown metric "${fix}"`).toContain(fix);
+        }
+      }
+    }
+  });
+
   it('throws a pointed error for an unknown id', () => {
     expect(() => loadSkill('no-such-skill')).toThrow(/no skill file for "no-such-skill"/);
   });

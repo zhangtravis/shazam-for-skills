@@ -87,6 +87,16 @@ export default function AttemptComparisonCard({
   const diffsByPhase = new Map(
     (attempt.diffs && skillContent ? groupDiffByPhase(attempt.diffs, phaseOrder) : []).map((g) => [g.phase, g.diffs]),
   );
+  // A phase can be DETECTED (it has a frame index, so it gets stills and a block
+  // here) while the skill measures nothing in it - golf's `finish` is exactly
+  // that, since `finishHold` was deferred for want of ground truth to tune
+  // `dropMargin`. Such a phase never receives a diff, so "Comparing to
+  // reference…" below is not "not yet", it is "not ever". `undefined` metrics
+  // means content that predates this field: treat every phase as measured, which
+  // is the pre-existing behaviour, rather than labelling them all unmeasured.
+  const declaredMetrics = skillContent?.definition?.metrics;
+  const measuredPhases = declaredMetrics ? new Set(declaredMetrics.map((m) => m.phase as string)) : null;
+  const measuresPhase = (phase: string) => measuredPhases === null || measuredPhases.has(phase);
   const coachingPending = !attempt.coachOutput && !failed;
   const drills = resolveDrills(attempt.coachOutput?.drillNames ?? [], skillContent);
 
@@ -116,6 +126,8 @@ export default function AttemptComparisonCard({
                   <MetricRow key={name} name={name} diff={diff} metrics={skillContent?.metrics ?? []} />
                 ))}
               </View>
+            ) : !measuresPhase(phase) ? (
+              <Text style={styles.unmeasuredText}>Not measured for this skill yet</Text>
             ) : (
               !failed && <PendingRow label="Comparing to reference…" />
             )}
@@ -255,6 +267,7 @@ const styles = StyleSheet.create({
   tagText: { ...type.label, color: colors.onInk, fontSize: 11 },
   metrics: { gap: spacing.xs },
   pendingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.sm },
+  unmeasuredText: { ...type.label, color: colors.slate, paddingVertical: spacing.sm },
   pendingText: { ...type.label, color: colors.slate },
   overallQuote: { backgroundColor: colors.accentSoft, borderRadius: radii.still, padding: spacing.xl, gap: spacing.sm },
   coachLabel: { ...type.label, color: colors.accent },

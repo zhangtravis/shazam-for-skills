@@ -11,7 +11,15 @@ function golfSkill(): SkillConfig {
     id: 'golf-iron-swing',
     name: 'Golf iron swing (down the line)',
     instructions: ['Film from down the line.'],
-    drills: [],
+    // A representative slice of the real catalog in
+    // content/skills/golf-iron-swing.json, enough to prove `fixes` targeting.
+    // Golf shipped `drillCatalog: []` for a while, which was legitimate but
+    // meant the fallback path had no practice plan to offer at all.
+    drills: [
+      { name: 'Chair drill', why: 'Stops the hips thrusting toward the ball.', how: 'Half-speed swings keeping contact with a chair.', fixes: ['earlyExtension', 'spineTiltAtImpact'] },
+      { name: 'Alignment stick down the spine', why: 'A physical reference for address tilt.', how: 'Stick down the spine, check in a mirror.', fixes: ['spineTilt'] },
+      { name: 'Nose-over-the-ball pivots', why: 'Keeps the head over its starting point.', how: 'Quarter-speed pivots watching a mirror dot.', fixes: ['headSway'] },
+    ],
     phaseOrder: ['address', 'top', 'impact', 'finish'],
     metrics: [
       { name: 'spineTilt', label: 'Spine tilt at address', unit: 'deg' },
@@ -54,5 +62,14 @@ describe('golf produces real coaching', () => {
     expect(out.perPhaseFeedback.address!.feedback).toContain('Spine tilt at address');
     expect(out.perPhaseFeedback.impact!.feedback).toContain('Hip thrust toward the ball');
     expect(out.overallFeedback.length).toBeGreaterThan(0);
+  });
+
+  // golfDiff() has spineTilt and earlyExtension out of band; headSway is in
+  // band. fallback.ts prefers drills whose `fixes` name a flagged metric, so
+  // the head-sway drill must not be offered ahead of the two that apply.
+  it('offers the golf drills that target the flagged metrics', () => {
+    const skill = golfSkill();
+    const out = fallbackCoaching(groupDiffByPhase(golfDiff(), skill.phaseOrder), skill);
+    expect(out.drillNames).toEqual(['Chair drill', 'Alignment stick down the spine']);
   });
 });

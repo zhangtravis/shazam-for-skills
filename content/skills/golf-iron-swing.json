@@ -38,5 +38,42 @@
     "One swing per clip. Start the clip with the golfer already addressing the ball and still.",
     "Right-handed golfers only for v1 - the displacement metrics use raw image x with no facing resolution, so a left-handed or mirrored clip inverts their sign."
   ],
-  "drillCatalog": []
+  "drillCatalog": [
+    {
+      "name": "Chair drill",
+      "why": "Stops the hips thrusting toward the ball through impact, which is what forces the arms to straighten early and the spine to stand up.",
+      "how": "Set a chair behind you so the seat back just touches your rear at address. Make half-speed swings keeping contact with the chair all the way to impact. 20 swings, then 5 at full speed.",
+      "fixes": ["earlyExtension", "spineTiltAtImpact"]
+    },
+    {
+      "name": "Feet-together swings",
+      "why": "Removes the base you sway off of, so the only way to stay balanced is to pivot around a centered spine instead of sliding laterally.",
+      "how": "Stand with your feet touching, ball teed low. Make three-quarter swings at half speed until you can finish in balance without stepping. 15 swings.",
+      "fixes": ["headSway", "earlyExtension"]
+    },
+    {
+      "name": "Alignment stick down the spine",
+      "why": "Gives you a physical reference for how much the spine leans away from the target at address, which is the angle everything else is measured against.",
+      "how": "Slide an alignment stick inside your collar so it runs down your spine. Set up to the ball and check in a mirror that the stick tilts slightly away from the target and stays there. Hold 10 seconds, reset, 10 reps.",
+      "fixes": ["spineTilt"]
+    },
+    {
+      "name": "Nose-over-the-ball pivots",
+      "why": "Trains the head to stay over its starting point while the body turns, separating a real pivot from a lateral slide.",
+      "how": "Stand in front of a mirror with a dot marked where your nose starts. Turn to the top and back down to impact at quarter speed, watching the dot rather than the club. 20 slow reps, no ball.",
+      "fixes": ["headSway"]
+    },
+    {
+      "name": "Top-of-backswing mirror checkpoint",
+      "why": "Fixes how high the hands actually get at the top, which is hard to feel and easy to misjudge by a lot.",
+      "how": "Swing to the top at quarter speed and freeze. In a mirror, check your hands are level with your trail shoulder, not below it or above your head. Hold 3 seconds, return to address, 15 reps.",
+      "fixes": ["handHeightAtTop"]
+    },
+    {
+      "name": "Nine-to-three posture holds",
+      "why": "Keeps the spine angle you set at address intact through the strike instead of losing it in the last foot before the ball.",
+      "how": "Swing from hip-high back to hip-high through, at half speed, holding the finish for two seconds each time and checking your chest is still over the ball line. 20 swings, then 5 full swings that feel the same.",
+      "fixes": ["spineTiltAtImpact", "spineTilt"]
+    }
+  ]
 }

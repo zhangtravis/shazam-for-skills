@@ -47,9 +47,30 @@ describe('attempt presentation', () => {
   it('shows progressive comparisons without falsely saying the attempt finished', () => {
     render(<AttemptComparisonCard attempt={{ ...attempt, status: 'analyzing', diffs: null, coachOutput: null }} skillContent={content} size="featured" />);
     expect(screen.getByText('Your attempt is taking shape')).toBeTruthy();
-    expect(screen.getAllByText('Comparing to reference…')).toHaveLength(4);
+    expect(screen.getAllByText('Comparing to reference…')).toHaveLength(3);
     expect(screen.getByText('Getting your coaching feedback…')).toBeTruthy();
     expect(screen.queryByText('Latest attempt')).toBeNull();
+  });
+  // golf's `finish` phase is DETECTED (it has a frame index and a still) but no
+  // metric in the skill declares `phase: "finish"` - `finishHold` was deferred for
+  // want of ground truth to tune `dropMargin`. So a diff for it never arrives, and
+  // the pending row that means "the comparison hasn't landed yet" used to sit there
+  // forever on a completed attempt.
+  it('never waits on a comparison for a phase the skill measures nothing in', () => {
+    const measured = {
+      spineTilt: { phase: 'address', userValue: 32, referenceMean: 35, referenceRange: [31, 39] as [number, number], deltaFromMean: -3, inBand: true },
+      handHeightAtTop: { phase: 'top', userValue: 1.5, referenceMean: 1.5, referenceRange: [1.4, 1.6] as [number, number], deltaFromMean: 0, inBand: true },
+      headSway: { phase: 'impact', userValue: -0.04, referenceMean: -0.04, referenceRange: [-0.1, 0.02] as [number, number], deltaFromMean: 0, inBand: true },
+    };
+    render(<AttemptComparisonCard attempt={{ ...attempt, diffs: measured as unknown as AttemptView['diffs'] }} skillContent={content} />);
+    expect(screen.getByText('Finish')).toBeTruthy();
+    expect(screen.queryByText('Comparing to reference…')).toBeNull();
+    expect(screen.getByText('Not measured for this skill yet')).toBeTruthy();
+  });
+  it('still waits on a measured phase whose comparison has not landed', () => {
+    render(<AttemptComparisonCard attempt={{ ...attempt, status: 'analyzing', diffs: null, coachOutput: null }} skillContent={content} />);
+    // address / top / impact only - `finish` is excluded because nothing measures it.
+    expect(screen.getAllByText('Comparing to reference…')).toHaveLength(3);
   });
   it('does not pretend failed attempts are still getting coaching', () => {
     render(<AttemptComparisonCard attempt={{ ...attempt, status: 'error', diffs: null, coachOutput: null }} skillContent={content} />);

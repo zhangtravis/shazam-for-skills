@@ -245,8 +245,28 @@ The three that bite hardest:
 - `referenceView` is a camera classification from `pipeline/src/cameraAngle.ts`, not plain
   English. A golf down-the-line clip is **sagittal**.
 
-`drillCatalog: []` is legitimate - an empty catalog now gets real Claude coaching (the
-`enum: []` 400 is fixed in `coach/src/schema.ts`). Drills can be added later as a JSON edit.
+**The drill catalog is not decoration - author it in this phase.** `drillCatalog[]` is what
+the coach call is *allowed* to recommend: its `name`s become the `enum` for the tool schema's
+`drillNames`, so Claude cannot invent a drill, and each entry's `fixes` (metric names) is what
+`coach/src/fallback.ts` matches on when the Claude call fails. Full shape, the three jobs it
+does, and the authoring rules are in `references/vocabulary.md` § The drill catalog.
+
+`drillCatalog: []` is legitimate and loads fine - an empty catalog still gets real Claude
+coaching (the `enum: []` 400 is fixed in `coach/src/schema.ts`), and drills can be added later
+as a pure JSON edit, no code change. But ship `[]` deliberately, not by omission, because
+three things follow from it: no drills render, the fallback path has no practice plan to offer
+at all, and in the app **"this movement has no drills authored" is indistinguishable from
+"your form had no flaw worth drilling"** - both render nothing. Golf sat at `[]` from authoring
+until 2026-09-10 and the gap only surfaced when a real attempt produced real Claude coaching
+with an empty drill list and nobody could tell which of the two it meant.
+
+Two authoring rules worth restating here, because both fail silently:
+
+- **Every `fixes` entry must name a declared `metrics[].name`.** `validateSkill` checks that
+  `fixes` holds strings, not that the strings mean anything, so a typo loads clean and that
+  drill is then never matched by the fallback. `skill-registry/test/load.test.ts` pins this
+  across every skill on disk.
+- **Leave no metric uncovered.** A metric that no drill `fixes` has no fallback remedy.
 
 Verify it loads:
 
@@ -334,3 +354,4 @@ npm run check-state --workspace scripts
 | "Detection is 96%, close enough" | The missing 4% is usually the transition that ends the usable range. Find out where it is. |
 | "Phases resolve, so it works" | Golf resolved phases for days while producing zero coaching. Phase 7. |
 | "I'll write STATE.md as code-complete" | That is two statuses. Run the command or do not claim it. |
+| "Drills can come later" | They can, but `[]` renders identically to "no flaws worth drilling" and leaves the fallback with no plan. Ship it deliberately. |

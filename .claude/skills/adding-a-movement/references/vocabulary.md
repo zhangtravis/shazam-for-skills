@@ -32,8 +32,50 @@ repeat.
 | `metrics[]` | See below. |
 | `alignmentSignal[]` | Frame-signal names used for DTW alignment. |
 | `instructions[]` | Filming instructions shown to the user. State any restriction the metrics assume (golf: right-handed only). |
-| `drillCatalog[]` | `{ name, why, how, fixes: string[] }`. **`[]` is legitimate** - empty catalogs get real Claude coaching. |
+| `drillCatalog[]` | `{ name, why, how, fixes: string[] }`. Every `fixes` entry must name a declared `metrics[].name` - see § The drill catalog. `[]` loads and still gets real Claude coaching, but ships no practice plan; adding drills later is a pure JSON edit. |
 | `validity.armRaiseSignal?` | Opt-in gate. Names the frame signal carrying wrist height for `checkReleaseIsRaise`. A skill that omits it does not get the gate, which is correct - "we didn't see your shooting arm rise into a release" is basketball semantics. |
+
+## The drill catalog
+
+`drillCatalog[]` is the movement's practice plan, authored as data. One entry:
+
+```json
+{
+  "name": "Chair drill",
+  "why":  "Stops the hips thrusting toward the ball through impact, which is what forces the arms to straighten early.",
+  "how":  "Set a chair behind you so the seat back just touches your rear at address. Make half-speed swings keeping contact with the chair all the way to impact. 20 swings, then 5 at full speed.",
+  "fixes": ["earlyExtension", "spineTiltAtImpact"]
+}
+```
+
+It does three jobs, and only the third is cosmetic:
+
+1. **It is the grounding mechanism for the coach call.** `buildCoachTool` turns the catalog's
+   `name`s into the `enum` for the tool's `drillNames` field, so Claude physically cannot
+   invent a drill - same trick as `priorityJoint`'s joint enum. With `strict: true` and a
+   forced `tool_choice`, that is why `coach/` needs no JSON repair or retry loop.
+   `parseResult` re-checks the returned names against the catalog and throws on an unknown one.
+2. **`fixes` drives the deterministic fallback.** When the Claude call fails or is refused,
+   `coach/src/fallback.ts` picks drills whose `fixes` overlap the out-of-band metric names,
+   padding from the catalog to always return two. This is the only consumer of `fixes`.
+3. **The app renders `why` and `how`** in `DrillCard`.
+
+Rules:
+
+- **Every `fixes` entry must name a declared `metrics[].name`.** `validateSkill` checks the
+  type, not the value, so a typo is silent: the drill just never matches a flagged metric and
+  is never offered on the fallback path.
+- **Cover every metric.** A metric no drill fixes has no fallback remedy.
+- **Write `how` so it can be done without a coach** - a place, a rep count, and a way to tell
+  whether you did it right. Basketball's "if your elbow flares, the ball drifts sideways off
+  the wall" is the standard: a self-check, not just an instruction.
+
+`[]` is legitimate and loads fine - an empty catalog omits the `drillNames` property from the
+tool schema entirely (`enum: []` and `maxItems: 0` are both API 400s under `strict`), and
+`parseResult` yields `drillNames: []`. Real Claude coaching still works. But know what you are
+shipping: no drills render, the fallback has no practice plan, and in the app "this movement
+has no drills authored" is **indistinguishable** from "your form had no flaw worth drilling" -
+both render nothing. Golf shipped `[]` from authoring until 2026-09-10 for this reason.
 
 ## Phase strategies
 
@@ -108,7 +150,11 @@ throws, naming the skill and the field, on:
 - a metric declaring both `baselinePhase` and `visibility`
 - a metric with `unit !== 's'`, no `baselinePhase`, and no `visibility`
 - `tolerance.ceiling < tolerance.tolerance`
-- a `drillCatalog` entry missing `name`/`why`/`how` (strings) or `fixes` (string array)
+- a `drillCatalog` entry missing `name`/`why`/`how` (strings) or `fixes` (string array).
+  Note the gap: `fixes` is checked to be strings, **not** that each names a declared metric.
+  A typo there loads clean and then never matches in `coach/src/fallback.ts`, so that drill is
+  silently never offered on the fallback path. `skill-registry/test/load.test.ts` pins the
+  invariant across every skill on disk until `validateSkill` enforces it.
 - a `referenceView` that is not `coronal` or `sagittal`
 - a `validity.armRaiseSignal` that is not a declared frame signal
 
