@@ -5,6 +5,12 @@ preview, analysis and upload), then Sessions (processing, comparisons and
 history). Its sports-studio interface uses a bright canvas, navy typography,
 blue controls and the existing yellow skeleton annotations.
 
+On Record, **Flip camera** switches between the front and back cameras before
+filming. It is disabled during recording or without camera permission, and
+retaking a clip keeps the selected camera. Framing guidance asks for the body
+parts involved in the movement, including hands, rather than requiring a
+full-body shot. This copy change does not add new analysis models or skills.
+
 ## Run the UI demo
 
 From the repository root, with dependencies installed and the existing

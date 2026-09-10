@@ -7,6 +7,7 @@ import SessionScreen from '../app/session';
 const mocks = vi.hoisted(() => ({
   push: vi.fn(), dismissTo: vi.fn(), blur: () => {}, permission: { granted: false, status: 'denied' }, requestCamera: vi.fn(),
   requestLibrary: vi.fn(), pick: vi.fn(), listSkills: vi.fn(), getSkillContent: vi.fn(), listAttempts: vi.fn(),
+  record: vi.fn(), stopRecording: vi.fn(),
   analyze: vi.fn(), getReferenceBand: vi.fn(), createAttempt: vi.fn(), submitExtraction: vi.fn(), stills: vi.fn(), upload: vi.fn(), submitAttempt: vi.fn(),
 }));
 vi.mock('react-native', async (original) => {
@@ -18,7 +19,16 @@ vi.mock('expo-router', async () => {
   return { router: { push: mocks.push, dismissTo: mocks.dismissTo }, useLocalSearchParams: () => ({}), useFocusEffect: (callback: () => () => void) => useEffect(() => { mocks.blur = callback(); return mocks.blur; }, [callback]) };
 });
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
-vi.mock('expo-camera', () => ({ CameraView: () => <div>Camera feed</div>, useCameraPermissions: () => [mocks.permission, mocks.requestCamera] }));
+vi.mock('expo-camera', async () => {
+  const { forwardRef, useImperativeHandle } = await import('react');
+  return {
+    CameraView: forwardRef(({ facing }: { facing: string }, ref) => {
+      useImperativeHandle(ref, () => ({ recordAsync: mocks.record, stopRecording: mocks.stopRecording }));
+      return <div data-testid="camera-feed" data-facing={facing}>Camera feed</div>;
+    }),
+    useCameraPermissions: () => [mocks.permission, mocks.requestCamera],
+  };
+});
 vi.mock('expo-image-picker', () => ({ requestMediaLibraryPermissionsAsync: mocks.requestLibrary, launchImageLibraryAsync: mocks.pick, VideoExportPreset: { H264_1280x720: 1 } }));
 vi.mock('expo-video', () => ({ useVideoPlayer: () => ({}), VideoView: () => <div>Video preview</div> }));
 vi.mock('../lib/skillPreference', () => ({ readStoredSkill: () => null, resolveInitialSkill: () => 'basketball-free-throw', storeSkill: vi.fn() }));
@@ -32,6 +42,7 @@ vi.mock('expo-image', () => ({ Image: () => <div>Phase frame</div> }));
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.permission = { granted: false, status: 'denied' };
+  mocks.record.mockResolvedValue({ uri: 'file:///recording.mov' });
   mocks.listSkills.mockResolvedValue(['basketball-free-throw', 'golf-iron-swing']);
   mocks.listAttempts.mockResolvedValue([]);
   mocks.getSkillContent.mockResolvedValue({ id: 'basketball-free-throw', laterality: {}, definition: {}, metrics: [], phaseOrder: [], drillCatalog: [] });
@@ -48,6 +59,53 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('capture flow', () => {
+  it('switches from the back camera to the front and back again', async () => {
+    mocks.permission = { granted: true, status: 'granted' };
+    render(<RecordScreen />);
+    expect(screen.getByTestId('camera-feed').getAttribute('data-facing')).toBe('back');
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to front camera' }));
+    expect(screen.getByTestId('camera-feed').getAttribute('data-facing')).toBe('front');
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to back camera' }));
+    expect(screen.getByTestId('camera-feed').getAttribute('data-facing')).toBe('back');
+    expect(await screen.findByText('Keep your movement in frame')).toBeTruthy();
+  });
+  it('disables camera switching without camera permission', () => {
+    render(<RecordScreen />);
+    const flip = screen.getByRole('button', { name: 'Switch to front camera' });
+    expect(flip.hasAttribute('disabled')).toBe(true);
+    fireEvent.click(flip);
+    expect(screen.queryByTestId('camera-feed')).toBeNull();
+  });
+  it('prevents switching during a recording and preserves the choice on retake', async () => {
+    mocks.permission = { granted: true, status: 'granted' };
+    let finishRecording!: (result: { uri: string }) => void;
+    mocks.record.mockImplementationOnce(() => new Promise((resolve) => { finishRecording = resolve; }));
+    render(<RecordScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to front camera' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start recording' }));
+    const flip = screen.getByRole('button', { name: 'Switch to back camera' });
+    expect(flip.hasAttribute('disabled')).toBe(true);
+    fireEvent.click(flip);
+    expect(screen.getByTestId('camera-feed').getAttribute('data-facing')).toBe('front');
+    fireEvent.click(screen.getByRole('button', { name: 'Stop recording' }));
+    expect(mocks.stopRecording).toHaveBeenCalledOnce();
+    await act(async () => finishRecording({ uri: 'file:///recording.mov' }));
+    expect(screen.queryByText('Flip camera')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Retake' }));
+    expect(screen.getByTestId('camera-feed').getAttribute('data-facing')).toBe('front');
+    expect(screen.getByRole('button', { name: 'Switch to back camera' }).hasAttribute('disabled')).toBe(false);
+  });
+  it('allows switching again after recording fails', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.permission = { granted: true, status: 'granted' };
+    mocks.record.mockRejectedValueOnce(new Error('camera unavailable'));
+    render(<RecordScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start recording' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to front camera' }));
+    expect(screen.getByTestId('camera-feed').getAttribute('data-facing')).toBe('front');
+    log.mockRestore();
+  });
   it('releases the camera when the Record screen loses focus', async () => {
     mocks.permission = { granted: true, status: 'granted' };
     render(<RecordScreen />);

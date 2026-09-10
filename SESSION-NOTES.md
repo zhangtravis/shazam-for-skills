@@ -21,6 +21,12 @@ The underlying recording, 20-second clip limit, analysis, uploads and coaching
 remain the existing flow. The camera releases on blur, and returning to Record
 reuses its screen rather than stacking new recording routes.
 
+Follow-up: Record now has a front/back camera button, disabled during capture
+and without permission. Retake retains the camera choice. The guide asks for
+the relevant body parts, including hands; analysis models remain unchanged.
+At Travis's request, stopped the web Expo server on 8083. The phone Expo server
+on 8084 and API on 8789 remain running; reload the phone demo for this change.
+
 Real browser checks exposed two presentation problems: history thumbnails assumed
 “setup”, and cross-skill review pointed to a picker hidden behind its modal.
 Thumbnails now use the earliest detected phase. The modal loads its own matching
@@ -33,7 +39,7 @@ platform limits are in [app/README.md](app/README.md). No new native build depen
 Do not treat browser review as proof of native capture or on-device extraction.
 Keep the branch isolated from concurrent skeleton-overlay and harvesting work.
 
-Verified: `npm test --workspace app` → 81 passed; `npx tsc --noEmit -p app/tsconfig.json`
+Verified: `npm test --workspace app` → 85 passed; `npx tsc --noEmit -p app/tsconfig.json`
 → clean; `npm test --workspace pipeline` → 237 passed;
 `npm run check-state --workspace scripts` → ok; Expo web export succeeded. Browser review: desktop and 375/320-pixel layouts, live basketball/golf
 history, filtering, skill selection and review modals. Independent review findings

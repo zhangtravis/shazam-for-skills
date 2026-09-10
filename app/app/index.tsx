@@ -1,4 +1,4 @@
-import { CameraView, useCameraPermissions } from 'expo-camera';
+import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -32,7 +32,7 @@ const MOBILE_CAPTURE_CHROME = 440;
 const DEFAULT_SKILL_ID = 'basketball-free-throw';
 
 const RECORD_ERROR = 'Couldn\'t record. Try again.';
-const CAMERA_DENIED_ERROR = "Camera's off. Allow camera access in Settings to film your shot.";
+const CAMERA_DENIED_ERROR = "Camera's off. Allow camera access in Settings to record your movement.";
 const LIBRARY_DENIED_ERROR = "Can't reach your library. Allow photo access in Settings to pick a clip.";
 const LIBRARY_ERROR = "Couldn't open your library. Try again.";
 const UPLOAD_ERROR = "Couldn't upload your attempt. Check your connection and try again.";
@@ -49,6 +49,7 @@ type Stage = 'camera' | 'preview' | 'analyzing' | 'uploading';
 
 export default function RecordScreen() {
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const [cameraFacing, setCameraFacing] = useState<CameraType>('back');
   const [screenFocused, setScreenFocused] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
@@ -162,6 +163,12 @@ export default function RecordScreen() {
   useEffect(() => () => {
     if (intervalRef.current) clearInterval(intervalRef.current);
   }, []);
+
+  function flipCamera() {
+    // The ref closes the gap before recording state reaches the disabled button.
+    if (!cameraPermission?.granted || startingRef.current || isRecording) return;
+    setCameraFacing((current) => current === 'back' ? 'front' : 'back');
+  }
 
   async function toggleRecording() {
     if (isRecording) {
@@ -365,11 +372,11 @@ export default function RecordScreen() {
                 {reviewing ? (
                   videoUri && <VideoView player={player} style={styles.viewfinder} contentFit="contain" nativeControls={false} />
                 ) : permissionsGranted && screenFocused ? (
-                  <CameraView ref={cameraRef} style={styles.viewfinder} facing="back" mode="video" videoQuality="720p" mute />
+                  <CameraView ref={cameraRef} style={styles.viewfinder} facing={cameraFacing} mode="video" videoQuality="720p" mute />
                 ) : (
                   <View style={styles.deniedPanel}>
                     {wide && <View style={styles.cameraSymbol}><View style={styles.cameraLens} /></View>}
-                    <Text style={styles.permissionTitle}>{permissionsDenied ? 'Your camera is off' : 'Let’s get you in frame'}</Text>
+                    <Text style={styles.permissionTitle}>{permissionsDenied ? 'Your camera is off' : 'Frame your movement'}</Text>
                     <Text style={styles.deniedPanelText}>{permissionsDenied ? CAMERA_DENIED_ERROR : 'Allow camera access to record, or choose a clip from your library below.'}</Text>
                     {!permissionsDenied && <Pressable accessibilityRole="button" style={styles.permissionButton} onPress={requestCameraPermission}><Text style={styles.permissionButtonText}>Enable camera</Text></Pressable>}
                   </View>
@@ -377,7 +384,7 @@ export default function RecordScreen() {
                 {!reviewing && permissionsGranted && <View style={[styles.frameGuide, { pointerEvents: 'none' }]}><View style={[styles.corner, styles.topLeft]} /><View style={[styles.corner, styles.topRight]} /><View style={[styles.corner, styles.bottomLeft]} /><View style={[styles.corner, styles.bottomRight]} /></View>}
                 {(reviewing || permissionsGranted) && <View style={[styles.cameraBadge, { pointerEvents: 'none' }]}>
                   {isRecording && <Animated.View style={[styles.recDot, { opacity: pulseAnim }]} />}
-                  <Text style={styles.cameraBadgeText}>{isRecording ? formatTimecode(elapsedMs) : reviewing ? 'Clip preview' : 'Keep your whole body in frame'}</Text>
+                  <Text style={styles.cameraBadgeText}>{isRecording ? formatTimecode(elapsedMs) : reviewing ? 'Clip preview' : 'Keep your movement in frame'}</Text>
                 </View>}
               </View>
               {isRecording && <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${progressPct}%` }]} /></View>}
@@ -404,7 +411,11 @@ export default function RecordScreen() {
                     </Pressable>
                     <Text style={styles.recordHint}>{isRecording ? 'Tap to finish' : 'Tap to record'}</Text>
                   </View>
-                  <View style={styles.controlBalance}><Text style={styles.duration}>{MAX_ATTEMPT_DURATION_SECONDS}s</Text><Text style={styles.galleryButtonText}>One attempt</Text></View>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Switch to ${cameraFacing === 'back' ? 'front' : 'back'} camera`}
+                    accessibilityState={{ disabled: isRecording || !permissionsGranted }} disabled={isRecording || !permissionsGranted}
+                    style={[styles.galleryButton, (isRecording || !permissionsGranted) && styles.disabled]} onPress={flipCamera}>
+                    <Text style={styles.flipIcon}>⇄</Text><Text style={styles.galleryButtonText}>Flip camera</Text>
+                  </Pressable>
                 </View>
               )}
             </View>
@@ -472,8 +483,7 @@ const styles = StyleSheet.create({
   galleryButtonText: { ...type.label, fontSize: 12 },
   libraryIcon: { width: 28, height: 23, borderWidth: 1.5, borderColor: colors.slate, borderRadius: 5, justifyContent: 'center', alignItems: 'center' },
   libraryPlay: { width: 0, height: 0, borderTopWidth: 5, borderBottomWidth: 5, borderLeftWidth: 7, borderTopColor: 'transparent', borderBottomColor: 'transparent', borderLeftColor: colors.slate },
-  controlBalance: { width: 85, alignItems: 'center', gap: spacing.sm },
-  duration: { ...type.data, fontSize: 19, color: colors.slate },
+  flipIcon: { fontSize: 28, lineHeight: 28, color: colors.slate },
   previewControls: { flexDirection: 'row', gap: spacing.md, padding: spacing.md, paddingTop: spacing.xl },
   retakeButton: { flex: 1, minHeight: layout.buttonHeight, borderRadius: radii.button, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
   retakeButtonText: { ...type.label, fontSize: 15, color: colors.chalk },

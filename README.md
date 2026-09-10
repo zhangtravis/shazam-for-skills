@@ -10,7 +10,9 @@ and `docs/decisions/0010-api-workers-interim-scope.md` for exactly what's
 real vs. a named interim stand-in.
 
 The app keeps its existing capture, analysis and coaching flow with clearer
-navigation, responsive layouts and larger frame comparisons. See the
+navigation, responsive layouts and larger frame comparisons. Recording includes
+a front/back camera button and framing guidance for the relevant body parts,
+including hands. See the
 [app README](app/README.md) for the isolated UI demo and verification steps.
 
 ## Start here

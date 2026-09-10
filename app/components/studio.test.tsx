@@ -34,6 +34,8 @@ describe('studio navigation', () => {
   it('explains the existing duration limit', () => {
     render(<CaptureGuide />);
     expect(screen.getByText(/up to 20 seconds/)).toBeTruthy();
+    expect(screen.getByText(/relevant body parts in frame/)).toBeTruthy();
+    expect(screen.getByText(/your hands or your whole body/)).toBeTruthy();
   });
 });
 

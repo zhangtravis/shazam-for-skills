@@ -6,7 +6,7 @@ export default function CaptureGuide() {
   return (
     <View style={styles.guide}>
       <Text style={styles.title}>A good clip makes a great starting point.</Text>
-      <View style={styles.tip}><Text style={styles.number}>1</Text><Text style={styles.copy}>Keep your whole body in the frame.</Text></View>
+      <View style={styles.tip}><Text style={styles.number}>1</Text><Text style={styles.copy}>Keep the relevant body parts in frame — whether that’s your hands or your whole body.</Text></View>
       <View style={styles.tip}><Text style={styles.number}>2</Text><Text style={styles.copy}>Set your phone down somewhere steady.</Text></View>
       <View style={styles.tip}><Text style={styles.number}>3</Text><Text style={styles.copy}>Capture one full attempt, up to {MAX_ATTEMPT_DURATION_SECONDS} seconds.</Text></View>
     </View>

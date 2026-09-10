@@ -11,7 +11,7 @@ not merged into main. Demo/setup: [app/README.md](app/README.md). Native capture
 
 ## Works today
 
-- **Redesigned app in this worktree:** `npm test --workspace app` → 81 passed;
+- **Redesigned app with front/back camera control:** `npm test --workspace app` → 85 passed;
   `npx tsc --noEmit -p app/tsconfig.json` → clean. Browser-reviewed desktop + 375/320px.
 - **Extraction runs on-device via the official MediaPipe iOS SDK**, same Swift code on Mac
   (`mac-reference-harness/`) and iPhone (`app/modules/pose-extractor`); Python deprecated.
@@ -36,7 +36,7 @@ not merged into main. Demo/setup: [app/README.md](app/README.md). Native capture
   (`npm test --workspace workers` → 19); on a device this is UNVERIFIED.
 - Server never trusts client-computed diffs. Also still true: progressive rendering (ADR 0013),
   RLS reasserted (#3), #41 phase detection fixed. Migrations `0001`-`0010` applied.
-- All passing: `pipeline` 237, `skill-registry` 32, `reference-bands` 14, `scripts` 43, `coach` 40, `supabase-client` 18, `api` 29, `workers` 19, `app` 81.
+- All passing: `pipeline` 237, `skill-registry` 32, `reference-bands` 14, `scripts` 43, `coach` 40, `supabase-client` 18, `api` 29, `workers` 19, `app` 85.
   `tsc` clean except `attempts.test.ts:13` (`54e5216`) and `verifyRotationHandling.ts` (`5279ab3`), both pre-existing.
 
 ## Not built yet
