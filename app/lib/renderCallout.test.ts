@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Landmark } from 'pipeline';
+import { OVERLAY_STYLE, type Landmark } from 'pipeline';
 
 vi.mock('./pendingStills', () => ({ readPendingStills: vi.fn(), clearPendingStills: vi.fn() }));
 vi.mock('./overlayRender', () => ({ renderPhaseOverlays: vi.fn() }));
@@ -30,6 +30,10 @@ const COACH: CoachOutput = {
   perPhaseFeedback: {
     release: { severity: 'major', headline: 'Elbow flares', observation: 'elbow flares', whyItMatters: null, correction: null, priorityJoint: 'elbow' },
     setup: { severity: 'good', headline: 'On target', observation: 'fine', whyItMatters: null, correction: null, priorityJoint: null },
+    // Not one of PENDING's own phases - calloutColorFor is a plain function
+    // over coachOutput.perPhaseFeedback, so exercising the 'minor' branch
+    // doesn't require this phase to actually be rendered.
+    dip: { severity: 'minor', headline: 'Dip shallow', observation: 'knee bend short of band', whyItMatters: null, correction: null, priorityJoint: 'knee' },
   },
   overallFeedback: 'ok',
   drillNames: [],
@@ -60,6 +64,19 @@ describe('renderCallout', () => {
     expect(priorityJointFor('setup')).toBeNull();
     expect(uploadFile).toHaveBeenCalledTimes(2);
     expect(uploadFile).toHaveBeenCalledWith('file:///release.png', 'https://up/release', 'image/png');
+  });
+
+  // Step 5's entire point: a 'minor' phase gets the amber token, everything
+  // else (including 'major' - out of band, but louder than amber earns) falls
+  // through to buildOverlayPlan's own default. Asserted against the token,
+  // not the literal hex, so a token-value change can't silently pass this.
+  it("colours only a 'minor' phase's callout amber, leaving the rest to buildOverlayPlan's default", async () => {
+    await renderCallout('attempt-1', COACH);
+
+    const calloutColorFor = vi.mocked(renderPhaseOverlays).mock.calls[0][4];
+    expect(calloutColorFor?.('dip')).toBe(OVERLAY_STYLE.flagMinor);
+    expect(calloutColorFor?.('release')).toBeUndefined();
+    expect(calloutColorFor?.('setup')).toBeUndefined();
   });
 
   it('clears the pending inputs ONLY after every upload succeeds', async () => {
