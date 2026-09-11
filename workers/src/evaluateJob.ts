@@ -10,10 +10,19 @@ export interface EvaluateJob { extractionId: string; clipId: string; skill: stri
 export type EvaluateConfig = Pick<GenerateFeedbackOptions, 'apiKey' | 'model' | 'stub' | 'signal'> & { durable?: boolean };
 class TerminalJobError extends Error {}
 
-function derivePriorFlaws(previous: AttemptEvaluationRow | null): string[] | null {
+export function derivePriorFlaws(previous: AttemptEvaluationRow | null): string[] | null {
   if (!previous) return null;
-  const phases = previous.coach_output.perPhaseFeedback as Partial<Record<Phase, { feedback: string; priorityJoint: string | null }>>;
-  const flaws = Object.values(phases).filter((phase) => phase && phase.priorityJoint !== null).map((phase) => phase!.feedback);
+  // `headline` replaced `feedback` on 2026-09-10. `?? p.feedback` is what keeps
+  // a previous session written before that from silently contributing nothing:
+  // this object is cast through `as`, so a missing field is undefined rather
+  // than an error, and progressNote would be grounded in nothing at all.
+  const phases = previous.coach_output.perPhaseFeedback as Partial<
+    Record<Phase, { headline?: string; feedback?: string; priorityJoint: string | null }>
+  >;
+  const flaws = Object.values(phases)
+    .filter((p) => p && p.priorityJoint !== null)
+    .map((p) => p!.headline ?? p!.feedback)
+    .filter((text): text is string => typeof text === 'string' && text.length > 0);
   return flaws.length ? flaws : null;
 }
 

@@ -4,7 +4,7 @@ import dotenv from 'dotenv';
 import { SupabaseStore, QueueStore } from 'supabase-client';
 import { processEvaluateJob } from './evaluateJob';
 import { runQueueLoop } from './queueLoop';
-export { processEvaluateJob } from './evaluateJob';
+export { processEvaluateJob, derivePriorFlaws } from './evaluateJob';
 
 async function main() {
   dotenv.config({ path: path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts', '.env') });

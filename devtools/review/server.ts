@@ -71,11 +71,18 @@ function skillConfigFor(skill: string): SkillConfig {
  * import from a file whose `main()` runs unconditionally at module scope. */
 function derivePriorFlaws(previous: AttemptEvaluationRow | null): string[] | null {
   if (!previous) return null;
-  const perPhase = previous.coach_output.perPhaseFeedback as Partial<Record<Phase, { feedback: string; priorityJoint: string | null }>>;
-  const flaws = Object.values(perPhase)
-    .filter((p): p is { feedback: string; priorityJoint: string } => !!p && p.priorityJoint !== null)
-    .map((p) => p.feedback);
-  return flaws.length > 0 ? flaws : null;
+  // `headline` replaced `feedback` on 2026-09-10. `?? p.feedback` is what keeps
+  // a previous session written before that from silently contributing nothing:
+  // this object is cast through `as`, so a missing field is undefined rather
+  // than an error, and progressNote would be grounded in nothing at all.
+  const phases = previous.coach_output.perPhaseFeedback as Partial<
+    Record<Phase, { headline?: string; feedback?: string; priorityJoint: string | null }>
+  >;
+  const flaws = Object.values(phases)
+    .filter((p) => p && p.priorityJoint !== null)
+    .map((p) => p!.headline ?? p!.feedback)
+    .filter((text): text is string => typeof text === 'string' && text.length > 0);
+  return flaws.length ? flaws : null;
 }
 
 // Same three extensions as api/src/routes/attempts.ts's own

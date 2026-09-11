@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SupabaseStore } from 'supabase-client';
 import { generateFeedback } from 'coach';
-import { processEvaluateJob } from '../src/coachWorker';
+import { processEvaluateJob, derivePriorFlaws } from '../src/coachWorker';
 
 // Mocked so tests never make a real Claude call - this test is about the
 // CONTROL FLOW (does a failure anywhere get recorded as
@@ -122,5 +122,14 @@ describe('processEvaluateJob', () => {
     await processEvaluateJob(store, job);
 
     expect(store.updateProcessingStatus).toHaveBeenCalledWith('clip-1', 'error', 'Job extraction/clip mismatch');
+  });
+});
+
+describe('derivePriorFlaws', () => {
+  it('derives prior flaws from headline, falling back to a legacy feedback string', () => {
+    const modern = { release: { headline: 'Elbow flares', priorityJoint: 'elbow', feedback: undefined } };
+    const legacy = { release: { feedback: 'elbow flares out', priorityJoint: 'elbow' } };
+    expect(derivePriorFlaws({ coach_output: { perPhaseFeedback: modern } } as any)).toEqual(['Elbow flares']);
+    expect(derivePriorFlaws({ coach_output: { perPhaseFeedback: legacy } } as any)).toEqual(['elbow flares out']);
   });
 });
