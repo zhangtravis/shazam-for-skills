@@ -21,6 +21,7 @@ export * from './cameraAngle';
 export * from './validity';
 export * from './renderable';
 export * from './overlay';
+export * from './project';
 export * from './dtw';
 export * from './analyzeReferenceClip';
 export * from './analyzeAttempt';
