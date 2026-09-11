@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DiffResult } from 'pipeline';
-import { groupDiffByPhase } from '../src/contract';
+import { groupDiffByPhase, metricInfoFor } from '../src/contract';
 import { fallbackCoaching } from '../src/fallback';
 import { makeDiff, makeSkill } from './fixtures';
 
@@ -11,20 +11,20 @@ describe('fallbackCoaching', () => {
     expect(Object.keys(result.perPhaseFeedback).sort()).toEqual(['dip', 'followThrough', 'release', 'setup']);
     for (const phase of Object.values(result.perPhaseFeedback)) {
       expect(phase!.priorityJoint).toBeNull();
-      expect(phase!.feedback.length).toBeGreaterThan(0);
+      expect(phase!.observation.length).toBeGreaterThan(0);
     }
   });
 
   it('cites the worst out-of-band metric with measured values', () => {
     const result = fallbackCoaching(groupDiffByPhase(makeDiff(), makeSkill().phaseOrder), makeSkill());
     // release: elbow extension delta (-13) beats elbow flare delta (+10)
-    expect(result.perPhaseFeedback.release!.feedback).toContain('Elbow extension');
-    expect(result.perPhaseFeedback.release!.feedback).toContain('158');
+    expect(result.perPhaseFeedback.release!.observation).toContain('Elbow extension');
+    expect(result.perPhaseFeedback.release!.observation).toContain('158');
   });
 
   it('praises in-band phases instead of inventing flaws', () => {
     const result = fallbackCoaching(groupDiffByPhase(makeDiff(), makeSkill().phaseOrder), makeSkill());
-    expect(result.perPhaseFeedback.dip!.feedback).toMatch(/within the reference range/i);
+    expect(result.perPhaseFeedback.dip!.observation).toMatch(/within the reference range/i);
   });
 
   it('selects drills that target flagged metrics (fixes) and never a progress note', () => {
@@ -42,5 +42,29 @@ describe('fallbackCoaching', () => {
     const result = fallbackCoaching(groupDiffByPhase(allGood, makeSkill().phaseOrder), makeSkill());
     expect(result.overallFeedback).toMatch(/inside the reference range/i);
     expect(result.drillNames).toHaveLength(2); // still returns a practice plan
+  });
+
+  it('fills every widened field without a model call', () => {
+    const skill = makeSkill();
+    const grouped = groupDiffByPhase(makeDiff(), skill.phaseOrder);
+    const result = fallbackCoaching(grouped, skill);
+    const release = result.perPhaseFeedback.release!;
+    expect(release.severity).toBe('major');
+    expect(release.headline).toContain('Elbow extension');
+    expect(release.observation).toContain('158');
+    expect(release.whyItMatters).toBe(metricInfoFor(skill, 'releaseElbowExtension').whyItMatters);
+    expect(release.correction).toBeTruthy();
+    expect(release.priorityJoint).toBeNull();
+  });
+
+  it('keeps a clean phase reinforcing and nulls its mechanism and correction', () => {
+    const skill = makeSkill();
+    const grouped = groupDiffByPhase(makeDiff(), skill.phaseOrder);
+    const result = fallbackCoaching(grouped, skill);
+    const dip = result.perPhaseFeedback.dip!;
+    expect(dip.severity).toBe('good');
+    expect(dip.observation).toMatch(/within the reference range/i);
+    expect(dip.whyItMatters).toBeNull();
+    expect(dip.correction).toBeNull();
   });
 });

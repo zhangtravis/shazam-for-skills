@@ -1,6 +1,7 @@
 import type { MetricName, Phase } from 'pipeline';
 import type { PhaseDiffGroup } from './contract';
 import { metricInfoFor, roundForUnit } from './contract';
+import { severityForPhase } from './severity';
 import type { CoachOutput, PhaseFeedback, SkillConfig } from './types';
 
 const UNIT_SUFFIX = { deg: '°', s: 's', ratio: 'x' } as const;
@@ -21,9 +22,15 @@ export function fallbackCoaching(grouped: PhaseDiffGroup[], skill: SkillConfig):
     const outOfBand = group.diffs.filter(({ diff }) => !diff.inBand);
     flagged.push(...outOfBand.map(({ name }) => name));
 
-    if (outOfBand.length === 0) {
+    const severity = severityForPhase(group.diffs);
+
+    if (severity === 'good') {
       perPhaseFeedback[group.phase] = {
-        feedback: 'All measurements here are within the reference range — keep this part of your motion consistent.',
+        severity,
+        headline: 'Consistent here',
+        observation: 'All measurements here are within the reference range — keep this part of your motion consistent.',
+        whyItMatters: null,
+        correction: null,
         priorityJoint: null,
       };
       continue;
@@ -36,10 +43,16 @@ export function fallbackCoaching(grouped: PhaseDiffGroup[], skill: SkillConfig):
     const info = metricInfoFor(skill, worst.name);
     const direction = worst.diff.deltaFromMean > 0 ? 'above' : 'below';
     perPhaseFeedback[group.phase] = {
-      feedback:
+      severity,
+      headline: `${info.label} is ${direction} the reference`,
+      observation:
         `${info.label} measured ${formatValue(worst.diff.userValue, info.unit)}, ` +
-        `${direction} the reference of ${formatValue(worst.diff.referenceMean, info.unit)}. ` +
-        `Work on bringing it toward the reference on your next attempts.`,
+        `${direction} the reference of ${formatValue(worst.diff.referenceMean, info.unit)}.`,
+      // Quoted verbatim, never paraphrased: there is no model here to combine
+      // across metrics, and inventing a mechanism is exactly what the authored
+      // copy exists to prevent.
+      whyItMatters: info.whyItMatters,
+      correction: `Work on bringing ${info.label.toLowerCase()} toward the reference on your next attempts.`,
       priorityJoint: null,
     };
   }

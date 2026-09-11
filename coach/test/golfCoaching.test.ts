@@ -24,11 +24,11 @@ function golfSkill(): SkillConfig {
     ],
     phaseOrder: ['address', 'top', 'impact', 'finish'],
     metrics: [
-      { name: 'spineTilt', label: 'Spine tilt at address', unit: 'deg' },
-      { name: 'spineTiltAtImpact', label: 'Spine tilt at impact', unit: 'deg' },
-      { name: 'earlyExtension', label: 'Hip thrust toward the ball', unit: 'ratio' },
-      { name: 'headSway', label: 'Head sway', unit: 'ratio' },
-      { name: 'handHeightAtTop', label: 'Hand height at the top', unit: 'ratio' },
+      { name: 'spineTilt', label: 'Spine tilt at address', unit: 'deg', whyItMatters: 'Address tilt sets the angle of attack.' },
+      { name: 'spineTiltAtImpact', label: 'Spine tilt at impact', unit: 'deg', whyItMatters: 'Spine tilt at impact determines how the energy transfers.' },
+      { name: 'earlyExtension', label: 'Hip thrust toward the ball', unit: 'ratio', whyItMatters: 'Hip thrust changes the strike pattern.' },
+      { name: 'headSway', label: 'Head sway', unit: 'ratio', whyItMatters: 'Head sway affects balance and consistency.' },
+      { name: 'handHeightAtTop', label: 'Hand height at the top', unit: 'ratio', whyItMatters: 'Hand height sets the swing plane.' },
     ],
   };
 }
@@ -58,11 +58,11 @@ describe('golf produces real coaching', () => {
     const out = fallbackCoaching(groupDiffByPhase(golfDiff(), skill.phaseOrder), skill);
     expect(Object.keys(out.perPhaseFeedback)).toEqual(['address', 'top', 'impact']);
     for (const fb of Object.values(out.perPhaseFeedback)) {
-      expect(fb!.feedback.length).toBeGreaterThan(0);
+      expect(fb!.observation.length).toBeGreaterThan(0);
     }
     // The regression this whole plan exists for: before it, this was `{}`.
-    expect(out.perPhaseFeedback.address!.feedback).toContain('Spine tilt at address');
-    expect(out.perPhaseFeedback.impact!.feedback).toContain('Hip thrust toward the ball');
+    expect(out.perPhaseFeedback.address!.observation).toContain('Spine tilt at address');
+    expect(out.perPhaseFeedback.impact!.observation).toContain('Hip thrust toward the ball');
     expect(out.overallFeedback.length).toBeGreaterThan(0);
   });
 
