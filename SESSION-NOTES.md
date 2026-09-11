@@ -7,7 +7,11 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
-## 2026-09-11 — Travis (agent): the backend is deployed and live
+## 2026-09-11 — Travis (agent): the backend is deployed, and a phone has used it
+
+**TL;DR:** the hosted backend is real, and a real iPhone completed an attempt on it
+end to end. Read the `supabase config push` warning below before you touch project
+settings - it cost this session an outage.
 
 **What changed:** The Supabase rollout in the previous entry actually ran. On project
 `oshmuikxslystkvdomff`: the two hosting migrations applied, function secrets uploaded,
@@ -91,6 +95,19 @@ drop `pgmq_public` from the exposed API schemas and turn off MFA enrolment and e
 confirmations, because our `config.toml` only names a few keys and a push rewrites the rest.
 Change single Auth settings in the dashboard. `supabase functions logs` does not exist in
 CLI 2.111.0 either - read function logs in the dashboard, or query `net._http_response`.
+
+**The phone works.** EAS `development` build `dda4a325` from commit `131d9af`
+(built in the cloud - the Swift 6.2 vs local Xcode 16.2 gap only ever blocked a
+*local* build, and two iOS builds had already succeeded on EAS back on 2026-08-30).
+Installed on a registered iPhone, pointed at the hosted API through `app/.env`, it
+created an anonymous account and completed a library-picked golf clip: attempt
+`5db23577`, `complete`, owned, one `ios_ondevice` extraction, `coachOutput.source`
+= `claude`. That is the first attempt in this project owned by a real account.
+
+Three device checks are still open, tracked on **#8** (not #44, which is closed and
+is the overlay work - `STATE.md` had that reference wrong): the camera capture path
+is untested because the proven run used a library pick, SecureStore surviving a
+cold start is unproven, and nobody has looked at whether the overlays line up.
 
 **Verified:** hosted acceptance 11/11 against the live project, including a real fixture
 reaching `complete` with `coachOutput.source === 'claude'` and exactly one `pose_extractions`
