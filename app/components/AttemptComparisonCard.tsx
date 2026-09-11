@@ -128,7 +128,20 @@ export default function AttemptComparisonCard({
           youUri={attempt.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null}
           coachUri={attempt.reference?.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null}
           referenceLandmarks={referenceFrames?.frames[phase] ?? null}
-          side={referenceFrames?.side ?? null}
+          // The athlete's own clip's side - synchronous, present at mount
+          // (extraction runs on-device before this screen renders, ADR
+          // 0018). Feeds calloutCaption, which describes the ATHLETE's body.
+          // Do not swap this for referenceFrames?.side: that value is async
+          // and legitimately null on a fetch failure, which would silently
+          // strip the side off every caption forever, not just until the
+          // fetch resolves.
+          side={attempt.extraction?.side ?? null}
+          // The reference clip's side - async, fetched over the network, and
+          // legitimately null while pending or on a 404 (see
+          // getReferenceFrames's own doc comment). Feeds
+          // referenceRingPosition, which indexes into the REFERENCE clip's
+          // landmarks to place the ring.
+          referenceSide={referenceFrames?.side ?? null}
           size={size}
           wide={wide}
           measured={measuresPhase(phase)}

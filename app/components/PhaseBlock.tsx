@@ -30,6 +30,7 @@ export default function PhaseBlock({
   coachUri,
   referenceLandmarks,
   side,
+  referenceSide,
   size,
   wide,
   // Both computed by AttemptComparisonCard (which keeps `measuresPhase` and
@@ -51,7 +52,15 @@ export default function PhaseBlock({
   // task and consumed in the next is cheaper than changing this signature
   // twice.
   referenceLandmarks: Array<[number, number]> | null;
+  // The ATHLETE's own clip's side. Feeds calloutCaption only - the text is
+  // about the athlete's body ("Circled: your right hip"), so it must use the
+  // athlete's own synchronous extraction data, never the async reference
+  // fetch (which can be null on failure - see AttemptComparisonCard).
   side: string | null;
+  // The REFERENCE clip's side. Feeds referenceRingPosition only - it indexes
+  // into referenceLandmarks, which are the reference clip's own points, so
+  // it must use the reference clip's own side, not the athlete's.
+  referenceSide: string | null;
   size: 'compact' | 'featured';
   wide: boolean;
   measured?: boolean;
@@ -68,7 +77,7 @@ export default function PhaseBlock({
         {feedback?.severity && <SeverityChip severity={feedback.severity} />}
       </View>
       {feedback?.headline && <Text style={styles.headline}>{feedback.headline}</Text>}
-      <PhaseStills youUri={youUri} coachUri={coachUri} size={size} referenceLandmarks={referenceLandmarks} joint={feedback?.priorityJoint ?? null} side={side} />
+      <PhaseStills youUri={youUri} coachUri={coachUri} size={size} referenceLandmarks={referenceLandmarks} joint={feedback?.priorityJoint ?? null} referenceSide={referenceSide} />
       {caption && <Text style={styles.caption}>{caption}</Text>}
       {feedback && (
         <View style={styles.coaching}>
@@ -160,20 +169,22 @@ function PhaseStills({
   size,
   referenceLandmarks,
   joint,
-  side,
+  referenceSide,
 }: {
   youUri: string | null;
   coachUri: string | null;
   size: 'compact' | 'featured';
   referenceLandmarks?: Array<[number, number]> | null;
   joint?: string | null;
-  side?: string | null;
+  // The REFERENCE clip's side - used only to index into referenceLandmarks
+  // below, never to describe the athlete. See PhaseBlock's own prop comment.
+  referenceSide?: string | null;
 }) {
   const [aspect, setAspect] = useState(FALLBACK_STILL_ASPECT);
   return (
     <View style={styles.stillsRow}>
       <Still uri={youUri} tag="YOU" size={size} aspect={aspect} onAspect={setAspect} />
-      <Still uri={coachUri} tag="COACH" size={size} aspect={aspect} referenceLandmarks={referenceLandmarks} joint={joint} side={side} />
+      <Still uri={coachUri} tag="COACH" size={size} aspect={aspect} referenceLandmarks={referenceLandmarks} joint={joint} referenceSide={referenceSide} />
     </View>
   );
 }
@@ -186,7 +197,7 @@ function Still({
   onAspect,
   referenceLandmarks,
   joint,
-  side,
+  referenceSide,
 }: {
   uri: string | null;
   tag: string;
@@ -195,14 +206,14 @@ function Still({
   onAspect?: (aspect: number) => void;
   referenceLandmarks?: Array<[number, number]> | null;
   joint?: string | null;
-  side?: string | null;
+  referenceSide?: string | null;
 }) {
   const [failed, setFailed] = useState(false);
   const [container, setContainer] = useState({ width: 0, height: 0 });
   useEffect(() => setFailed(false), [uri]);
   const showFallback = failed || !uri;
   // Only render the ring on the reference (COACH) still, not on the YOU still
-  const ring = tag === 'COACH' ? referenceRingPosition(referenceLandmarks ?? null, joint ?? null, side ?? null, container, aspect) : null;
+  const ring = tag === 'COACH' ? referenceRingPosition(referenceLandmarks ?? null, joint ?? null, referenceSide ?? null, container, aspect) : null;
   return (
     <View style={[styles.still, size === 'featured' && styles.stillFeatured, { aspectRatio: aspect }]} onLayout={(e) => setContainer(e.nativeEvent.layout)}>
       {showFallback ? (

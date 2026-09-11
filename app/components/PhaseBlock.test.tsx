@@ -23,7 +23,7 @@ function renderPhase(feedback: PhaseFeedback | undefined, over: Partial<React.Co
     <PhaseBlock
       phase="impact" skillContent={content} diffs={diffs} feedback={feedback}
       youUri="/you.jpg" coachUri="/reference.jpg" referenceLandmarks={null}
-      side="right" size="featured" wide={false} {...over}
+      side="right" referenceSide="right" size="featured" wide={false} {...over}
     />,
   );
 }
@@ -79,5 +79,22 @@ describe('PhaseBlock', () => {
       { referenceLandmarks: Array.from({ length: 33 }, () => [0.5, 0.5] as [number, number]) },
     );
     expect(screen.queryByTestId('reference-ring')).toBeNull();
+  });
+
+  // Regression for the Task 11 fix round 1 defect: `side` (the athlete's own
+  // clip, synchronous) and `referenceSide` (the reference clip, async, and
+  // legitimately null on a fetch failure or before it resolves) were once
+  // collapsed into one prop. That made the caption fall back to the sideless
+  // "Circled: your hip" whenever the reference fetch hadn't resolved yet -
+  // permanently, on an outright failure - even though the athlete's own side
+  // was in hand synchronously the whole time. This must keep passing even
+  // when referenceLandmarks/referenceSide are null, since that is exactly
+  // the "reference fetch failed" case.
+  it('keeps the athlete-side caption even when the reference fetch has not resolved', () => {
+    renderPhase(
+      { severity: 'major', headline: 'h', observation: 'o', whyItMatters: 'w', correction: 'c', priorityJoint: 'hip' },
+      { side: 'right', referenceSide: null, referenceLandmarks: null },
+    );
+    expect(screen.getByText('Circled: your right hip')).toBeTruthy();
   });
 });

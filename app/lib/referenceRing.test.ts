@@ -44,4 +44,18 @@ describe('referenceRingPosition', () => {
   it('returns null when the landmark array is too short to hold that joint', () => {
     expect(referenceRingPosition([[0.5, 0.5]], 'hip', 'right', CONTAINER, ASPECT)).toBeNull();
   });
+
+  it('defaults a null side to the right-hand landmark', () => {
+    // Only RIGHT_HIP is nonzero, so this only passes if the null-side branch
+    // truly resolves the right landmark - both shipped skills are
+    // right-handed-only for v1, and `side === 'left' ? pair[0] : pair[1]`
+    // was deliberately chosen over `side === 'right' ? pair[1] : pair[0]`
+    // because the two forms diverge only when side is null. See the doc
+    // comment on referenceRingPosition.
+    const marks = landmarksWith(RIGHT_HIP, 0.5, 0.5);
+    expect(referenceRingPosition(marks, 'hip', null, CONTAINER, ASPECT)).toEqual({
+      left: 100 - REFERENCE_RING_SIZE / 2,
+      top: 50 - REFERENCE_RING_SIZE / 2,
+    });
+  });
 });
