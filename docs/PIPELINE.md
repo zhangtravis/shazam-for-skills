@@ -901,6 +901,21 @@ phase-label matching (§8) must always work standalone.
   working side differs from whatever was assumed. For a `bilateral_symmetric`
   skill the callout marks *both* sides, since the asymmetry between them is the
   finding.
+- **A third mark exists on the results card, and it is not a third render pass.**
+  The reference still's flaw ring — the same `priorityJoint`, mirrored onto the
+  *reference* clip's still so the eye lands on the same landmark in both images —
+  is drawn client-side in React, as a positioned view over the already-rendered
+  reference PNG, not burned into a new raster. `GET /v1/skills/:id/reference-frames`
+  serves that clip's key-frame landmarks (already normalized 0..1, per §2), and a
+  pure projection function, `projectLandmark(normalized, containerSize,
+  imageAspect)`, places the ring inside the same letterboxed `contentFit="contain"`
+  box the still renders in. This is deliberate, not an oversight: the reference
+  still is one pre-rendered PNG shared by every attempt of a skill, so
+  re-rasterizing it per attempt would mean a second render pass, a second upload,
+  and a per-attempt copy of an asset that is supposed to be shared. The athlete's
+  own still still gets its ring burned in by `buildOverlayPlan` as before — only
+  the reference side moved to the client. Full design:
+  `docs/superpowers/specs/2026-09-10-per-phase-coaching-design.md` § 4.
 
 ---
 

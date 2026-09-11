@@ -244,6 +244,14 @@ The three that bite hardest:
   0..1 tracking-quality signal (a `minVisibility` measurement), never at a geometric one.
 - `referenceView` is a camera classification from `pipeline/src/cameraAngle.ts`, not plain
   English. A golf down-the-line clip is **sagittal**.
+- `whyItMatters` is **required on every metric** - `validateSkill` rejects a skill file that
+  omits it. It is the mechanism the coach call is grounded in, not model recall: `coach`'s
+  system prompt is only allowed to combine and rephrase the `whyItMatters` lines of a phase's
+  flagged metrics, never assert a mechanism absent from them. Write it as **true of the
+  measurement itself, not of a particular athlete** - a claim about what the number means, not
+  an instruction ("too open and the shot becomes a push from the chest," not "keep your elbow
+  in"). Full design and the grounding rule: `docs/superpowers/specs/2026-09-10-per-phase-coaching-design.md`
+  § 3.
 
 **The drill catalog is not decoration - author it in this phase.** `drillCatalog[]` is what
 the coach call is *allowed* to recommend: its `name`s become the `enum` for the tool schema's

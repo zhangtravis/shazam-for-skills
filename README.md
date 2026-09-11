@@ -21,6 +21,22 @@ Retake and Upload & process replace the capture controls. See the
 Status-bar styling uses Expo's component to stay compatible with installed iOS
 development builds; the camera status-bar assertion fix takes effect on reload.
 
+**The results card now explains each phase instead of only diffing numbers.**
+Every phase gets a severity verdict (good / minor / major, computed from the
+diff, never trusted from the model) and, when flagged, up to three labelled
+beats - WHAT HAPPENED, WHY IT MATTERS, WHAT TO FEEL. The mechanism claim in
+WHY IT MATTERS is grounded in `whyItMatters`, a line authored per metric in
+`content/skills/*.json` and required by `validateSkill` - the model may only
+combine and rephrase those lines for a phase's flagged metrics, never assert a
+mechanism they don't contain. The flaw callout on the athlete's still is
+coloured by severity and mirrored onto the reference still via a new
+`GET /v1/skills/:id/reference-frames` route, which the client draws as a ring
+over the shared, pre-rendered reference PNG rather than re-rasterizing it (see
+`docs/PIPELINE.md` §11). Stills stack instead of splitting the card on phone
+widths. Design: `docs/superpowers/specs/2026-09-10-per-phase-coaching-design.md`.
+This shipped on branch `per-phase-coaching`; see `STATE.md` for what is and
+isn't verified, and whether it has reached the hosted backend yet.
+
 ## Hosting the backend
 
 **The backend is deployed and live** on Supabase project `oshmuikxslystkvdomff` as

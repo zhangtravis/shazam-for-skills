@@ -6,6 +6,71 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-01 (later) — Travis (agent): the app can submit a golf attempt AS golf now
+
+Follow-on from the body-limit fix below. With uploads unblocked, the app still sent every attempt
+up as `basketball-free-throw` and analyzed it with basketball's phases, because
+`app/app/index.tsx` hardcoded the skill id and `analyzeOnDevice` was handed `undefined` for the
+skill definition. Both are gone.
+
+**What `undefined` actually did, measured on a real stored golf clip.** It is worse than "wrong
+coaching" — it **throws**:
+
+```
+golf-iron-swing — iron-swing-20260827-f32ed9
+  AFTER  (served definition): phases {"address":25,"top":70,"impact":102,"finish":143}
+  BEFORE (undefined)       : THREW TypeError: Cannot read properties of undefined (reading 'range')
+```
+
+`undefined` falls back to pipeline's `PROTECTED_TEST_DEFAULT_*` arrays, so the attempt gets
+measured as `elbowAngle`/`kneeBend`/etc., then `alignAndDiff` indexes golf's reference band by
+those names, finds nothing, and reads `.range` off `undefined`. In the app that surfaces as
+`uploadAndProcess`'s catch-all "Couldn't upload your attempt." So had we only fixed the body
+limit, a golf swing would have uploaded and then died with a generic connection error. Basketball
+is **byte-identical** before and after — its defaults and its skill file still agree.
+
+**What changed:**
+
+- `api/src/routes/skills.ts`: `/v1/skills/:id/content` gained a nested **`definition`** —
+  `{ frameSignals, phases, metrics, validity }`, exactly `analyzeAttempt`'s fourth parameter.
+  Nested rather than flat because `metrics` was already taken by *display* metadata
+  (`{name,label,unit}`); the two shapes are different and one key meaning both is the
+  hand-synced-duplicate trap that made a new skill render nothing. Also note `definition.phases`
+  is RESOLUTION order while `phaseOrder` is DISPLAY order — serving one where the other belongs
+  changes how phases are detected, silently.
+  **`validity` matters by its absence:** a skill that declares no `armRaiseSignal` skips the
+  arm-raise gate entirely, which is what golf needs (no release phase). Basketball declares
+  `wristY` and keeps its gate.
+- `app/lib/onDeviceExtraction.ts`: `analyzeOnDevice`'s `skill` parameter is now **required**,
+  not `| undefined`, plus a runtime guard for a server that doesn't serve `definition`.
+  `analyzeAttempt`'s own parameter stays optional — that optionality is for server-side callers
+  and the golden oracle, and it was only ever the app that shouldn't have been using it.
+- `app/app/index.tsx`: `SKILL_ID` const → `skill` state, `SkillPicker` on the **preview** stage
+  (the camera screen stays zero-chrome per ui-design.md §1), directly above the button that acts
+  on it. All five call sites read the state.
+- `app/lib/skillPreference.ts` (new): the choice survives a relaunch, via one small JSON file
+  through `expo-file-system` — already a dependency — rather than AsyncStorage, which is a new
+  NATIVE module and therefore a new EAS build for one string. **`File` implements `Blob`, so
+  `text()` is Blob's async one; `textSync()` is the sync read.** Best-effort both ways, warning
+  not throwing, same precedent as `localVideoStorage.ts`. A stored id is reconciled against
+  `GET /v1/skills` on mount, since that list is `SELECT DISTINCT skill FROM video_clips` and a
+  skill leaves it when its last clip does.
+
+**What this means for you:** `GET /v1/skills/:id/content` is now the single source for both what
+the app renders AND what it measures with. If you add a field to `SkillDefinition` that
+`analyzeAttempt` reads, add it to `AnalysisDefinition` in `api/src/routes/skills.ts` too, or the
+app and the server will quietly disagree about the same clip — which is exactly the class of bug
+this entry is about.
+
+Verified: `pipeline` 237, `api` 28 (+4), `app` 44 (+13), `coach` 40, `workers` 18,
+`skill-registry` 32, `supabase-client` 7, `check-state` ok, `tsc -p app` clean. The before/after
+table above is a real Supabase extraction through the real route, not a fixture. **Not verified on
+a device** — no agent here can drive one.
+
+---
+
+---
+
 ## 2026-08-30 (later) — Travis (agent): a golf attempt runs END TO END, with real Claude coaching
 
 Ran a real golf swing through the whole pipeline for the first time, via `devtools/review`'s

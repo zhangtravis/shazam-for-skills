@@ -7,6 +7,73 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-11 — Opus (agent): per-phase coaching lands on the results card, not deployed yet
+
+**What changed:** Branch `per-phase-coaching` (`439f976..27739d7`, 12 plan tasks plus one
+approved out-of-plan UI change). The results card used to show only raw angle deltas per phase;
+`CoachOutput.perPhaseFeedback` had carried a coaching line per phase since the coach package
+shipped, and the card discarded it. Now every phase gets a severity verdict chip
+(`good`/`minor`/`major`, computed from the diff — never trusted from the model, so a `good` chip
+can never sit above a flagged `MetricRow`), a headline, and up to three labelled beats (WHAT
+HAPPENED / WHY IT MATTERS / WHAT TO FEEL). WHY IT MATTERS is grounded in `whyItMatters`, a
+mechanism line authored per metric in `content/skills/*.json` — the model may only combine and
+rephrase the flagged metrics' lines, never assert a mechanism they don't contain. The flaw
+callout is coloured by severity and mirrored onto the *reference* still via a new
+`GET /v1/skills/:id/reference-frames` route, drawn client-side as a positioned ring rather than
+a second render pass (`docs/PIPELINE.md` §11 has the reasoning). Stills stack instead of
+splitting the card below 800px card width. Out-of-plan: the upload stage now shows a real
+determinate progress bar instead of a spinner (the `analyzing` stage keeps its spinner
+deliberately — no progress signal exists there, and a stalled bar previously got misread as a
+stuck upload). Design: `docs/superpowers/specs/2026-09-10-per-phase-coaching-design.md`. Full
+task-by-task ledger, every ruling, every deferred finding:
+`.superpowers/sdd/2026-09-10-per-phase-coaching/progress.md`.
+
+**Verification:** `npm test --workspace pipeline` → 252 passed · `npm test --workspace app` →
+165 passed · `npm test --workspace coach` → 58 passed · `npm test --workspace api` → 51 passed ·
+`npm test --workspace workers` → 20 passed · `npm test --workspace skill-registry` → 39 passed ·
+`npx tsc --noEmit` clean in `app/` and `api/`. Travis ran the new coaching end to end on a real
+iPhone against a local `api` + `coach-worker` on the LAN, talking to the production database,
+and confirmed the new results card renders — the strongest evidence this branch has, but it is a
+device run against a **local** backend, not the hosted one.
+
+**Explicitly NOT verified, so don't assume it:** nothing on this branch is deployed —
+`origin/main` is `7c83428`, the hosted `api`/`coach-worker` Edge Functions still run the old
+code, and a deploy is planned but hasn't happened. The Task 12 browser check (stacked stills at
+390px/1200px via `expo start --web`) never completed — the hosted API's empty
+`API_ALLOWED_ORIGINS` means the browser gets no CORS response and no completed attempt to render
+a results card from, so the layout was seen on a phone, never in a browser. Coach-call latency
+was not measured against the larger, phase-flagged output the model now returns — ADR 0012's
+13-15s baseline (of a 23-25s total) is unconfirmed for this branch; if you measure it and the
+total has grown past roughly 35s, that's the signal to revisit the one-call design over the
+two-call split the spec rejected. The hosted acceptance run hasn't been re-run against this
+branch's code.
+
+**What this means for you — two things that will bite if you miss them:**
+
+1. **`coach_output` rows now carry a different shape.** Rows written before this branch have
+   only a `feedback` string; the app renders those through a legacy branch keyed on
+   `observation` being absent. Do not remove that branch while pre-branch rows can still appear
+   in a history list — old attempts will never show the new verdict/beats format, only attempts
+   coached after this branch merges and deploys will.
+2. **Every new skill file must author `whyItMatters` on every metric, or `validateSkill` throws
+   at load.** If you're adding a movement, `.claude/skills/adding-a-movement/SKILL.md`'s Phase 4
+   checklist now says so — one sentence, true of the measurement (not of an athlete), pointer to
+   the spec's §3.
+
+Also worth knowing, not a decision, just a data point: `vitest` doesn't typecheck, and this
+branch shipped a real `tsc --noEmit` error its own green suite couldn't catch (Task 9's
+`Severity` re-export) plus an earlier one on Task 8 (a `Side | null` strict error). CLAUDE.md's
+two required gates are `npm test --workspace pipeline` and `npm run check-state --workspace
+scripts`; `tsc --noEmit` isn't one of them and has now caught two real problems this branch.
+Worth considering as a third gate — not something this session decided on its own.
+
+Deploy order, per Travis: this docs commit → a final whole-branch review → push the branch and
+merge to main → `supabase functions deploy api coach-worker` → `npm run hosted-acceptance`. The
+branch adds no migrations, so `supabase config push` is not part of this deploy and — as
+always — should never be run blind.
+
+---
+
 ## 2026-09-10 — Travis (agent): preview and processing stay in the full-screen camera
 
 **What changed:** Removed the old studio render after recording/library selection.
@@ -700,67 +767,3 @@ unit-verified only, since no agent here can render a screen.
 
 ---
 
-## 2026-09-01 (later) — Travis (agent): the app can submit a golf attempt AS golf now
-
-Follow-on from the body-limit fix below. With uploads unblocked, the app still sent every attempt
-up as `basketball-free-throw` and analyzed it with basketball's phases, because
-`app/app/index.tsx` hardcoded the skill id and `analyzeOnDevice` was handed `undefined` for the
-skill definition. Both are gone.
-
-**What `undefined` actually did, measured on a real stored golf clip.** It is worse than "wrong
-coaching" — it **throws**:
-
-```
-golf-iron-swing — iron-swing-20260827-f32ed9
-  AFTER  (served definition): phases {"address":25,"top":70,"impact":102,"finish":143}
-  BEFORE (undefined)       : THREW TypeError: Cannot read properties of undefined (reading 'range')
-```
-
-`undefined` falls back to pipeline's `PROTECTED_TEST_DEFAULT_*` arrays, so the attempt gets
-measured as `elbowAngle`/`kneeBend`/etc., then `alignAndDiff` indexes golf's reference band by
-those names, finds nothing, and reads `.range` off `undefined`. In the app that surfaces as
-`uploadAndProcess`'s catch-all "Couldn't upload your attempt." So had we only fixed the body
-limit, a golf swing would have uploaded and then died with a generic connection error. Basketball
-is **byte-identical** before and after — its defaults and its skill file still agree.
-
-**What changed:**
-
-- `api/src/routes/skills.ts`: `/v1/skills/:id/content` gained a nested **`definition`** —
-  `{ frameSignals, phases, metrics, validity }`, exactly `analyzeAttempt`'s fourth parameter.
-  Nested rather than flat because `metrics` was already taken by *display* metadata
-  (`{name,label,unit}`); the two shapes are different and one key meaning both is the
-  hand-synced-duplicate trap that made a new skill render nothing. Also note `definition.phases`
-  is RESOLUTION order while `phaseOrder` is DISPLAY order — serving one where the other belongs
-  changes how phases are detected, silently.
-  **`validity` matters by its absence:** a skill that declares no `armRaiseSignal` skips the
-  arm-raise gate entirely, which is what golf needs (no release phase). Basketball declares
-  `wristY` and keeps its gate.
-- `app/lib/onDeviceExtraction.ts`: `analyzeOnDevice`'s `skill` parameter is now **required**,
-  not `| undefined`, plus a runtime guard for a server that doesn't serve `definition`.
-  `analyzeAttempt`'s own parameter stays optional — that optionality is for server-side callers
-  and the golden oracle, and it was only ever the app that shouldn't have been using it.
-- `app/app/index.tsx`: `SKILL_ID` const → `skill` state, `SkillPicker` on the **preview** stage
-  (the camera screen stays zero-chrome per ui-design.md §1), directly above the button that acts
-  on it. All five call sites read the state.
-- `app/lib/skillPreference.ts` (new): the choice survives a relaunch, via one small JSON file
-  through `expo-file-system` — already a dependency — rather than AsyncStorage, which is a new
-  NATIVE module and therefore a new EAS build for one string. **`File` implements `Blob`, so
-  `text()` is Blob's async one; `textSync()` is the sync read.** Best-effort both ways, warning
-  not throwing, same precedent as `localVideoStorage.ts`. A stored id is reconciled against
-  `GET /v1/skills` on mount, since that list is `SELECT DISTINCT skill FROM video_clips` and a
-  skill leaves it when its last clip does.
-
-**What this means for you:** `GET /v1/skills/:id/content` is now the single source for both what
-the app renders AND what it measures with. If you add a field to `SkillDefinition` that
-`analyzeAttempt` reads, add it to `AnalysisDefinition` in `api/src/routes/skills.ts` too, or the
-app and the server will quietly disagree about the same clip — which is exactly the class of bug
-this entry is about.
-
-Verified: `pipeline` 237, `api` 28 (+4), `app` 44 (+13), `coach` 40, `workers` 18,
-`skill-registry` 32, `supabase-client` 7, `check-state` ok, `tsc -p app` clean. The before/after
-table above is a real Supabase extraction through the real route, not a fixture. **Not verified on
-a device** — no agent here can drive one.
-
----
-
----

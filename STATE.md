@@ -1,39 +1,41 @@
 # STATE — read this first
 
-**Last updated:** 2026-09-10 unified camera/preview flow (Travis agent); hosted device evidence below retained.
+**Last updated:** 2026-09-11, per-phase coaching (branch `per-phase-coaching`,
+`439f976..27739d7` on `main`'s `7c83428`). Full detail: `SESSION-NOTES.md`'s newest entry.
 
 ## Works today
 
-- **Unified camera/preview/processing:** browser preview inspected; native checks pending.
-  `npm test --workspace app` → 144 passed; `npx tsc --noEmit -p app/tsconfig.json` → exit 0; `npm test --workspace pipeline` → 244 passed.
-
-- **A real iPhone completed an attempt on the hosted backend** (2026-09-11): EAS
-  `development` build `dda4a325` (commit `131d9af`), library-picked golf clip,
-  attempt `5db23577` → `complete`, owned by an anonymous account, one
-  `ios_ondevice` extraction, `coachOutput.source = claude`.
-- **The hosted backend is live** on `oshmuikxslystkvdomff`: functions `api` +
-  `coach-worker`, hosting migrations `20260910164840`/`20260911010602`/
-  `20260911034212` (`0011` deliberately unapplied), function secrets, Vault
-  `coach_worker_url` + `coach_worker_secret`, `coach-worker-recovery` cron
-  **enabled** and succeeding every 10s — `pg_cron` alone drove a stranded job to
-  completion, proving scheduled recovery. Procedure: `docs/DEPLOYMENT.md`.
-- `npm run hosted-acceptance --workspace scripts` (with `HOSTED_API_URL`) →
-  **11/11**: health, unauthenticated routes 401, two anonymous sessions isolated
-  (404 on the other's read/submit/still-signing), a fixture completing with
-  `source: claude`, repeat submission reusing one extraction.
-- **Queue access no longer needs the Queues dashboard toggle**: `QueueStore` uses
-  `public.queue_send/queue_read/queue_archive` ([ADR 0019](docs/decisions/0019-queue-access-without-postgrest-schema-exposure.md)).
-  `supabase/config.toml` matches the live project, and `.claude/hooks/guard-config-push.sh`
-  refuses any `supabase config push` that is not the preview form.
-- **Offline verification passes** (commands in `docs/DEPLOYMENT.md`): the Deno
-  bundle check — now asserting the worker's background task resolved and that
-  `queue_read` ran, since asserting only the 202 is what let ADR 0019's bug ship —
-  plus `verifyHostingDatabase.mjs` in disposable Postgres.
-- **Tests:** pipeline 244 · app 144 · scripts 106 (excluding `rlsIsolation`) · api 45 · coach 41 · skill-registry 37 · supabase-client 35 · workers 19.
-- **The app keeps phone-side extraction and both overlay passes**; web reviewed to
-  320px; old render worker deleted, pending-still recovery remains. Reference
-  stills rendered (basketball 11/44, golf 5/20, exit 0). The server recomputes
-  analysis and never trusts client-computed diffs.
+- **Per-phase coaching on the results card**: a severity chip (computed from the diff, never
+  trusted from the model), headline, and up to three beats (WHAT HAPPENED / WHY IT MATTERS /
+  WHAT TO FEEL), grounded in per-metric `whyItMatters` (`content/skills/*.json`, required by
+  `validateSkill`). Flaw callout coloured by severity, mirrored onto the reference still via a
+  new `GET /v1/skills/:id/reference-frames` route drawn client-side, not a second render pass
+  (`docs/PIPELINE.md` §11). Stills stack on phone widths. Design:
+  `docs/superpowers/specs/2026-09-10-per-phase-coaching-design.md`.
+  `npm test --workspace pipeline/app/coach/api/workers/skill-registry` → 252/165/58/51/20/39
+  passed; `npx tsc --noEmit` clean in `app/` and `api/`. Travis ran it end to end on a real
+  iPhone — local `api`+`coach-worker` on the LAN, production database — and the new card
+  rendered; strongest evidence here, but against a **local** backend, not hosted.
+- **NOT deployed**: `origin/main` is `7c83428`; hosted `api`/`coach-worker` still run pre-branch
+  code. **NOT verified, don't assume it:** the Task 12 browser check (stacked stills at
+  390/1200px — blocked by empty `API_ALLOWED_ORIGINS`); coach-call latency after this change
+  (ADR 0012's 13-15s baseline unconfirmed); a re-run of hosted acceptance against this branch.
+- **A real iPhone completed an attempt on the hosted backend** (2026-09-11, pre-branch): EAS
+  build `dda4a325`, attempt `5db23577` → `complete`, `coachOutput.source = claude`.
+- **The hosted backend is live** on `oshmuikxslystkvdomff`: functions `api` + `coach-worker`,
+  migrations through `20260911034212`, `coach-worker-recovery` cron enabled — running
+  pre-branch code. Procedure: `docs/DEPLOYMENT.md`.
+- `npm run hosted-acceptance --workspace scripts` → **11/11** (pre-branch): health, 401s,
+  anonymous-session isolation, a fixture completing with `source: claude`, extraction reuse.
+- **Queue access no longer needs the Queues dashboard toggle** ([ADR 0019](docs/decisions/0019-queue-access-without-postgrest-schema-exposure.md));
+  `.claude/hooks/guard-config-push.sh` refuses a blind `supabase config push`.
+- **Offline verification passes** (`docs/DEPLOYMENT.md`): the Deno bundle check plus
+  `verifyHostingDatabase.mjs` in disposable Postgres.
+- **Tests:** pipeline 252 · app 165 · scripts 106 (excl. `rlsIsolation`) · api 51 · coach 58 ·
+  skill-registry 39 · supabase-client 35 · workers 20.
+- **The app keeps phone-side extraction and both overlay passes**; web reviewed to 320px; old
+  render worker deleted. Reference stills rendered (basketball 11/44, golf 5/20). The server
+  recomputes analysis and never trusts client-computed diffs.
 
 ## Not built yet
 
@@ -48,23 +50,19 @@ remembering skill selection across screens.
 
 ## Blocked / needs a human
 
-- **Three device checks remain (#8).** The proven run used a library pick, so the
-  camera path is untested (recording, 20s cap, flip, framing guide, fresh-clip
-  orientation), as are SecureStore surviving a cold start and how the overlays
-  look. Rebuild on EAS, never locally — the Swift 6.2 vs Xcode 16.2 gap only blocks
-  a local build — and note EAS builds **committed** code. A dev client reads
-  `extra` from the Metro manifest, so `app/.env` picks the API at `expo start
-  --dev-client` time, no rebuild.
-- **`expo start --web` cannot reach the hosted API**: `API_ALLOWED_ORIGINS` is
-  empty, so the browser gets no `access-control-allow-origin`. Phones unaffected;
-  React Native does not enforce CORS.
-- **Hosted load is unmeasured** — no 20-second clip run on hosted Edge Runtime.
-  `supabase functions logs` does not exist in CLI 2.111.0; use the dashboard.
-- **scripts/harvest-inbox clips are UNREVIEWED**; review before use. **Camera
-  angle computed, stored, ignored (#40)** — advisory only. Live
-  `rlsIsolation.test.ts` (database-level) still unrun; acceptance proves isolation
-  at the API only. Scripts typecheck has pre-existing errors in
-  `verifyRotationHandling.ts`. Google OAuth unavailable.
+- **Three device checks remain (#8):** camera path (recording, 20s cap, flip, framing guide),
+  SecureStore across a cold start, overlay appearance — the proven run was a library pick.
+  Rebuild on EAS, never locally (Swift 6.2 vs Xcode 16.2 blocks a local build); EAS builds
+  **committed** code. A dev client reads `extra` from the Metro manifest, so `app/.env` picks
+  the API at `expo start --dev-client` time, no rebuild.
+- **`expo start --web` cannot reach the hosted API**: `API_ALLOWED_ORIGINS` is empty, so the
+  browser gets no `access-control-allow-origin`. Phones unaffected; RN doesn't enforce CORS.
+- **Hosted load is unmeasured** — no 20s clip run on hosted Edge Runtime. `supabase functions
+  logs` doesn't exist in CLI 2.111.0; use the dashboard.
+- **scripts/harvest-inbox clips UNREVIEWED**; **camera angle computed, stored, ignored (#40)** —
+  advisory only; live `rlsIsolation.test.ts` still unrun (acceptance proves isolation at the API
+  only); scripts typecheck has pre-existing errors in `verifyRotationHandling.ts`; Google OAuth
+  unavailable.
 
 ## Process
 
