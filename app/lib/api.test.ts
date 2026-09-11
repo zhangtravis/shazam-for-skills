@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // and does not exist off-device - stubbed so importing api.ts works at all.
 vi.mock('expo-constants', () => ({ default: { expoConfig: { extra: { apiUrl: 'http://api.test' } } } }));
 
-import { getStillUploadUrls, listSkills } from './api';
+import { clearReferenceFrameCache, getReferenceFrames, getStillUploadUrls, listSkills } from './api';
 
 /** A fetch that never settles on its own, the way a request whose response
  * never arrives behaves - it resolves only if something aborts its signal. */
@@ -68,5 +68,50 @@ describe('request timeouts', () => {
 
     await expect(listSkills()).rejects.toThrow(/413/);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('getReferenceFrames', () => {
+  beforeEach(() => {
+    clearReferenceFrameCache();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('caches the result, so two successive calls for the same skill issue only one request', async () => {
+    const fetchMock = jsonFetch({ side: 'right', frames: { setup: [[0, 0]], top: [[1, 1]] } });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await getReferenceFrames('golf-iron-swing');
+    await getReferenceFrames('golf-iron-swing');
+
+    // Both calls satisfied by one underlying fetch.
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('returns null when the request fails, rather than throwing', async () => {
+    vi.stubGlobal('fetch', jsonFetch({ error: 'Not Found' }, 404));
+
+    const result = await getReferenceFrames('unknown-skill');
+
+    expect(result).toBeNull();
+  });
+
+  it('evicts the cache on failure, so a subsequent call issues a fresh request', async () => {
+    const fetchMock = jsonFetch({ error: 'Not Found' }, 404);
+    vi.stubGlobal('fetch', fetchMock);
+
+    // First call fails.
+    const result1 = await getReferenceFrames('golf-iron-swing');
+    expect(result1).toBeNull();
+
+    // Second call should issue a new request (cache was evicted).
+    const result2 = await getReferenceFrames('golf-iron-swing');
+    expect(result2).toBeNull();
+
+    // Two separate requests, not one cached.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
