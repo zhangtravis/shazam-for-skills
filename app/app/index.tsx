@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Animated, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Phase } from 'pipeline';
@@ -157,21 +157,25 @@ export default function RecordScreen() {
     return () => loop.stop();
   }, [isRecording, reducedMotion, pulseAnim]);
 
-  // Drive the indeterminate progress bar during on-device analysis. The bar
-  // sweeps left to right and back in a continuous loop - there is no progress
-  // signal from MediaPipe extraction, so a determinate percentage would be
-  // invented. A bar claiming progress before any network request is the lesson
-  // from a past server failure that got misread as a stuck upload instead.
+  // Drive the indeterminate progress bar during on-device analysis. The fill
+  // enters from the left edge, travels to the right, and re-enters from the
+  // left in a continuous loop - there is no progress signal from MediaPipe
+  // extraction, so a determinate percentage would be invented. A bar claiming
+  // progress before any network request is the lesson from a past server
+  // failure that got misread as a stuck upload instead.
   useEffect(() => {
     if (stage !== 'analyzing' || reducedMotion) {
       indeterminateAnim.setValue(0);
       return;
     }
     const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(indeterminateAnim, { toValue: 1, duration: 1500, useNativeDriver: true }),
-        Animated.timing(indeterminateAnim, { toValue: 0, duration: 1500, useNativeDriver: true }),
-      ]),
+      Animated.timing(indeterminateAnim, {
+        toValue: 1,
+        duration: 1500,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
+      { resetBeforeIteration: true },
     );
     loop.start();
     return () => loop.stop();
