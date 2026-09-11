@@ -24,24 +24,27 @@
     "cut-segment": "tsx cutSegment.ts",
     "rebuild-band": "tsx rebuildBand.ts",
     "inspect": "tsx inspectSupabase.ts",
-    "drop-attempt-stills-bucket": "tsx dropAttemptStillsBucket.ts"
+    "drop-attempt-stills-bucket": "tsx dropAttemptStillsBucket.ts",
+    "build-edge": "node --import tsx buildEdgeFunctions.ts",
+    "hosted-acceptance": "node --import tsx hostedAcceptance.ts"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^0.10.35",
     "@supabase/supabase-js": "^2.45.0",
     "canvas": "^3.2.3",
+    "coach": "0.1.0",
     "dotenv": "^16.4.5",
     "pipeline": "0.1.0",
-    "coach": "0.1.0",
-    "skill-registry": "0.1.0",
-    "supabase-client": "0.1.0",
     "playwright": "^1.61.1",
-    "reference-bands": "0.1.0"
+    "reference-bands": "0.1.0",
+    "skill-registry": "0.1.0",
+    "supabase-client": "0.1.0"
   },
   "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "0.28.2",
     "tsx": "^4.19.2",
     "typescript": "^5.4.5",
-    "@types/node": "^22.10.0",
     "vitest": "^3.2.0"
   }
 }

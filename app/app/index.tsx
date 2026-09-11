@@ -484,7 +484,7 @@ export default function RecordScreen() {
           </View>
         </View>
         {!wide && <CaptureGuide />}
-        <View style={styles.footer}><Text style={styles.footerText}>Small adjustments. Better movement.</Text><Text style={styles.footerText}>Shazam for Skills</Text></View>
+        <View style={styles.footer}><Text style={styles.footerText}>Small adjustments. Better movement.</Text><Text style={styles.footerText}>Skill Issue</Text></View>
       </ScrollView>
     </View>
   );

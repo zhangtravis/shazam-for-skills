@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Background layer: full-bleed, opaque, no content (app-icons.md > Layer design).
+       Court navy from theme.ts (`ink` #12243E) lifted toward `accent` #245BDB so the
+       system's specular highlights have a gradient to travel across. -->
+  <defs>
+    <linearGradient id="court" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2B5FD8"/>
+      <stop offset="0.55" stop-color="#173868"/>
+      <stop offset="1" stop-color="#0D1B2F"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#court)"/>
+</svg>

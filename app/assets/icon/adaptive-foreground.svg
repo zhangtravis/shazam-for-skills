@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Android adaptive-icon foreground: transparent, background supplied by
+       `android.adaptiveIcon.backgroundColor`. Shifted -50 px so the whole mark sits
+       inside the 66% safe circle any launcher mask may crop to. -->
+  <g transform="translate(-50 0)">
+    <g transform="rotate(34 472 720)">
+      <line x1="472" y1="392" x2="472" y2="660"
+            stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="116" stroke-linecap="round"/>
+    </g>
+    <line x1="472" y1="300" x2="472" y2="568"
+          stroke="#FFD447" stroke-width="116" stroke-linecap="round"/>
+    <circle cx="472" cy="720" r="62" fill="#FFD447"/>
+  </g>
+</svg>

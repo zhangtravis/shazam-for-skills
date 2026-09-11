@@ -7,6 +7,175 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-11 — Travis (agent): the backend is deployed and live
+
+**What changed:** The Supabase rollout in the previous entry actually ran. On project
+`oshmuikxslystkvdomff`: the two hosting migrations applied, function secrets uploaded,
+`api` and `coach-worker` deployed, Vault given `coach_worker_url` and `coach_worker_secret`,
+and the `coach-worker-recovery` cron job enabled.
+
+**Read this part even if you skip the rest.** `supabase config push` is not a partial
+override and it is not safe to run blind. It pushes every setting it manages, and any key
+your `config.toml` omits goes up as the CLI's *local-development* default rather than being
+left alone. Ours declared four keys. One push - aimed at turning on anonymous sign-ins -
+rewrote the live project: dropped `pgmq_public` from the exposed API schemas, disabled TOTP
+enrolment and email confirmations, shortened the email OTP to 6 digits, and cut the email
+rate limit from 1 minute to 1 second. Worse, it applied with no prompt at all, because the
+CLI detects agent execution and auto-confirms; and with `--agent no`, each service prompt is
+`[Y/n]`, so a prompt that hits end of file answers *yes*. The only safe preview is one `n`
+per service prompt:
+
+```sh
+printf 'n\nn\nn\nn\n' | supabase config push --project-ref oshmuikxslystkvdomff --agent no
+```
+
+All of it is restored, and `supabase/config.toml` now records the project's real values, so
+that command prints "up to date" for every service. Keep it that way: a setting you change
+in the dashboard and do not mirror into that file gets reverted by the next push. There is
+no `config pull` in CLI 2.111.0.
+
+That push is also what caused the outage below - worth reading even if you never touch the
+backend, because every signal said the system was healthy. The first live attempt hung in
+`analyzing` forever. The worker
+deployed, answered the 401/202 auth contract correctly, and `pg_cron` woke it every ten
+seconds with `net._http_response` recording an unbroken run of `202 {"accepted":true}`.
+The queue said otherwise: depth 1, `read_ct` **0**. The job was enqueued and never read.
+PostgREST, asked directly, gave the reason - `PGRST106 Invalid schema: pgmq_public`.
+
+`QueueStore` read the queue through the `pgmq_public` schema, which is reachable over
+PostgREST only while that schema is exposed - which the config push had just undone. The
+hosted *enqueue* never noticed,
+because it runs as SQL inside `submit_extraction_and_enqueue` and never crosses PostgREST.
+So a half-configured project accepts work and silently drops it. The failure landed in
+`EdgeRuntime.waitUntil`, after the 202 was already returned, which is why nothing outside
+the database could see it.
+
+Fixed in code rather than only restoring the setting, per Travis's call: migration
+`20260911034212_queue_access_via_public_schema.sql` adds `public.queue_send` /
+`queue_read` / `queue_archive` (SECURITY INVOKER, execute revoked from `anon` and
+`authenticated`, granted to `service_role`), and `QueueStore` calls those. `public` is
+always exposed, so the toggle stops being a deployment dependency. Reasoning and the
+measurements are in [ADR 0019](docs/decisions/0019-queue-access-without-postgrest-schema-exposure.md).
+
+Two verification gaps that allowed this are also closed. `scripts/edge/verifyRuntime.ts`
+was printing PASS while that exact read failed against its own network double, because it
+asserted the worker's 202 - which is returned before any work happens; it now records every
+RPC the bundle issues, fails on a rejected background task, and requires `queue_read` to
+have been called. And `scripts/hostedAcceptance.ts` is new: it runs the whole app flow
+against the live project and prints one line per check.
+
+**What this means for you:** The hosted backend is real and you can point things at it -
+`https://oshmuikxslystkvdomff.supabase.co/functions/v1/api`. Three things to know:
+
+1. **`app/.env` now points at the hosted API** with `EXPO_PUBLIC_API_AUTH=anonymous`.
+   Nothing has run against it yet. A device needs a new native build because
+   `expo-secure-store` is a native module - build it on **EAS**, not locally: the Swift 6.2
+   vs Xcode 16.2 gap only blocks a local build, two iOS `development` builds already
+   succeeded on EAS (2026-08-30), and both iPhones are registered (Apple team ST4VT3SRN7).
+   EAS builds *committed* code, so `expo-secure-store` has to be committed first. A dev
+   client reads `extra` from the Metro manifest, so `app/.env` on the laptop supplies the
+   API URL at `expo start --dev-client` time - nothing needs baking into the build.
+   `expo start --web` is separately blocked by CORS: `API_ALLOWED_ORIGINS` is empty, so the
+   browser gets no `access-control-allow-origin` and every call fails as
+   `TypeError: Failed to fetch`. React Native does not enforce CORS, so this does not affect
+   a phone. The open device issue is **#8**, not #44 (which is closed, and is the overlay work).
+2. **`npm run hosted-acceptance --workspace scripts` mutates the project it is given.**
+   Two anonymous accounts, one attempt, one real Anthropic call per run. It requires
+   `HOSTED_API_URL` explicitly so it cannot hit a project by accident.
+3. **If you are running a worker locally against the hosted project, pull first.** The old
+   `QueueStore` calls `pgmq_public` and that schema is not exposed, so a stale checkout
+   reads nothing and looks idle rather than erroring.
+
+Also: `supabase config push` is not safe for this project. Its diff against remote wanted to
+drop `pgmq_public` from the exposed API schemas and turn off MFA enrolment and email
+confirmations, because our `config.toml` only names a few keys and a push rewrites the rest.
+Change single Auth settings in the dashboard. `supabase functions logs` does not exist in
+CLI 2.111.0 either - read function logs in the dashboard, or query `net._http_response`.
+
+**Verified:** hosted acceptance 11/11 against the live project, including a real fixture
+reaching `complete` with `coachOutput.source === 'claude'` and exactly one `pose_extractions`
+and one `attempt_evaluations` row for the attempt. The scheduled recovery path proved itself
+by accident: the attempt stranded by the bug above drained and completed with `source: claude`
+once the fix deployed, delivered by `pg_cron` with no API wake-up involved. Local: pipeline
+244, app 140, scripts 86 (excluding `rlsIsolation`), api 45, coach 41, skill-registry 37,
+supabase-client 35, workers 19. Disposable-Postgres verification PASS including the new
+privilege assertions. Deno runtime verification PASS with the strengthened checks.
+`npm run check-state --workspace scripts` → ok. No commit or push made.
+
+---
+
+## 2026-09-10 — Travis (agent): the app is now called Skill Issue, and it has an icon
+
+**What changed:** The Expo app's display name is `Skill Issue` instead of
+`Shazam for Skills`, and it has a real app icon for the first time — before this it
+shipped Expo's default. The icon is three SVG layers in `app/assets/icon/`: a
+measured limb in telestrator yellow, the reference limb it should have matched
+ghosted 34 degrees behind it, and the joint they pivot on. The gap between limb and
+joint makes the pair read as an exclamation mark. Default, dark, tinted, Android
+adaptive and favicon variants are all rendered from those sources; the rationale and
+the regeneration command are in `app/assets/icon/README.md`.
+
+`StudioHeader` now draws the same mark at 34 px next to a `skill issue` wordmark
+instead of the old three-bar wave, and `app/app/index.tsx`'s footer says the new
+name. Two tests in `app/components/studio.test.tsx` lock the header's
+accessibility label to `app.config.js`'s `name` and check that every icon path the
+config points at exists on disk.
+
+**What this means for you:** Only the display name moved. `slug`, `scheme`,
+`bundleIdentifier` and the Android `package` are all unchanged, so the EAS project
+still resolves, existing development builds still install over each other, and no
+deep link breaks. The repository, the workspaces and the Supabase project keep the
+`shazam-for-skills` name — renaming those is a separate decision nobody has made.
+If you want the icon in an Xcode-native build, feed the three layer SVGs to Icon
+Composer rather than the flattened PNGs.
+
+**Verified:** `npm test --workspace app` → 140 passed (was 138). `npm test
+--workspace pipeline` → 244 passed. `npm run check-state --workspace scripts` → ok.
+Rendered the header at `expo start --web` and read the mark at full size and at
+34 px; the icon was checked at 1024, 180, 60 and 29 px and under the Android circle
+mask.
+
+---
+
+## 2026-09-10 — Travis (agent): Supabase backend implementation; rollout pending
+
+**What changed:** Added Supabase API and private coach-worker function entry points,
+workspace/skill bundling, and a Fetch adapter preserving the existing API routes.
+Hosted requests authenticate anonymous Supabase accounts, stamp ownership, scope
+history and coaching memory, and enforce persistent per-account attempt quotas.
+The app stores refresh credentials securely and coalesces session refreshes.
+
+Coaching now has a bounded hosted runner and explicit provider deadlines. New
+additive migrations atomically submit/enqueue and complete evaluations, preserve
+existing duplicate history, and define scheduled recovery (initially disabled).
+Review caught and fixed late invalid submissions overwriting completed work and
+archive failures turning successful evaluations into errors. Local launchers keep
+the pre-migration behavior so existing local development can continue.
+
+**What this means for you:** Nothing changes in the running hosted project yet.
+Automatic approval review rejected the live migrations, secret upload and Auth
+setting change; none ran. The local CLI is linked to Shazam for Skills, but no
+function has been deployed. Use [the deployment guide](docs/DEPLOYMENT.md) after
+production approval. Do not run blanket database push: pending migration 0011 is
+unrelated cleanup. The app now depends on SecureStore, so hosted phone testing
+requires a new native development build. Keep the local API URL until rollout.
+Anonymous accounts are per installation; existing unowned attempts stay private
+to development and are not assigned to newly created identities.
+
+**Verified:** pipeline 244, API 45, workers 19, coach 41, data layer 30,
+skill-registry 37, app 138. Offline scripts suite 75 (excludes live row-isolation).
+Generated function bundles run in Deno with network doubles; disposable Postgres
+passes the real transactional SQL, quota/replay/privilege and scheduler tests.
+Required `npm run check-state --workspace scripts` → checkState: ok.
+Package typechecks pass except scripts' pre-existing verifyRotationHandling.ts
+errors. Live row-isolation initially failed on sandbox networking; no live test
+success or hosted runtime performance is claimed. Phone testing remains pending.
+
+Unrelated skills-lock.json and .agents/skills/apple-design changes were preserved;
+git pull refused because of those pre-existing edits. No commit or push made.
+
+---
+
 ## 2026-09-09 (latest) — Travis (agent): the UI redesign is merged into `main`
 
 **TL;DR:** `codex/ui-redesign` (two commits, built in the `/private/tmp/shazam-ui-redesign`
@@ -697,219 +866,3 @@ had been up since Aug 26 and was serving pre-fix code — restart it after any c
 verify the wrong build.
 
 ---
-
----
-
-## 2026-08-30 — Travis (agent): the hardcoded basketball phase arrays are gone from every server path
-
-Golf's live attempt path used to render zero key-frame stills, silently, and still mark the
-attempt `processing_status='complete'`. The cause was a phase list written as a TypeScript
-literal in several files — `const PHASES: Phase[] = ['setup', 'dip', 'release', 'followThrough']`
-— while `Phases` itself is `Record<string, number>`, per-skill data. Every `phases[phase]` lookup
-for golf was therefore `undefined`.
-
-**Every one of those literals is deleted. The phase list is now derived from the resolved
-`phases` object at each site — `Object.keys(extraction.key_frames)`, or the equivalent parameter.**
-That is deliberately not the skill's declared `phaseOrder`: it is the set detection actually
-resolved, so a phase a skill declares but detection failed to resolve never has a still requested
-for it. No skill id is branched on anywhere, and no new plumbing or HTTP shape change was needed —
-every call site already had the object in hand.
-
-**What this means for you: the handoff doc listed five files. There were seven.** Two more
-production sites had the identical literal and are on the same live attempt path:
-
-- `api/src/routes/attempts.ts` — `mintStillUploadUrls` minted basketball's four signed UPLOAD
-  urls regardless of skill. The app iterates the keys of that response to decide what to PUT, so
-  golf's four stills would have gone to four basketball paths nothing reads back.
-- `api/src/media.ts` — `stillUrlsFor` signed basketball's four rendered-still paths on every
-  attempt/reference detail response, so a golf attempt's real stills were never signed at all.
-
-Both take the resolved phases now (`result.phases` from the analysis just run;
-`extraction.key_frames` for the read paths). If you go looking for the "five files", it is seven,
-and they are all done. The remaining `PROTECTED_TEST_DEFAULT_PHASES` in `pipeline/src/keyEvents.ts`
-is a deliberate, documented fallback and was not touched.
-
-**Two places now throw where they used to produce nothing.** `renderKeyFrameStills` throws when
-the extraction resolved no phases at all, and `extractPhaseStills` (app) throws for the same case.
-Previously both produced an empty result with no error — `extractPhaseStills` in particular
-computed `(undefined / fps) * 1000` and handed four `NaN` timestamps straight across the bridge
-into the native extractor. The app's submit handler already catches and shows its upload error, so
-this surfaces rather than crashing a screen.
-
-Second, smaller item, also done: `validateSkill` (`skill-registry/src/load.ts`) now checks
-`drillCatalog` entry shape — each entry an object with string `name`/`why`/`how` and a
-`fixes: string[]`. That was the one remaining place `toCoachSkillConfig`'s
-`unknown[] -> CoachDrillSpec[]` cast could be false at runtime; a drill missing `fixes` threw in
-`coach/src/fallback.ts:55` at `d.fixes.some(...)`, after the Claude call was already paid for.
-Both real skill files already satisfy it (basketball's six drills carry all four fields, golf's
-catalog is empty), so this was latent, not live.
-
-Verified: `pipeline` 237, `coach` 24, `skill-registry` 32, `reference-bands` 14, `api` 23,
-`workers` 18, `scripts` 40, `app` 19, `supabase-client` 7 — all passing.
-`npm run typecheck --workspace pipeline` and `npm run check-state --workspace scripts` clean.
-`npx tsc --noEmit` clean for `workers`, `scripts`, `app`, `devtools/review`; `api` still fails on
-the one pre-existing `VideoClipRow.source` error in `api/test/attempts.test.ts:13` (commit
-`54e5216`, Aug 9) and nothing else.
-
-Every new test was watched failing first. The golf cases failed with exactly the reported
-signature: four `frame undefined not detected, skipping still` warnings and zero uploads in
-`renderKeyFrameStills`, and four literal `NaN` timestamps out of `extractPhaseStills`. The
-index-pairing test in `scripts/test/renderKeyFrameStills.test.ts` was additionally mutation-checked
-— changing `phaseNames[i]` to `phaseNames[0]` in the failure report kills it.
-
-**Still not proven: a real golf attempt end to end through the live app.** That is unchanged and
-still blocked on the `app/` binary (STATE.md § Blocked). `devtools/review` has no test suite at
-all — only `tsc --noEmit -p devtools/review`, which is clean — so its three call sites are
-typecheck-verified, not test-verified. **Out of scope, deliberately:** `PHASE_LABEL` in
-`app/components/AttemptComparisonCard.tsx`. `PhaseDecl` has no `label` field, so there is nothing
-in the data model to replace it with; it degrades to the raw phase id, so golf renders
-"address / top / impact / finish". Unpolished, not wrong.
-
----
-
----
-
-## 2026-08-27 — Travis (agent): coach's basketball literals gone — golf produces real coaching
-
-The plan named in ADR 0016 scope item 5 landed: `coach/src/contract.ts`'s hardcoded
-`PHASE_ORDER`/`METRIC_INFO` tables are deleted. `SkillConfig`/`SkillContent` now carry
-`phaseOrder` and `metrics` off the skill's own declaration, and `toCoachSkillConfig` is the one
-converter from skill-registry's shape to coach's — so a fourth caller can't forget the fields the
-way `app/lib/metricInfo.ts` used to drift as a hand-synced duplicate.
-
-**Same behavior change everywhere: unknown phase or metric now throws instead of yielding empty
-feedback.** `groupDiffByPhase` used to filter a diff against the basketball-literal phase order
-and silently drop anything that didn't match — which is exactly how an ingested golf attempt
-produced an empty `perPhaseFeedback` with no error at all. It now throws if the diff names a
-phase the skill doesn't declare. `metricInfoFor` throws the same way on an undeclared metric.
-Proved this actually would have caught the original bug: fed `groupDiffByPhase` a golf diff with
-basketball's hardcoded phase order (`['setup','dip','release','followThrough']`) and it threw
-`"diff contains phase \"address\", which is not in the skill's phaseOrder [...]"` — a different
-failure mode than before (loud throw, not silent empty output), which is the point.
-
-**What this means for you:** there are TWO production callers, and they differ in what they are
-fed. Server-side, `coach/src/index.ts:35` is the only one, and all three `generateFeedback` callers
-(workers/coachWorker.ts, devtools/review/server.ts, scripts/analyzeAttempt.ts) pass a
-freshly-computed diff, never a stored one - `devtools/review` reads a stored diff only for
-`inBandSummary`, which never calls `groupDiffByPhase`. **But the app has its own copy**
-(`app/lib/metricInfo.ts`), called from `AttemptComparisonCard.tsx:86` with `attempt.diffs`, which
-`api/src/routes/attempts.ts:93-118` reads straight out of stored `attempt_evaluations.diffs`. So the
-app IS the stored-row replay path, and it is exactly where the band-freeze hazard below lands. `app/`
-has no ErrorBoundary, so a throw there takes the whole session screen, not just the one card.
-
-**The real hazard is upstream, in `alignAndDiff` (`pipeline/src/diff.ts:89`), not in
-`groupDiffByPhase` at all.** Each `MetricDiff.phase` comes from `band.phase` - the stored
-`reference_bands.metrics` row, frozen at band-build time. Nothing revalidates a band against the
-current skill file. Rename or drop a phase in a skill file after its band already exists, and every
-subsequent attempt for that skill throws inside `coachWorker` (the diff still carries the old phase
-name) and lands in `processing_status='error'` - not a mismatched-diff edge case, a normal-looking
-skill-file edit that quietly breaks every future attempt until someone rebuilds the band. If you
-edit a skill file's `phases`/`phaseOrder` after its reference band exists, rebuild the band in the
-same change.
-
-`npm test --workspace coach` → 24 passing (22 before, +2 new: `golfCoaching.test.ts` asserts
-golf's 5 real metrics group into 3 non-empty phases — `finish` correctly has none, that's not the
-bug — and that fallback coaching text names golf's actual metric labels). Basketball's coaching
-output is unchanged; no test assertions there moved. Not done: an actual attempt through the live
-app — `app/` binary is still blocked (see STATE.md § Blocked), so this is coach-layer-verified
-only, not end-to-end-app-verified.
-
----
-
----
-
-## 2026-08-26 — Travis (agent): skill registry #11 steps 6-8, golf authored (NOT ingested)
-
-Ten tasks, all on `main`, `5498953..HEAD`. Golf is a real skill now. Its reference band is not.
-
-**The two entrypoints finally take a skill.** `analyzeAttempt` and `analyzeReferenceClip` had no
-skill parameter — the leftover that blocked every non-basketball skill. They take an optional one
-now, and api/app/scripts pass it. Widening them immediately exposed a live bug: `analyzeAttempt`
-passed a hardcoded `'wristYImage'` to `checkReleaseIsRaise`, but the real basketball skill file
-declares that signal as `wristY`, and that function *throws* on a missing key. Every real attempt
-would have 500'd. Neither test suite could see it — `analyzeAttempt.test.ts` never passed a 4th
-argument, and `api/test/attempts.test.ts` `vi.mock`s `pipeline` out entirely. The arm-raise check is
-now opt-in per skill via `validity.armRaiseSignal`; a skill that omits it doesn't get the gate, which
-is right, because "we didn't see your shooting arm rise into a release" is basketball semantics.
-
-**Golf needed two new phase strategies, and the reason matters.** A global extremum is NOT a usable
-anchor for golf. Hand height (up-positive) has two maxima (top, finish) and two minima (address, impact), and
-which of each pair is more extreme is not stable across golfers — measured over five real
-down-the-line clips, top and finish separate by as little as 0.014 normalized units and **invert
-outright** on one clip. Any anchor comparing two extrema's magnitudes is a coin flip. So golf
-anchors on `initial_plateau` (the still period at the start) and walks forward with
-`nearest_local_extremum_forward`. That resolves all 8 phase frames on both committed fixtures to
-within 0 frames of hand-read ground truth.
-
-**`SMOOTHING_WINDOW = 9` is basketball's number, not a universal one.** It was sized for a ~1.7s free
-throw at 24fps. On golf it mislocates phases on 3 of 4 clips — at window 9 one clip collapses
-address/top/impact onto frames 216/217/220. Measured sweep: 9 → 1/4 correct, 13 → 1/4, 17 → 3/4,
-21/25/31/41 → 4/4. It is now a declarable strategy param defaulting to 9; golf declares 25.
-
-**Also new, and reusable:** two-phase displacement metrics (`baselinePhase`/`normalizeBy`) for
-"how far did this landmark move between phase A and B"; `holdFrom`, replacing a hardcoded
-`phases.release` that would have crashed any skill without a release phase; `bilateral_symmetric`
-laterality with a `not_applicable` margin basis, for skills that measure only centre-line landmarks.
-
-**`finishHold` was deliberately dropped** from golf's metric set. It needs hold semantics on an
-up-positive signal and there is no ground truth to tune `dropMargin` against. The machinery
-(`holdFrom`/`holdDirection`) exists, so adding it later is a JSON edit.
-
-**The mixed-view band warning is advisory and you should not trust it.** It fires when a band pools
-clips across camera classifications, which is a real hazard — but `canonical_yaw_degrees` is a
-whole-clip average of the shoulder vector, and a golf swing rotates ~350°. On a real clip the
-address frame reads perfectly sagittal while the whole-clip average reads coronal. The warning says
-so in its own text. **`rebuildReferenceBand` now takes an optional `referenceView` in
-`RebuildOptions`** — if you call it directly, note the signature changed. When you pass the
-skill's declared view it also warns when the clips' majority classification disagrees with the
-declaration, not just when clips disagree with each other; the unanimous-misclassification case
-used to pass silently. A null `canonical_yaw_degrees` is now its own excluded bucket rather than
-being read as 0 (coronal). Per-phase classification is the real fix and is #40's territory; no issue is
-open for it yet.
-
-**Separately, two bugs in the Mac reference harness.** It hardcoded `DEFAULT_FPS = 24.0`, correct
-while every clip came from Flow at 24fps — the first 30fps YouTube clip made it report 24 for a clip
-everything else agrees is 30. Landmarks were unaffected (mean divergence vs Python 0.0018
-normalized) which is exactly what kept it quiet, but fps feeds `frameTimestampMs`, every `unit: "s"`
-metric and `fixed_offset_after`. It now probes `AVAssetTrack.nominalFrameRate` and throws rather
-than defaulting. And `iosExtraction.ts` built with `-destination ...,id=<udid>`, which xcodebuild
-refuses when its bundled SDK is newer than any installed Simulator runtime (Xcode 16.2 / iOS 18.2
-SDK, only 17.2 installed) — it names the OS explicitly now.
-
-### What this means for you
-
-- **Nothing you own broke.** Basketball's output is byte-identical throughout; the golden fixture and
-  both protected `keyEvents` test files are untouched. `pipeline` is 235 green.
-- **For tennis (#22), the vocabulary is bigger than it was.** A serve is plausibly
-  `initial_plateau` → forward walks, same shape as golf. Two limits you will hit that golf did not:
-  measurements see exactly one frame (no velocity/derivative signals are expressible), and laterality
-  is either "one dominant limb" or "no side" — there is no way to say the tossing arm and the racket
-  arm do different jobs. ADR 0016 names these and two others explicitly.
-- **If you re-derive a band, you may see a new warning.** It is advisory; see above.
-- **Golf is ingested — 5/5 clips, band from 5 (meets the floor).** iOS-extracted phases match the
-  Python analysis within 1-5 frames on every clip, including the slow-motion one. Two things cost
-  real time getting there, both worth knowing before you ingest tennis:
-  - **Run it from `scripts/`**, not the repo root — `npm run ingest-references-ios` doesn't resolve
-    from root. `cd scripts && npx tsx ingestReferencesIOS.ts <skill> [--reextract]`.
-  - **Xcode 16.2 ships an iOS 18.2 SDK but no matching simulator runtime**, and with only an older
-    runtime installed `xcodebuild` resolves destinations *intermittently* — 4 of 5 clips failed the
-    first pass, 2 the next. `xcodebuild -downloadPlatform iOS` (installs 18.3, several GB) fixes it
-    permanently; before that `-showdestinations` listed nothing eligible, after it lists everything.
-  - **A clip that uploaded but failed extraction is skipped forever.** `ingestReferencesIOS.ts:125`
-    treats an existing `video_clips` row as "already ingested" and archives the clip — but upload and
-    extraction are separate steps, so a partial failure leaves an orphaned row, no `pose_extraction`,
-    and the clip moved out of the inbox. Recover by moving it back from `reference-archive/` and
-    passing `--reextract`. The real fix is to key that check on a `pose_extractions` row instead.
-  - The mixed-view warning fires on golf (2 clips read coronal, 3 sagittal) and is a **false alarm**:
-    `rory-0s-7s` reads -32.0° averaged over the clip but -98.13° at the address frame, i.e. sagittal.
-    That is the #40 artifact, not a screening failure. Confirm by eye, per the warning's own text.
-
-Keep entries short enough to read in under a minute. If an entry needs more than that,
-the detail belongs in `docs/` and the entry should link to it.
-
-**The section that matters most is "What this means for you."** Everything else can be
-reconstructed from `git log`. That part cannot.
-
-For "what is true right now" rather than "what changed", read `STATE.md` instead.
-
-<!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->

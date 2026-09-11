@@ -1,0 +1,84 @@
+# Project configuration for `oshmuikxslystkvdomff` (Shazam for Skills).
+#
+# ⚠️ READ BEFORE RUNNING `supabase config push`.
+#
+# This file is not a partial override. `config push` sends EVERY setting it
+# manages, and any key absent here is pushed as the CLI's own LOCAL-DEVELOPMENT
+# default - it does not leave the remote value alone. That is not theoretical:
+# on 2026-09-11 this file declared only `project_id`, the two `[functions.*]`
+# blocks and `enable_anonymous_sign_ins`, and a push silently rewrote the live
+# project - it dropped `pgmq_public` from the exposed API schemas (which broke
+# the coach worker's queue reads, see ADR 0019), turned off TOTP enrolment and
+# email confirmations, cut the email OTP from 8 digits to 6, and dropped the
+# email rate limit from one minute to one second.
+#
+# It also applies WITHOUT PROMPTING when the CLI detects it is being run by an
+# agent (`--agent auto`, the default). There is no `config pull` in CLI 2.111.0.
+#
+# Two rules follow:
+#   1. Preview first, always: `supabase config push --agent no` and answer no.
+#      Never run `config push` without reading its diff.
+#   2. Every value below is the live project's real value. If you change the
+#      project in the dashboard, change it here too, or the next push reverts
+#      it. `docs/DEPLOYMENT.md` § Deployment sequence step 3 has the details.
+#
+# For a single setting, prefer a one-field Management API PATCH over a push.
+
+project_id = "shazam-for-skills"
+
+# Both functions authenticate inside the handler: user access tokens for the
+# API and a separate server-only secret for the worker. This also allows
+# public health/session routes and supports current Auth signing keys.
+[functions.api]
+verify_jwt = false
+entrypoint = "./functions/api/dist/index.js"
+
+[functions.coach-worker]
+verify_jwt = false
+entrypoint = "./functions/coach-worker/dist/index.js"
+
+[api]
+# `pgmq_public` is Supabase's PostgREST wrapper for the Queues integration.
+# Nothing in this repo depends on it any more - `QueueStore` goes through
+# `public.queue_send` / `queue_read` / `queue_archive` (ADR 0019) precisely so
+# it cannot - but it is exposed on this project and removing it is a real
+# change to the project's API surface, not a cleanup. Leave it.
+schemas = ["public", "graphql_public", "pgmq_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[auth]
+site_url = "http://localhost:3000"
+additional_redirect_urls = []
+jwt_expiry = 3600
+enable_refresh_token_rotation = true
+refresh_token_reuse_interval = 10
+enable_manual_linking = false
+enable_signup = true
+# The only deliberate difference from the project's pre-2026-09-11 state. The
+# hosted API issues anonymous sessions from `/v1/auth/anonymous`; without this
+# every attempt route 401s. See docs/DEPLOYMENT.md § Deployment sequence step 3.
+enable_anonymous_sign_ins = true
+minimum_password_length = 6
+
+[auth.email]
+enable_confirmations = true
+double_confirm_changes = true
+secure_password_change = false
+# Signup-abuse controls. Anonymous sign-ins are on, so these matter more here
+# than they would on a closed project: "1s" and a 6-digit OTP are the CLI's
+# local-dev defaults and are not appropriate for a live project.
+max_frequency = "1m0s"
+otp_length = 8
+otp_expiry = 3600
+
+[auth.mfa]
+max_enrolled_factors = 10
+
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
+
+[auth.mfa.phone]
+enroll_enabled = false
+verify_enabled = false

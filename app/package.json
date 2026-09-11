@@ -12,6 +12,7 @@
     "expo-image-picker": "~57.0.8",
     "expo-linking": "~57.0.5",
     "expo-router": "~57.0.11",
+    "expo-secure-store": "57.0.1",
     "expo-status-bar": "~57.0.1",
     "expo-video": "~57.0.2",
     "pipeline": "0.1.0",

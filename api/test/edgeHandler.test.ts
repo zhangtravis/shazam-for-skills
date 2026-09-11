@@ -1,0 +1,103 @@
+import Fastify from 'fastify';
+import { describe, it, expect, vi } from 'vitest';
+import { createEdgeHandler, type EdgeHandlerDependencies } from '../src/edgeHandler';
+
+function setup(overrides: Partial<EdgeHandlerDependencies> = {}) {
+  const auth = {
+    verifyAccessToken: vi.fn().mockResolvedValue('user-one'),
+    createAnonymousSession: vi.fn().mockResolvedValue({ access_token: 'access', refresh_token: 'refresh', expires_at: 123 }),
+    refreshSession: vi.fn().mockResolvedValue({ access_token: 'new', refresh_token: 'new-refresh', expires_at: 456 }),
+    consumeApiQuota: vi.fn().mockResolvedValue(true),
+  };
+  const deps: EdgeHandlerDependencies = { auth, allowedOrigins: ['https://app.test'],
+    createServer: vi.fn(userId => {
+      const server = Fastify();
+      server.get('/v1/attempts', async req => ({ userId, query: req.query }));
+      server.post('/v1/attempts', async req => req.body);
+      server.post('/v1/attempts/id/submit-extraction', async () => ({ status: 'analyzing' }));
+      server.get('/v1/broken', async () => { throw new Error('secret database address'); });
+      return server;
+    }), wakeWorker: vi.fn().mockResolvedValue(undefined), waitUntil: vi.fn(), ...overrides };
+  const handler = createEdgeHandler(deps);
+  const request = (path: string, init: RequestInit = {}) => handler(new Request(`https://project.supabase.co/functions/v1/api${path}`, {
+    ...init, headers: { authorization: 'Bearer token', ...init.headers },
+  }));
+  return { deps, auth, request, handler };
+}
+
+describe('hosted API boundary', () => {
+  it('preserves route prefix, query and verified identity', async () => {
+    const { request, auth } = setup();
+    const response = await request('/v1/attempts?skill=golf');
+    expect(await response.json()).toEqual({ userId: 'user-one', query: { skill: 'golf' } });
+    expect(auth.verifyAccessToken).toHaveBeenCalledWith('token');
+    expect(response.headers.get('cache-control')).toBe('no-store');
+  });
+  it('rejects missing and invalid credentials before constructing the server', async () => {
+    const { request, deps, auth } = setup();
+    expect((await request('/v1/attempts', { headers: { authorization: '' } })).status).toBe(401);
+    auth.verifyAccessToken.mockResolvedValue(null);
+    expect((await request('/v1/attempts')).status).toBe(401);
+    expect(deps.createServer).not.toHaveBeenCalled();
+  });
+  it('forwards JSON and enforces persisted write quotas', async () => {
+    const { request, auth } = setup();
+    const init = { method: 'POST', body: JSON.stringify({ skill: 'golf' }), headers: { 'content-type': 'application/json' } };
+    expect(await (await request('/v1/attempts', init)).json()).toEqual({ skill: 'golf' });
+    expect(auth.consumeApiQuota).toHaveBeenCalledWith('user-one', 'attempt');
+    auth.consumeApiQuota.mockResolvedValue(false);
+    expect((await request('/v1/attempts', init)).status).toBe(429);
+  });
+  it('rejects a streamed oversized request even without a content length', async () => {
+    const { request, deps } = setup();
+    const response = await request('/v1/attempts', { method: 'POST', body: 'x'.repeat(16 * 1024 * 1024 + 1) });
+    expect(response.status).toBe(413);
+    expect(deps.createServer).not.toHaveBeenCalled();
+  });
+  it('wakes the worker after accepted extraction submission', async () => {
+    const { request, deps } = setup();
+    expect((await request('/v1/attempts/id/submit-extraction', { method: 'POST' })).status).toBe(200);
+    expect(deps.wakeWorker).toHaveBeenCalledOnce();
+    expect(deps.waitUntil).toHaveBeenCalledOnce();
+  });
+  it('keeps a queued submission successful when worker wake-up fails', async () => {
+    const { request, deps } = setup({ wakeWorker: vi.fn().mockRejectedValue(new Error('offline')) });
+    expect((await request('/v1/attempts/id/submit-extraction', { method: 'POST' })).status).toBe(200);
+    await expect(vi.mocked(deps.waitUntil).mock.calls[0][0]).resolves.toBeUndefined();
+  });
+  it('never returns internal route errors to the caller', async () => {
+    const response = await setup().request('/v1/broken');
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain('secret database');
+  });
+  it('allows health and preflight without user credentials and restricts browser origins', async () => {
+    const { request } = setup();
+    expect((await request('/health', { headers: { authorization: '' } })).status).toBe(200);
+    const response = await request('/v1/attempts', { method: 'OPTIONS', headers: { authorization: '', origin: 'https://app.test' } });
+    expect(response.status).toBe(204);
+    expect(response.headers.get('access-control-allow-origin')).toBe('https://app.test');
+    expect((await request('/health', { headers: { origin: 'https://evil.test' } })).headers.has('access-control-allow-origin')).toBe(false);
+  });
+  it('creates and refreshes sessions with bounded validated bodies', async () => {
+    const { request, auth } = setup();
+    expect((await request('/v1/auth/anonymous', { method: 'POST' })).status).toBe(200);
+    expect(auth.createAnonymousSession).toHaveBeenCalledOnce();
+    expect((await request('/v1/auth/refresh', { method: 'POST', body: '{' })).status).toBe(400);
+    expect((await request('/v1/auth/refresh', { method: 'POST', body: '{}' })).status).toBe(400);
+    expect((await request('/v1/auth/refresh', { method: 'POST', body: JSON.stringify({ refresh_token: 'old' }) })).status).toBe(200);
+    expect(auth.refreshSession).toHaveBeenCalledWith('old');
+    expect((await request('/v1/auth/anonymous', { method: 'POST', body: 'x'.repeat(4097) })).status).toBe(413);
+    expect((await request('/v1/auth/anonymous')).status).toBe(405);
+  });
+  it('surfaces provider failures without leaking credentials', async () => {
+    const { request, auth } = setup();
+    auth.createAnonymousSession.mockRejectedValue(new Error('provider credential leak'));
+    const res = await request('/v1/auth/anonymous', { method: 'POST' });
+    expect(res.status).toBe(503);
+    expect(await res.text()).not.toContain('credential');
+    auth.createAnonymousSession.mockRejectedValue(Object.assign(new Error('rate limited'), { statusCode: 429 }));
+    expect((await request('/v1/auth/anonymous', { method: 'POST' })).status).toBe(429);
+    auth.refreshSession.mockRejectedValue(Object.assign(new Error('bad refresh'), { statusCode: 401 }));
+    expect((await request('/v1/auth/refresh', { method: 'POST', body: JSON.stringify({ refresh_token: 'old' }) })).status).toBe(401);
+  });
+});

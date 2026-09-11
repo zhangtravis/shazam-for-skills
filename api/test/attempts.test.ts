@@ -14,6 +14,8 @@ function makeClip(overrides: Partial<VideoClipRow> = {}): VideoClipRow {
     id: 'clip-1',
     skill: 'basketball-free-throw',
     role: 'attempt',
+    source: null,
+    generation: null,
     label: null,
     storage_path: 'basketball-free-throw/attempt/123.mp4',
     user_id: null,
@@ -67,7 +69,7 @@ function makeStore(overrides: Partial<Record<keyof SupabaseStore, unknown>> = {}
     listSkills: vi.fn().mockResolvedValue(['basketball-free-throw']),
     getReferenceBand: vi.fn().mockResolvedValue(null),
     getVideoClips: vi.fn().mockResolvedValue([]),
-    createPoseExtraction: vi.fn().mockResolvedValue({ id: 'extraction-1' }),
+    createPoseExtraction: vi.fn().mockImplementation(async input => ({ id: 'extraction-1', key_frames: input.keyFrames })),
     ...overrides,
   } as unknown as SupabaseStore;
 }
@@ -213,7 +215,7 @@ describe('POST /v1/attempts/:id/submit-extraction', () => {
     const store = makeStore({
       getVideoClipById: vi.fn().mockResolvedValue(makeClip()),
       getReferenceBand: vi.fn().mockResolvedValue({ id: 'band-1', skill: 'basketball-free-throw', metrics: {}, source_extraction_ids: [], updated_at: '' }),
-      createPoseExtraction: vi.fn().mockResolvedValue({ id: 'extraction-1' }),
+      createPoseExtraction: vi.fn().mockImplementation(async input => ({ id: 'extraction-1', key_frames: input.keyFrames })),
     });
     const queue = makeQueue();
     const app = buildServer(store, queue);
@@ -234,7 +236,7 @@ describe('POST /v1/attempts/:id/submit-extraction', () => {
     const store = makeStore({
       getVideoClipById: vi.fn().mockResolvedValue(makeClip()),
       getReferenceBand: vi.fn().mockResolvedValue({ id: 'band-1', skill: 'basketball-free-throw', metrics: {}, source_extraction_ids: [], updated_at: '' }),
-      createPoseExtraction: vi.fn().mockResolvedValue({ id: 'extraction-1' }),
+      createPoseExtraction: vi.fn().mockImplementation(async input => ({ id: 'extraction-1', key_frames: input.keyFrames })),
     });
     const app = buildServer(store, makeQueue());
 
@@ -281,7 +283,7 @@ describe('POST /v1/attempts/:id/submit-extraction', () => {
     const store = makeStore({
       getVideoClipById: vi.fn().mockResolvedValue(makeClip()),
       getReferenceBand: vi.fn().mockResolvedValue({ id: 'band-1', skill: 'basketball-free-throw', metrics: {}, source_extraction_ids: [], updated_at: '' }),
-      createPoseExtraction: vi.fn().mockResolvedValue({ id: 'extraction-1' }),
+      createPoseExtraction: vi.fn().mockImplementation(async input => ({ id: 'extraction-1', key_frames: input.keyFrames })),
     });
     const app = buildServer(store, makeQueue());
 
@@ -571,4 +573,50 @@ describe('attempt diffs/coachOutput resolve per-extraction, not "latest for skil
     // Never re-derives per row when the caller already handed over the right evaluation.
     expect(store.getAttemptEvaluationByExtractionId).not.toHaveBeenCalled();
   });
+});
+
+describe('hosted submission retries', () => {
+  it('returns persisted phases for a completed attempt without analyzing a replay', async () => {
+    const store = makeStore({ getVideoClipById: vi.fn().mockResolvedValue(makeClip({processing_status:'complete'})),
+      getLatestPoseExtractionSummary: vi.fn().mockResolvedValue({...extractionFixture('saved','clip-1'), key_frames:{release:10}}) });
+    const result = await buildServer(store, makeQueue(), {hosted:true}).inject({method:'POST',url:'/v1/attempts/clip-1/submit-extraction',payload:{}});
+    expect(result.statusCode).toBe(200);
+    expect(result.json().extractionId).toBe('saved');
+    expect(Object.keys(result.json().stillUploadUrls)).toEqual(['release']);
+    expect(store.updateProcessingStatus).not.toHaveBeenCalled();
+  });
+  it('cannot invalidate an attempt another request has already queued', async () => {
+    vi.mocked(analyzeAttempt).mockReturnValue({valid:false,validity:{valid:false}} as any);
+    const store = makeStore({getVideoClipById:vi.fn().mockResolvedValue(makeClip()),
+      getReferenceBand:vi.fn().mockResolvedValue({metrics:{}}),
+      updateSubmissionFailure:vi.fn().mockResolvedValue(false),
+      getLatestPoseExtractionSummary:vi.fn().mockResolvedValue({...extractionFixture('saved','clip-1'),key_frames:{release:10}})});
+    const result = await buildServer(store,makeQueue(),{hosted:true}).inject({method:'POST',url:'/v1/attempts/clip-1/submit-extraction',payload:{skill:'basketball-free-throw',landmarks:[]}});
+    expect(result.statusCode).toBe(200); expect(result.json().status).toBe('analyzing');
+    expect(store.updateProcessingStatus).not.toHaveBeenCalled();
+    expect(store.updateSubmissionFailure).toHaveBeenCalledWith('clip-1','invalid',{valid:false});
+  });
+  it('rejects a skill switch before changing state', async () => {
+    const store=makeStore({getVideoClipById:vi.fn().mockResolvedValue(makeClip())});
+    const result=await buildServer(store,makeQueue(),{hosted:true}).inject({method:'POST',url:'/v1/attempts/clip-1/submit-extraction',payload:{skill:'golf-iron-swing',landmarks:[]}});
+    expect(result.statusCode).toBe(400);expect(store.updateProcessingStatus).not.toHaveBeenCalled();
+  });
+});
+
+it('atomically persists hosted submissions and signs the persisted phases returned on retry', async () => {
+  vi.mocked(analyzeAttempt).mockReturnValue({ valid: true, side: 'right', fps: 30,
+    phases: { setup: 1, release: 20 }, metrics: {}, canonicalYawDegrees: 0 } as any);
+  const store = makeStore({
+    getVideoClipById: vi.fn().mockResolvedValue(makeClip()),
+    getReferenceBand: vi.fn().mockResolvedValue({ metrics: {} }),
+    submitExtractionAndEnqueue: vi.fn().mockResolvedValue({ id: 'saved', key_frames: { release: 10 } }),
+  });
+  const queue = makeQueue();
+  const response = await buildServer(store, queue, { hosted: true }).inject({ method: 'POST',
+    url: '/v1/attempts/clip-1/submit-extraction', payload: { skill: 'basketball-free-throw', landmarks: [] } });
+  expect(response.statusCode).toBe(200);
+  expect(store.submitExtractionAndEnqueue).toHaveBeenCalledWith(expect.objectContaining({ clipId: 'clip-1' }));
+  expect(Object.keys(response.json().stillUploadUrls)).toEqual(['release']);
+  expect(queue.send).not.toHaveBeenCalled();
+  expect(store.createPoseExtraction).not.toHaveBeenCalled();
 });

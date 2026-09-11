@@ -1,4 +1,4 @@
-# Shazam for Skills app
+# Skill Issue app
 
 The Expo app keeps the existing two-screen flow: Record (camera, library,
 preview, analysis and upload), then Sessions (processing, comparisons and
@@ -10,6 +10,21 @@ filming. It is disabled during recording or without camera permission, and
 retaking a clip keeps the selected camera. Framing guidance asks for the body
 parts involved in the movement, including hands, rather than requiring a
 full-body shot. This copy change does not add new analysis models or skills.
+
+## Name and mark
+
+The app is **Skill Issue** (`name` in `app.config.js`). The icon is a measured limb,
+the reference limb it should have matched, and the joint they pivot on; the gap
+between limb and joint makes the pair read as an exclamation mark. `StudioHeader`
+redraws the same geometry at 34 px beside the `skill issue` wordmark, and
+`components/studio.test.tsx` asserts the two names stay equal.
+
+Sources, variants, the regeneration command and the Apple guidance behind each
+decision are in [`assets/icon/README.md`](assets/icon/README.md).
+
+The rename changed the display name only. `slug`, `scheme`, `bundleIdentifier` and
+the Android `package` are unchanged on purpose — they are the app's identity to
+Expo Application Services (EAS), the App Store and every installed build.
 
 ## Run the UI demo
 
@@ -29,6 +44,15 @@ an attempt to inspect its frames, measurements, coaching and drills. Both
 servers run from this checkout, so these ports can coexist with another
 agent's development servers. If the ports are occupied, change the API port
 and its matching `EXPO_PUBLIC_API_URL`, or the Expo `--port`.
+
+Local API URLs remain unauthenticated by default. A hosted Supabase Edge
+Function URL ending in `.supabase.co/functions/v1/api` automatically uses an
+anonymous account issued by the API. Set `EXPO_PUBLIC_API_AUTH=anonymous` to
+enable the same flow for another hosted URL. The app keeps the access token in
+memory and stores only its refresh token and expiry: iOS and Android use Expo
+SecureStore, while web uses per-tab `sessionStorage`. An invalid or corrupt
+saved session is surfaced as an error rather than silently creating a new
+identity and losing access to earlier attempts.
 
 The demo reads the existing backend. It does not seed data, substitute
 fixtures, or generate sample feedback. Missing frames remain visibly missing;

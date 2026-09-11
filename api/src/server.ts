@@ -14,17 +14,19 @@ import { registerReferenceRoutes } from './routes/referenceClips.js';
  * docs/decisions/0010-api-workers-interim-scope.md. CORS is wide open for
  * the same reason (this only ever runs on a developer's own machine today).
  */
-export function buildServer(store: SupabaseStore = new SupabaseStore('service'), queue: QueueStore = new QueueStore()): FastifyInstance {
+export interface ServerOptions { hosted?: boolean; }
+
+export function buildServer(store: SupabaseStore = new SupabaseStore('service'), queue: QueueStore = new QueueStore(), options: ServerOptions = {}): FastifyInstance {
   // Fastify's 1 MiB default body limit stays the server-wide rule. Exactly
   // one route legitimately needs more and raises it for itself - see
   // routes/attempts.ts's SUBMIT_EXTRACTION_BODY_LIMIT_BYTES.
-  const app = Fastify({ logger: process.env.NODE_ENV !== 'test' });
+  const app = Fastify({ logger: !options.hosted && process.env.NODE_ENV !== 'test' });
 
-  app.register(cors, { origin: true });
+  if (!options.hosted) app.register(cors, { origin: true });
 
   app.get('/health', async () => ({ ok: true }));
 
-  registerAttemptRoutes(app, store, queue);
+  registerAttemptRoutes(app, store, queue, options);
   registerSkillRoutes(app, store);
   registerReferenceRoutes(app, store);
 

@@ -63,7 +63,7 @@ async function requestCoaching(
   opts: GenerateFeedbackOptions,
   priorFlaws: string[] | null,
 ): Promise<CoachOutput> {
-  const client: CoachClient = opts.client ?? new Anthropic();
+  const client: CoachClient = opts.client ?? new Anthropic({ apiKey: opts.apiKey, timeout: opts.timeoutMs ?? 45_000, maxRetries: 0 });
   const tool = buildCoachTool(
     grouped.map((g) => g.phase),
     opts.skill.drills.map((d) => d.name),
@@ -81,7 +81,7 @@ async function requestCoaching(
     ],
     tools: [tool],
     tool_choice: { type: 'tool', name: 'submit_coaching' },
-  });
+  }, { signal: opts.signal });
 
   // Sonnet 5's safety classifiers return HTTP 200 with stop_reason "refusal";
   // treat it like any other failure and degrade to the fallback path.

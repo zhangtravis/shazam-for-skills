@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import StudioHeader from './StudioHeader';
 import CaptureGuide from './CaptureGuide';
 import SkillPicker, { skillLabel } from './SkillPicker';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import appConfig from '../app.config.js';
 
 const { push, dismissTo, listSkills } = vi.hoisted(() => ({ push: vi.fn(), dismissTo: vi.fn(), listSkills: vi.fn() }));
 // jsdom does not run CSS transitions; retain the real modal and skip only its animation.
@@ -17,6 +20,24 @@ vi.mock('../lib/api', () => ({ listSkills }));
 
 beforeEach(() => { vi.clearAllMocks(); listSkills.mockResolvedValue(['basketball-free-throw', 'golf-iron-swing']); });
 afterEach(cleanup);
+
+describe('brand', () => {
+  // The header wordmark and the installed app name are one brand. Nothing else
+  // asserts the rename, so without this a future rename lands in app.config.js
+  // and leaves the header saying something different for a release or two.
+  it('carries the same name as the installed app', () => {
+    render(<StudioHeader active="record" />);
+    expect(screen.getByLabelText(appConfig.name)).toBeTruthy();
+    expect(appConfig.name).toBe('Skill Issue');
+  });
+  it('ships every icon variant the app config points at', () => {
+    const icon = appConfig.ios.icon;
+    for (const p of [appConfig.icon, icon.light, icon.dark, icon.tinted,
+                     appConfig.android.adaptiveIcon.foregroundImage, appConfig.web.favicon]) {
+      expect(existsSync(resolve(__dirname, '..', p))).toBe(true);
+    }
+  });
+});
 
 describe('studio navigation', () => {
   it('opens the existing session route with the chosen skill', () => {

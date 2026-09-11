@@ -27,6 +27,7 @@ function makeExtraction() {
 
 function makeStore(overrides: Partial<Record<keyof SupabaseStore, unknown>> = {}): SupabaseStore {
   return {
+    getAttemptEvaluationByExtractionId: vi.fn().mockResolvedValue(null),
     getPoseExtractionById: vi.fn().mockResolvedValue(makeExtraction()),
     getReferenceBand: vi.fn().mockResolvedValue({ id: 'band-1', skill: 'basketball-free-throw', metrics: {}, source_extraction_ids: [], updated_at: '' }),
     getLatestAttemptEvaluationForSkill: vi.fn().mockResolvedValue(null),
@@ -115,11 +116,11 @@ describe('processEvaluateJob', () => {
     );
   });
 
-  it('does nothing (not even an error status) when the extraction itself is missing - not this job\'s attempt to fail', async () => {
+  it('records a terminal error when the extraction is missing', async () => {
     const store = makeStore({ getPoseExtractionById: vi.fn().mockResolvedValue(null) });
 
     await processEvaluateJob(store, job);
 
-    expect(store.updateProcessingStatus).not.toHaveBeenCalled();
+    expect(store.updateProcessingStatus).toHaveBeenCalledWith('clip-1', 'error', 'Job extraction/clip mismatch');
   });
 });

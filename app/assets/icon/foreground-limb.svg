@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Foreground layer 2: the measured limb and its joint, in telestrator yellow
+       (#FFD447 from theme.ts) - the same colour the workers draw skeletons in, so
+       the icon and the app's annotations mean the same thing. The gap between limb
+       and joint is what makes the pair read as an exclamation mark. -->
+  <line x1="472" y1="300" x2="472" y2="568"
+        stroke="#FFD447" stroke-width="116" stroke-linecap="round"/>
+  <circle cx="472" cy="720" r="62" fill="#FFD447"/>
+</svg>

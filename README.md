@@ -4,8 +4,8 @@ Record a video of someone attempting a physical skill; a pose model tracks
 their joints, and the pipeline compares the measured form against a
 gold-standard reference, frame by frame.
 
-**Current scope: pipeline, coaching, data layer, a real API/worker pair, and
-an Expo app with a redesigned recording studio and film room — minus auth.**
+**Current scope: pipeline, coaching, data layer, a real application programming interface (API)/worker pair, and
+an Expo app with a redesigned recording studio and film room.**
 See `docs/ARCHITECTURE.md` for what's here
 and `docs/decisions/0010-api-workers-interim-scope.md` for exactly what's
 real vs. a named interim stand-in.
@@ -15,6 +15,29 @@ navigation, responsive layouts and larger frame comparisons. Recording includes
 a front/back camera button and framing guidance for the relevant body parts,
 including hands. See the
 [app README](app/README.md) for the isolated UI demo and verification steps.
+
+## Hosting the backend
+
+**The backend is deployed and live** on Supabase project `oshmuikxslystkvdomff` as
+two Edge Functions, `api` and `coach-worker`, with anonymous account sessions,
+owner-scoped attempt history, a durable coaching worker, and a `pg_cron` recovery
+schedule. Base URL: `https://oshmuikxslystkvdomff.supabase.co/functions/v1/api`.
+
+[The deployment guide](docs/DEPLOYMENT.md) is the procedure - migrations, server
+secrets, Vault entries, the recovery schedule, acceptance and rollback. Live
+acceptance runs from this repo:
+
+```
+HOSTED_API_URL=https://oshmuikxslystkvdomff.supabase.co/functions/v1/api \
+  npm run hosted-acceptance --workspace scripts
+```
+
+That **mutates** the project it is pointed at (two anonymous accounts, one attempt,
+one real Anthropic call per run), which is why the URL has no default.
+
+The local API and coach launcher still work without any of this. The phone is
+deliberately still pointed at the local API: hosted builds need a new native app
+build for secure credential storage, which is blocked (see `STATE.md`).
 
 ## Start here
 
@@ -56,7 +79,7 @@ including hands. See the
    `GET /v1/skills/:id/content` serves a `definition` object -
    `frameSignals`/`phases`/`metrics`/`validity`, exactly `analyzeAttempt`'s
    fourth parameter - because `app/` runs the analysis on-device (ADR 0015)
-   and must not import `skill-registry`, which is Node-only. If you add a
+   and must not import `skill-registry`, whose default loader reads files on Node. If you add a
    field `analyzeAttempt` reads, add it to `AnalysisDefinition`
    (`api/src/routes/skills.ts`) too, or the app and the server will silently
    disagree about the same clip. Falling back to the protected defaults
@@ -115,10 +138,12 @@ There is no CI to catch a mistake for you: the GitHub Actions workflow is
 disabled while we build the MVP (see `CLAUDE.md` § CI/CD), so run the test
 command above yourself before pushing.
 
-Apply the SQL in `supabase/migrations/` (in numeric order, each one once) via
-the Supabase Studio SQL editor before running anything that touches the
-database - this project has no CLI/database-credential access configured by
-default, so migrations are applied by hand, not via `supabase db push`.
+Apply the SQL in `supabase/migrations/` (in order, each one once) before running
+anything that touches the database. The three hosting migrations are applied by
+`node --import tsx scripts/hostingMigrations.ts --apply`, which records each one
+with its history row in a single transaction; everything else is applied by hand
+via the Supabase Studio SQL editor. Never `supabase db push`: migration `0011` is
+unrelated pending cleanup that would go with it.
 
 **Do not re-run an earlier migration to "make sure" it applied.** Several are
 written to be re-runnable (`drop policy if exists` + `create policy`), which

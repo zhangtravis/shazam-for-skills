@@ -1,79 +1,72 @@
 # STATE — read this first
 
-<!-- HARD RULES (enforced by scripts/checkState.ts — run it yourself, CI is off):
-     1. This file is REWRITTEN in place, never appended to. Max 60 lines.
-     2. It holds only CURRENT state. History goes in SESSION-NOTES.md.
-     3. Nothing enters "Works today" without the command that verified it.
-     4. Never commit a conflict marker. -->
-
-**Last updated:** 2026-09-09 · Travis (agent): merged `codex/ui-redesign` into `main`. The app is
-redesigned end to end and still runs the on-device overlay flow. Phone-side rendering of both
-overlay passes remains unverified on a device.
+**Last updated:** 2026-09-11 · Travis (agent): the backend is deployed to
+Supabase and passing live acceptance. The phone is still not pointed at it.
 
 ## Works today
 
-- **The redesigned app typechecks and passes its own suite.** Shared `StudioHeader` nav, framed
-  viewfinder, front/back camera button (disabled while recording and without permission), two-up
-  phase grid past `layout.wideBreakpoint`. Verified: `app` 121 passing, `npx tsc --noEmit -p
-  app/tsconfig.json` → exit 0. Browser-reviewed to 320px; NOT verified on a device.
-- **The overlay geometry is real and shared.** `pipeline/src/overlay.ts`'s pure `buildOverlayPlan`
-  drives both rasterizers, so they cannot drift on connection lists or draw order by construction.
-  Verified: `pipeline` 244 passing.
-- **The Mac rasterizer draws real pixels from that plan** for reference-clip stills, in
-  production. Verified: `scripts` 83 passing.
-- **The Swift rasterizer typechecks** against the same plan (`swiftc -typecheck`, iOS Simulator
-  SDK, exit 0) — has not run; see Blocked.
-- **`mocapWorker.ts` and the render round trip are deleted** — the phone draws its own skeleton
-  and uploads a finished PNG (ADR 0018), asserted at the screen level in
-  `app/test/screens.test.tsx`. Recoverable from `git show f7f4229:workers/src/mocapWorker.ts`.
-- **The pending-stills contract is unit-tested behind a mocked filesystem**: `savePendingStills`
-  never throws and returns exactly what it moved; callers fall back to the pre-move path for the
-  rest. `CalloutRenderer`'s watcher latches its attempt id, so leaving `/session` cannot stop it.
-- **Extraction runs on-device via the official MediaPipe iOS SDK**, same Swift code on Mac
-  (`mac-reference-harness/`) and iPhone (`app/modules/pose-extractor`); Python deprecated.
-- **The app analyzes each skill as itself**; golf and basketball both resolve purely from JSON.
-- **A signed upload URL minted with `upsert: true` accepts a bare overwriting PUT** (the app
-  sends no `x-upsert`). Proven live: mint, PUT twice at one path, both `200 OK`. Pass 2 won't 409.
-- **Every cached reference still is re-rendered in ADR 0018's draw order.** `render-frames --
-  basketball-free-throw` → 11 extractions / 44 uploads / exit 0; `-- golf-iron-swing` → 5 / 20 /
-  0. `render-frames` and `download-references` now exit 1 on a run that did nothing
-  (`scripts/runReport.ts`).
-- Server never trusts client-computed diffs. Progressive rendering (ADR 0013), RLS reasserted
-  (#3), read paths never select `landmarks` (TOASTed, 2.73 MB/row). Migrations `0001`-`0010`
-  applied.
-- All passing, re-run after the merge: `pipeline` 244, `app` 121, `scripts` 83, `coach` 40,
-  `supabase-client` 20, `api` 31, `workers` 10, `skill-registry` 32, `reference-bands` 14.
-  `npm run check-state --workspace scripts` → ok.
+- **The hosted backend is live.** `npm run hosted-acceptance --workspace scripts`
+  with `HOSTED_API_URL=https://oshmuikxslystkvdomff.supabase.co/functions/v1/api`
+  → **11/11**: health, unauthenticated routes 401, two anonymous sessions isolated
+  (404 on the other's read/submit/still-signing), a real fixture completing with
+  `coachOutput.source === 'claude'`, repeat submission reusing one extraction.
+- **Deployed on `oshmuikxslystkvdomff`:** functions `api` + `coach-worker`;
+  hosting migrations `20260910164840`, `20260911010602`, `20260911034212`
+  (`0011` deliberately unapplied); function secrets; Vault `coach_worker_url` +
+  `coach_worker_secret`; `coach-worker-recovery` cron **enabled**, succeeding every
+  10s — and `pg_cron` alone drove a stranded job to completion, which proves the
+  scheduled-recovery path end to end. Full procedure: `docs/DEPLOYMENT.md`.
+- **Queue access no longer needs the Queues dashboard toggle**: `QueueStore` goes
+  through `public.queue_send/queue_read/queue_archive` ([ADR 0019](docs/decisions/0019-queue-access-without-postgrest-schema-exposure.md)).
+- **Bundles run in Deno with network doubles** (`npm run build-edge`, then
+  `deno run ... scripts/edge/verifyRuntime.ts`; flags in `docs/DEPLOYMENT.md`). The
+  worker check asserts the background task resolved and that `queue_read` ran —
+  asserting only the 202 is what let ADR 0019's bug ship. Not hosted verification.
+- **Database operations run in disposable Postgres.** `PG_BIN=/opt/homebrew/opt/
+  postgresql@15/bin node --import tsx scripts/verifyHostingDatabase.mjs` → PASS:
+  repeat-safe writes, quotas, privileges, wake-up, queue wrappers service_role-only.
+- **Tests:** pipeline 244 · app 140 · scripts 86 (excluding `rlsIsolation`) ·
+  api 45 · coach 41 · skill-registry 37 · supabase-client 35 · workers 19.
+- **The app keeps phone-side extraction and both overlay passes.** MediaPipe iOS
+  SDK and shared overlay geometry in place; native rendering and camera flow
+  device-unverified; web reviewed to 320px. Old render worker deleted, pending-still
+  recovery remains. Reference stills rendered (basketball 11/44, golf 5/20, exit 0).
+- Server recomputes analysis; it never trusts client-computed diffs. Read paths
+  avoid landmark payloads.
 
 ## Not built yet
 
-Auth · real Realtime push (app polls) · horizontal worker scaling · Android `pose-extractor`
-(stub) · tennis content · `stance_handedness` laterality (still throws) · remembering the skill
-choice ACROSS SCREENS.
+Apple/Google sign-in · account recovery/linking · real Realtime push (app polls) ·
+Android pose extractor (stub) · tennis content · stance_handedness laterality ·
+remembering skill selection across screens.
+
 
 ## In flight
 
-- **Tennis is next (#22)** — 20 stroke clips in `scripts/harvest-clips/` (gitignored, UNREVIEWED).
-- **`finishHold` deferred** from golf's metrics — no ground truth to tune `dropMargin`.
-- **GPU delegate unresolved** — CPU parity proven; GPU crashes in Simulator. CPU stays default.
+- **Tennis is next (#22)** — 20 stroke clips in `scripts/harvest-clips/` are UNREVIEWED.
+- **finishHold deferred** from golf's metrics — no ground truth for dropMargin;
+  **GPU delegate unresolved** — CPU parity proven, Simulator GPU crashes.
 
 ## Blocked / needs a human
 
-- **Phone rendering both overlay passes is code-complete but device-unverified.**
-  `OverlayRenderer.swift` typechecks but has never drawn a pixel — #44's one open acceptance
-  criterion. Same for the redesigned capture UI: browser review is not proof of native capture.
-- **The app runs on device via EAS**; local builds stay blocked (Expo SDK 57 wants Swift tools
-  6.2, Xcode 16.2 ships 6.0). No agent here can drive a device: `app/` is unit-verified only.
-- **`scripts/harvest-inbox/` clips are UNREVIEWED**; review before use.
-- **Camera angle computed, stored, ignored (#40)** — ADVISORY ONLY.
-- `rlsIsolation.test.ts` needs `SUPABASE_PUBLISHABLE_KEY` in `scripts/.env`; not set.
-- Apple Developer account available, Google OAuth is not — bears on #4 and #8.
+- **`app/.env` now points at the hosted API** (`EXPO_PUBLIC_API_AUTH=anonymous`),
+  but nothing has run against it: a device needs the build below, and
+  `expo start --web` is blocked by CORS - `API_ALLOWED_ORIGINS` is empty.
+- **Phone verification remains pending (#8).** Nothing is proven on device. Build
+  on EAS, not locally: two iOS `development` builds already succeeded there
+  (2026-08-30), both iPhones are registered (Apple team ST4VT3SRN7), and the Swift
+  6.2 vs Xcode 16.2 gap only blocks a LOCAL build. EAS builds **committed** code
+  and `expo-secure-store` is not committed, so commit first.
+- **Hosted load is unmeasured.** No 20-second clip run on hosted Edge Runtime.
+  `supabase functions logs` does not exist in CLI 2.111.0 — use the dashboard.
+- **scripts/harvest-inbox clips are UNREVIEWED**; review before use. **Camera
+  angle computed, stored, ignored (#40)** — advisory only.
+- Live `rlsIsolation.test.ts` (database-level) still unrun; acceptance proves
+  isolation at the API only. Scripts typecheck has pre-existing errors in
+  `verifyRotationHandling.ts`. Google OAuth unavailable.
 
 ## Process
 
-Work lands on `main` directly (ADR 0008). CI is disabled — `npm test --workspace pipeline` and
-`npm run check-state --workspace scripts` are the only gates.
-
-## Where truth lives
-
-See `CLAUDE.md` § Where truth lives (a second copy here is the duplication CLAUDE.md forbids).
+Work lands on main directly (ADR 0008). CI disabled. Required gates:
+`npm test --workspace pipeline`; `npm run check-state --workspace scripts`.
+Handoff: `SESSION-NOTES.md`. Architecture and deployment: `docs/`.

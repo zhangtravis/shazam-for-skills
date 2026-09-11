@@ -8,6 +8,8 @@ export type SupabaseRole = 'anon' | 'service';
 export interface SupabaseStoreConfig {
   /** Defaults to `process.env.SUPABASE_URL`. */
   url?: string;
+  userId?: string;
+  abortSignal?: AbortSignal;
   /** Defaults to `process.env.SUPABASE_PUBLISHABLE_KEY`, falling back to
    * `process.env.SUPABASE_ANON_KEY` - safe to ship client-side. Supabase
    * renamed this key from "anon" to "publishable"; both names are accepted
@@ -79,11 +81,71 @@ function resolveKey(role: SupabaseRole, config: SupabaseStoreConfig): string {
  */
 export class SupabaseStore {
   private readonly client: SupabaseClient;
+  private readonly userId?: string;
+  private readonly config: SupabaseStoreConfig;
 
   constructor(role: SupabaseRole, config: SupabaseStoreConfig = {}) {
     const url = config.url ?? process.env.SUPABASE_URL;
     if (!url) throw new Error('SupabaseStore: no url supplied and SUPABASE_URL is not set');
-    this.client = createClient(url, resolveKey(role, config));
+    this.config = config;
+    this.userId = config.userId;
+    if (this.userId && !/^[0-9a-f-]{36}$/i.test(this.userId)) throw new Error('Invalid userId');
+    this.client = createClient(url, resolveKey(role, config), {
+      auth: { persistSession: false, autoRefreshToken: false },
+      ...(config.abortSignal ? { global: { fetch: (input, init) => fetch(input, { ...init, signal: config.abortSignal }) } } : {}),
+    });
+  }
+
+  private authClient(): SupabaseClient {
+    return createClient(this.config.url ?? process.env.SUPABASE_URL!, resolveKey('anon', this.config), {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10_000) }) },
+    });
+  }
+
+  async createAnonymousSession(): Promise<{ access_token: string; refresh_token: string; expires_at: number }> {
+    const { data, error } = await this.authClient().auth.signInAnonymously();
+    if (error || !data.session) throw Object.assign(new Error(error?.message ?? 'Auth returned no session'), { statusCode: error?.status === 429 ? 429 : 503 });
+    return { access_token: data.session.access_token, refresh_token: data.session.refresh_token, expires_at: data.session.expires_at! };
+  }
+
+  async refreshSession(refreshToken: string): Promise<{ access_token: string; refresh_token: string; expires_at: number }> {
+    const { data, error } = await this.authClient().auth.refreshSession({ refresh_token: refreshToken });
+    if (error || !data.session) throw Object.assign(new Error(error?.message ?? 'Auth returned no session'), { statusCode: error?.status && error.status < 500 && error.status !== 429 ? 401 : 503 });
+    return { access_token: data.session.access_token, refresh_token: data.session.refresh_token, expires_at: data.session.expires_at! };
+  }
+
+  async verifyAccessToken(token: string): Promise<string | null> {
+    const { data, error } = await this.client.auth.getUser(token);
+    if (error) {
+      if (error.status && error.status >= 400 && error.status < 500 && error.status !== 429) return null;
+      throw new Error(`verifyAccessToken: ${error.message}`);
+    }
+    return data.user?.id ?? null;
+  }
+
+  async consumeApiQuota(userId: string, action: 'attempt' | 'submit'): Promise<boolean> {
+    const { data, error } = await this.client.rpc('consume_api_quota', { owner_id: userId, quota_action: action });
+    if (error) throw new Error(`consumeApiQuota: ${error.message}`);
+    return data === true;
+  }
+
+  /** A late invalid replay must never overwrite a queued or completed attempt. */
+  async updateSubmissionFailure(clipId: string, status: 'invalid' | 'error', failure: unknown): Promise<boolean> {
+    if (!this.userId) throw new Error('updateSubmissionFailure requires an owner');
+    const { data, error } = await this.client.from('video_clips')
+      .update({ processing_status: status, processing_error: failure })
+      .eq('id', clipId).eq('user_id', this.userId)
+      .in('processing_status', ['pending', 'processing', 'invalid', 'error']).select('id');
+    if (error) throw new Error(`updateSubmissionFailure: ${error.message}`);
+    return Boolean(data?.length);
+  }
+
+  async submitExtractionAndEnqueue(input: Parameters<SupabaseStore['createPoseExtraction']>[0]): Promise<PoseExtractionRow> {
+    if (!this.userId) throw new Error('submitExtractionAndEnqueue requires a user-scoped store');
+    const { data, error } = await this.client.rpc('submit_extraction_and_enqueue', { owner_id: this.userId, payload: input });
+    if (error) throw new Error(`submitExtractionAndEnqueue: ${error.message}`);
+    return data;
   }
 
   // ---------------------------------------------------------------- video_clips
@@ -113,7 +175,7 @@ export class SupabaseStore {
         role: input.role,
         label: input.label ?? null,
         storage_path: input.storagePath,
-        user_id: input.userId ?? null,
+        user_id: this.userId ?? input.userId ?? null,
         session_id: input.sessionId ?? null,
         processing_status: input.processingStatus ?? null,
         source: input.source ?? null,
@@ -131,6 +193,10 @@ export class SupabaseStore {
    * exception's message for 'error') - this method doesn't interpret it,
    * just persists whatever the caller already decided happened. */
   async updateProcessingStatus(clipId: string, status: ProcessingStatus, error?: unknown): Promise<void> {
+    if (this.userId) {
+      const clip = await this.getVideoClipById(clipId);
+      if (!clip || clip.user_id !== this.userId) throw new Error('Attempt not found');
+    }
     const { error: dbError } = await this.client
       .from('video_clips')
       .update({ processing_status: status, processing_error: error ?? null })
@@ -165,6 +231,7 @@ export class SupabaseStore {
   async getVideoClips(skill: SkillId, role?: ClipRole): Promise<VideoClipRow[]> {
     let query = this.client.from('video_clips').select('*').eq('skill', skill);
     if (role) query = query.eq('role', role);
+    if (this.userId) query = query.or(`role.eq.reference,user_id.eq.${this.userId}`);
     const { data, error } = await query.order('created_at', { ascending: false });
     if (error) throw new Error(`getVideoClips: ${error.message}`);
     return data ?? [];
@@ -177,7 +244,9 @@ export class SupabaseStore {
   }
 
   async getVideoClipById(id: string): Promise<VideoClipRow | null> {
-    const { data, error } = await this.client.from('video_clips').select('*').eq('id', id).maybeSingle();
+    let query = this.client.from('video_clips').select('*').eq('id', id);
+    if (this.userId) query = query.or(`role.eq.reference,user_id.eq.${this.userId}`);
+    const { data, error } = await query.maybeSingle();
     if (error) throw new Error(`getVideoClipById: ${error.message}`);
     return data;
   }
@@ -199,6 +268,10 @@ export class SupabaseStore {
      * guessing; null there is honest, not a bug. */
     extractionSource?: ExtractionSource;
   }): Promise<PoseExtractionRow> {
+    if (this.userId) {
+      const clip = await this.getVideoClipById(input.clipId);
+      if (!clip || clip.user_id !== this.userId) throw new Error('Attempt not found');
+    }
     const { data, error } = await this.client
       .from('pose_extractions')
       .insert({
@@ -226,6 +299,7 @@ export class SupabaseStore {
    * skeleton, which is every read path in `api/`. See
    * POSE_EXTRACTION_SUMMARY_COLUMNS for what the full row costs. */
   async getLatestPoseExtractionSummary(clipId: string): Promise<PoseExtractionSummary | null> {
+    if (this.userId && !(await this.getVideoClipById(clipId))) return null;
     const { data, error } = await this.client
       .from('pose_extractions')
       .select(POSE_EXTRACTION_SUMMARY_COLUMNS)
@@ -248,6 +322,7 @@ export class SupabaseStore {
    * to fetch every extraction rather than just the newest because this
    * projection excludes `landmarks` - a row here is ~0.6 KB, not 2.73 MB. */
   async getLatestPoseExtractionSummariesForClips(clipIds: string[]): Promise<Map<string, PoseExtractionSummary>> {
+    if (this.userId) clipIds = [...(await this.getVideoClipsByIds(clipIds)).keys()];
     if (clipIds.length === 0) return new Map();
     const { data, error } = await this.client
       .from('pose_extractions')
@@ -266,7 +341,9 @@ export class SupabaseStore {
    * `getVideoClipById`. */
   async getVideoClipsByIds(ids: string[]): Promise<Map<string, VideoClipRow>> {
     if (ids.length === 0) return new Map();
-    const { data, error } = await this.client.from('video_clips').select('*').in('id', ids).order('created_at', { ascending: false });
+    let query = this.client.from('video_clips').select('*').in('id', ids);
+    if (this.userId) query = query.or(`role.eq.reference,user_id.eq.${this.userId}`);
+    const { data, error } = await query.order('created_at', { ascending: false });
     if (error) throw new Error(`getVideoClipsByIds: ${error.message}`);
     return new Map((data ?? []).map((row) => [row.id, row]));
   }
@@ -280,6 +357,7 @@ export class SupabaseStore {
       .eq('id', id)
       .maybeSingle();
     if (error) throw new Error(`getPoseExtractionSummaryById: ${error.message}`);
+    if (data && this.userId && !(await this.getVideoClipById(data.clip_id))) return null;
     return data as PoseExtractionSummary | null;
   }
 
@@ -289,6 +367,7 @@ export class SupabaseStore {
    * production-code caller left is devtools/review's synchronous
    * re-derivation. Everything else wants `getLatestPoseExtractionSummary`. */
   async getLatestPoseExtraction(clipId: string): Promise<PoseExtractionRow | null> {
+    if (this.userId && !(await this.getVideoClipById(clipId))) return null;
     const { data, error } = await this.client
       .from('pose_extractions')
       .select('*')
@@ -303,6 +382,7 @@ export class SupabaseStore {
   async getPoseExtractionById(id: string): Promise<PoseExtractionRow | null> {
     const { data, error } = await this.client.from('pose_extractions').select('*').eq('id', id).maybeSingle();
     if (error) throw new Error(`getPoseExtractionById: ${error.message}`);
+    if (data && this.userId && !(await this.getVideoClipById(data.clip_id))) return null;
     return data;
   }
 
@@ -363,19 +443,19 @@ export class SupabaseStore {
     coachOutput: CoachOutput;
     feedbackText: string;
   }): Promise<AttemptEvaluationRow> {
-    const { data, error } = await this.client
-      .from('attempt_evaluations')
-      .insert({
-        pose_extraction_id: input.poseExtractionId,
-        reference_band_id: input.referenceBandId,
-        previous_evaluation_id: input.previousEvaluationId ?? null,
-        diffs: input.diffs,
-        coach_output: input.coachOutput,
-        feedback_text: input.feedbackText,
-      })
-      .select()
-      .single();
+    const { data, error } = await this.client.from('attempt_evaluations').insert({
+      pose_extraction_id: input.poseExtractionId, reference_band_id: input.referenceBandId,
+      previous_evaluation_id: input.previousEvaluationId ?? null, diffs: input.diffs,
+      coach_output: input.coachOutput, feedback_text: input.feedbackText,
+    }).select().single();
     if (error) throw new Error(`createAttemptEvaluation: ${error.message}`);
+    return data;
+  }
+
+  /** Hosted worker completion is repeat-safe and changes status atomically. */
+  async completeAttemptEvaluation(input: Parameters<SupabaseStore['createAttemptEvaluation']>[0]): Promise<AttemptEvaluationRow> {
+    const { data, error } = await this.client.rpc('complete_attempt_evaluation', { payload: input });
+    if (error) throw new Error(`completeAttemptEvaluation: ${error.message}`);
     return data;
   }
 
@@ -385,12 +465,15 @@ export class SupabaseStore {
    * role = 'attempt' - used both for the progress-note memory beat and to
    * populate a new evaluation's `previous_evaluation_id`.
    */
-  async getLatestAttemptEvaluationForSkill(skill: SkillId): Promise<AttemptEvaluationRow | null> {
-    const { data, error } = await this.client
+  async getLatestAttemptEvaluationForSkill(skill: SkillId, userId: string | null | undefined = this.userId): Promise<AttemptEvaluationRow | null> {
+    let query = this.client
       .from('attempt_evaluations')
-      .select('*, pose_extractions!inner(clip_id, video_clips!inner(skill, role))')
+      .select('*, pose_extractions!inner(clip_id, video_clips!inner(skill, role, user_id))')
       .eq('pose_extractions.video_clips.skill', skill)
-      .eq('pose_extractions.video_clips.role', 'attempt')
+      .eq('pose_extractions.video_clips.role', 'attempt');
+    const owner = userId;
+    if (owner !== undefined) query = owner === null ? query.is('pose_extractions.video_clips.user_id', null) : query.eq('pose_extractions.video_clips.user_id', owner);
+    const { data, error } = await query
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
@@ -401,6 +484,7 @@ export class SupabaseStore {
   async getAttemptEvaluationById(id: string): Promise<AttemptEvaluationRow | null> {
     const { data, error } = await this.client.from('attempt_evaluations').select('*').eq('id', id).maybeSingle();
     if (error) throw new Error(`getAttemptEvaluationById: ${error.message}`);
+    if (data && this.userId && !(await this.getPoseExtractionSummaryById(data.pose_extraction_id))) return null;
     return data;
   }
 
@@ -419,6 +503,7 @@ export class SupabaseStore {
       .limit(1)
       .maybeSingle();
     if (error) throw new Error(`getAttemptEvaluationByExtractionId: ${error.message}`);
+    if (data && this.userId && !(await this.getPoseExtractionSummaryById(data.pose_extraction_id))) return null;
     return data;
   }
 
@@ -443,11 +528,14 @@ export class SupabaseStore {
    * the page) - cheap at today's volumes, revisit if this table gets large
    * enough for that widening to matter. */
   async listAttemptEvaluationsForSkill(skill: SkillId, limit = 50): Promise<AttemptEvaluationWithClip[]> {
-    const { data, error } = await this.client
+    let query = this.client
       .from('attempt_evaluations')
-      .select('*, pose_extractions!inner(clip_id, video_clips!inner(skill, role))')
+      .select('*, pose_extractions!inner(clip_id, video_clips!inner(skill, role, user_id))')
       .eq('pose_extractions.video_clips.skill', skill)
-      .eq('pose_extractions.video_clips.role', 'attempt')
+      .eq('pose_extractions.video_clips.role', 'attempt');
+    const owner = this.userId;
+    if (owner !== undefined) query = owner === null ? query.is('pose_extractions.video_clips.user_id', null) : query.eq('pose_extractions.video_clips.user_id', owner);
+    const { data, error } = await query
       .order('created_at', { ascending: false })
       .limit(Math.max(limit * 4, 200));
     if (error) throw new Error(`listAttemptEvaluationsForSkill: ${error.message}`);

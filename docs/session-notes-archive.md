@@ -6,6 +6,126 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-30 — Travis (agent): the hardcoded basketball phase arrays are gone from every server path
+
+Golf's live attempt path used to render zero key-frame stills, silently, and still mark the
+attempt `processing_status='complete'`. The cause was a phase list written as a TypeScript
+literal in several files — `const PHASES: Phase[] = ['setup', 'dip', 'release', 'followThrough']`
+— while `Phases` itself is `Record<string, number>`, per-skill data. Every `phases[phase]` lookup
+for golf was therefore `undefined`.
+
+**Every one of those literals is deleted. The phase list is now derived from the resolved
+`phases` object at each site — `Object.keys(extraction.key_frames)`, or the equivalent parameter.**
+That is deliberately not the skill's declared `phaseOrder`: it is the set detection actually
+resolved, so a phase a skill declares but detection failed to resolve never has a still requested
+for it. No skill id is branched on anywhere, and no new plumbing or HTTP shape change was needed —
+every call site already had the object in hand.
+
+**What this means for you: the handoff doc listed five files. There were seven.** Two more
+production sites had the identical literal and are on the same live attempt path:
+
+- `api/src/routes/attempts.ts` — `mintStillUploadUrls` minted basketball's four signed UPLOAD
+  urls regardless of skill. The app iterates the keys of that response to decide what to PUT, so
+  golf's four stills would have gone to four basketball paths nothing reads back.
+- `api/src/media.ts` — `stillUrlsFor` signed basketball's four rendered-still paths on every
+  attempt/reference detail response, so a golf attempt's real stills were never signed at all.
+
+Both take the resolved phases now (`result.phases` from the analysis just run;
+`extraction.key_frames` for the read paths). If you go looking for the "five files", it is seven,
+and they are all done. The remaining `PROTECTED_TEST_DEFAULT_PHASES` in `pipeline/src/keyEvents.ts`
+is a deliberate, documented fallback and was not touched.
+
+**Two places now throw where they used to produce nothing.** `renderKeyFrameStills` throws when
+the extraction resolved no phases at all, and `extractPhaseStills` (app) throws for the same case.
+Previously both produced an empty result with no error — `extractPhaseStills` in particular
+computed `(undefined / fps) * 1000` and handed four `NaN` timestamps straight across the bridge
+into the native extractor. The app's submit handler already catches and shows its upload error, so
+this surfaces rather than crashing a screen.
+
+Second, smaller item, also done: `validateSkill` (`skill-registry/src/load.ts`) now checks
+`drillCatalog` entry shape — each entry an object with string `name`/`why`/`how` and a
+`fixes: string[]`. That was the one remaining place `toCoachSkillConfig`'s
+`unknown[] -> CoachDrillSpec[]` cast could be false at runtime; a drill missing `fixes` threw in
+`coach/src/fallback.ts:55` at `d.fixes.some(...)`, after the Claude call was already paid for.
+Both real skill files already satisfy it (basketball's six drills carry all four fields, golf's
+catalog is empty), so this was latent, not live.
+
+Verified: `pipeline` 237, `coach` 24, `skill-registry` 32, `reference-bands` 14, `api` 23,
+`workers` 18, `scripts` 40, `app` 19, `supabase-client` 7 — all passing.
+`npm run typecheck --workspace pipeline` and `npm run check-state --workspace scripts` clean.
+`npx tsc --noEmit` clean for `workers`, `scripts`, `app`, `devtools/review`; `api` still fails on
+the one pre-existing `VideoClipRow.source` error in `api/test/attempts.test.ts:13` (commit
+`54e5216`, Aug 9) and nothing else.
+
+Every new test was watched failing first. The golf cases failed with exactly the reported
+signature: four `frame undefined not detected, skipping still` warnings and zero uploads in
+`renderKeyFrameStills`, and four literal `NaN` timestamps out of `extractPhaseStills`. The
+index-pairing test in `scripts/test/renderKeyFrameStills.test.ts` was additionally mutation-checked
+— changing `phaseNames[i]` to `phaseNames[0]` in the failure report kills it.
+
+**Still not proven: a real golf attempt end to end through the live app.** That is unchanged and
+still blocked on the `app/` binary (STATE.md § Blocked). `devtools/review` has no test suite at
+all — only `tsc --noEmit -p devtools/review`, which is clean — so its three call sites are
+typecheck-verified, not test-verified. **Out of scope, deliberately:** `PHASE_LABEL` in
+`app/components/AttemptComparisonCard.tsx`. `PhaseDecl` has no `label` field, so there is nothing
+in the data model to replace it with; it degrades to the raw phase id, so golf renders
+"address / top / impact / finish". Unpolished, not wrong.
+
+---
+
+---
+
+## 2026-08-27 — Travis (agent): coach's basketball literals gone — golf produces real coaching
+
+The plan named in ADR 0016 scope item 5 landed: `coach/src/contract.ts`'s hardcoded
+`PHASE_ORDER`/`METRIC_INFO` tables are deleted. `SkillConfig`/`SkillContent` now carry
+`phaseOrder` and `metrics` off the skill's own declaration, and `toCoachSkillConfig` is the one
+converter from skill-registry's shape to coach's — so a fourth caller can't forget the fields the
+way `app/lib/metricInfo.ts` used to drift as a hand-synced duplicate.
+
+**Same behavior change everywhere: unknown phase or metric now throws instead of yielding empty
+feedback.** `groupDiffByPhase` used to filter a diff against the basketball-literal phase order
+and silently drop anything that didn't match — which is exactly how an ingested golf attempt
+produced an empty `perPhaseFeedback` with no error at all. It now throws if the diff names a
+phase the skill doesn't declare. `metricInfoFor` throws the same way on an undeclared metric.
+Proved this actually would have caught the original bug: fed `groupDiffByPhase` a golf diff with
+basketball's hardcoded phase order (`['setup','dip','release','followThrough']`) and it threw
+`"diff contains phase \"address\", which is not in the skill's phaseOrder [...]"` — a different
+failure mode than before (loud throw, not silent empty output), which is the point.
+
+**What this means for you:** there are TWO production callers, and they differ in what they are
+fed. Server-side, `coach/src/index.ts:35` is the only one, and all three `generateFeedback` callers
+(workers/coachWorker.ts, devtools/review/server.ts, scripts/analyzeAttempt.ts) pass a
+freshly-computed diff, never a stored one - `devtools/review` reads a stored diff only for
+`inBandSummary`, which never calls `groupDiffByPhase`. **But the app has its own copy**
+(`app/lib/metricInfo.ts`), called from `AttemptComparisonCard.tsx:86` with `attempt.diffs`, which
+`api/src/routes/attempts.ts:93-118` reads straight out of stored `attempt_evaluations.diffs`. So the
+app IS the stored-row replay path, and it is exactly where the band-freeze hazard below lands. `app/`
+has no ErrorBoundary, so a throw there takes the whole session screen, not just the one card.
+
+**The real hazard is upstream, in `alignAndDiff` (`pipeline/src/diff.ts:89`), not in
+`groupDiffByPhase` at all.** Each `MetricDiff.phase` comes from `band.phase` - the stored
+`reference_bands.metrics` row, frozen at band-build time. Nothing revalidates a band against the
+current skill file. Rename or drop a phase in a skill file after its band already exists, and every
+subsequent attempt for that skill throws inside `coachWorker` (the diff still carries the old phase
+name) and lands in `processing_status='error'` - not a mismatched-diff edge case, a normal-looking
+skill-file edit that quietly breaks every future attempt until someone rebuilds the band. If you
+edit a skill file's `phases`/`phaseOrder` after its reference band exists, rebuild the band in the
+same change.
+
+`npm test --workspace coach` → 24 passing (22 before, +2 new: `golfCoaching.test.ts` asserts
+golf's 5 real metrics group into 3 non-empty phases — `finish` correctly has none, that's not the
+bug — and that fallback coaching text names golf's actual metric labels). Basketball's coaching
+output is unchanged; no test assertions there moved. Not done: an actual attempt through the live
+app — `app/` binary is still blocked (see STATE.md § Blocked), so this is coach-layer-verified
+only, not end-to-end-app-verified.
+
+---
+
+---
+
+---
+
 ## 2026-08-23 — Travis (harvest tool was downloading AV1; now pinned to H.264)
 
 **TL;DR:** Set up the `youtube-harvest` venv, downloaded one golf video by URL to clip by hand,
@@ -2130,3 +2250,100 @@ BOTH with `content/skills.json` still present and again after deleting it - not 
 after deletion" (which only proves nothing reads a file that no longer exists), but "every
 suite still passed with the old file sitting right there, unread." `npm run check-state
 --workspace scripts` ok.
+
+
+## 2026-08-26 — Travis (agent): skill registry #11 steps 6-8, golf authored (NOT ingested)
+
+Ten tasks, all on `main`, `5498953..HEAD`. Golf is a real skill now. Its reference band is not.
+
+**The two entrypoints finally take a skill.** `analyzeAttempt` and `analyzeReferenceClip` had no
+skill parameter — the leftover that blocked every non-basketball skill. They take an optional one
+now, and api/app/scripts pass it. Widening them immediately exposed a live bug: `analyzeAttempt`
+passed a hardcoded `'wristYImage'` to `checkReleaseIsRaise`, but the real basketball skill file
+declares that signal as `wristY`, and that function *throws* on a missing key. Every real attempt
+would have 500'd. Neither test suite could see it — `analyzeAttempt.test.ts` never passed a 4th
+argument, and `api/test/attempts.test.ts` `vi.mock`s `pipeline` out entirely. The arm-raise check is
+now opt-in per skill via `validity.armRaiseSignal`; a skill that omits it doesn't get the gate, which
+is right, because "we didn't see your shooting arm rise into a release" is basketball semantics.
+
+**Golf needed two new phase strategies, and the reason matters.** A global extremum is NOT a usable
+anchor for golf. Hand height (up-positive) has two maxima (top, finish) and two minima (address, impact), and
+which of each pair is more extreme is not stable across golfers — measured over five real
+down-the-line clips, top and finish separate by as little as 0.014 normalized units and **invert
+outright** on one clip. Any anchor comparing two extrema's magnitudes is a coin flip. So golf
+anchors on `initial_plateau` (the still period at the start) and walks forward with
+`nearest_local_extremum_forward`. That resolves all 8 phase frames on both committed fixtures to
+within 0 frames of hand-read ground truth.
+
+**`SMOOTHING_WINDOW = 9` is basketball's number, not a universal one.** It was sized for a ~1.7s free
+throw at 24fps. On golf it mislocates phases on 3 of 4 clips — at window 9 one clip collapses
+address/top/impact onto frames 216/217/220. Measured sweep: 9 → 1/4 correct, 13 → 1/4, 17 → 3/4,
+21/25/31/41 → 4/4. It is now a declarable strategy param defaulting to 9; golf declares 25.
+
+**Also new, and reusable:** two-phase displacement metrics (`baselinePhase`/`normalizeBy`) for
+"how far did this landmark move between phase A and B"; `holdFrom`, replacing a hardcoded
+`phases.release` that would have crashed any skill without a release phase; `bilateral_symmetric`
+laterality with a `not_applicable` margin basis, for skills that measure only centre-line landmarks.
+
+**`finishHold` was deliberately dropped** from golf's metric set. It needs hold semantics on an
+up-positive signal and there is no ground truth to tune `dropMargin` against. The machinery
+(`holdFrom`/`holdDirection`) exists, so adding it later is a JSON edit.
+
+**The mixed-view band warning is advisory and you should not trust it.** It fires when a band pools
+clips across camera classifications, which is a real hazard — but `canonical_yaw_degrees` is a
+whole-clip average of the shoulder vector, and a golf swing rotates ~350°. On a real clip the
+address frame reads perfectly sagittal while the whole-clip average reads coronal. The warning says
+so in its own text. **`rebuildReferenceBand` now takes an optional `referenceView` in
+`RebuildOptions`** — if you call it directly, note the signature changed. When you pass the
+skill's declared view it also warns when the clips' majority classification disagrees with the
+declaration, not just when clips disagree with each other; the unanimous-misclassification case
+used to pass silently. A null `canonical_yaw_degrees` is now its own excluded bucket rather than
+being read as 0 (coronal). Per-phase classification is the real fix and is #40's territory; no issue is
+open for it yet.
+
+**Separately, two bugs in the Mac reference harness.** It hardcoded `DEFAULT_FPS = 24.0`, correct
+while every clip came from Flow at 24fps — the first 30fps YouTube clip made it report 24 for a clip
+everything else agrees is 30. Landmarks were unaffected (mean divergence vs Python 0.0018
+normalized) which is exactly what kept it quiet, but fps feeds `frameTimestampMs`, every `unit: "s"`
+metric and `fixed_offset_after`. It now probes `AVAssetTrack.nominalFrameRate` and throws rather
+than defaulting. And `iosExtraction.ts` built with `-destination ...,id=<udid>`, which xcodebuild
+refuses when its bundled SDK is newer than any installed Simulator runtime (Xcode 16.2 / iOS 18.2
+SDK, only 17.2 installed) — it names the OS explicitly now.
+
+### What this means for you
+
+- **Nothing you own broke.** Basketball's output is byte-identical throughout; the golden fixture and
+  both protected `keyEvents` test files are untouched. `pipeline` is 235 green.
+- **For tennis (#22), the vocabulary is bigger than it was.** A serve is plausibly
+  `initial_plateau` → forward walks, same shape as golf. Two limits you will hit that golf did not:
+  measurements see exactly one frame (no velocity/derivative signals are expressible), and laterality
+  is either "one dominant limb" or "no side" — there is no way to say the tossing arm and the racket
+  arm do different jobs. ADR 0016 names these and two others explicitly.
+- **If you re-derive a band, you may see a new warning.** It is advisory; see above.
+- **Golf is ingested — 5/5 clips, band from 5 (meets the floor).** iOS-extracted phases match the
+  Python analysis within 1-5 frames on every clip, including the slow-motion one. Two things cost
+  real time getting there, both worth knowing before you ingest tennis:
+  - **Run it from `scripts/`**, not the repo root — `npm run ingest-references-ios` doesn't resolve
+    from root. `cd scripts && npx tsx ingestReferencesIOS.ts <skill> [--reextract]`.
+  - **Xcode 16.2 ships an iOS 18.2 SDK but no matching simulator runtime**, and with only an older
+    runtime installed `xcodebuild` resolves destinations *intermittently* — 4 of 5 clips failed the
+    first pass, 2 the next. `xcodebuild -downloadPlatform iOS` (installs 18.3, several GB) fixes it
+    permanently; before that `-showdestinations` listed nothing eligible, after it lists everything.
+  - **A clip that uploaded but failed extraction is skipped forever.** `ingestReferencesIOS.ts:125`
+    treats an existing `video_clips` row as "already ingested" and archives the clip — but upload and
+    extraction are separate steps, so a partial failure leaves an orphaned row, no `pose_extraction`,
+    and the clip moved out of the inbox. Recover by moving it back from `reference-archive/` and
+    passing `--reextract`. The real fix is to key that check on a `pose_extractions` row instead.
+  - The mixed-view warning fires on golf (2 clips read coronal, 3 sagittal) and is a **false alarm**:
+    `rory-0s-7s` reads -32.0° averaged over the clip but -98.13° at the address frame, i.e. sagittal.
+    That is the #40 artifact, not a screening failure. Confirm by eye, per the warning's own text.
+
+Keep entries short enough to read in under a minute. If an entry needs more than that,
+the detail belongs in `docs/` and the entry should link to it.
+
+**The section that matters most is "What this means for you."** Everything else can be
+reconstructed from `git log`. That part cannot.
+
+For "what is true right now" rather than "what changed", read `STATE.md` instead.
+
+<!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->

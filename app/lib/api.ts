@@ -1,9 +1,12 @@
 import Constants from 'expo-constants';
 import type { FrameLandmarks, LateralityConfig, Phase, SkillDefinition, ToleranceProfile, ValidityResult } from 'pipeline';
 
-// The app never talks to Supabase directly - no anon key, no RLS to reason
-// about (auth doesn't exist yet - see docs/decisions/0010-*.md). api/ holds
-// the service key server-side and is the only thing with real access.
+import { AnonymousSessionManager, type SessionTokens } from './anonymousSession';
+import { getAnonymousSessionStorage } from './sessionStorage';
+
+// The app never talks to Supabase directly. api/ holds the Supabase keys and
+// issues the anonymous session used for hosted requests; the app only sends
+// that API-issued bearer token back to api/.
 //
 // Points at a LAN IP, not localhost: a physical phone and this laptop are
 // two different devices on the same network, same pattern the old app used
@@ -12,12 +15,13 @@ import type { FrameLandmarks, LateralityConfig, Phase, SkillDefinition, Toleranc
 // app/.env, restart the dev server (extra is read at config-eval time, a
 // hot reload won't pick up a change). localhost only works from a
 // simulator or `expo start --web` on this same machine.
-function apiUrl(): string {
-  const { apiUrl } = (Constants.expoConfig?.extra ?? {}) as { apiUrl?: string };
+function apiConfig(): { url: string; useAnonymousAuth: boolean } {
+  const { apiUrl, apiAuth } = (Constants.expoConfig?.extra ?? {}) as { apiUrl?: string; apiAuth?: string };
   if (!apiUrl) {
     throw new Error('EXPO_PUBLIC_API_URL is not set - see app/lib/api.ts\'s own doc comment.');
   }
-  return apiUrl;
+  const hostedSupabaseFunction = /^https:\/\/[^/]+\.supabase\.co\/functions\/v1\/api\/?$/i.test(apiUrl);
+  return { url: apiUrl.replace(/\/$/, ''), useAnonymousAuth: apiAuth === 'anonymous' || (!apiAuth && hostedSupabaseFunction) };
 }
 
 /**
@@ -33,11 +37,55 @@ function apiUrl(): string {
  * latency budget.
  */
 const REQUEST_TIMEOUT_MS = 120_000;
+const AUTH_TIMEOUT_MS = 15_000;
+let sessionManager: AnonymousSessionManager | null = null;
+
+function getSessionManager(baseUrl: string): AnonymousSessionManager {
+  if (!sessionManager) {
+    sessionManager = new AnonymousSessionManager({
+      storage: getAnonymousSessionStorage(),
+      create: () => fetchSession(baseUrl, '/v1/auth/anonymous', {}),
+      refresh: (refreshToken) => fetchSession(baseUrl, '/v1/auth/refresh', { refresh_token: refreshToken }),
+    });
+  }
+  return sessionManager;
+}
+
+async function fetchSession(baseUrl: string, path: string, body: object): Promise<SessionTokens> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), AUTH_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${baseUrl}${path}`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const responseBody = await response.text().catch(() => '');
+      throw new Error(`POST ${path} -> ${response.status}: ${responseBody}`);
+    }
+    const value = await response.json() as { access_token?: string; refresh_token?: string; expires_at?: number };
+    return {
+      accessToken: value.access_token ?? '',
+      refreshToken: value.refresh_token ?? '',
+      expiresAt: value.expires_at ?? Number.NaN,
+    };
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error(`POST ${path} timed out after ${AUTH_TIMEOUT_MS}ms`);
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // AbortController + setTimeout rather than `AbortSignal.timeout()`: Hermes
   // ships the controller, not the static helper.
   const controller = new AbortController();
+  const abortFromCaller = () => controller.abort();
+  init?.signal?.addEventListener('abort', abortFromCaller, { once: true });
+  if (init?.signal?.aborted) controller.abort();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     // Content-Type only when there's actually a body - confirmed live: a
@@ -46,11 +94,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     // Content-Type: application/json paired with an empty body
     // (FST_ERR_CTP_EMPTY_JSON_BODY) before the route handler - which never
     // reads req.body for this call - ever runs.
-    const res = await fetch(`${apiUrl()}${path}`, {
-      ...init,
-      signal: controller.signal,
-      headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers },
-    });
+    const config = apiConfig();
+    const manager = config.useAnonymousAuth ? getSessionManager(config.url) : null;
+    const accessToken = await manager?.getAccessToken();
+    let res = await fetchWithToken(config.url, path, init, controller.signal, accessToken);
+    if (res.status === 401 && manager && accessToken) {
+      const refreshedToken = await manager.refreshAfterUnauthorized(accessToken);
+      res = await fetchWithToken(config.url, path, init, controller.signal, refreshedToken);
+    }
     if (!res.ok) {
       const body = await res.text().catch(() => '');
       throw new Error(`${init?.method ?? 'GET'} ${path} -> ${res.status}: ${body}`);
@@ -66,7 +117,26 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw err;
   } finally {
     clearTimeout(timeout);
+    init?.signal?.removeEventListener('abort', abortFromCaller);
   }
+}
+
+function fetchWithToken(
+  baseUrl: string,
+  path: string,
+  init: RequestInit | undefined,
+  signal: AbortSignal,
+  accessToken: string | undefined,
+): Promise<Response> {
+  return fetch(`${baseUrl}${path}`, {
+    ...init,
+    signal,
+    headers: {
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...init?.headers,
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    },
+  });
 }
 
 export type ProcessingStatus = 'pending' | 'processing' | 'analyzing' | 'complete' | 'invalid' | 'error';

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Foreground layer 1: the reference limb, hinged 34 degrees off the measured
+       one about the joint - the angular error the pipeline actually reports.
+       Translucent so the measured limb keeps the silhouette at 29 px
+       (app-icons.md > Design: vary opacity to increase the sense of depth). -->
+  <g transform="rotate(34 472 720)">
+    <line x1="472" y1="392" x2="472" y2="660"
+          stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="116" stroke-linecap="round"/>
+  </g>
+</svg>

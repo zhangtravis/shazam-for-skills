@@ -1,0 +1,251 @@
+# Supabase backend deployment
+
+The application programming interface (API) and coach worker run as Supabase Edge
+Functions on project `oshmuikxslystkvdomff` (Shazam for Skills), deployed
+2026-09-11. Hosting migrations are applied, function secrets and Vault entries are
+set, and `coach-worker-recovery` is enabled. `scripts/hostedAcceptance.ts` passes
+11/11 against the live project - see § Required hosted acceptance for what that
+does and does not cover.
+
+Local Deno verification remains a compatibility check, not hosted proof. Re-read
+§ Deployment sequence before changing anything live; it is written as the
+repeatable procedure, not a one-time log.
+
+## Runtime and data flow
+
+The API keeps Fastify's existing routes behind a Fetch adapter; it does not open a
+Node listening socket inside the function. The build bundles workspace code and
+validated `content/skills/*.json`, with exact installed versions for external npm
+imports. Skill edits therefore require rebuilding and redeploying the functions.
+Local filesystem skill loading and the unauthenticated local API still work.
+
+Hosted requests validate a Supabase Auth access token before constructing an
+owner-scoped `SupabaseStore`. The API stamps ownership, restricts attempt reads
+and signing, and filters history. Existing unowned development attempts are not
+assigned to anonymous users. The app receives and refreshes anonymous credentials
+through `/v1/auth/anonymous` and `/v1/auth/refresh`; it has no Supabase client or
+service key. Native refresh tokens use SecureStore; web sessions use sessionStorage.
+Anonymous accounts do not provide cross-device history or account recovery.
+
+`submit_extraction_and_enqueue` locks the attempt and atomically saves extraction,
+queues coaching, and updates status. Repeated submissions return the saved
+extraction. Late invalid submissions cannot overwrite queued or completed work.
+The phone still extracts poses and draws both overlay passes; video stays local,
+and rendered stills upload directly to Storage using signed URLs.
+
+The private `coach-worker` function consumes one `evaluate_jobs` message per
+invocation. Claude requests have a 45-second timeout with automatic provider
+retries disabled. The full work deadline is 90 seconds and queue visibility is
+120 seconds. Database failures retry up to three processing deliveries; a later
+invocation can reconcile a completed write or persist an exhausted timeout.
+Completion locks the extraction, reuses existing evaluations, and commits status
+with the evaluation. Historical duplicates are preserved. Provider failures still
+produce explicit `source: fallback`; successful real-provider proof must assert
+`source: claude`. Coaching memory is scoped to the attempt owner and skill.
+
+The API wakes the worker immediately after queueing. A database schedule checks
+for visible jobs every ten seconds and wakes the worker if necessary. It starts
+**disabled** until secrets and functions are configured. Queue creation alone does
+not invoke a function. The local coach launcher retains its pre-migration path;
+only the hosted runner uses the new atomic completion operation.
+
+## Build and verify locally
+
+From the repository root:
+
+```sh
+npm install
+npm run build-edge --workspace scripts
+npx --yes deno run --no-config --allow-env --allow-read scripts/edge/verifyRuntime.ts
+npm test --workspace pipeline
+npm test --workspace api
+npm test --workspace workers
+npm test --workspace coach
+npm test --workspace supabase-client
+npm test --workspace skill-registry
+npm test --workspace app
+npm test --workspace scripts -- --exclude test/rlsIsolation.test.ts
+npm run check-state --workspace scripts
+```
+
+The Deno check invokes the generated API and worker with network doubles. For the
+repeatable database integration test, install PostgreSQL, put its binaries on
+PATH, and run `node --import tsx scripts/verifyHostingDatabase.mjs`. On this Mac:
+
+```sh
+PG_BIN=/opt/homebrew/opt/postgresql@15/bin node --import tsx scripts/verifyHostingDatabase.mjs
+```
+
+This creates and stops a disposable database. Queue, scheduler and outbound
+network extensions are test doubles; the transactional SQL itself runs in
+Postgres. It verifies repeat-safe submission/completion, quotas, migration replay,
+privileges, and scheduled wake-up configuration. Hosted extensions still require
+live verification. The existing `rlsIsolation.test.ts` performs live mutations;
+run it separately only against the intended project. Repository-wide scripts
+checking currently also encounters pre-existing errors in `verifyRotationHandling.ts`.
+
+## Deployment sequence
+
+1. Confirm the account and project, then link:
+
+   ```sh
+   supabase projects list
+   supabase link --project-ref oshmuikxslystkvdomff
+   ```
+
+2. Review the new migration files and apply only the hosting migrations:
+
+   ```sh
+   node --import tsx scripts/hostingMigrations.ts
+   node --import tsx scripts/hostingMigrations.ts --apply
+   ```
+
+   The first command is a preview. The second uses the linked project and records
+   each migration and its history entry in the same transaction. It skips entries
+   already recorded, so re-running it is safe. The list lives in
+   `HOSTING_MIGRATIONS` in that file; add new hosting migrations there.
+   **Do not substitute a blanket `supabase db push`: migration `0011` is an
+   unrelated, unapplied cleanup that deletes old queue infrastructure.**
+
+   `20260911034212_queue_access_via_public_schema.sql` is what lets the worker
+   read its queue at all. Without it `QueueStore` needs the Queues dashboard
+   toggle described in `0006_queues.sql`, and a project without that toggle
+   enqueues jobs and silently never runs them - see
+   [ADR 0019](decisions/0019-queue-access-without-postgrest-schema-exposure.md).
+
+3. Anonymous sign-ins must be on. They are, for `oshmuikxslystkvdomff`, declared
+   by `enable_anonymous_sign_ins` in `supabase/config.toml`.
+
+   **`supabase config push` is not a partial override, and it is not safe to run
+   blind.** It sends every setting it manages, and any key the file omits is
+   pushed as the CLI's own local-development default rather than left alone. On
+   2026-09-11, when `config.toml` declared only four keys, one push rewrote the
+   live project: it dropped `pgmq_public` from the exposed API schemas (breaking
+   the coach worker's queue reads for the rest of the session), disabled TOTP
+   enrolment and email confirmations, shortened the email OTP to 6 digits, and cut
+   the email rate limit from one minute to one second.
+
+   Two traps make this easy to hit:
+
+   - The CLI detects agent execution (`--agent auto`, the default) and **applies
+     without prompting at all**.
+   - Even with `--agent no`, each service prompt is `[Y/n]`, so a prompt that
+     reaches **end of file answers yes**. Piping a single `n` protects only the
+     first service.
+
+   The only safe preview is one `n` per service prompt, and reading the diff:
+
+   ```sh
+   printf 'n\nn\nn\nn\n' | supabase config push --project-ref oshmuikxslystkvdomff --agent no
+   ```
+
+   `config.toml` now records the project's real values, so that command prints
+   "up to date" for every service. Keep it that way: a setting changed in the
+   dashboard and not mirrored into the file is reverted by the next push. There is
+   no `config pull` in CLI 2.111.0. For a single field, prefer a Management API
+   PATCH over a push. Anonymous signup remains subject to Supabase Auth limits;
+   authenticated accounts have persistent API quotas of 20 created attempts and
+   60 submission requests per hour. Anonymous identity is not a replacement for
+   stronger signup-abuse controls before a broad public launch.
+
+4. Create a private environment file outside version control containing:
+
+   ```dotenv
+   ANTHROPIC_API_KEY=<existing Anthropic key>
+   COACH_WORKER_SECRET=<new random 32-byte secret, encoded as hex>
+   API_ALLOWED_ORIGINS=https://your-web-app.example
+   ```
+
+   `API_ALLOWED_ORIGINS` may be empty for a native-only app. Set `COACH_MODEL` only
+   to override the repository's current default. Never upload the whole
+   `scripts/.env`. Supabase supplies `SUPABASE_URL`, `SUPABASE_ANON_KEY` and
+   `SUPABASE_SERVICE_ROLE_KEY` to functions automatically.
+
+   ```sh
+   supabase secrets set --project-ref oshmuikxslystkvdomff --env-file /path/to/private/hosting.env
+   npm run build-edge --workspace scripts
+   supabase functions deploy api coach-worker --project-ref oshmuikxslystkvdomff --use-api
+   ```
+
+   Keep no plaintext copy of `COACH_WORKER_SECRET` on disk. After step 5 its two
+   live homes are the function secret store and Vault, neither of which reads
+   back; rotating it means writing a new value to both together.
+
+   Both functions have gateway JSON Web Token (JWT) verification disabled because
+   their handlers enforce different authentication contracts. The API verifies
+   user tokens remotely; the worker requires its separate private secret.
+   Never remove the handler checks.
+
+5. In Supabase Vault, add `coach_worker_url` with value
+   `https://oshmuikxslystkvdomff.supabase.co/functions/v1/coach-worker`, and
+   `coach_worker_secret` with the exact same worker secret. Do not place secrets
+   in committed migrations. After verifying the private worker returns 401
+   without credentials and 202 with the secret, enable recovery:
+
+   ```sql
+   select cron.alter_job(
+     (select jobid from cron.job where jobname = 'coach-worker-recovery'),
+     active := true
+   );
+   ```
+
+6. Configure the phone's build environment:
+
+   ```dotenv
+   EXPO_PUBLIC_API_URL=https://oshmuikxslystkvdomff.supabase.co/functions/v1/api
+   EXPO_PUBLIC_API_AUTH=anonymous
+   ```
+
+   Restart Expo for configuration changes. **A new native development build is
+   required** because this change adds `expo-secure-store`. Do not assume a
+   JavaScript reload adds the native module. Keep the local URL while deployment
+   is pending.
+
+## Required hosted acceptance
+
+Most of this is automated. `scripts/hostedAcceptance.ts` runs the whole app flow
+against the live project and prints one line per check:
+
+```sh
+HOSTED_API_URL=https://oshmuikxslystkvdomff.supabase.co/functions/v1/api \
+  node --import tsx scripts/hostedAcceptance.ts
+```
+
+It **mutates the target project**: two anonymous accounts and one attempt per run,
+and one real Anthropic call. The URL is required rather than defaulted, so it
+cannot run against a project by accident. Observed 2026-09-11, 11/11:
+
+- `/health` returns 200; unauthenticated attempt routes return 401.
+- Two anonymous sessions are issued; the second cannot read, submit to, or obtain
+  still-upload URLs for the first's attempt (404 on all three), and its history is
+  empty while the owner's contains the attempt.
+- A real fixture extraction (`pipeline/test/fixtures/real-clip-free-throw-right.json`)
+  submits, the four returned signed still-upload URLs accept a PUT, and the attempt
+  reaches `complete` with `coachOutput.source === 'claude'`. `source: fallback`
+  means canned text from a failed provider call and fails the check.
+- A repeat submission returns the same `extractionId`; the database holds exactly
+  one `pose_extractions` and one `attempt_evaluations` row for the attempt.
+
+The scheduled recovery path was proven separately, and by accident, which is the
+better proof: the attempt stranded by the `pgmq_public` bug (ADR 0019) drained and
+completed with `source: claude` after the fix was deployed, with no API wake-up
+involved - `pg_cron` alone delivered it.
+
+Still not covered, and still needing a person:
+
+- **Load.** Test the largest supported 20-second clip on hosted Edge Runtime and
+  measure resource use and latency. Local tests do not establish hosted memory or
+  CPU limits, and the acceptance fixture is a small one.
+- **Fallback rate over time.** Inspect Cron and function logs for real failures.
+  Note that `supabase functions logs` does not exist in CLI 2.111.0 - read them in
+  the dashboard, or query `net._http_response` for the scheduler's own view.
+- **The phone.** See `STATE.md`; a new native build is required for SecureStore.
+
+## Rollback
+
+Point the app back to the local API and disable `coach-worker-recovery` with
+`cron.alter_job(..., active := false)`. The migrations are additive and the local
+launchers remain compatible; leave new tables/functions in place while diagnosing
+rather than dropping data. Rotate the worker secret in both Vault and function
+secrets together. Do not run a second legacy worker against the same queue while
+verifying the hosted worker's retry behavior.

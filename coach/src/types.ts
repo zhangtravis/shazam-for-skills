@@ -83,7 +83,7 @@ export interface CoachClientResponse {
 
 export interface CoachClient {
   messages: {
-    create(params: any): Promise<CoachClientResponse>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    create(params: any, options?: { signal?: AbortSignal }): Promise<CoachClientResponse>; // eslint-disable-line @typescript-eslint/no-explicit-any
   };
 }
 
@@ -95,6 +95,9 @@ export interface GenerateFeedbackOptions {
   priorFlaws?: string[] | null;
   client?: CoachClient;
   model?: string;
+  apiKey?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
   /** DEVELOPMENT ONLY. Serves canned coaching from `createStubCoachClient()`
    * instead of calling Claude - no API call, no cost, same code path. The
    * stub answers through the real client interface rather than

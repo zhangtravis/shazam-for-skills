@@ -9,7 +9,7 @@ require('dotenv/config');
 // what makes `eas build:configure`/`eas build` able to read this file at
 // all, not just a defensive choice for a step that didn't exist yet.
 module.exports = {
-  name: 'Shazam for Skills',
+  name: 'Skill Issue',
   slug: 'shazam-for-skills',
   // EAS project is `@rgu0114s-team/shazam-for-skills` - created in the org,
   // not either personal account, so both humans reach one project through
@@ -29,6 +29,10 @@ module.exports = {
   owner: 'rgu0114s-team',
   scheme: 'shazamforskills',
   version: '1.0.0',
+  // Icon sources and their rationale live in assets/icon/README.md. `icon` is the
+  // universal fallback; `ios.icon`'s light/dark/tinted trio is what iOS actually
+  // uses, and Android takes the transparent foreground over a flat court navy.
+  icon: './assets/icon/icon.png',
   orientation: 'portrait',
   userInterfaceStyle: 'light',
   // Matches theme.ts's `court` - stale at the old dark-theme value until
@@ -40,6 +44,7 @@ module.exports = {
   plugins: [
     'expo-router',
     'expo-video',
+    'expo-secure-store',
     // Newly required as of the SDK 57 bump - expo install --fix flagged
     // these two as needing explicit plugin registration now (wasn't
     // required at SDK 54); it can't auto-edit a dynamic app.config.js
@@ -62,11 +67,22 @@ module.exports = {
       },
     ],
   ],
+  web: {
+    favicon: './assets/icon/favicon.png',
+  },
   experiments: {
     typedRoutes: true,
   },
   ios: {
     supportsTablet: true,
+    icon: {
+      light: './assets/icon/icon.png',
+      dark: './assets/icon/icon-dark.png',
+      tinted: './assets/icon/icon-tinted.png',
+    },
+    // Unchanged by the rename to "Skill Issue": the bundle identifier is the app's
+    // identity to the App Store and to every already-installed build. Renaming the
+    // display name is free; renaming this is a new app.
     bundleIdentifier: 'com.shazamforskills.app',
     infoPlist: {
       NSCameraUsageDescription: 'Record your attempt so your coach can break down the film.',
@@ -79,12 +95,19 @@ module.exports = {
   },
   android: {
     package: 'com.shazamforskills.app',
+    adaptiveIcon: {
+      foregroundImage: './assets/icon/adaptive-foreground.png',
+      backgroundColor: '#12243E',
+    },
   },
   extra: {
     // LAN URL to api/ (e.g. http://<laptop-ip>:8787) - api/'s own README
     // covers finding your laptop's LAN IP. localhost only works from a
     // simulator/Expo-web running on the same machine as the API.
     apiUrl: process.env.EXPO_PUBLIC_API_URL,
+    // Hosted Supabase Functions require anonymous bearer credentials. Local
+    // development remains unauthenticated unless this is explicitly set.
+    apiAuth: process.env.EXPO_PUBLIC_API_AUTH,
     eas: {
       projectId: '66a80b84-275c-4ef7-9f7c-3edd6048d7eb',
     },

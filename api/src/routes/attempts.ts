@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { SupabaseStore, QueueStore, RENDERED_FRAMES_BUCKET, videoClipPath, renderedFramePath, type AttemptEvaluationRow, type PoseExtractionSummary, type VideoClipRow } from 'supabase-client';
 import { analyzeAttempt, type FrameLandmarks, type LateralityConfig, type Phase, type Phases } from 'pipeline';
-import { loadSkill } from 'skill-registry';
+import { loadSkill, listSkillIds } from 'skill-registry';
 import { stillUrlsFor, stillUrlsForMany, videoUrlFor, videoUrlsFor } from '../media.js';
 
 const EVALUATE_JOBS_QUEUE = 'evaluate_jobs';
@@ -176,7 +176,7 @@ function assembleAttemptView({
 // object path.
 const ALLOWED_VIDEO_EXTENSIONS = new Set(['mov', 'mp4', 'm4v']);
 
-export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore, queue: QueueStore): void {
+export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore, queue: QueueStore, options: { hosted?: boolean } = {}): void {
   // Creates the video_clips row - nothing runs yet. `storagePath` is still
   // computed and stored (the column is NOT NULL, and this repo's own rule is
   // every path goes through paths.ts, never an inline string) but, as of
@@ -187,11 +187,12 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
   // out of scope for this pass.
   app.post<{ Body: { skill: string; extension?: string } }>('/v1/attempts', async (req, reply) => {
     const { skill, extension } = req.body;
-    if (!skill) return reply.code(400).send({ error: 'missing skill' });
+    if (typeof skill !== 'string' || !listSkillIds().includes(skill)) return reply.code(400).send({ error: 'unknown skill' });
+    if (extension !== undefined && typeof extension !== 'string') return reply.code(400).send({ error: 'invalid extension' });
     const ext = (extension ?? 'mov').toLowerCase();
     if (!ALLOWED_VIDEO_EXTENSIONS.has(ext)) return reply.code(400).send({ error: `unsupported extension "${extension}"` });
 
-    const storagePath = videoClipPath(skill, 'attempt', `${Date.now()}.${ext}`);
+    const storagePath = videoClipPath(skill, 'attempt', `${crypto.randomUUID()}.${ext}`);
     const clip = await store.createVideoClip({ skill, role: 'attempt', storagePath, processingStatus: 'pending' });
 
     return reply.code(201).send({ attemptId: clip.id });
@@ -209,24 +210,43 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
       const clip = await store.getVideoClipById(req.params.id);
       if (!clip || clip.role !== 'attempt') return reply.code(404).send({ error: 'no such attempt' });
 
+      const sendStoredSubmission = async () => {
+        const saved = await store.getLatestPoseExtractionSummary(clip.id);
+        if (!saved) throw new Error('Queued attempt has no extraction');
+        const stillUploadUrls = await mintStillUploadUrls(store, clip.skill, saved.id, saved.key_frames);
+        return reply.send({ status: 'analyzing', extractionId: saved.id, stillUploadUrls });
+      };
+      if (options.hosted && ['analyzing', 'complete'].includes(clip.processing_status ?? '')) {
+        return sendStoredSubmission();
+      }
       const { skill, landmarks } = req.body;
       if (!skill || !Array.isArray(landmarks)) return reply.code(400).send({ error: 'missing skill or landmarks' });
+      if (skill !== clip.skill) return reply.code(400).send({ error: 'skill does not match attempt' });
+      if (!listSkillIds().includes(skill)) return reply.code(400).send({ error: 'unknown skill' });
 
-      await store.updateProcessingStatus(clip.id, 'processing');
+      if (!options.hosted) await store.updateProcessingStatus(clip.id, 'processing');
 
       const band = await store.getReferenceBand(skill);
       if (!band) {
-        await store.updateProcessingStatus(clip.id, 'error', `no reference_bands row for skill "${skill}"`);
+        const failure = `no reference_bands row for skill "${skill}"`;
+        if (options.hosted) {
+          if (!await store.updateSubmissionFailure(clip.id, 'error', failure)) return sendStoredSubmission();
+        } else await store.updateProcessingStatus(clip.id, 'error', failure);
         return reply.code(500).send({ error: 'no reference band for this skill' });
       }
 
       const result = analyzeAttempt(landmarks, band.metrics, lateralityConfigFor(skill), loadSkill(skill));
       if (!result.valid) {
-        await store.updateProcessingStatus(clip.id, 'invalid', result.validity);
+        if (options.hosted) {
+          if (!await store.updateSubmissionFailure(clip.id, 'invalid', result.validity)) return sendStoredSubmission();
+        } else await store.updateProcessingStatus(clip.id, 'invalid', result.validity);
         return reply.send({ status: 'invalid', validity: result.validity });
       }
 
-      const extraction = await store.createPoseExtraction({
+      const persistExtraction = options.hosted
+        ? store.submitExtractionAndEnqueue.bind(store)
+        : store.createPoseExtraction.bind(store);
+      const extraction = await persistExtraction({
         clipId: clip.id,
         fps: result.fps,
         canonicalYawDegrees: result.canonicalYawDegrees,
@@ -237,10 +257,12 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
         extractionSource: 'ios_ondevice',
       });
 
-      await store.updateProcessingStatus(clip.id, 'analyzing');
-      await queue.send(EVALUATE_JOBS_QUEUE, { extractionId: extraction.id, clipId: clip.id, skill });
+      if (!options.hosted) {
+        await store.updateProcessingStatus(clip.id, 'analyzing');
+        await queue.send(EVALUATE_JOBS_QUEUE, { extractionId: extraction.id, clipId: clip.id, skill });
+      }
 
-      const stillUploadUrls = await mintStillUploadUrls(store, skill, extraction.id, result.phases);
+      const stillUploadUrls = await mintStillUploadUrls(store, skill, extraction.id, extraction.key_frames);
       return reply.send({ status: 'analyzing', extractionId: extraction.id, stillUploadUrls });
     },
   );
@@ -283,7 +305,9 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
     // attempts (110 of them one-still-at-a-time signing) and ~4s. Everything
     // below is a fixed number of requests regardless of how many attempts
     // come back - see the "bounded round trips" test in api/test.
-    const evaluations = await store.listAttemptEvaluationsForSkill(skill, limit ? Number(limit) : 50);
+    const pageLimit = limit === undefined ? 50 : Number(limit);
+    if (!Number.isInteger(pageLimit) || pageLimit < 1 || pageLimit > 100) return reply.code(400).send({ error: 'limit must be an integer from 1 to 100' });
+    const evaluations = await store.listAttemptEvaluationsForSkill(skill, pageLimit);
     // `clipId` rides along on each evaluation from the join that already
     // filtered by skill, so no per-row extraction lookup is needed to find it.
     const clipIds = evaluations.map((evaluation) => evaluation.clipId);

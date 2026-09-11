@@ -316,11 +316,14 @@ landmarks and two passes of already-rendered PNGs do
   are gone (ADR 0018) - there is no raw still for anything to hand off.
 - **`workers/`** is one plain poll loop (`workers/src/queueLoop.ts`) against
   pgmq via Supabase's hosted Queues feature (`QueueStore`, `supabase-js`
-  against the `pgmq_public` schema - no separate Postgres connection
-  needed). Requires a one-time manual step before the queue exists: enable
-  the `pgmq` extension and expose `pgmq_public` in the Supabase dashboard,
-  then apply `supabase/migrations/0006_queues.sql` - see that file's header
-  for exact steps. `coachWorker.ts` is the only consumer left
+  against `public.queue_send` / `queue_read` / `queue_archive` - no separate
+  Postgres connection needed). Those wrappers exist so queue access does not
+  depend on the Queues dashboard toggle, which `0006_queues.sql`'s header still
+  describes as required and which a hosted deployment proved to be a silent
+  job-dropping failure when off - see
+  [ADR 0019](decisions/0019-queue-access-without-postgrest-schema-exposure.md).
+  Enabling the `pgmq` extension is still a prerequisite of
+  `supabase/migrations/0006_queues.sql`. `coachWorker.ts` is the only consumer left
   (`evaluate_jobs`) and touches Storage not at all as of ADR 0018 - it
   produces a diff and a coaching call, nothing else.
 - **`app/`** talks only to `api/` over HTTP - no Supabase client, no anon
