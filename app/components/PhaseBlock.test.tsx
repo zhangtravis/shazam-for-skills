@@ -1,0 +1,67 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { PhaseFeedback, SkillContent } from '../lib/api';
+import PhaseBlock from './PhaseBlock';
+import golf from '../../content/skills/golf-iron-swing.json';
+
+vi.mock('expo-image', () => ({ Image: ({ source, accessibilityLabel }: { source: { uri: string }; accessibilityLabel: string }) => <img src={source.uri} alt={accessibilityLabel} /> }));
+// PhaseBlock pulls in `skillLabel` from `./SkillPicker`, which does a real
+// (value, not type-only) import of `../lib/api` for `listSkills` - without
+// this mock that module's own `expo-constants` import drags in
+// expo-modules-core, which throws on the undefined `__DEV__` global under
+// jsdom. comparison.test.tsx hits the same transitive chain and mocks the
+// same way.
+vi.mock('../lib/api', () => ({ listSkills: vi.fn().mockResolvedValue([]) }));
+afterEach(cleanup);
+
+const content = { ...golf, definition: golf } as unknown as SkillContent;
+const diffs = [{ name: 'earlyExtension', diff: { phase: 'impact', userValue: 0.19, referenceMean: 0.04, referenceRange: [0.0, 0.08] as [number, number], deltaFromMean: 0.15, inBand: false } }];
+
+function renderPhase(feedback: PhaseFeedback | undefined, over: Partial<React.ComponentProps<typeof PhaseBlock>> = {}) {
+  return render(
+    <PhaseBlock
+      phase="impact" skillContent={content} diffs={diffs} feedback={feedback}
+      youUri="/you.jpg" coachUri="/reference.jpg" referenceLandmarks={null}
+      side="right" size="featured" wide={false} {...over}
+    />,
+  );
+}
+
+describe('PhaseBlock', () => {
+  it('renders the verdict, headline and all three beats for a flagged phase', () => {
+    renderPhase({ severity: 'major', headline: 'Hips thrusting toward the ball',
+      observation: 'Your hips moved 0.19 torso-lengths.', whyItMatters: 'The spine has to stand up.',
+      correction: 'Keep your rear pockets back.', priorityJoint: 'hip' });
+    // react-native-web's `textTransform: 'uppercase'` is applied via CSS
+    // class, which jsdom does not compute into `textContent` - the DOM text
+    // node under jsdom stays the untransformed label. See severityStyle.ts.
+    expect(screen.getByText('Needs work')).toBeTruthy();
+    expect(screen.getByText('Hips thrusting toward the ball')).toBeTruthy();
+    expect(screen.getByText(/torso-lengths/)).toBeTruthy();
+    expect(screen.getByText(/stand up/)).toBeTruthy();
+    expect(screen.getByText(/rear pockets/)).toBeTruthy();
+    expect(screen.getByText('Circled: your right hip')).toBeTruthy();
+  });
+
+  it('renders a clean phase without empty mechanism or correction sections', () => {
+    renderPhase({ severity: 'good', headline: 'Consistent here',
+      observation: 'Everything landed inside the reference range.', whyItMatters: null,
+      correction: null, priorityJoint: null });
+    expect(screen.getByText('On reference')).toBeTruthy();
+    expect(screen.queryByText('WHY IT MATTERS')).toBeNull();
+    expect(screen.queryByText('WHAT TO FEEL')).toBeNull();
+    expect(screen.queryByText(/^Circled:/)).toBeNull();
+  });
+
+  it('renders a pre-2026-09-10 row through the legacy feedback branch', () => {
+    // An absent `observation` is the discriminator - see PhaseFeedback.feedback.
+    renderPhase({ feedback: 'Elbow flares out at release.', priorityJoint: 'elbow' } as unknown as PhaseFeedback);
+    expect(screen.getByText('Elbow flares out at release.')).toBeTruthy();
+  });
+
+  it('shows the pending stand-in while coaching has not landed', () => {
+    renderPhase(undefined, { diffs: undefined });
+    expect(screen.getByText('Comparing to reference…')).toBeTruthy();
+  });
+});
