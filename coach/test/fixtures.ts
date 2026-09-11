@@ -25,13 +25,16 @@ export function makeSkill(): SkillConfig {
       { name: 'Chair shooting', why: 'catalog why 3', how: 'catalog how 3', fixes: ['kneeBend', 'stanceWidthRatio'] },
     ],
     phaseOrder: ['setup', 'dip', 'release', 'followThrough'],
+    // whyItMatters strings are the authored basketball copy from
+    // content/skills/basketball-free-throw.json, verbatim - so a fixture
+    // assertion and a real attempt read the same words.
     metrics: [
-      { name: 'elbowAngle', label: 'Elbow angle', unit: 'deg' },
-      { name: 'stanceWidthRatio', label: 'Stance width vs shoulders', unit: 'ratio' },
-      { name: 'kneeBend', label: 'Knee bend', unit: 'deg' },
-      { name: 'elbowFlare', label: 'Elbow flare from vertical', unit: 'deg' },
-      { name: 'releaseElbowExtension', label: 'Elbow extension', unit: 'deg' },
-      { name: 'followThroughHold', label: 'Follow-through hold', unit: 's' },
+      { name: 'elbowAngle', label: 'Elbow angle', unit: 'deg', whyItMatters: "The shooting elbow's angle at setup sets where the ball starts its path. Too open and the shot becomes a push from the chest; too closed and there is no room left to extend through the ball." },
+      { name: 'stanceWidthRatio', label: 'Stance width vs shoulders', unit: 'ratio', whyItMatters: 'Stance width is what the whole shot balances on. Too narrow and the body sways to find stability mid-shot; too wide and the legs cannot drive straight up, so power comes from the arms instead.' },
+      { name: 'kneeBend', label: 'Knee bend', unit: 'deg', whyItMatters: "The dip is where a free throw's power comes from. Too shallow and the arms have to supply the distance, which is what makes a shot flat and short; too deep and the rhythm lengthens and timing drifts between attempts." },
+      { name: 'elbowFlare', label: 'Elbow flare from vertical', unit: 'deg', whyItMatters: 'An elbow that drifts away from the body at release sends the ball across the target line rather than along it. That turns a miss into a left or right miss, which is far harder to correct by feel than a short one.' },
+      { name: 'releaseElbowExtension', label: 'Elbow extension', unit: 'deg', whyItMatters: "Full extension at release is what puts the last of the arm's speed into the ball and lets the wrist finish the same way each time. Stopping short leaves the shot's distance to be made up by the shoulder, which varies attempt to attempt." },
+      { name: 'followThroughHold', label: 'Follow-through hold', unit: 's', whyItMatters: 'Holding the follow-through is not decoration; it is the evidence that nothing pulled away early. A hand that drops immediately usually means the release was being steered rather than let go.' },
     ],
   };
 }

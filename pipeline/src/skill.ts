@@ -16,6 +16,15 @@ export interface MetricDecl {
   name: string;
   label: string;
   unit: 'deg' | 's' | 'ratio';
+  // Plain-English mechanism: what this measurement being off actually does to
+  // the movement. The ONE thing in a coaching response that is not derivable
+  // from the numbers, so it is authored here rather than left to the model -
+  // see docs/superpowers/specs/2026-09-10-per-phase-coaching-design.md § 3.
+  // The coach is given this text and may combine and rephrase it across a
+  // phase's flagged metrics; it may not assert a mechanism absent from it.
+  // Required, so an unauthored metric fails at load time instead of producing
+  // a phase whose explanation is silently missing.
+  whyItMatters: string;
   phase: string;                               // must match a PhaseDecl.name
   signal: string;                              // must match a FrameSignalDecl.name
   // Frame-signal name (must match a FrameSignalDecl.name) used to pick the

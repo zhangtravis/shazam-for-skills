@@ -28,6 +28,9 @@ describe('metricInfoFor', () => {
   it('reads label and unit off the skill, not a hardcoded table', () => {
     expect(metricInfoFor(makeSkill(), 'elbowAngle')).toEqual({
       name: 'elbowAngle', label: 'Elbow angle', unit: 'deg',
+      whyItMatters: "The shooting elbow's angle at setup sets where the ball starts its path. " +
+        'Too open and the shot becomes a push from the chest; too closed and there is no room ' +
+        'left to extend through the ball.',
     });
   });
 

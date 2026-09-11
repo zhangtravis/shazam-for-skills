@@ -60,6 +60,13 @@ export function validateSkill(skill: SkillDefinition): SkillDefinition {
   }
 
   for (const metric of skill.metrics) {
+    if (typeof metric.whyItMatters !== 'string' || metric.whyItMatters.trim() === '') {
+      throw new Error(
+        `${label}: metric "${metric.name}" does not declare whyItMatters - every metric must ` +
+          `carry the plain-English mechanism the coach grounds its explanation in. See ` +
+          `docs/superpowers/specs/2026-09-10-per-phase-coaching-design.md § 3.`,
+      );
+    }
     if (!declaredPhases.has(metric.phase)) {
       throw new Error(
         `${label}: metric "${metric.name}" phase "${metric.phase}" is not declared ` +

@@ -35,7 +35,7 @@ describe('skill registry', () => {
   it('rejects a metric whose phase is not declared', () => {
     expect(() => validateSkill({
       ...loadSkill('basketball-free-throw'),
-      metrics: [{ name: 'x', label: 'X', unit: 'deg', phase: 'nope', signal: 'elbowAngle',
+      metrics: [{ name: 'x', label: 'X', unit: 'deg', whyItMatters: 'test', phase: 'nope', signal: 'elbowAngle',
                   tolerance: { tolerance: 1, ceiling: 2, min: 0 } }],
     })).toThrow(/phase "nope" is not declared/);
   });
@@ -51,7 +51,7 @@ describe('skill registry', () => {
   it('rejects a metric whose signal is not declared', () => {
     expect(() => validateSkill({
       ...loadSkill('basketball-free-throw'),
-      metrics: [{ name: 'x', label: 'X', unit: 'deg', phase: 'setup', signal: 'notASignal',
+      metrics: [{ name: 'x', label: 'X', unit: 'deg', whyItMatters: 'test', phase: 'setup', signal: 'notASignal',
                   tolerance: { tolerance: 1, ceiling: 2, min: 0 } }],
     })).toThrow(/metric "x" signal "notASignal" is not declared/);
   });
@@ -73,7 +73,7 @@ describe('skill registry', () => {
   it('rejects a non-"s"-unit metric with no visibility', () => {
     expect(() => validateSkill({
       ...loadSkill('basketball-free-throw'),
-      metrics: [{ name: 'x', label: 'X', unit: 'deg', phase: 'setup', signal: 'elbowAngle',
+      metrics: [{ name: 'x', label: 'X', unit: 'deg', whyItMatters: 'test', phase: 'setup', signal: 'elbowAngle',
                   tolerance: { tolerance: 1, ceiling: 2, min: 0 } }],
     })).toThrow(/metric "x" has unit "deg" but no visibility/);
   });
@@ -81,7 +81,7 @@ describe('skill registry', () => {
   it('rejects a metric whose visibility is not a declared frame signal', () => {
     expect(() => validateSkill({
       ...loadSkill('basketball-free-throw'),
-      metrics: [{ name: 'x', label: 'X', unit: 'deg', phase: 'setup', signal: 'elbowAngle',
+      metrics: [{ name: 'x', label: 'X', unit: 'deg', whyItMatters: 'test', phase: 'setup', signal: 'elbowAngle',
                   visibility: 'notASignal', tolerance: { tolerance: 1, ceiling: 2, min: 0 } }],
     })).toThrow(/metric "x" visibility "notASignal" is not declared/);
   });
@@ -93,7 +93,7 @@ describe('skill registry', () => {
   it('accepts a baselinePhase metric with no visibility - it never reaches bestVisibleFrameNear', () => {
     expect(() => validateSkill({
       ...loadSkill('basketball-free-throw'),
-      metrics: [{ name: 'x', label: 'X', unit: 'ratio', phase: 'release', signal: 'elbowAngle',
+      metrics: [{ name: 'x', label: 'X', unit: 'ratio', whyItMatters: 'test', phase: 'release', signal: 'elbowAngle',
                   baselinePhase: 'setup', tolerance: { tolerance: 1, ceiling: 2, min: -1 } }],
     })).not.toThrow();
   });
@@ -105,7 +105,7 @@ describe('skill registry', () => {
   it('rejects a baselinePhase metric that also declares visibility, a categorically false claim', () => {
     expect(() => validateSkill({
       ...loadSkill('basketball-free-throw'),
-      metrics: [{ name: 'x', label: 'X', unit: 'ratio', phase: 'release', signal: 'elbowAngle',
+      metrics: [{ name: 'x', label: 'X', unit: 'ratio', whyItMatters: 'test', phase: 'release', signal: 'elbowAngle',
                   baselinePhase: 'setup', visibility: 'armVisibility',
                   tolerance: { tolerance: 1, ceiling: 2, min: -1 } }],
     })).toThrow(/metric "x" declares both baselinePhase "setup" and visibility "armVisibility".*Remove "visibility" from this metric/);
@@ -236,5 +236,18 @@ describe('skill registry', () => {
 
   it('accepts an empty drillCatalog - a skill may ship no drills yet', () => {
     expect(() => validateSkill({ ...loadSkill('basketball-free-throw'), drillCatalog: [] })).not.toThrow();
+  });
+
+  it('rejects a metric that does not declare whyItMatters', () => {
+    const s = loadSkill('basketball-free-throw');
+    const { whyItMatters, ...withoutIt } = s.metrics[0]!;
+    expect(() => validateSkill({ ...s, metrics: [withoutIt as typeof s.metrics[0]] }))
+      .toThrow(/does not declare whyItMatters/);
+  });
+
+  it('rejects a metric whose whyItMatters is blank', () => {
+    const s = loadSkill('basketball-free-throw');
+    expect(() => validateSkill({ ...s, metrics: [{ ...s.metrics[0]!, whyItMatters: '   ' }] }))
+      .toThrow(/does not declare whyItMatters/);
   });
 });

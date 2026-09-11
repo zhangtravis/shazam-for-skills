@@ -8,6 +8,9 @@ describe('toCoachSkillConfig', () => {
     expect(cfg.phaseOrder).toEqual(['setup', 'dip', 'release', 'followThrough']);
     expect(cfg.metrics.find((m) => m.name === 'elbowAngle')).toEqual({
       name: 'elbowAngle', label: 'Elbow angle', unit: 'deg',
+      whyItMatters: "The shooting elbow's angle at setup sets where the ball starts its path. " +
+        'Too open and the shot becomes a push from the chest; too closed and there is no room ' +
+        'left to extend through the ball.',
     });
     // followThroughHold is the only unit:'s' metric - a good canary that
     // units come from the file rather than a hardcoded default.

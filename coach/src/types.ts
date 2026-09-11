@@ -26,6 +26,10 @@ export interface MetricInfo {
   name: string;
   label: string;
   unit: 'deg' | 's' | 'ratio';
+  /** Authored mechanism copy from the skill file - see MetricDecl.whyItMatters
+   * (pipeline/src/skill.ts). The coach grounds `PhaseFeedback.whyItMatters` in
+   * this; the deterministic fallback quotes it verbatim. */
+  whyItMatters: string;
 }
 
 /** The per-skill content the coach needs, loaded by the caller from

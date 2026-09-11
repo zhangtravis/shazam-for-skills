@@ -23,7 +23,7 @@ export interface CoachSkillConfig {
   instructions: string[];
   drills: CoachDrillSpec[];
   phaseOrder: string[];
-  metrics: Array<{ name: string; label: string; unit: 'deg' | 's' | 'ratio' }>;
+  metrics: Array<{ name: string; label: string; unit: 'deg' | 's' | 'ratio'; whyItMatters: string }>;
 }
 
 /**
@@ -53,6 +53,6 @@ export function toCoachSkillConfig(entry: SkillDefinition): CoachSkillConfig {
     instructions: entry.instructions,
     drills: entry.drillCatalog as CoachDrillSpec[],
     phaseOrder: entry.phaseOrder,
-    metrics: entry.metrics.map((m) => ({ name: m.name, label: m.label, unit: m.unit })),
+    metrics: entry.metrics.map((m) => ({ name: m.name, label: m.label, unit: m.unit, whyItMatters: m.whyItMatters })),
   };
 }
