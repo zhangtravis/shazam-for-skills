@@ -719,7 +719,7 @@ Expected: FAIL — `release.severity` is undefined.
 
 - [ ] **Step 3: Rewrite the per-phase body of `fallbackCoaching`**
 
-Replace the two `perPhaseFeedback[group.phase] = {...}` assignments with:
+Replace the **entire body of the `for (const group of grouped)` loop after the `flagged.push(...)` line** — not only the two `perPhaseFeedback[group.phase] = {...}` assignments. The block below re-declares `worst`, `info` and `direction`, which already exist in that loop; replacing only the assignments would leave duplicate declarations. Keep the `const outOfBand = ...` and `flagged.push(...)` lines above it exactly as they are.
 
 ```ts
     const severity = severityForPhase(group.diffs);
@@ -853,30 +853,63 @@ being written, grounding the next progressNote in nothing."
 
 **Files:**
 - Modify: `pipeline/src/overlay.ts` (`OVERLAY_STYLE`, `buildOverlayPlan`)
+- Modify: `app/lib/api.ts` (types only — see Step 0)
 - Modify: `app/lib/overlayRender.ts`, `app/lib/renderCallout.ts`
 - Test: `pipeline/test/overlay.test.ts`, `app/lib/renderCallout.test.ts`
 
 **Interfaces:**
 - Consumes: `Severity` (Task 2).
-- Produces: `buildOverlayPlan(imageLandmarks, side, priorityJoint, calloutColor?)`; `renderPhaseOverlays(attemptId, phases, side, priorityJointFor, calloutColorFor?)`.
+- Produces: `buildOverlayPlan(imageLandmarks, side, priorityJoint, calloutColor?)`; `renderPhaseOverlays(attemptId, phases, side, priorityJointFor, calloutColorFor?)`; the widened `PhaseFeedback` in `app/lib/api.ts`.
+
+- [ ] **Step 0: Widen the app's own coach types**
+
+Step 5 reads `perPhaseFeedback[phase]?.severity` in `app/lib/renderCallout.ts`, so `app/lib/api.ts` must carry the widened shape before this task can typecheck. Add there — mirroring `coach/src/types.ts` from Tasks 2-3, declared rather than imported because `app/` must not depend on `coach`:
+
+```ts
+/** Mirrors coach/src/types.ts's Severity. Declared here rather than imported
+ * because `app/` must not depend on `coach` - same reason PhaseFeedback and
+ * MetricDiff are re-declared in this file. */
+export type Severity = 'good' | 'minor' | 'major';
+
+export interface PhaseFeedback {
+  severity: Severity;
+  headline: string;
+  observation: string;
+  whyItMatters: string | null;
+  correction: string | null;
+  priorityJoint: string | null;
+  /** LEGACY, read-only - see coach/src/types.ts. Rendered only when
+   * `observation` is absent. */
+  feedback?: string;
+}
+```
+
+and widen `CoachOutput['source']` to `'claude' | 'fallback' | 'stub'` — it is currently missing `'stub'`, which the stub path already writes.
+
+Existing test files that build a `CoachOutput` literal (`app/components/comparison.test.tsx`, `app/components/CalloutRenderer.test.ts`, `app/lib/renderCallout.test.ts`, `scripts/test/rlsIsolation.test.ts`) need their `perPhaseFeedback` entries widened to match. `getReferenceFrames` and its cache are NOT part of this step; they arrive in Task 9.
 
 - [ ] **Step 1: Write the failing test**
 
 Add to `pipeline/test/overlay.test.ts`:
 
+Use `firstDetectedImageFrame()`, the helper that file already defines over the real
+`real-clip-free-throw-right.json` fixture. There is no `LANDMARKS` constant, and a real frame is
+what the repo's own testing rule asks for.
+
 ```ts
 it('draws the callout in the supplied colour', () => {
-  const plan = buildOverlayPlan(LANDMARKS, 'right', 'elbow', '#FFB020');
+  const plan = buildOverlayPlan(firstDetectedImageFrame(), 'right', 'elbow', '#FFB020');
   expect(plan.circles[0].color).toBe('#FFB020');
 });
 
 it('defaults the callout to flag red when no colour is supplied', () => {
-  const plan = buildOverlayPlan(LANDMARKS, 'right', 'elbow');
+  const plan = buildOverlayPlan(firstDetectedImageFrame(), 'right', 'elbow');
   expect(plan.circles[0].color).toBe(OVERLAY_STYLE.flag);
 });
 
 it('still throws on a joint it cannot place, colour or not', () => {
-  expect(() => buildOverlayPlan(LANDMARKS, 'right', 'earlobe', '#FFB020')).toThrow(/JOINT_TO_LANDMARKS/);
+  expect(() => buildOverlayPlan(firstDetectedImageFrame(), 'right', 'earlobe', '#FFB020'))
+    .toThrow(/JOINT_TO_LANDMARKS/);
 });
 ```
 
@@ -952,7 +985,7 @@ Expected: PASS.
 - [ ] **Step 7: Commit**
 
 ```bash
-git add pipeline/src/overlay.ts pipeline/test/overlay.test.ts app/lib/overlayRender.ts app/lib/renderCallout.ts
+git add pipeline/src/overlay.ts pipeline/test/overlay.test.ts app/lib/api.ts app/lib/overlayRender.ts app/lib/renderCallout.ts app/components/comparison.test.tsx app/components/CalloutRenderer.test.ts app/lib/renderCallout.test.ts scripts/test/rlsIsolation.test.ts
 git commit -m "feat(pipeline): colour the flaw callout by severity
 
 Same red on a 2-degree miss and a 20-degree one teaches an athlete to
@@ -1247,7 +1280,7 @@ the projection the app needs is ~2 KB."
 The three small `app/` units the phase block needs, before the component that composes them.
 
 **Files:**
-- Modify: `app/lib/api.ts` (widened `PhaseFeedback`, `getReferenceFrames`)
+- Modify: `app/lib/api.ts` (`getReferenceFrames` only — the coach types were widened in Task 6 Step 0)
 - Create: `app/lib/calloutCaption.ts`
 - Create: `app/lib/severityStyle.ts`
 - Modify: `app/theme.ts`
@@ -1334,14 +1367,9 @@ In `app/theme.ts`, beside `flag` and `flagSoft`:
 
 `#B3730A` rather than `OVERLAY_STYLE.flagMinor`'s `#FFB020`: the overlay colour is stroked over photographic video and needs to be bright, while this one is text on a light panel and needs contrast against it. They are the same signal at two different jobs, which is why they are two tokens.
 
-In `app/lib/api.ts`, widen `PhaseFeedback` to match `coach`'s (Task 3) — `severity`, `headline`, `observation`, `whyItMatters`, `correction`, `priorityJoint`, optional legacy `feedback` — widen `CoachOutput['source']` to `'claude' | 'fallback' | 'stub'` (it is currently missing `'stub'`, which the stub path already writes), and add:
+`PhaseFeedback`, `Severity` and `CoachOutput['source']` were already widened in `app/lib/api.ts` by Task 6 Step 0 — do not redo them. This task adds only the reference-frame client below.
 
 ```ts
-/** Mirrors coach/src/types.ts's Severity. Declared here rather than imported
- * because `app/` must not depend on `coach` - same reason PhaseFeedback and
- * MetricDiff are re-declared in this file. */
-export type Severity = 'good' | 'minor' | 'major';
-
 export interface ReferenceFrames {
   side: string;
   frames: Record<string, Array<[number, number]>>;
@@ -1762,7 +1790,7 @@ In `PhaseBlock`, the reference `Still` measures itself and renders the circle:
 ```
 
 ```tsx
-      <View style={styles.stillBox} onLayout={(e) => setContainer(e.nativeEvent.layout)}>
+      <View style={[styles.still, size === 'featured' && styles.stillFeatured, { aspectRatio: aspect }]} onLayout={(e) => setContainer(e.nativeEvent.layout)}>
         <Image … />
         {ring && (
           <View
