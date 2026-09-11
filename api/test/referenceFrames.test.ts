@@ -1,0 +1,116 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SupabaseStore, QueueStore, VideoClipRow, PoseExtractionRow } from 'supabase-client';
+import { buildServer } from '../src/server';
+import { clearReferenceFrameMemo } from '../src/routes/referenceFrames';
+
+function makeReferenceClip(skill: string): VideoClipRow {
+  return {
+    id: 'ref-clip-1',
+    skill,
+    role: 'reference',
+    label: 'down-the-line',
+    storage_path: `${skill}/reference/ref-clip-1.mp4`,
+    user_id: null,
+    session_id: null,
+    processing_status: 'complete',
+    processing_error: null,
+    source: 'real',
+    generation: null,
+    created_at: '2026-08-02T00:00:00Z',
+  };
+}
+
+/** One [x, y, z, visibility] landmark tuple per pipeline/src/types.ts -
+ * only x/y matter to this route, z/visibility are filler. */
+function landmark(x: number, y: number): [number, number, number, number] {
+  return [x, y, 0, 1];
+}
+
+/** A full pose_extractions row - the expensive 2.73 MB one this route's
+ * memo exists to read only once. `landmarks` is indexed by frame index
+ * (see scripts/renderKeyFrameStills.ts's identical `landmarks[frameIdx]`),
+ * matching `key_frames`' phase -> frameIndex map below. */
+function makeExtraction(): PoseExtractionRow {
+  return {
+    id: 'extraction-1',
+    clip_id: 'ref-clip-1',
+    fps: 30,
+    canonical_yaw_degrees: 0,
+    shooting_side: 'right',
+    side_corrected: false,
+    key_frames: { address: 0, top: 1, impact: 2 },
+    features: {} as PoseExtractionRow['features'],
+    landmarks: [
+      { frameIdx: 0, timestampMs: 0, detected: true, image: [landmark(0.1, 0.2), landmark(0.3, 0.4)] },
+      { frameIdx: 1, timestampMs: 33, detected: true, image: [landmark(0.5, 0.6), landmark(0.7, 0.8)] },
+      { frameIdx: 2, timestampMs: 66, detected: true, image: [landmark(0.9, 0.1), landmark(0.2, 0.3)] },
+    ],
+    dtw_confidence: null,
+    extraction_source: 'ios_ondevice',
+    created_at: '2026-08-02T00:00:00Z',
+  };
+}
+
+function makeStore(overrides: Partial<Record<keyof SupabaseStore, unknown>> = {}): SupabaseStore {
+  return {
+    getPrimaryReferenceClip: vi.fn(async (skill: string) => (skill === 'golf-iron-swing' ? makeReferenceClip(skill) : null)),
+    getLatestPoseExtraction: vi.fn(async () => makeExtraction()),
+    ...overrides,
+  } as unknown as SupabaseStore;
+}
+
+const queue = {} as QueueStore;
+
+describe('GET /v1/skills/:id/reference-frames', () => {
+  let store: SupabaseStore;
+
+  beforeEach(() => {
+    // The memo is module-level state that otherwise leaks between tests -
+    // without this, the "reads once" assertion below would pass for the
+    // wrong reason (a prior test's warm cache, not this test's own memo hit).
+    clearReferenceFrameMemo();
+    store = makeStore();
+  });
+
+  it('serves one [x, y] pair per landmark for each key frame', async () => {
+    const app = buildServer(store, queue);
+    const res = await app.inject({ method: 'GET', url: '/v1/skills/golf-iron-swing/reference-frames' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.side).toBe('right');
+    expect(Object.keys(body.frames).sort()).toEqual(['address', 'impact', 'top']);
+    expect(body.frames.impact[0]).toHaveLength(2);
+  });
+
+  it('does not convert coordinates, which are already normalized', async () => {
+    const app = buildServer(store, queue);
+    const res = await app.inject({ method: 'GET', url: '/v1/skills/golf-iron-swing/reference-frames' });
+    for (const frame of Object.values(res.json().frames) as Array<Array<[number, number]>>) {
+      for (const [x, y] of frame) {
+        expect(x).toBeGreaterThanOrEqual(0);
+        expect(x).toBeLessThanOrEqual(1);
+        expect(y).toBeGreaterThanOrEqual(0);
+        expect(y).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+  it('404s for an unknown skill', async () => {
+    const app = buildServer(store, queue);
+    const res = await app.inject({ method: 'GET', url: '/v1/skills/not-a-skill/reference-frames' });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it('404s for a skill with no primary reference clip', async () => {
+    const app = buildServer(store, queue);
+    const res = await app.inject({ method: 'GET', url: '/v1/skills/tennis-groundstroke/reference-frames' });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it('reads the 2.73 MB row once and serves later requests from the memo', async () => {
+    const app = buildServer(store, queue);
+    await app.inject({ method: 'GET', url: '/v1/skills/golf-iron-swing/reference-frames' });
+    await app.inject({ method: 'GET', url: '/v1/skills/golf-iron-swing/reference-frames' });
+    expect(store.getLatestPoseExtraction).toHaveBeenCalledTimes(1);
+  });
+});

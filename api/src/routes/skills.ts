@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { SupabaseStore } from 'supabase-client';
 import type { SkillDefinition } from 'pipeline';
 import { loadSkill, listSkillIds } from 'skill-registry';
+import { registerReferenceFrameRoutes } from './referenceFrames.js';
 
 /** Exactly `analyzeAttempt`'s fourth parameter, nothing wider. The app runs
  * that function on-device (ADR 0015) and, having no skill to hand it, was
@@ -88,4 +89,6 @@ export function registerSkillRoutes(app: FastifyInstance, store: SupabaseStore):
     if (!content) return reply.code(404).send({ error: 'no such skill' });
     return reply.send(content);
   });
+
+  registerReferenceFrameRoutes(app, store);
 }
