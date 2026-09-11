@@ -143,7 +143,15 @@ checking currently also encounters pre-existing errors in `verifyRotationHandlin
    "up to date" for every service. Keep it that way: a setting changed in the
    dashboard and not mirrored into the file is reverted by the next push. There is
    no `config pull` in CLI 2.111.0. For a single field, prefer a Management API
-   PATCH over a push. Anonymous signup remains subject to Supabase Auth limits;
+   PATCH over a push.
+
+   A Claude Code hook enforces this rather than leaving it to whoever reads this
+   file: `.claude/hooks/guard-config-push.sh`, wired up as a `PreToolUse` hook in
+   `.claude/settings.json`, refuses any `supabase config push` that is not in the
+   preview form above, and explains why. It is exercised by
+   `scripts/test/guardConfigPush.test.ts`. To genuinely apply a diff, run the
+   command yourself from the Claude Code prompt with a leading `!` and answer the
+   prompts. Anonymous signup remains subject to Supabase Auth limits;
    authenticated accounts have persistent API quotas of 20 created attempts and
    60 submission requests per hour. Anonymous identity is not a replacement for
    stronger signup-abuse controls before a broad public launch.

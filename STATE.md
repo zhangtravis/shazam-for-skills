@@ -21,13 +21,13 @@ and a real iPhone has completed an attempt against it.
   `source: claude`, repeat submission reusing one extraction.
 - **Queue access no longer needs the Queues dashboard toggle**: `QueueStore` uses
   `public.queue_send/queue_read/queue_archive` ([ADR 0019](docs/decisions/0019-queue-access-without-postgrest-schema-exposure.md)).
-  `supabase/config.toml` now matches the live project. **Never run `supabase config
-  push` blind** — it rewrites every key the file omits and auto-applies for agents.
+  `supabase/config.toml` matches the live project, and `.claude/hooks/guard-config-push.sh`
+  refuses any `supabase config push` that is not the preview form.
 - **Offline verification passes** (commands in `docs/DEPLOYMENT.md`): the Deno
   bundle check — now asserting the worker's background task resolved and that
   `queue_read` ran, since asserting only the 202 is what let ADR 0019's bug ship —
   plus `verifyHostingDatabase.mjs` in disposable Postgres.
-- **Tests:** pipeline 244 · app 140 · scripts 86 (excluding `rlsIsolation`) · api 45 · coach 41 · skill-registry 37 · supabase-client 35 · workers 19.
+- **Tests:** pipeline 244 · app 140 · scripts 106 (excluding `rlsIsolation`) · api 45 · coach 41 · skill-registry 37 · supabase-client 35 · workers 19.
 - **The app keeps phone-side extraction and both overlay passes**; web reviewed to
   320px; old render worker deleted, pending-still recovery remains. Reference
   stills rendered (basketball 11/44, golf 5/20, exit 0). The server recomputes

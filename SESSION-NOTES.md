@@ -38,6 +38,14 @@ that command prints "up to date" for every service. Keep it that way: a setting 
 in the dashboard and do not mirror into that file gets reverted by the next push. There is
 no `config pull` in CLI 2.111.0.
 
+You should not have to remember any of that. `.claude/hooks/guard-config-push.sh`, wired up
+as a `PreToolUse` hook in the new `.claude/settings.json`, now refuses any `supabase config
+push` that is not the preview form, whoever or whatever runs it, and prints the safe command
+in the refusal. `scripts/test/guardConfigPush.test.ts` covers it - including the two ways the
+guard itself failed while being written, both of which looked fine on inspection: `grep -o`
+exiting 1 on no match let a BARE push through under `set -e`, and a command-splitting attempt
+using escapes BSD `sed` does not honour silently stopped matching `cd app && supabase ...`.
+
 That push is also what caused the outage below - worth reading even if you never touch the
 backend, because every signal said the system was healthy. The first live attempt hung in
 `analyzing` forever. The worker
