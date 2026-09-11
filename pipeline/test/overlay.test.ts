@@ -79,6 +79,21 @@ describe('buildOverlayPlan', () => {
     expect(() => buildOverlayPlan(landmarks, 'right', 'eyebrow')).toThrow(/eyebrow/);
   });
 
+  it('draws the callout in the supplied colour', () => {
+    const plan = buildOverlayPlan(firstDetectedImageFrame(), 'right', 'elbow', '#FFB020');
+    expect(plan.circles[0].color).toBe('#FFB020');
+  });
+
+  it('defaults the callout to flag red when no colour is supplied', () => {
+    const plan = buildOverlayPlan(firstDetectedImageFrame(), 'right', 'elbow');
+    expect(plan.circles[0].color).toBe(OVERLAY_STYLE.flag);
+  });
+
+  it('still throws on a joint it cannot place, colour or not', () => {
+    expect(() => buildOverlayPlan(firstDetectedImageFrame(), 'right', 'earlobe', '#FFB020'))
+      .toThrow(/JOINT_TO_LANDMARKS/);
+  });
+
   it('keeps every coordinate normalized - a rasterizer scales by its own image size', () => {
     const plan = buildOverlayPlan(firstDetectedImageFrame(), 'right', 'elbow');
     for (const stroke of plan.strokes) {

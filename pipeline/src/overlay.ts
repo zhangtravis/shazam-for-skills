@@ -30,6 +30,10 @@ export const OVERLAY_STYLE = {
   chalk: '#F2F4F6',
   chalkDim: 'rgba(242, 244, 246, 0.5)',
   flag: '#FF6B4A',
+  // A 'minor' callout - out of band, but inside one band width of the mean.
+  // Same ring, lower alarm: an athlete who sees the same red on a 2-degree
+  // miss and a 20-degree one learns to read neither.
+  flagMinor: '#FFB020',
   lineWidth: 3,
   dash: [4, 3],
   jointRadius: 4,
@@ -105,6 +109,7 @@ export function buildOverlayPlan(
   imageLandmarks: Landmark[],
   side: Side,
   priorityJoint: string | null,
+  calloutColor: string = OVERLAY_STYLE.flag,
 ): OverlayPlan {
   const confident = imageLandmarks.map(([, , , visibility]) => visibility >= OVERLAY_STYLE.confidentVisibility);
 
@@ -153,7 +158,7 @@ export function buildOverlayPlan(
     circles.push({
       at: [imageLandmarks[idx][0], imageLandmarks[idx][1]],
       radius: OVERLAY_STYLE.calloutRadius,
-      color: OVERLAY_STYLE.flag,
+      color: calloutColor,
       width: OVERLAY_STYLE.lineWidth,
     });
   }

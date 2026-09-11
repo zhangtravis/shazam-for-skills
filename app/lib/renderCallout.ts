@@ -6,6 +6,7 @@
 // resume, both in components/CalloutRenderer.tsx. Splitting them would be
 // two code paths doing the same delicate thing (render, upload, and only
 // THEN forget the inputs), and the rarely-exercised one would rot.
+import { OVERLAY_STYLE } from 'pipeline';
 import { getStillUploadUrls, type CoachOutput } from './api';
 import { renderPhaseOverlays } from './overlayRender';
 import { clearPendingStills, readPendingStills } from './pendingStills';
@@ -44,6 +45,7 @@ export async function renderCallout(attemptId: string, coachOutput: CoachOutput)
     pending.phases,
     pending.side,
     (phase) => coachOutput.perPhaseFeedback[phase]?.priorityJoint ?? null,
+    (phase) => (coachOutput.perPhaseFeedback[phase]?.severity === 'minor' ? OVERLAY_STYLE.flagMinor : undefined),
   );
 
   const uploads = Object.entries(rendered).flatMap(([phase, localPath]) => {

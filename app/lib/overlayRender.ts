@@ -37,6 +37,7 @@ export async function renderPhaseOverlays(
   phases: Record<Phase, PhaseOverlayInput>,
   side: Side,
   priorityJointFor: (phase: Phase) => string | null,
+  calloutColorFor: (phase: Phase) => string | undefined = () => undefined,
 ): Promise<Partial<Record<Phase, string>>> {
   const dir = new Directory(Paths.cache, RENDER_DIR);
   if (!dir.exists) dir.create({ intermediates: true });
@@ -45,7 +46,7 @@ export async function renderPhaseOverlays(
   const results = await Promise.allSettled(
     phaseNames.map(async (phase) => {
       const { stillPath, landmarks } = phases[phase];
-      const plan = buildOverlayPlan(landmarks, side, priorityJointFor(phase));
+      const plan = buildOverlayPlan(landmarks, side, priorityJointFor(phase), calloutColorFor(phase));
       const out = new File(dir, `${attemptId}_${phase}.png`);
       return PoseExtractor.renderOverlay(stillPath, JSON.stringify(plan), out.uri);
     }),

@@ -94,7 +94,7 @@ const diffs: DiffResult = {
 
 const coachOutput: CoachOutput = {
   source: 'fallback',
-  perPhaseFeedback: { release: { feedback: 'stub', priorityJoint: null } },
+  perPhaseFeedback: { release: { severity: 'good', headline: 'stub', observation: 'stub', whyItMatters: null, correction: null, priorityJoint: null } },
   overallFeedback: 'stub',
   drillNames: [],
   progressNote: null,

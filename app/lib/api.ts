@@ -159,13 +159,25 @@ export interface MetricDiff {
   inBand: boolean;
 }
 
+/** Mirrors coach/src/types.ts's Severity. Declared here rather than imported
+ * because `app/` must not depend on `coach` - same reason PhaseFeedback and
+ * MetricDiff are re-declared in this file. */
+export type Severity = 'good' | 'minor' | 'major';
+
 export interface PhaseFeedback {
-  feedback: string;
+  severity: Severity;
+  headline: string;
+  observation: string;
+  whyItMatters: string | null;
+  correction: string | null;
   priorityJoint: string | null;
+  /** LEGACY, read-only - see coach/src/types.ts. Rendered only when
+   * `observation` is absent. */
+  feedback?: string;
 }
 
 export interface CoachOutput {
-  source: 'claude' | 'fallback';
+  source: 'claude' | 'fallback' | 'stub';
   perPhaseFeedback: Partial<Record<string, PhaseFeedback>>;
   overallFeedback: string;
   drillNames: string[];

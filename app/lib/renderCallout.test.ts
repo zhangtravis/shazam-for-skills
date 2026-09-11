@@ -27,7 +27,10 @@ const PENDING = {
 
 const COACH: CoachOutput = {
   source: 'claude',
-  perPhaseFeedback: { release: { feedback: 'elbow flares', priorityJoint: 'elbow' }, setup: { feedback: 'fine', priorityJoint: null } },
+  perPhaseFeedback: {
+    release: { severity: 'major', headline: 'Elbow flares', observation: 'elbow flares', whyItMatters: null, correction: null, priorityJoint: 'elbow' },
+    setup: { severity: 'good', headline: 'On target', observation: 'fine', whyItMatters: null, correction: null, priorityJoint: null },
+  },
   overallFeedback: 'ok',
   drillNames: [],
   progressNote: null,
