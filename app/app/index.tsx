@@ -453,20 +453,19 @@ export default function RecordScreen() {
             {busy ? (
               <View style={styles.processingStatus} accessibilityLiveRegion="polite">
                 {stage === 'analyzing' ? (
-                  <>
-                    {/* During 'analyzing', show a spinner only. On-device MediaPipe inference
-                        runs frame-by-frame with no network progress signal. A determinate bar
-                        here previously masked a server failure as a stuck upload, since the UI
-                        claimed progress before the first request was made. */}
-                    <ActivityIndicator color={colors.onInk} />
-                  </>
+                  /* During 'analyzing', show a spinner only. On-device MediaPipe inference
+                     runs frame-by-frame with no network progress signal. A determinate bar
+                     here previously masked a server failure as a stuck upload, since the UI
+                     claimed progress before the first request was made. */
+                  <ActivityIndicator color={colors.onInk} />
                 ) : (
-                  <View style={styles.progressTrack}>
-                    <View
-                      style={[styles.progressFill, { width: `${Math.round(uploadPct * 100)}%` }]}
-                      accessibilityRole="progressbar"
-                      accessibilityValue={{ min: 0, max: 100, now: Math.round(uploadPct * 100) }}
-                    />
+                  <View
+                    style={styles.progressTrack}
+                    accessibilityRole="progressbar"
+                    accessibilityLabel="Upload progress"
+                    accessibilityValue={{ min: 0, max: 100, now: Math.round(uploadPct * 100) }}
+                  >
+                    <View style={[styles.progressFill, { width: `${Math.round(uploadPct * 100)}%` }]} />
                   </View>
                 )}
                 <Text style={styles.processingTitle}>{stage === 'analyzing' ? 'Analyzing your form…' : `Uploading… ${Math.round(uploadPct * 100)}%`}</Text>
