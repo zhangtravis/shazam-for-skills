@@ -19,6 +19,7 @@ export { groupDiffByPhase, metricInfoFor, JOINTS } from './contract';
 export { fallbackCoaching } from './fallback';
 export { createStubCoachClient } from './stubClient';
 export { buildSystemPrompt } from './prompt';
+export { severityForPhase } from './severity';
 
 // claude-sonnet-5 rejects a non-default `temperature` with a 400 (see
 // CLAUDE.md § Stack facts) - determinism comes from the strict tool schema +

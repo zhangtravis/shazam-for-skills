@@ -46,6 +46,11 @@ export interface SkillConfig {
   metrics: MetricInfo[];
 }
 
+/** How far out of band a phase is, derived from the diff and never taken
+ * from the model - see severity.ts. Drives the verdict chip's colour and the
+ * flaw callout's colour. */
+export type Severity = 'good' | 'minor' | 'major';
+
 export interface PhaseFeedback {
   feedback: string;
   /** Side-agnostic joint the feedback centers on - rendering resolves
