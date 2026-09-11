@@ -66,6 +66,7 @@ export default function RecordScreen() {
   const cameraRef = useRef<CameraView>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pulseAnim = useRef(new Animated.Value(1)).current;
+  const indeterminateAnim = useRef(new Animated.Value(0)).current;
 
   const isFocusedRef = useRef(true);
   const isRecordingRef = useRef(false);
@@ -155,6 +156,26 @@ export default function RecordScreen() {
     loop.start();
     return () => loop.stop();
   }, [isRecording, reducedMotion, pulseAnim]);
+
+  // Drive the indeterminate progress bar during on-device analysis. The bar
+  // sweeps left to right and back in a continuous loop - there is no progress
+  // signal from MediaPipe extraction, so a determinate percentage would be
+  // invented. A bar claiming progress before any network request is the lesson
+  // from a past server failure that got misread as a stuck upload instead.
+  useEffect(() => {
+    if (stage !== 'analyzing' || reducedMotion) {
+      indeterminateAnim.setValue(0);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(indeterminateAnim, { toValue: 1, duration: 1500, useNativeDriver: true }),
+        Animated.timing(indeterminateAnim, { toValue: 0, duration: 1500, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [stage, reducedMotion, indeterminateAnim]);
 
   useEffect(() => () => {
     if (intervalRef.current) clearInterval(intervalRef.current);
@@ -453,11 +474,27 @@ export default function RecordScreen() {
             {busy ? (
               <View style={styles.processingStatus} accessibilityLiveRegion="polite">
                 {stage === 'analyzing' ? (
-                  /* During 'analyzing', show a spinner only. On-device MediaPipe inference
-                     runs frame-by-frame with no network progress signal. A determinate bar
-                     here previously masked a server failure as a stuck upload, since the UI
-                     claimed progress before the first request was made. */
-                  <ActivityIndicator color={colors.onInk} />
+                  <View
+                    style={styles.progressTrack}
+                    accessibilityRole="progressbar"
+                    accessibilityLabel="Analyzing your form"
+                  >
+                    <Animated.View
+                      style={[
+                        styles.progressFillIndeterminate,
+                        {
+                          transform: [
+                            {
+                              translateX: indeterminateAnim.interpolate({
+                                inputRange: [0, 1],
+                                outputRange: [0, 180], // ~35% of typical track width on mobile
+                              }),
+                            },
+                          ],
+                        },
+                      ]}
+                    />
+                  </View>
                 ) : (
                   <View
                     style={styles.progressTrack}
@@ -469,7 +506,7 @@ export default function RecordScreen() {
                   </View>
                 )}
                 <Text style={styles.processingTitle}>{stage === 'analyzing' ? 'Analyzing your form…' : `Uploading… ${Math.round(uploadPct * 100)}%`}</Text>
-                <Text style={styles.reviewHint}>Keep this screen open. Your coaching is next.</Text>
+                <Text style={styles.reviewHint}>Keep this screen open.</Text>
               </View>
             ) : (
               <>
@@ -560,6 +597,7 @@ const styles = StyleSheet.create({
   recDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.telestrator },
   progressTrack: { height: 4, backgroundColor: colors.line, marginTop: spacing.sm, overflow: 'hidden', borderRadius: 2 },
   progressFill: { height: '100%', backgroundColor: colors.accent },
+  progressFillIndeterminate: { width: 180, height: '100%', backgroundColor: colors.accent },
   errorBanner: { backgroundColor: colors.flagSoft, borderRadius: radii.button, margin: spacing.sm, padding: spacing.md },
   errorBannerText: { ...type.body, fontSize: 14, color: colors.flag },
   recordControl: { alignItems: 'center', gap: spacing.sm },
