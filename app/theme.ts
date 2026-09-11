@@ -16,6 +16,8 @@ export const colors = {
   telestrator: '#FFD447',
   flag: '#B53D37',
   flagSoft: '#FFF0EE',
+  flagMinor: '#B3730A',
+  flagMinorSoft: '#FFF6E6',
   improved: '#197052',
   improvedSoft: '#EAF6EF',
   scrim: 'rgba(12, 26, 46, 0.78)',

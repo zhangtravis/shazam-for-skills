@@ -304,3 +304,36 @@ export function getAttempt(attemptId: string): Promise<AttemptView> {
 export function listAttempts(skill: string, limit = 50): Promise<AttemptView[]> {
   return request(`/v1/attempts?skill=${encodeURIComponent(skill)}&limit=${limit}`);
 }
+
+export interface ReferenceFrames {
+  side: string;
+  frames: Record<string, Array<[number, number]>>;
+}
+
+// One skill's reference frames are identical for every attempt of that skill
+// and never change at runtime (references are ingested offline), so this is
+// fetched once per skill per app launch rather than once per attempt render.
+const referenceFrameCache = new Map<string, Promise<ReferenceFrames | null>>();
+
+/** Null rather than throwing: the reference ring is an enhancement to a card
+ * that must still render without it. A skill with no reference extraction
+ * 404s here and the phase block simply shows no ring on the reference side. */
+export function getReferenceFrames(skill: string): Promise<ReferenceFrames | null> {
+  const cached = referenceFrameCache.get(skill);
+  if (cached) return cached;
+  const pending = request<ReferenceFrames>(`/v1/skills/${encodeURIComponent(skill)}/reference-frames`)
+    .catch((err) => {
+      console.warn(`[api] could not load reference frames for ${skill}:`, err);
+      // Dropped from the cache so a transient failure is retried on the next
+      // mount rather than remembered as "this skill has none" for the session.
+      referenceFrameCache.delete(skill);
+      return null;
+    });
+  referenceFrameCache.set(skill, pending);
+  return pending;
+}
+
+/** Test seam only - the cache is app-lifetime by design. */
+export function clearReferenceFrameCache(): void {
+  referenceFrameCache.clear();
+}
