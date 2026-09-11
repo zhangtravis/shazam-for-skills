@@ -77,7 +77,7 @@ export default function PhaseBlock({
         {feedback?.severity && <SeverityChip severity={feedback.severity} />}
       </View>
       {feedback?.headline && <Text style={styles.headline}>{feedback.headline}</Text>}
-      <PhaseStills youUri={youUri} coachUri={coachUri} size={size} referenceLandmarks={referenceLandmarks} joint={feedback?.priorityJoint ?? null} referenceSide={referenceSide} />
+      <PhaseStills youUri={youUri} coachUri={coachUri} size={size} referenceLandmarks={referenceLandmarks} joint={feedback?.priorityJoint ?? null} referenceSide={referenceSide} wide={wide} />
       {caption && <Text style={styles.caption}>{caption}</Text>}
       {feedback && (
         <View style={styles.coaching}>
@@ -170,6 +170,7 @@ function PhaseStills({
   referenceLandmarks,
   joint,
   referenceSide,
+  wide,
 }: {
   youUri: string | null;
   coachUri: string | null;
@@ -179,10 +180,11 @@ function PhaseStills({
   // The REFERENCE clip's side - used only to index into referenceLandmarks
   // below, never to describe the athlete. See PhaseBlock's own prop comment.
   referenceSide?: string | null;
+  wide?: boolean;
 }) {
   const [aspect, setAspect] = useState(FALLBACK_STILL_ASPECT);
   return (
-    <View style={styles.stillsRow}>
+    <View style={[styles.stillsRow, wide && styles.stillsRowWide]}>
       <Still uri={youUri} tag="YOU" size={size} aspect={aspect} onAspect={setAspect} />
       <Still uri={coachUri} tag="COACH" size={size} aspect={aspect} referenceLandmarks={referenceLandmarks} joint={joint} referenceSide={referenceSide} />
     </View>
@@ -257,9 +259,14 @@ const styles = StyleSheet.create({
   coaching: { gap: spacing.md },
   beat: { gap: 2 },
   beatLabel: { ...type.label, fontSize: 10, letterSpacing: 0.6, color: colors.slate },
-  stillsRow: { flexDirection: 'row', gap: spacing.sm },
-  still: { flex: 1, borderRadius: radii.still, overflow: 'hidden', backgroundColor: colors.ink, maxHeight: 310 },
-  stillFeatured: { maxHeight: 340 },
+  // Side by side at 390pt gives each still under 180pt of width, which is
+  // why they read small - a joint position is not legible at that size. The
+  // mirrored rings (Task 11) are what carry the comparison once stacked, by
+  // putting the eye on the same landmark in both images.
+  stillsRow: { flexDirection: 'column', gap: spacing.sm },
+  stillsRowWide: { flexDirection: 'row' },
+  still: { flex: 1, borderRadius: radii.still, overflow: 'hidden', backgroundColor: colors.ink, maxHeight: 440 },
+  stillFeatured: { maxHeight: 520 },
   stillImage: { flex: 1 },
   referenceRing: {
     position: 'absolute',
