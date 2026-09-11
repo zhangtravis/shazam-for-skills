@@ -12,7 +12,7 @@ vi.mock('expo-image', () => ({ Image: ({ source, accessibilityLabel }: { source:
 // expo-modules-core, which throws on the undefined `__DEV__` global under
 // jsdom. comparison.test.tsx hits the same transitive chain and mocks the
 // same way.
-vi.mock('../lib/api', () => ({ listSkills: vi.fn().mockResolvedValue([]) }));
+vi.mock('../lib/api', () => ({ listSkills: vi.fn().mockResolvedValue([]), getReferenceFrames: vi.fn().mockResolvedValue(null) }));
 afterEach(cleanup);
 
 const content = { ...golf, definition: golf } as unknown as SkillContent;
@@ -63,5 +63,21 @@ describe('PhaseBlock', () => {
   it('shows the pending stand-in while coaching has not landed', () => {
     renderPhase(undefined, { diffs: undefined });
     expect(screen.getByText('Comparing to reference…')).toBeTruthy();
+  });
+
+  it('draws a ring on the reference still when a joint is flagged', () => {
+    renderPhase(
+      { severity: 'major', headline: 'h', observation: 'o', whyItMatters: 'w', correction: 'c', priorityJoint: 'hip' },
+      { referenceLandmarks: Array.from({ length: 33 }, () => [0.5, 0.5] as [number, number]) },
+    );
+    expect(screen.queryByTestId('reference-ring')).not.toBeNull();
+  });
+
+  it('draws no ring when the phase has no flagged joint', () => {
+    renderPhase(
+      { severity: 'good', headline: 'h', observation: 'o', whyItMatters: null, correction: null, priorityJoint: null },
+      { referenceLandmarks: Array.from({ length: 33 }, () => [0.5, 0.5] as [number, number]) },
+    );
+    expect(screen.queryByTestId('reference-ring')).toBeNull();
   });
 });

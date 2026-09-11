@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
 import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import type { AttemptView, DrillContent, SkillContent } from '../lib/api';
+import type { AttemptView, DrillContent, ReferenceFrames, SkillContent } from '../lib/api';
+import { getReferenceFrames } from '../lib/api';
 import { groupDiffByPhase } from '../lib/metricInfo';
 import { colors, layout, radii, spacing, type } from '../theme';
 import { skillLabel } from './SkillPicker';
@@ -43,6 +45,14 @@ export default function AttemptComparisonCard({
 }) {
   const featured = size === 'featured';
   const wide = useWindowDimensions().width >= layout.wideBreakpoint;
+  const [referenceFrames, setReferenceFrames] = useState<ReferenceFrames | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    // getReferenceFrames caches per skill and resolves null on failure, so
+    // this never throws and never refetches across cards of the same skill.
+    getReferenceFrames(attempt.skill).then((frames) => { if (!cancelled) setReferenceFrames(frames); });
+    return () => { cancelled = true; };
+  }, [attempt.skill]);
   // `skillContent` is always the currently-*selected* skill's content
   // (session.tsx's own `skill` state), but `attempt` can be any skill's
   // attempt - the "Recent" filter renders across all skills via
@@ -117,11 +127,8 @@ export default function AttemptComparisonCard({
           feedback={attempt.coachOutput?.perPhaseFeedback[phase]}
           youUri={attempt.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null}
           coachUri={attempt.reference?.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null}
-          // Nothing reads this until Task 11 - the reference-ring overlay
-          // needs a fetched-and-projected set of landmarks this task doesn't
-          // wire up. See PhaseBlock's own doc comment on the prop.
-          referenceLandmarks={null}
-          side={attempt.extraction?.side ?? null}
+          referenceLandmarks={referenceFrames?.frames[phase] ?? null}
+          side={referenceFrames?.side ?? null}
           size={size}
           wide={wide}
           measured={measuresPhase(phase)}

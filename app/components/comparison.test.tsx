@@ -9,7 +9,7 @@ import ProcessingBar from './ProcessingBar';
 import golf from '../../content/skills/golf-iron-swing.json';
 
 vi.mock('expo-image', () => ({ Image: ({ source, accessibilityLabel, onError }: { source: { uri: string }; accessibilityLabel: string; onError: () => void }) => <img src={source.uri} alt={accessibilityLabel} onError={onError} /> }));
-vi.mock('../lib/api', () => ({ listSkills: vi.fn().mockResolvedValue([]) }));
+vi.mock('../lib/api', () => ({ listSkills: vi.fn().mockResolvedValue([]), getReferenceFrames: vi.fn().mockResolvedValue(null) }));
 afterEach(cleanup);
 
 const content = { ...golf, definition: golf } as unknown as SkillContent;

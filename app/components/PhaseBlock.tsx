@@ -4,6 +4,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import type { MetricDiff, PhaseFeedback, SkillContent } from '../lib/api';
 import { calloutCaption } from '../lib/calloutCaption';
 import { FALLBACK_STILL_ASPECT, stillAspect } from '../lib/stillAspect';
+import { REFERENCE_RING_SIZE, referenceRingPosition } from '../lib/referenceRing';
 import { colors, radii, spacing, type } from '../theme';
 import { skillLabel } from './SkillPicker';
 import MetricRow from './MetricRow';
@@ -67,7 +68,7 @@ export default function PhaseBlock({
         {feedback?.severity && <SeverityChip severity={feedback.severity} />}
       </View>
       {feedback?.headline && <Text style={styles.headline}>{feedback.headline}</Text>}
-      <PhaseStills youUri={youUri} coachUri={coachUri} size={size} />
+      <PhaseStills youUri={youUri} coachUri={coachUri} size={size} referenceLandmarks={referenceLandmarks} joint={feedback?.priorityJoint ?? null} side={side} />
       {caption && <Text style={styles.caption}>{caption}</Text>}
       {feedback && (
         <View style={styles.coaching}>
@@ -153,12 +154,26 @@ export function PendingRow({ label }: { label: string }) {
  * `contentFit` is `contain` regardless: a coaching still that crops the
  * athlete's feet or club out of frame is worse than one with a letterbox.
  */
-function PhaseStills({ youUri, coachUri, size }: { youUri: string | null; coachUri: string | null; size: 'compact' | 'featured' }) {
+function PhaseStills({
+  youUri,
+  coachUri,
+  size,
+  referenceLandmarks,
+  joint,
+  side,
+}: {
+  youUri: string | null;
+  coachUri: string | null;
+  size: 'compact' | 'featured';
+  referenceLandmarks?: Array<[number, number]> | null;
+  joint?: string | null;
+  side?: string | null;
+}) {
   const [aspect, setAspect] = useState(FALLBACK_STILL_ASPECT);
   return (
     <View style={styles.stillsRow}>
       <Still uri={youUri} tag="YOU" size={size} aspect={aspect} onAspect={setAspect} />
-      <Still uri={coachUri} tag="COACH" size={size} aspect={aspect} />
+      <Still uri={coachUri} tag="COACH" size={size} aspect={aspect} referenceLandmarks={referenceLandmarks} joint={joint} side={side} />
     </View>
   );
 }
@@ -169,18 +184,27 @@ function Still({
   size,
   aspect,
   onAspect,
+  referenceLandmarks,
+  joint,
+  side,
 }: {
   uri: string | null;
   tag: string;
   size: 'compact' | 'featured';
   aspect: number;
   onAspect?: (aspect: number) => void;
+  referenceLandmarks?: Array<[number, number]> | null;
+  joint?: string | null;
+  side?: string | null;
 }) {
   const [failed, setFailed] = useState(false);
+  const [container, setContainer] = useState({ width: 0, height: 0 });
   useEffect(() => setFailed(false), [uri]);
   const showFallback = failed || !uri;
+  // Only render the ring on the reference (COACH) still, not on the YOU still
+  const ring = tag === 'COACH' ? referenceRingPosition(referenceLandmarks ?? null, joint ?? null, side ?? null, container, aspect) : null;
   return (
-    <View style={[styles.still, { aspectRatio: aspect }, size === 'featured' && styles.stillFeatured]}>
+    <View style={[styles.still, size === 'featured' && styles.stillFeatured, { aspectRatio: aspect }]} onLayout={(e) => setContainer(e.nativeEvent.layout)}>
       {showFallback ? (
         <View style={styles.stillFallback}>
           <Text style={styles.stillFallbackText}>{uri ? "Still didn't load" : 'Not detected'}</Text>
@@ -196,6 +220,13 @@ function Still({
             const measured = stillAspect(source?.width, source?.height);
             if (measured !== null) onAspect?.(measured);
           }}
+        />
+      )}
+      {ring && (
+        <View
+          testID="reference-ring"
+          pointerEvents="none"
+          style={[styles.referenceRing, ring]}
         />
       )}
       <View style={styles.tag}>
@@ -219,6 +250,17 @@ const styles = StyleSheet.create({
   still: { flex: 1, borderRadius: radii.still, overflow: 'hidden', backgroundColor: colors.ink, maxHeight: 310 },
   stillFeatured: { maxHeight: 340 },
   stillImage: { flex: 1 },
+  referenceRing: {
+    position: 'absolute',
+    width: REFERENCE_RING_SIZE,
+    height: REFERENCE_RING_SIZE,
+    borderRadius: REFERENCE_RING_SIZE / 2,
+    borderWidth: 3,
+    // Accent, not the severity colour: this marks where the REFERENCE has
+    // the joint, not how wrong the athlete's is. Yours versus the target,
+    // in two colours that never mean the same thing.
+    borderColor: colors.accent,
+  },
   stillFallback: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.sm, minHeight: 110 },
   stillFallbackText: { ...type.label, color: colors.mutedOnInk, textAlign: 'center', fontSize: 12 },
   tag: { position: 'absolute', top: spacing.sm, left: spacing.sm, backgroundColor: colors.scrim, borderRadius: 6, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
