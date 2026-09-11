@@ -100,8 +100,11 @@ describe('golf produces real coaching', () => {
     expect(out.perPhaseFeedback.impact!.headline).toBeTruthy();
     expect(out.perPhaseFeedback.impact!.whyItMatters).toContain('hips');
     expect(out.perPhaseFeedback.impact!.severity).toBe('major');
-    // `finish` is detected but measures nothing (finishHold deferred), so it
-    // has no diffs at all and must come back clean rather than undefined.
-    expect(out.perPhaseFeedback.finish?.severity ?? 'good').toBe('good');
+    // `finish` is detected as a phase but declares no metrics (finishHold was
+    // deferred for want of ground truth to tune dropMargin), so groupDiffByPhase
+    // omits it entirely - see the phaseOrder assertion above. It therefore never
+    // reaches parseResult and gets no entry at all, which is why the card renders
+    // "Not measured for this skill yet" for it rather than a verdict.
+    expect(out.perPhaseFeedback.finish).toBeUndefined();
   });
 });
