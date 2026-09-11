@@ -53,7 +53,8 @@ describe('fallbackCoaching', () => {
     expect(release.headline).toContain('Elbow extension');
     expect(release.observation).toContain('158');
     expect(release.whyItMatters).toBe(metricInfoFor(skill, 'releaseElbowExtension').whyItMatters);
-    expect(release.correction).toBeTruthy();
+    // correction is direction-aware: releaseElbowExtension delta (-13) is below, so should say "up"
+    expect(release.correction).toContain('up');
     expect(release.priorityJoint).toBeNull();
   });
 

@@ -52,7 +52,14 @@ export function fallbackCoaching(grouped: PhaseDiffGroup[], skill: SkillConfig):
       // across metrics, and inventing a mechanism is exactly what the authored
       // copy exists to prevent.
       whyItMatters: info.whyItMatters,
-      correction: `Work on bringing ${info.label.toLowerCase()} toward the reference on your next attempts.`,
+      correction:
+        `Aim to bring it ${direction === 'above' ? 'down' : 'up'} toward the reference of ` +
+        `${formatValue(worst.diff.referenceMean, info.unit)} on your next attempts.`,
+      // The label is deliberately absent here. The observation line directly above
+      // already names the metric and shows both measured and reference values, so
+      // this line refers to "it" instead. Splicing a label that already carries a
+      // preposition (e.g., "Hip thrust toward the ball") into a template would
+      // produce unreadable double prepositions like "toward...toward".
       priorityJoint: null,
     };
   }
