@@ -739,9 +739,23 @@ async function stageDetail(stage, ctx) {
       const nodes = [el('div', 'overall-feedback', [`${d.source === 'claude' ? 'Claude' : 'Fallback'}: ${d.overallFeedback}`])];
       if (d.progressNote) nodes.push(el('div', 'progress-note', [`Progress: ${d.progressNote}`]));
       for (const [phase, pf] of Object.entries(d.perPhaseFeedback ?? {})) {
+        // NOT covered by any tsconfig/typecheck/test - this file is plain JS
+        // with no build step watching it, which is exactly how this block
+        // went blind to the 2026-09-10 per-phase-coaching payload
+        // (severity/headline/observation/whyItMatters/correction) while
+        // still rendering `pf.feedback` with no error anywhere. Update this
+        // by hand whenever coach's PhaseFeedback shape changes.
+        const headline = pf.headline ?? pf.feedback;
         nodes.push(el('div', 'phase-block', [
-          el('h4', null, [phase, pf.priorityJoint ? el('span', 'joint', [` → ${pf.priorityJoint}`]) : null]),
-          el('p', null, [pf.feedback]),
+          el('h4', null, [
+            phase,
+            pf.severity ? el('span', 'meta', [` [${pf.severity}]`]) : null,
+            pf.priorityJoint ? el('span', 'joint', [` → ${pf.priorityJoint}`]) : null,
+          ]),
+          el('p', null, [headline]),
+          pf.observation ? el('p', null, [el('strong', null, ['observation: ']), pf.observation]) : null,
+          pf.whyItMatters ? el('p', null, [el('strong', null, ['why it matters: ']), pf.whyItMatters]) : null,
+          pf.correction ? el('p', null, [el('strong', null, ['correction: ']), pf.correction]) : null,
         ]));
       }
       if (d.drillNames?.length) {

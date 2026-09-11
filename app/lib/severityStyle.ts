@@ -6,8 +6,19 @@ import { colors } from '../theme';
 // separately for the type.
 export type { Severity };
 
-/** One place deciding what a severity looks like, so the chip, the caption
- * and the callout ring cannot drift apart on the same phase. */
+/** One place deciding what a severity looks like ON THE CHIP (and its
+ * caption) shown in the coaching card - NOT the two callout rings, which
+ * decide their own colours elsewhere and deliberately do not call this:
+ *   - the burned-in attempt-still ring is `OVERLAY_STYLE` (pipeline/src/overlay.ts),
+ *     read via `app/lib/renderCallout.ts` - it is baked into the video frame,
+ *     stroked over dark footage.
+ *   - the reference-still ring is always `colors.accent` (app/theme.ts, drawn
+ *     in `app/components/PhaseBlock.tsx`) and is never severity-coloured -
+ *     it marks a location, not a verdict.
+ * The two ring palettes differ deliberately: `OVERLAY_STYLE` is tuned to
+ * read over dark video, `theme.ts` sits on a light card. A future third
+ * severity level needs this function AND both of those edited by hand - they
+ * will not drift into sync on their own. */
 export function severityStyle(severity: Severity): { label: string; color: string; background: string } {
   switch (severity) {
     case 'good':

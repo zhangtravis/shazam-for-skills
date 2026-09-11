@@ -13,17 +13,34 @@ export interface ReferenceFrames {
  * The primary reference clip's key-frame landmarks, so the app can draw a
  * matching callout ring over the reference still beside the athlete's own.
  *
- * Memoised by clip id, and that is not an optimisation - it is what
- * makes the route affordable. `POSE_EXTRACTION_SUMMARY_COLUMNS` excludes
- * `landmarks` because a full pose_extractions row is 2.73 MB, so there is no
- * cheap read of this data; `getLatestPoseExtraction` pulls the whole thing.
- * The primary reference clip is the same clip for every attempt of a skill
- * (getPrimaryReferenceClip), so one cold read per skill per process serves
- * every request after it from a ~2 KB projection.
+ * Memoised by *extraction* id, not clip id, and that distinction is the
+ * whole point: `scripts/ingestReferencesIOS.ts --reextract` reuses the
+ * existing `video_clips` row (`let clipId = existing?.id`) but writes a
+ * brand-new `pose_extractions` row, so clip id and extraction id do not move
+ * together. Keying on clip id served a stale extraction's landmarks forever
+ * after a re-extract, silently - a blue ring at the wrong joint on a live
+ * coaching surface. `api/src/routes/attempts.ts` already mints the reference
+ * still URLs from `getLatestPoseExtractionSummary(clip.id).id`, so keying
+ * this route's memo on that same id keeps the two in lockstep.
+ *
+ * The cheap `getLatestPoseExtractionSummary` read happens on every request
+ * (it excludes `landmarks`, ~0.6 KB) so a memo hit/miss can be decided
+ * without touching the expensive row; only a miss calls
+ * `getLatestPoseExtraction`, which pulls the full 2.73 MB row.
  *
  * Never evicted on purpose: the map holds one small entry per skill, and a
- * reference clip changing means a redeploy anyway (references are ingested
- * offline, not at runtime).
+ * new reference extraction naturally memoises under its own new key -
+ * the old entry simply stops being read, not that it needs deleting.
+ *
+ * This is a per-isolate cache, not "one cold read per skill per process":
+ * `supabase/functions/api/index.ts` calls `buildServer` fresh on every
+ * request, but `memo` is module-scope state, so it survives across those
+ * per-request `buildServer` calls only as long as the Supabase Edge isolate
+ * that holds it does. An isolate recycle (Supabase Edge Functions do this
+ * periodically) resets `memo` to empty, and the next request into the fresh
+ * isolate pays the full 2.73 MB read again - on the results-card critical
+ * path, since this route serves the reference-still callout ring the card
+ * renders inline.
  */
 const memo = new Map<string, ReferenceFrames>();
 
@@ -35,9 +52,14 @@ export function registerReferenceFrameRoutes(app: FastifyInstance, store: Supaba
     const clip = await store.getPrimaryReferenceClip(skill);
     if (!clip) return reply.code(404).send({ error: 'no reference clip for this skill' });
 
-    const cached = memo.get(clip.id);
+    const summary = await store.getLatestPoseExtractionSummary(clip.id);
+    if (!summary) return reply.code(404).send({ error: 'no extraction for this skill reference clip' });
+
+    const cached = memo.get(summary.id);
     if (cached) return reply.send(cached);
 
+    // Memo miss - a genuinely new extraction (or process cold start /
+    // isolate recycle). This is the only path that pays for the 2.73 MB row.
     const extraction = await store.getLatestPoseExtraction(clip.id);
     if (!extraction) return reply.code(404).send({ error: 'no extraction for this skill reference clip' });
 
@@ -64,7 +86,7 @@ export function registerReferenceFrameRoutes(app: FastifyInstance, store: Supaba
     }
 
     const body: ReferenceFrames = { side: extraction.shooting_side, frames };
-    memo.set(clip.id, body);
+    memo.set(extraction.id, body);
     return reply.send(body);
   });
 }

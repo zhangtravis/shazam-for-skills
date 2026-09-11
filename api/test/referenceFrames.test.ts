@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SupabaseStore, QueueStore, VideoClipRow, PoseExtractionRow } from 'supabase-client';
+import type { SupabaseStore, QueueStore, VideoClipRow, PoseExtractionRow, PoseExtractionSummary } from 'supabase-client';
 import { buildServer } from '../src/server';
 import { clearReferenceFrameMemo } from '../src/routes/referenceFrames';
 
@@ -51,9 +51,18 @@ function makeExtraction(): PoseExtractionRow {
   };
 }
 
+/** The cheap projection of `makeExtraction()` - what the route now reads
+ * first to decide the memo key. Strips `landmarks` the same way
+ * `POSE_EXTRACTION_SUMMARY_COLUMNS` does on the real table. */
+function makeExtractionSummary(overrides: Partial<PoseExtractionSummary> = {}): PoseExtractionSummary {
+  const { landmarks: _landmarks, ...summary } = makeExtraction();
+  return { ...summary, ...overrides };
+}
+
 function makeStore(overrides: Partial<Record<keyof SupabaseStore, unknown>> = {}): SupabaseStore {
   return {
     getPrimaryReferenceClip: vi.fn(async (skill: string) => (skill === 'golf-iron-swing' ? makeReferenceClip(skill) : null)),
+    getLatestPoseExtractionSummary: vi.fn(async () => makeExtractionSummary()),
     getLatestPoseExtraction: vi.fn(async () => makeExtraction()),
     ...overrides,
   } as unknown as SupabaseStore;
@@ -131,5 +140,45 @@ describe('GET /v1/skills/:id/reference-frames', () => {
     await app.inject({ method: 'GET', url: '/v1/skills/golf-iron-swing/reference-frames' });
     await app.inject({ method: 'GET', url: '/v1/skills/golf-iron-swing/reference-frames' });
     expect(store.getLatestPoseExtraction).toHaveBeenCalledTimes(1);
+  });
+
+  it('serves the newest extraction\'s landmarks after a re-extract, not the memoised old ones', async () => {
+    // Pins the I1 regression: `scripts/ingestReferencesIOS.ts --reextract`
+    // reuses the existing clip row but writes a NEW pose_extractions row, so
+    // clip id stays put while extraction id moves. Keying the memo on clip
+    // id (the bug) served this second request the first extraction's stale
+    // landmarks; keying on extraction id (the fix) must not. Run against the
+    // pre-fix code (memo keyed by clip.id) and this test fails - the second
+    // assertion sees the OLD [0.1, 0.2] landmark instead of the new [0.9, 0.9].
+    const oldExtraction = makeExtraction();
+    const newExtraction: PoseExtractionRow = {
+      ...makeExtraction(),
+      id: 'extraction-2',
+      landmarks: [
+        { frameIdx: 0, timestampMs: 0, detected: true, image: [landmark(0.9, 0.9), landmark(0.3, 0.4)] },
+        { frameIdx: 1, timestampMs: 33, detected: true, image: [landmark(0.5, 0.6), landmark(0.7, 0.8)] },
+        { frameIdx: 2, timestampMs: 66, detected: true, image: [landmark(0.9, 0.1), landmark(0.2, 0.3)] },
+      ],
+    };
+
+    let latestExtraction = oldExtraction;
+    const store = makeStore({
+      // The route reads the cheap summary first to decide the memo key -
+      // it must reflect whichever extraction is "latest" at request time,
+      // exactly like the real getLatestPoseExtractionSummary would after a
+      // re-extract lands a new row.
+      getLatestPoseExtractionSummary: vi.fn(async () => makeExtractionSummary({ id: latestExtraction.id })),
+      getLatestPoseExtraction: vi.fn(async () => latestExtraction),
+    });
+    const app = buildServer(store, queue);
+
+    const first = await app.inject({ method: 'GET', url: '/v1/skills/golf-iron-swing/reference-frames' });
+    expect(first.json().frames.address[0]).toEqual([0.1, 0.2]);
+
+    // Simulate `--reextract`: same clip, a brand-new pose_extractions row.
+    latestExtraction = newExtraction;
+
+    const second = await app.inject({ method: 'GET', url: '/v1/skills/golf-iron-swing/reference-frames' });
+    expect(second.json().frames.address[0]).toEqual([0.9, 0.9]);
   });
 });

@@ -170,7 +170,18 @@ async function main() {
     const drills = resolveDrills(feedback.drillNames);
     console.log(`  feedback (source=${feedback.source}): ${feedback.overallFeedback}`);
     for (const [phase, pf] of Object.entries(feedback.perPhaseFeedback)) {
-      console.log(`    ${phase.padEnd(14)} joint=${String(pf?.priorityJoint).padEnd(9)} ${pf?.feedback}`);
+      // NOT covered by tsc or any test suite: `pf?.feedback` type-checks
+      // clean because `feedback` is still an optional legacy field on
+      // PhaseFeedback, so this line went blind to the 2026-09-10
+      // per-phase-coaching payload (severity/headline/observation/
+      // whyItMatters/correction) - the main local end-to-end debugging path
+      // - with no error anywhere. Update this by hand whenever coach's
+      // PhaseFeedback shape changes.
+      const headline = pf?.headline ?? pf?.feedback;
+      console.log(`    ${phase.padEnd(14)} joint=${String(pf?.priorityJoint).padEnd(9)} severity=${String(pf?.severity).padEnd(6)} ${headline}`);
+      if (pf?.observation) console.log(`      observation:   ${pf.observation}`);
+      if (pf?.whyItMatters) console.log(`      whyItMatters:  ${pf.whyItMatters}`);
+      if (pf?.correction) console.log(`      correction:    ${pf.correction}`);
     }
     if (feedback.progressNote) console.log(`    progressNote: ${feedback.progressNote}`);
 
