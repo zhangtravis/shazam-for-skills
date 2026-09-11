@@ -13,7 +13,7 @@ export interface ReferenceFrames {
  * The primary reference clip's key-frame landmarks, so the app can draw a
  * matching callout ring over the reference still beside the athlete's own.
  *
- * Memoised by extraction id, and that is not an optimisation - it is what
+ * Memoised by clip id, and that is not an optimisation - it is what
  * makes the route affordable. `POSE_EXTRACTION_SUMMARY_COLUMNS` excludes
  * `landmarks` because a full pose_extractions row is 2.73 MB, so there is no
  * cheap read of this data; `getLatestPoseExtraction` pulls the whole thing.

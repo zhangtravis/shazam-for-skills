@@ -102,8 +102,27 @@ describe('GET /v1/skills/:id/reference-frames', () => {
   });
 
   it('404s for a skill with no primary reference clip', async () => {
+    // basketball-free-throw, not tennis-groundstroke: tennis has no skill
+    // file on this branch (content/skills/ only has basketball-free-throw
+    // and golf-iron-swing), so it 404s at the earlier listSkillIds() guard
+    // and never reaches getPrimaryReferenceClip - the guard this case
+    // claims to cover. basketball-free-throw is a real skill id, so the
+    // fake store's null-for-anything-but-golf getPrimaryReferenceClip is
+    // what produces this 404 instead.
     const app = buildServer(store, queue);
-    const res = await app.inject({ method: 'GET', url: '/v1/skills/tennis-groundstroke/reference-frames' });
+    const res = await app.inject({ method: 'GET', url: '/v1/skills/basketball-free-throw/reference-frames' });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it("404s when the reference extraction has no shooting_side recorded", async () => {
+    // Forced by tsc's strict mode (shooting_side: Side | null on the row),
+    // not chosen defensively - see referenceFrames.ts's guard comment. Pins
+    // it as real, load-bearing behaviour rather than an unexercised branch.
+    const noSideStore = makeStore({
+      getLatestPoseExtraction: vi.fn(async () => ({ ...makeExtraction(), shooting_side: null })),
+    });
+    const app = buildServer(noSideStore, queue);
+    const res = await app.inject({ method: 'GET', url: '/v1/skills/golf-iron-swing/reference-frames' });
     expect(res.statusCode).toBe(404);
   });
 
