@@ -42,10 +42,14 @@ export function makeSkill(): SkillConfig {
 export function makeToolInput(): Record<string, unknown> {
   return {
     phases: [
-      { phase: 'setup', feedback: 'Setup: elbow at 74° vs 85°.', priorityJoint: 'elbow' },
-      { phase: 'dip', feedback: 'Dip looks solid.', priorityJoint: null },
-      { phase: 'release', feedback: 'Elbow flares 12° vs 2°.', priorityJoint: 'elbow' },
-      { phase: 'followThrough', feedback: 'Hold it longer.', priorityJoint: 'wrist' },
+      { phase: 'setup', headline: 'Elbow starts too closed', observation: 'Elbow at 74° vs a reference 85°.',
+        whyItMatters: 'There is no room left to extend through the ball.', correction: 'Let the elbow open under the ball.', priorityJoint: 'elbow' },
+      { phase: 'dip', headline: 'Consistent here', observation: 'Knee bend landed inside the reference range.',
+        whyItMatters: null, correction: null, priorityJoint: null },
+      { phase: 'release', headline: 'Elbow flares at release', observation: 'Elbow flare 12° vs a reference 2°.',
+        whyItMatters: 'The ball leaves across the target line rather than along it.', correction: 'Finish with the forearm stacked over the elbow.', priorityJoint: 'elbow' },
+      { phase: 'followThrough', headline: 'Hand drops early', observation: 'Hold measured 0.1s against a reference 0.4s.',
+        whyItMatters: 'A hand that drops early usually means the release was steered.', correction: 'Hold the finish until the ball lands.', priorityJoint: 'wrist' },
     ],
     overallFeedback: 'Biggest fix: elbow flare at release.',
     drillNames: ['Wall form shooting', 'One-hand form shots'],

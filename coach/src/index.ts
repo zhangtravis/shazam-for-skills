@@ -5,6 +5,7 @@ import { fallbackCoaching } from './fallback';
 import { createStubCoachClient } from './stubClient';
 import { buildSystemPrompt, buildUserPayload } from './prompt';
 import { buildCoachTool } from './schema';
+import { severityForPhase } from './severity';
 import type {
   CoachClient,
   CoachOutput,
@@ -94,7 +95,7 @@ async function requestCoaching(
   if (!block || typeof block.input !== 'object' || block.input === null) {
     throw new Error(`no submit_coaching tool_use block in response (stop_reason: ${response.stop_reason})`);
   }
-  return parseResult(block.input as Record<string, unknown>, opts.skill, priorFlaws);
+  return parseResult(block.input as Record<string, unknown>, opts.skill, priorFlaws, grouped);
 }
 
 /** Validates the (schema-guaranteed) tool input into the CoachOutput shape. */
@@ -102,8 +103,12 @@ function parseResult(
   input: Record<string, unknown>,
   skill: SkillConfig,
   priorFlaws: string[] | null,
+  grouped: PhaseDiffGroup[],
 ): CoachOutput {
-  const rawPhases = input.phases as Array<{ phase: Phase; feedback: string; priorityJoint: string | null }>;
+  const rawPhases = input.phases as Array<{
+    phase: Phase; headline: string; observation: string;
+    whyItMatters: string | null; correction: string | null; priorityJoint: string | null;
+  }>;
   if (!Array.isArray(rawPhases)) {
     throw new Error('coach tool input missing phases array');
   }
@@ -116,9 +121,30 @@ function parseResult(
     throw new Error('coach tool input drillNames is not an array');
   }
 
+  const diffsByPhase = new Map(grouped.map((g) => [g.phase, g.diffs]));
   const perPhaseFeedback: Partial<Record<Phase, PhaseFeedback>> = {};
   for (const p of rawPhases) {
-    perPhaseFeedback[p.phase] = { feedback: p.feedback, priorityJoint: p.priorityJoint as PhaseFeedback['priorityJoint'] };
+    const severity = severityForPhase(diffsByPhase.get(p.phase) ?? []);
+    // A clean phase has nothing to explain and nothing to correct, whatever
+    // the model returned - and its callout circle must not be drawn either.
+    const clean = severity === 'good';
+    if (!clean && (p.whyItMatters === null || p.correction === null)) {
+      // Warned, not thrown: throwing here degrades an otherwise-good response
+      // to deterministic threshold text over one missing paragraph, which is
+      // worse output for the athlete than a block rendering two beats.
+      console.warn(
+        `[coach] phase "${p.phase}" is out of band but returned a null ` +
+          `${p.whyItMatters === null ? 'whyItMatters' : 'correction'} - rendering without it`,
+      );
+    }
+    perPhaseFeedback[p.phase] = {
+      severity,
+      headline: p.headline,
+      observation: p.observation,
+      whyItMatters: clean ? null : p.whyItMatters,
+      correction: clean ? null : p.correction,
+      priorityJoint: clean ? null : (p.priorityJoint as PhaseFeedback['priorityJoint']),
+    };
   }
 
   const catalogNames = new Set(skill.drills.map((d) => d.name));

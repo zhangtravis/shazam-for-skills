@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { buildSystemPrompt } from '../src/prompt';
-import { makeSkill } from './fixtures';
+import { buildSystemPrompt, buildUserPayload } from '../src/prompt';
+import { groupDiffByPhase } from '../src/contract';
+import { makeDiff, makeSkill } from './fixtures';
 
 describe('buildSystemPrompt', () => {
   it('names the specific skill rather than hardcoding one sport', () => {
@@ -12,5 +13,21 @@ describe('buildSystemPrompt', () => {
     const prompt = buildSystemPrompt({ ...makeSkill(), name: 'Soccer Penalty Kick' });
     expect(prompt).toContain('Soccer Penalty Kick coach');
     expect(prompt).not.toContain('basketball');
+  });
+
+  it('tells the model it may not assert a mechanism absent from that copy', () => {
+    expect(buildSystemPrompt(makeSkill())).toMatch(/may not assert a mechanism/i);
+  });
+});
+
+describe('buildUserPayload', () => {
+  it('gives the model the authored mechanism copy for every metric', () => {
+    const skill = makeSkill();
+    const payload = buildUserPayload(groupDiffByPhase(makeDiff(), skill.phaseOrder), skill, null) as any;
+    for (const phase of payload.measured_diffs) {
+      for (const metric of phase.metrics) {
+        expect(metric.why_it_matters).toBeTruthy();
+      }
+    }
   });
 });

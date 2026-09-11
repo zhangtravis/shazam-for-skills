@@ -43,6 +43,60 @@ describe('generateFeedback — Claude path', () => {
   });
 });
 
+describe('generateFeedback — widened per-phase shape', () => {
+  /** One phase entry in the widened tool-input shape. */
+  function phase(over: Record<string, unknown>) {
+    return { headline: 'h', observation: 'o', whyItMatters: 'w', correction: 'c', priorityJoint: 'elbow', ...over };
+  }
+
+  function respondWith(phases: Array<Record<string, unknown>>) {
+    return fakeClient(toolUseResponse({ ...makeToolInput(), phases }));
+  }
+
+  it('returns the widened per-phase shape', async () => {
+    const result = await generateFeedback({ ...base, client: fakeClient(toolUseResponse(makeToolInput())) });
+    const release = result.perPhaseFeedback.release!;
+    expect(release.headline).toBeTruthy();
+    expect(release.observation).toBeTruthy();
+    expect(release.whyItMatters).toBeTruthy();
+    expect(release.correction).toBeTruthy();
+  });
+
+  it('derives each phase severity from the diff, not from the model', async () => {
+    const result = await generateFeedback({ ...base, client: fakeClient(toolUseResponse(makeToolInput())) });
+    expect(result.perPhaseFeedback.setup!.severity).toBe('major');
+    expect(result.perPhaseFeedback.dip!.severity).toBe('good');
+    expect(result.perPhaseFeedback.release!.severity).toBe('major');
+    // Zero-width band (one reference clip) - flagged, but capped at minor.
+    expect(result.perPhaseFeedback.followThrough!.severity).toBe('minor');
+  });
+
+  it('forces a clean phase to good, keeps its observation, and nulls the rest', async () => {
+    // `kneeBend` is in band, so `dip` is clean no matter what the model says
+    // about it - there is nothing out of band to explain or correct, and no
+    // flaw to circle.
+    const client = respondWith([
+      phase({ phase: 'dip', whyItMatters: 'model invented a mechanism', correction: 'and a fix', priorityJoint: 'knee' }),
+    ]);
+    const dip = (await generateFeedback({ ...base, client })).perPhaseFeedback.dip!;
+    expect(dip.severity).toBe('good');
+    expect(dip.observation).toBe('o');
+    expect(dip.whyItMatters).toBeNull();
+    expect(dip.correction).toBeNull();
+    expect(dip.priorityJoint).toBeNull();
+  });
+
+  it('warns but keeps the response when a flagged phase returns a null mechanism', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const client = respondWith([phase({ phase: 'release', whyItMatters: null })]);
+    const result = await generateFeedback({ ...base, client });
+    expect(result.source).toBe('claude');
+    expect(result.perPhaseFeedback.release!.headline).toBe('h');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('release'));
+    warn.mockRestore();
+  });
+});
+
 describe('generateFeedback — fallback path', () => {
   it('falls back on API failure with source "fallback" and no priority joints', async () => {
     const result = await generateFeedback({ ...base, client: throwingClient() });

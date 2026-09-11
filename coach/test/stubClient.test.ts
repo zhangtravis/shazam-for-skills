@@ -46,16 +46,24 @@ describe('generateFeedback with stub: true', () => {
     errors.mockRestore();
   });
 
-  it('covers every phase the skill declares, with a renderable priorityJoint', async () => {
+  it('covers every phase the skill declares, with a renderable priorityJoint on any flagged phase', async () => {
     const skill = makeSkill();
     const result = await generateFeedback({ diff: makeDiff(), skill, stub: true });
 
     expect(Object.keys(result.perPhaseFeedback).sort()).toEqual([...skill.phaseOrder].sort());
     // A null priorityJoint (what fallback produces) renders no flaw callout,
-    // so a stub that returned null would leave the stills half of the loop -
-    // the half this stub exists to let you work on - untested.
+    // so a stub that returned null on a FLAGGED phase would leave the stills
+    // half of the loop - the half this stub exists to let you work on -
+    // untested. A clean phase (severity 'good', computed from makeDiff()'s
+    // in-band kneeBend, not from the stub) is the one case where null is
+    // correct - parseResult nulls it regardless of what the stub returned.
     for (const phase of skill.phaseOrder) {
-      expect(JOINTS).toContain(result.perPhaseFeedback[phase]!.priorityJoint);
+      const fb = result.perPhaseFeedback[phase]!;
+      if (fb.severity === 'good') {
+        expect(fb.priorityJoint).toBeNull();
+      } else {
+        expect(JOINTS).toContain(fb.priorityJoint);
+      }
     }
   });
 

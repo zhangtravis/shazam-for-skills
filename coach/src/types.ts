@@ -52,12 +52,29 @@ export interface SkillConfig {
 export type Severity = 'good' | 'minor' | 'major';
 
 export interface PhaseFeedback {
-  feedback: string;
+  /** Derived from the diff by severityForPhase, never from the model - see
+   * severity.ts for why. */
+  severity: Severity;
+  /** One short verdict line, e.g. "Hips thrusting toward the ball". */
+  headline: string;
+  /** What the measurements show. Present on EVERY phase: on a clean one this
+   * is the reinforcing line ("all three landed inside the reference range"),
+   * which is why it is not nullable alongside the two below. */
+  observation: string;
+  /** Mechanism, grounded in the skill file's authored MetricDecl.whyItMatters.
+   * Null on a clean phase - there is nothing to explain. */
+  whyItMatters: string | null;
+  /** What the fix should feel like. Null on a clean phase - nothing to fix. */
+  correction: string | null;
   /** Side-agnostic joint the feedback centers on - rendering resolves
-   * left/right via the clip's own laterality resolution. `null` for an
-   * in-band phase, and always `null` on fallback output (see fallback.ts's
-   * own doc comment for why). */
+   * left/right via the clip's own laterality resolution. Null on a clean
+   * phase, and always null on fallback output (see fallback.ts). */
   priorityJoint: Joint | null;
+  /** LEGACY. Every coach_output row written before 2026-09-10 carries this
+   * and none of the fields above; nothing writes it any more. The app renders
+   * it only when `observation` is absent. Do not remove while such rows can
+   * still appear in a history list. */
+  feedback?: string;
 }
 
 /** `'stub'` is a DEVELOPMENT-ONLY source: canned coaching served without an

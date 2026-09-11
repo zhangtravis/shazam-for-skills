@@ -29,14 +29,24 @@ export function buildCoachTool(phases: string[], drillNames: string[]): Record<s
           type: 'array',
           items: {
             type: 'object',
+            // `severity` is deliberately absent: it is computed from the diff in
+            // parseResult (see severity.ts), not asked of the model. Asking would
+            // invite an answer that contradicts the metric rows rendered directly
+            // beneath it on the results card.
             properties: {
               phase: { type: 'string', enum: phases },
-              feedback: { type: 'string' },
+              headline: { type: 'string' },
+              observation: { type: 'string' },
+              // Nullable, not omitted: `strict: true` requires every declared
+              // property to be present, so null is how the model says "this
+              // phase is clean and has nothing to explain or correct".
+              whyItMatters: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+              correction: { anyOf: [{ type: 'string' }, { type: 'null' }] },
               priorityJoint: {
                 anyOf: [{ type: 'string', enum: JOINTS }, { type: 'null' }],
               },
             },
-            required: ['phase', 'feedback', 'priorityJoint'],
+            required: ['phase', 'headline', 'observation', 'whyItMatters', 'correction', 'priorityJoint'],
             additionalProperties: false,
           },
         },

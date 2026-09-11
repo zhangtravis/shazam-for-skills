@@ -39,7 +39,10 @@ export function createStubCoachClient(): CoachClient {
                   phase,
                   // Prefixed so stub coaching is never mistaken for real
                   // coaching in a screenshot, a demo, or a stored row.
-                  feedback: `[stub] Placeholder coaching for ${phase}. No Claude call was made.`,
+                  headline: `[stub] Placeholder headline for ${phase}`,
+                  observation: `[stub] Placeholder observation for ${phase}. No Claude call was made.`,
+                  whyItMatters: `[stub] Placeholder mechanism for ${phase}.`,
+                  correction: `[stub] Placeholder correction for ${phase}.`,
                   // Cycled rather than fixed so a multi-phase attempt
                   // exercises callout rendering at more than one joint.
                   priorityJoint: JOINTS[i % JOINTS.length],

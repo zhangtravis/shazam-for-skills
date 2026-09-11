@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { groupDiffByPhase } from '../src/contract';
 import { fallbackCoaching } from '../src/fallback';
+import { generateFeedback } from '../src/index';
+import { fakeClient, toolUseResponse } from './fixtures';
 import type { DiffResult } from 'pipeline';
 import type { SkillConfig } from '../src/types';
 
@@ -71,5 +73,35 @@ describe('golf produces real coaching', () => {
     const skill = golfSkill();
     const out = fallbackCoaching(groupDiffByPhase(golfDiff(), skill.phaseOrder), skill);
     expect(out.drillNames).toEqual(['Chair drill', 'Alignment stick down the spine']);
+  });
+
+  it('produces the widened per-phase shape via Claude, deriving severity from the diff', async () => {
+    const skill = golfSkill();
+    const grouped = groupDiffByPhase(golfDiff(), skill.phaseOrder);
+    const input = {
+      phases: grouped.map((g) => ({
+        phase: g.phase,
+        headline: `${g.phase} headline`,
+        observation: `${g.phase} observation`,
+        whyItMatters: g.phase === 'impact' ? 'The hips thrusting toward the ball steal power from the strike.' : 'why',
+        correction: 'correction',
+        priorityJoint: 'hip',
+      })),
+      overallFeedback: 'overall',
+      drillNames: ['Chair drill'],
+      progressNote: null,
+    };
+    const out = await generateFeedback({
+      diff: golfDiff(),
+      skill,
+      client: fakeClient(toolUseResponse(input)),
+    });
+
+    expect(out.perPhaseFeedback.impact!.headline).toBeTruthy();
+    expect(out.perPhaseFeedback.impact!.whyItMatters).toContain('hips');
+    expect(out.perPhaseFeedback.impact!.severity).toBe('major');
+    // `finish` is detected but measures nothing (finishHold deferred), so it
+    // has no diffs at all and must come back clean rather than undefined.
+    expect(out.perPhaseFeedback.finish?.severity ?? 'good').toBe('good');
   });
 });

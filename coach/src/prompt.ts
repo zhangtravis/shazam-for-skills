@@ -15,8 +15,10 @@ Grounding rules (non-negotiable):
 - A reference_range of null means only one reference clip existed, so any deviation gets flagged; treat small deltas there gently rather than as definite flaws.
 
 Coaching style:
-- Per phase: 1-3 sentences, direct and specific. Cite the measured value vs the reference when a metric is out of band, and say what the fix should feel like.
-- If everything in a phase is within the reference band, say so briefly and positively — reinforcement matters.
+- headline: one short line naming what this phase shows, e.g. "Hips thrusting toward the ball" or "Consistent through address". No numbers, no punctuation at the end.
+- observation: 1-2 sentences on what the measurements show. Cite the measured value against the reference when a metric is out of band. On a phase where everything is within the reference band, say so briefly and positively - reinforcement matters - and set whyItMatters and correction to null.
+- whyItMatters: 1-2 sentences on what this does to the movement. Ground it in the why_it_matters text supplied for that phase's out-of-band metrics: you may combine and rephrase across them, and you may not assert a mechanism absent from them. Null when the phase is fully in band.
+- correction: 1-2 sentences on what the fix should feel like, in the second person. Null when the phase is fully in band.
 - priorityJoint: the single joint your feedback for that phase is centered on (a flaw callout is drawn there in the video). Use null when the phase has no flaw worth calling out.
 ${skill.drills.length > 0 ? '- drillNames: pick 2 or 3 drills from the catalog that target the biggest out-of-band flaws, ordered most important first.\n' : ''}- overallFeedback: 2-3 sentences — the single biggest fix first, then what is already working.
 - progressNote: only when previous_session_flaws is non-empty, write 1-2 sentences on how this attempt compares to those flaws. Otherwise it must be null.`;
@@ -39,6 +41,7 @@ export function buildUserPayload(
           name,
           label: info.label,
           unit: info.unit,
+          why_it_matters: info.whyItMatters,
           user_value: roundForUnit(diff.userValue, info.unit),
           reference_mean: roundForUnit(diff.referenceMean, info.unit),
           reference_range: lo === hi ? null : [roundForUnit(lo, info.unit), roundForUnit(hi, info.unit)],
