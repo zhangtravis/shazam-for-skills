@@ -1,9 +1,11 @@
 # STATE — read this first
 
-**Last updated:** 2026-09-11 · Travis (agent): the backend is deployed to Supabase,
-and a real iPhone has completed an attempt against it.
+**Last updated:** 2026-09-10 unified camera/preview flow (Travis agent); hosted device evidence below retained.
 
 ## Works today
+
+- **Unified camera/preview/processing:** browser preview inspected; native checks pending.
+  `npm test --workspace app` → 144 passed; `npx tsc --noEmit -p app/tsconfig.json` → exit 0; `npm test --workspace pipeline` → 244 passed.
 
 - **A real iPhone completed an attempt on the hosted backend** (2026-09-11): EAS
   `development` build `dda4a325` (commit `131d9af`), library-picked golf clip,
@@ -27,7 +29,7 @@ and a real iPhone has completed an attempt against it.
   bundle check — now asserting the worker's background task resolved and that
   `queue_read` ran, since asserting only the 202 is what let ADR 0019's bug ship —
   plus `verifyHostingDatabase.mjs` in disposable Postgres.
-- **Tests:** pipeline 244 · app 140 · scripts 106 (excluding `rlsIsolation`) · api 45 · coach 41 · skill-registry 37 · supabase-client 35 · workers 19.
+- **Tests:** pipeline 244 · app 144 · scripts 106 (excluding `rlsIsolation`) · api 45 · coach 41 · skill-registry 37 · supabase-client 35 · workers 19.
 - **The app keeps phone-side extraction and both overlay passes**; web reviewed to
   320px; old render worker deleted, pending-still recovery remains. Reference
   stills rendered (basketball 11/44, golf 5/20, exit 0). The server recomputes
@@ -66,6 +68,5 @@ remembering skill selection across screens.
 
 ## Process
 
-Work lands on main directly (ADR 0008). CI disabled. Required gates:
-`npm test --workspace pipeline`; `npm run check-state --workspace scripts`.
+Work lands on main directly (ADR 0008). CI disabled. Required gates: `npm test --workspace pipeline`; `npm run check-state --workspace scripts`.
 Handoff: `SESSION-NOTES.md`. Architecture and deployment: `docs/`.

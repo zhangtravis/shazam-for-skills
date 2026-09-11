@@ -6,6 +6,74 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-08-30 (later) — Travis (agent): a golf attempt runs END TO END, with real Claude coaching
+
+Ran a real golf swing through the whole pipeline for the first time, via `devtools/review`'s
+live-run. `npm start --workspace devtools-review` → POST `/api/live-run?skill=golf-iron-swing`
+with `scripts/reference-archive/golf-iron-swing/rory-0s-7s.mp4`:
+
+```
+extraction 210/210 · phases address=24 top=70 impact=102 finish=143
+metrics 6 · diff 3/5 in band · feedback Claude: 0 drill(s) · rendering 4/4 key-frame stills
+[done] ok=true
+```
+
+Basketball re-run for regression on `flow-2026-08-02-right.mp4`: `releaseIsRaise passed`,
+`Claude: 3 drill(s)`, `4/4 stills`, done. Unchanged.
+
+**Getting there needed three more fixes beyond the phase arrays.**
+
+**1. `devtools/review/stages.ts` was an EIGHTH hardcoded-basketball site** — the earlier sweep
+grepped for the literal array and missed this one, which names phases individually. Two bugs:
+the phase-detection stage printed `setup=… dip=… release=… followThrough=…`, so golf showed
+`setup=undefined dip=undefined …` while still reporting status `ok`; and the release-is-raise
+gate ran unconditionally, reading `params.signal` off a `'release'` PhaseDecl and throwing
+`runStages: skill has no "release" phase declaring a string params.signal` for any skill without
+one. That killed every golf run after extraction had already succeeded. Both fixed: the summary
+is built from the resolved phases, and the gate now mirrors `analyzeAttempt`'s own opt-in rule
+(`skill.validity?.armRaiseSignal`, skip entirely when absent). Note the old code disagreed with
+the real pipeline on WHERE the signal name comes from — they matched for basketball only by
+coincidence, since both are `"wristY"`.
+
+**2. `coach` could never call Claude for golf.** Golf ships `drillCatalog: []`, which built
+`enum: []` in the tool schema, and the API rejects that outright:
+`400 tools.0.custom: Invalid schema: Enum must be a non-empty array`. Every golf attempt fell
+back to deterministic coaching, forever, behind one `console.error`. I probed the real API with
+three candidate schemas: `enum: []` → 400; `maxItems: 0` → 400 (`'maxItems' is not supported`
+under `strict`); **omitting the property and dropping it from `required` → works.** That is the
+fix. `parseResult` also had to stop requiring the key (absent is now correct, but any other
+non-array value is still rejected), and the system prompt drops its "pick 2 or 3 drills" line
+when the catalog is empty. Basketball is untouched — it still gets the enum and still returned
+3 drills above.
+
+**What this means for you:** any new skill authored without drills now gets real Claude coaching
+instead of silently degrading. If you add a skill, an empty `drillCatalog` is legitimate.
+
+**3. `scripts/harvest-inbox/` clips are UNREVIEWED, and at least one is unusable.** My first
+attempt used `pga-11s-24s.mp4` and phase detection collapsed `address` and `top` both onto frame
+1 — `handHeightAtTop` then measured exactly 0 against a reference of 1.70. **This is not a
+detector bug**: the curated `rory-0s-7s` resolves all four phases correctly on the same code.
+Review a harvest clip before treating its output as signal.
+
+`coach` is now 30 tests (24 before, +6). Everything else unchanged: `pipeline` 237,
+`skill-registry` 32, `reference-bands` 14, `api` 23, `workers` 18, `scripts` 40, `app` 19,
+`supabase-client` 7. `typecheck --workspace pipeline`, `check-state`, and `tsc --noEmit` for
+`workers`/`scripts`/`app`/`devtools/review` all clean; `api` still has only the pre-existing
+`VideoClipRow.source` error at `api/test/attempts.test.ts:13`.
+
+**Still NOT proven, and the gap is narrower than it looks.** The live-run path uses the
+**deprecated Python extractor**, not the on-device iOS one, and it does not touch `api/` or the
+`workers` queue at all — it calls the pipeline in-process. So `app/lib/onDeviceExtraction.ts`'s
+`extractPhaseStills` and the `api`→`evaluate_jobs`→`coachWorker` path remain unit-verified only.
+Both are still blocked on the `app/` binary (STATE.md § Blocked).
+
+Also worth knowing: the review server does not watch files. The one that was running on :4500
+had been up since Aug 26 and was serving pre-fix code — restart it after any change or you will
+verify the wrong build.
+
+---
+
+
 ## 2026-08-30 — Travis (agent): the hardcoded basketball phase arrays are gone from every server path
 
 Golf's live attempt path used to render zero key-frame stills, silently, and still mark the
@@ -2347,3 +2415,129 @@ reconstructed from `git log`. That part cannot.
 For "what is true right now" rather than "what changed", read `STATE.md` instead.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
+
+
+## 2026-08-30 (later still) — Travis (agent): the review UI itself was still basketball-shaped
+
+The server was returning golf's phases correctly but `devtools/review/public/app.js` had its own
+`const PHASES = ['setup','dip','release','followThrough']` — a NINTH hardcoded site — used in five
+places (stills row, phase-still capture, still captions, the compare-tab scrub anchors, and the
+"representative frame" pick). Golf attempts rendered with basketball captions. All five now derive
+from the resolved `phases` object.
+
+**Order matters in the UI, and `Object.keys` is not enough.** `key_frames` makes a JSON round trip
+through Postgres and comes back scrambled — a real golf row reads `top, finish, impact, address`.
+Everything user-facing therefore sorts by FRAME INDEX, which is motion order:
+`phasesInMotionOrder()` in `app.js` and a `.sort()` in `stages.ts`'s phase summary. Before that
+sort, basketball's own summary was displaying `release=85 dip=29 setup=20 followThrough=92`.
+
+**Two pre-existing bugs surfaced while verifying in the browser, both fixed:**
+
+1. **The feature chart had been plotting nothing at all, for either skill, since #11.** It read
+   `f.elbowAngle` off the frame object, but frame signals moved into a per-skill `values` bag in
+   the skill-registry refactor — and one of its three hardcoded keys (`wristYImage`) is not a
+   signal basketball declares either. So it drew an empty box with three wrong labels. It now
+   reads the signal names out of `features[i].values` and plots whatever the skill declares.
+   Each series is normalised to its own min/max: units are per-skill now and unknowable here
+   (golf mixes degrees ~17 with normalised image coords ~0.42), so one shared axis flattens
+   everything against the largest.
+2. `kvTable` rendered integer frame indices as `24.0000`. Integers now print as integers;
+   non-integers keep 4dp.
+
+**What this means for you:** the review tool is the only end-to-end harness we have while the
+`app/` binary is blocked, so it being wrong meant golf looked broken even after the server was
+right. If you add a skill, nothing in the UI needs touching.
+
+Verified in a real browser on both skills, not just by test. Golf: `address=24 top=70 impact=102
+finish=143`, stills captioned Address/Top/Impact/Finish against the correct frames, chart plotting
+golf's six real signals with `handHeight` peaking exactly at `top`. Basketball: `setup=76 dip=83
+release=141 followThrough=148`, `Release-is-raise check passed`, `Claude: 3 drill(s)`, 4/4 stills.
+Suites unchanged (`pipeline` 237, `coach` 30, `skill-registry` 32, `api` 23, `workers` 18,
+`scripts` 40, `app` 19); `tsc -p devtools/review` and `node --check app.js` clean. `devtools/review`
+still has no test suite — these are browser-verified, not test-verified.
+
+**Testing on a phone:** the review tool already works there — Node binds all interfaces, so
+`http://<laptop-LAN-IP>:4500` loads from any device on the same Wi-Fi (verified against
+192.168.0.181). The `app/` itself still cannot be built locally: Xcode 16.2 / Swift 6.0.3 /
+macOS 15.0.1 here, and Expo SDK 57 wants Swift tools 6.2. EAS Build is the way around that — it
+compiles on Expo's own runners, so the local toolchain stops mattering — and `app/eas.json`
+already has the `development` profile. It needs an Apple Developer login + 2FA, which is a
+`needs-human` step.
+
+---
+
+---
+
+
+## 2026-09-01 — Travis (agent): a golf swing hung the app on "Uploading", and it was the API's body limit
+
+Travis filmed a golf iron swing on a real device and the record screen sat on
+"Uploading… 0%" forever. A basketball clip through the same build worked. The
+`api` log had the answer: `FST_ERR_CTP_BODY_TOO_LARGE`.
+
+**Root cause.** `POST /v1/attempts/:id/submit-extraction` carries EVERY frame's
+landmarks in one JSON body (ADR 0015 - the app extracts on-device, the server
+re-derives rather than trusting the client), and `buildServer` left Fastify's
+**1 MiB default** body limit in place. Measured against a real 240-frame
+extraction in `scripts/output/`: **5,020 bytes per frame**. That caps an
+attempt at ~209 frames - **about 7 seconds at 30fps**. A basketball free throw
+fits under that. A golf swing does not. Nothing about golf was involved: the
+same thing happens to a long basketball clip, and it always would have.
+
+**Why it looked like a hang instead of an error.** Two separate things:
+
+1. `api` answers 413 while the phone is still streaming the body, and
+   `app/lib/api.ts`'s `fetch` had **no timeout**, so the response never
+   surfaced and the promise never settled. Every request now runs under an
+   `AbortController` with a 120s ceiling and rethrows as
+   `POST /path timed out after 120000ms`, so a stall reaches the error banner.
+2. The screen said "Uploading… 0%" from the moment the button was pressed -
+   but the first thing that happens is minutes of on-device MediaPipe
+   inference, with nothing on the network at all. There is now an `analyzing`
+   stage ahead of `uploading` ("Analyzing your form…", spinner, no percentage -
+   the native extractor reports no per-frame progress, and a frozen 0% reads
+   as broken).
+
+**What changed:**
+
+- `api/src/routes/attempts.ts`: `submit-extraction` opts into a 16 MiB
+  `bodyLimit`. Per-route, not server-wide - with no auth in front of this API,
+  the other routes have no business accepting a 16 MiB body, and a real-socket
+  check confirms `/v1/attempts` still 413s at 2 MiB. 16 MiB is sized from the
+  app's own cap: 20s at 60fps is ~1,200 frames ~= 6 MB.
+- `app/lib/clipDuration.ts` (new): `MAX_ATTEMPT_DURATION_SECONDS` now lives in
+  one place, and `tooLongMessage` rejects an over-long library pick on-device.
+  **iOS ignores expo-image-picker's `videoMaxDuration` for a library pick** -
+  it only bounds recording inside the picker - so the option that looked like
+  it capped this never did. Travis's clip came from Photos.
+- `app/lib/api.ts`: the request timeout above.
+- `app/app/index.tsx`: the `analyzing` stage, and the duration guard wired in.
+
+**What this means for you:** if you raise `MAX_ATTEMPT_DURATION_SECONDS`, raise
+`SUBMIT_EXTRACTION_BODY_LIMIT_BYTES` with it - clip length *is* payload size
+here, ~5 KB per frame, and the two numbers are commented as a pair in both
+files. Nothing else moves.
+
+**Still open, and it is the bigger one for golf:** `app/app/index.tsx:29` still
+hardcodes `SKILL_ID = 'basketball-free-throw'`, and every call in
+`uploadAndProcess` uses it. The `SkillPicker` only exists on the session screen,
+where it filters history. **The app cannot submit a golf attempt as golf at
+all** - Travis's swing went up labelled basketball and was analyzed with
+basketball phases. Fixing that needs two things: the picker moved onto (or
+shared with) the record screen, and `/v1/skills/:id/content` widened to serve
+`frameSignals`/`phases`/`metrics` so `analyzeOnDevice` can stop passing
+`undefined` and fall back to pipeline's basketball-shaped defaults (the
+follow-up already noted at `index.tsx:245`). Not started.
+
+Verified: `pipeline` 237, `api` 24 (+1: a 600-frame body through the real
+route), `app` 31 (+9: `clipDuration`, request timeouts), `check-state` ok,
+`tsc -p app` clean. `tsc -p api` still shows only the pre-existing
+`attempts.test.ts:13` stale-mock error from `54e5216`. The body limit was also
+proven over a real socket, not just `fastify.inject()`: 20s@30fps (2.67 MiB)
+and 20s@60fps (5.33 MiB) both 200. **Not verified on a device** - the app half
+of this is unit-verified only, same standing blocker as everything else in
+`app/`.
+
+---
+
+---

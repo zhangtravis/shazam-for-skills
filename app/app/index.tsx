@@ -1,13 +1,13 @@
 import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Animated, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Phase } from 'pipeline';
-import StudioHeader from '../components/StudioHeader';
 import CaptureGuide from '../components/CaptureGuide';
 import SkillPicker from '../components/SkillPicker';
 import { createAttempt, getReferenceBand, getSkillContent, listSkills, submitOnDeviceExtraction } from '../lib/api';
@@ -21,12 +21,8 @@ import { resolvePass1Inputs, savePendingStills, type PendingPhase } from '../lib
 import { uploadFile } from '../lib/upload';
 import { colors, layout, radii, spacing, type } from '../theme';
 
-// Capture and processing stay on one route; the studio layout wraps the same
-// native recording, library selection, and on-device analysis handlers.
+// Capture, preview and processing share one full-screen media surface.
 const TICK_MS = 100;
-// Reserve space for the mobile header, introduction, and capture controls so
-// recording remains within reach on short phones; the guide scrolls below.
-const MOBILE_CAPTURE_CHROME = 440;
 /** Only the INITIAL selection on a device that has never picked one - not a
  * binding. The real value is `skill` state below: chosen in the picker on the
  * preview stage, remembered across launches, and reconciled against whatever
@@ -57,6 +53,7 @@ export default function RecordScreen() {
   const [isRecording, setIsRecording] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [stage, setStage] = useState<Stage>('camera');
   const [videoUri, setVideoUri] = useState<string | null>(null);
   const [uploadPct, setUploadPct] = useState(0);
@@ -66,9 +63,6 @@ export default function RecordScreen() {
   const [skill, setSkill] = useState(() => resolveInitialSkill(readStoredSkill(), [], DEFAULT_SKILL_ID));
 
   const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
-  const wide = width >= layout.wideBreakpoint;
-  const cameraHeight = wide ? 390 : Math.max(200, Math.min(330, height - MOBILE_CAPTURE_CHROME - insets.top - insets.bottom));
   const cameraRef = useRef<CameraView>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -411,108 +405,128 @@ export default function RecordScreen() {
   const reviewing = stage !== 'camera';
   const busy = stage === 'analyzing' || stage === 'uploading';
 
+
   return (
-    <View style={styles.container}>
-      {(!isRecording && !busy) && <StudioHeader active="record" skill={skill} />}
-      <ScrollView contentContainerStyle={[styles.page, { paddingTop: (!isRecording && !busy ? 0 : insets.top) + layout.screenGutter, paddingBottom: insets.bottom + spacing.xl }]}>
-        <View style={[styles.studio, wide && styles.studioWide]}>
-          <View style={[styles.intro, wide && styles.introWide]}>
-            {wide && <View style={styles.sectionLabel}><View style={styles.labelLine} /><Text style={styles.sectionText}>{reviewing ? 'Your next step' : 'Your practice starts here'}</Text></View>}
-            <Text accessibilityRole="header" style={[styles.title, !wide && styles.titleSmall]}>{wide ? (reviewing ? 'One attempt.\nA new perspective.' : 'See your form.\nFind your next step.') : reviewing ? 'A new perspective.' : 'Your next attempt.'}</Text>
-            <Text style={styles.description}>{wide ? (reviewing ? 'Review your clip, then get a frame-by-frame comparison and coaching you can put into practice.' : 'Record a movement. See it beside a reference. Know what to work on next.') : reviewing ? 'Review your clip, then get your coaching.' : 'Record a clip. Find your next step.'}</Text>
-            {!busy && !isRecording && <View style={styles.skillField}>{wide && <Text style={styles.fieldLabel}>What are you practicing?</Text>}<SkillPicker value={skill} onChange={chooseSkill} /></View>}
-            {wide && <CaptureGuide />}
+    <View style={styles.immersive} testID="camera-screen">
+      {/* Stack screens stay mounted on blur; release the override for Sessions. */}
+      {screenFocused && <StatusBar style="light" />}
+      <View style={StyleSheet.absoluteFill} testID="camera-background">
+        {reviewing ? (
+          videoUri && <VideoView player={player} style={styles.videoPreview} contentFit="contain" nativeControls={false} />
+        ) : permissionsGranted && screenFocused ? (
+          <CameraView ref={cameraRef} style={styles.viewfinder} facing={cameraFacing} mode="video" videoQuality="720p" mute />
+        ) : (
+          <View style={styles.deniedPanel}>
+            <View style={styles.cameraSymbol}><View style={styles.cameraLens} /></View>
+            <Text style={styles.permissionTitle}>{permissionsDenied ? 'Your camera is off' : 'Frame your movement'}</Text>
+            <Text style={styles.deniedPanelText}>{permissionsDenied ? CAMERA_DENIED_ERROR : 'Allow camera access to record, or choose a clip from your library below.'}</Text>
+            {!permissionsDenied && <Pressable accessibilityRole="button" style={styles.permissionButton} onPress={requestCameraPermission}><Text style={styles.permissionButtonText}>Enable camera</Text></Pressable>}
           </View>
-          <View style={[styles.captureColumn, wide && styles.captureColumnWide]}>
-            <View style={styles.captureCard}>
-              <View style={styles.captureHeading}>
-                <Text style={styles.captureTitle}>{reviewing ? 'Review your clip' : 'Capture your attempt'}</Text>
-                <Text style={styles.captureMeta}>{MAX_ATTEMPT_DURATION_SECONDS}s max</Text>
+        )}
+        {!reviewing && permissionsGranted && <View style={[styles.frameGuide, { top: 150 + insets.top, bottom: 235 + insets.bottom }, { pointerEvents: 'none' }]}><View style={[styles.corner, styles.topLeft]} /><View style={[styles.corner, styles.topRight]} /><View style={[styles.corner, styles.bottomLeft]} /><View style={[styles.corner, styles.bottomRight]} /></View>}
+        {!reviewing && permissionsGranted && <View style={[styles.cameraBadge, { bottom: 185 + insets.bottom }, { pointerEvents: 'none' }]}>
+          {isRecording && <Animated.View style={[styles.recDot, { opacity: pulseAnim }]} />}
+          <Text style={styles.cameraBadgeText}>{isRecording ? formatTimecode(elapsedMs) : 'Keep your movement in frame'}</Text>
+        </View>}
+      </View>
+      <View style={[styles.cameraTop, { paddingTop: insets.top + spacing.md }]}>
+        {!isRecording && !busy && <>
+          <View style={styles.cameraToolbar}>
+            <Text style={styles.cameraBrand}>{reviewing ? 'Review your clip' : 'skill issue'}</Text>
+            <Pressable accessibilityRole="button" style={styles.cameraPill} onPress={() => router.push({ pathname: '/session', params: { skill } })}>
+              <Text style={styles.cameraControlText}>Sessions</Text>
+            </Pressable>
+          </View>
+          <View style={styles.cameraToolbar}>
+            <View style={styles.cameraSkill}><SkillPicker value={skill} onChange={chooseSkill} /></View>
+            {!reviewing && <Pressable accessibilityRole="button" accessibilityLabel="Framing tips" style={styles.helpButton} onPress={() => setGuideOpen(true)}>
+              <Text style={styles.helpText}>?</Text>
+            </Pressable>}
+          </View>
+        </>}
+      </View>
+      <View style={[styles.cameraBottom, { paddingBottom: insets.bottom + spacing.md }]}>
+        {errorMessage && <View accessibilityRole="alert" style={styles.errorBanner}><Text style={styles.errorBannerText}>{errorMessage}</Text></View>}
+        {isRecording && <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${progressPct}%` }]} /></View>}
+        {reviewing ? (
+          <View style={styles.reviewDock}>
+            {busy ? (
+              <View style={styles.processingStatus} accessibilityLiveRegion="polite">
+                <ActivityIndicator color={colors.onInk} />
+                <Text style={styles.processingTitle}>{stage === 'analyzing' ? 'Analyzing your form…' : `Uploading… ${Math.round(uploadPct * 100)}%`}</Text>
+                <Text style={styles.reviewHint}>Keep this screen open. Your coaching is next.</Text>
               </View>
-              <View style={[styles.cameraFrame, { height: cameraHeight }]}>
-                {reviewing ? (
-                  videoUri && <VideoView player={player} style={styles.viewfinder} contentFit="contain" nativeControls={false} />
-                ) : permissionsGranted && screenFocused ? (
-                  <CameraView ref={cameraRef} style={styles.viewfinder} facing={cameraFacing} mode="video" videoQuality="720p" mute />
-                ) : (
-                  <View style={styles.deniedPanel}>
-                    {wide && <View style={styles.cameraSymbol}><View style={styles.cameraLens} /></View>}
-                    <Text style={styles.permissionTitle}>{permissionsDenied ? 'Your camera is off' : 'Frame your movement'}</Text>
-                    <Text style={styles.deniedPanelText}>{permissionsDenied ? CAMERA_DENIED_ERROR : 'Allow camera access to record, or choose a clip from your library below.'}</Text>
-                    {!permissionsDenied && <Pressable accessibilityRole="button" style={styles.permissionButton} onPress={requestCameraPermission}><Text style={styles.permissionButtonText}>Enable camera</Text></Pressable>}
-                  </View>
-                )}
-                {!reviewing && permissionsGranted && <View style={[styles.frameGuide, { pointerEvents: 'none' }]}><View style={[styles.corner, styles.topLeft]} /><View style={[styles.corner, styles.topRight]} /><View style={[styles.corner, styles.bottomLeft]} /><View style={[styles.corner, styles.bottomRight]} /></View>}
-                {(reviewing || permissionsGranted) && <View style={[styles.cameraBadge, { pointerEvents: 'none' }]}>
-                  {isRecording && <Animated.View style={[styles.recDot, { opacity: pulseAnim }]} />}
-                  <Text style={styles.cameraBadgeText}>{isRecording ? formatTimecode(elapsedMs) : reviewing ? 'Clip preview' : 'Keep your movement in frame'}</Text>
-                </View>}
-              </View>
-              {isRecording && <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${progressPct}%` }]} /></View>}
-              {errorMessage && <View accessibilityRole="alert" style={styles.errorBanner}><Text style={styles.errorBannerText}>{errorMessage}</Text></View>}
-              {busy ? (
-                <View style={styles.uploadingRow} accessibilityLiveRegion="polite">
-                  <ActivityIndicator color={colors.accent} />
-                  <Text style={styles.uploadingText}>{stage === 'analyzing' ? 'Analyzing your form…' : `Uploading… ${Math.round(uploadPct * 100)}%`}</Text>
-                </View>
-              ) : reviewing ? (
+            ) : (
+              <>
+                <Text style={styles.reviewHint}>Ready for a closer look?</Text>
                 <View style={styles.previewControls}>
                   <Pressable accessibilityRole="button" style={styles.retakeButton} onPress={retake}><Text style={styles.retakeButtonText}>Retake</Text></Pressable>
                   <Pressable accessibilityRole="button" style={({ pressed }) => [styles.uploadButton, pressed && styles.pressed]} onPress={uploadAndProcess}><Text style={styles.uploadButtonText}>Upload & process</Text></Pressable>
                 </View>
-              ) : (
-                <View style={styles.controls}>
-                  <Pressable accessibilityRole="button" style={[styles.galleryButton, isRecording && styles.disabled]} onPress={pickFromLibrary} disabled={isRecording}>
-                    <View style={styles.libraryIcon}><View style={styles.libraryPlay} /></View><Text style={styles.galleryButtonText}>Library</Text>
-                  </Pressable>
-                  <View style={styles.recordControl}>
-                    <Pressable accessibilityRole="button" accessibilityLabel={isRecording ? 'Stop recording' : 'Start recording'} accessibilityState={{ disabled: !permissionsGranted }} disabled={!permissionsGranted}
-                      style={[styles.recordButton, isRecording && styles.recordButtonRecording, !permissionsGranted && styles.disabled]} onPress={toggleRecording}>
-                      <View style={[styles.recordButtonInner, isRecording && styles.recordButtonInnerRecording]} />
-                    </Pressable>
-                    <Text style={styles.recordHint}>{isRecording ? 'Tap to finish' : 'Tap to record'}</Text>
-                  </View>
-                  <Pressable accessibilityRole="button" accessibilityLabel={`Switch to ${cameraFacing === 'back' ? 'front' : 'back'} camera`}
-                    accessibilityState={{ disabled: isRecording || !permissionsGranted }} disabled={isRecording || !permissionsGranted}
-                    style={[styles.galleryButton, (isRecording || !permissionsGranted) && styles.disabled]} onPress={flipCamera}>
-                    <Text style={styles.flipIcon}>⇄</Text><Text style={styles.galleryButtonText}>Flip camera</Text>
-                  </Pressable>
-                </View>
-              )}
-            </View>
-            <Text style={styles.privacyNote}>Your video stays on your device. Only key frames are shared for coaching.</Text>
+              </>
+            )}
+          </View>
+        ) : <View style={styles.immersiveControls}>
+          <Pressable accessibilityRole="button" style={[styles.galleryButton, isRecording && styles.disabled]} onPress={pickFromLibrary} disabled={isRecording}>
+            <View style={styles.cameraLibraryIcon}><View style={styles.cameraLibraryPlay} /></View><Text style={styles.cameraControlText}>Library</Text>
+          </Pressable>
+          <View style={styles.recordControl}>
+            <Pressable accessibilityRole="button" accessibilityLabel={isRecording ? 'Stop recording' : 'Start recording'} accessibilityState={{ disabled: !permissionsGranted }} disabled={!permissionsGranted}
+              style={[styles.shutter, isRecording && styles.recordButtonRecording, !permissionsGranted && styles.disabled]} onPress={toggleRecording}>
+              <View style={[styles.shutterInner, isRecording && styles.recordButtonInnerRecording]} />
+            </Pressable>
+            <Text style={styles.cameraControlText}>{isRecording ? 'Tap to finish' : 'Tap to record'}</Text>
+          </View>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Switch to ${cameraFacing === 'back' ? 'front' : 'back'} camera`}
+            accessibilityState={{ disabled: isRecording || !permissionsGranted }} disabled={isRecording || !permissionsGranted}
+            style={[styles.galleryButton, (isRecording || !permissionsGranted) && styles.disabled]} onPress={flipCamera}>
+            <Text style={styles.cameraFlipIcon}>⇄</Text><Text style={styles.galleryButtonText}>Flip camera</Text>
+          </Pressable>
+        </View>}
+        <Text style={styles.cameraLimit}>{reviewing ? 'Your video stays on your device. Only key frames are shared.' : `${MAX_ATTEMPT_DURATION_SECONDS}s max · Video stays on your device`}</Text>
+      </View>
+      <Modal visible={guideOpen} transparent animationType="none" onRequestClose={() => setGuideOpen(false)}>
+        <View style={styles.helpBackdrop}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Dismiss framing tips" style={StyleSheet.absoluteFill} onPress={() => setGuideOpen(false)} />
+          <View style={styles.helpSheet} accessibilityViewIsModal>
+            <ScrollView><CaptureGuide /><Text style={styles.privacyNote}>Your video stays on your device. Only key frames are shared for coaching.</Text></ScrollView>
+            <Pressable accessibilityRole="button" style={styles.permissionButton} onPress={() => setGuideOpen(false)}><Text style={styles.permissionButtonText}>Got it</Text></Pressable>
           </View>
         </View>
-        {!wide && <CaptureGuide />}
-        <View style={styles.footer}><Text style={styles.footerText}>Small adjustments. Better movement.</Text><Text style={styles.footerText}>Skill Issue</Text></View>
-      </ScrollView>
+      </Modal>
     </View>
   );
+
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.court },
-  page: { width: '100%', maxWidth: layout.maxWidth, alignSelf: 'center', padding: layout.screenGutter, gap: spacing.xxl },
-  studio: { gap: spacing.xl },
-  studioWide: { flexDirection: 'row', gap: 64, paddingTop: spacing.xxl, alignItems: 'center' },
-  intro: { gap: spacing.md },
-  introWide: { flex: 1, paddingVertical: spacing.lg, gap: spacing.xl },
-  sectionLabel: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center' },
-  labelLine: { width: 22, height: 2, backgroundColor: colors.accent },
-  sectionText: { ...type.label, color: colors.accent },
-  title: { ...type.display, fontSize: 49, lineHeight: 55, letterSpacing: -2 },
-  titleSmall: { fontSize: 28, lineHeight: 34, letterSpacing: -1 },
-  description: { ...type.body, color: colors.slate, maxWidth: 400 },
-  skillField: { gap: spacing.sm, marginBottom: spacing.sm },
-  fieldLabel: { ...type.label, color: colors.chalk },
-  captureColumn: { gap: spacing.lg },
-  captureColumnWide: { flex: 1.2 },
-  captureCard: { borderRadius: radii.card, backgroundColor: colors.panel, padding: spacing.sm, borderWidth: 1, borderColor: colors.line, boxShadow: '0 16px 48px rgba(22, 43, 73, 0.07)' },
-  captureHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.lg },
-  captureTitle: { ...type.label, fontSize: 14, color: colors.chalk },
-  captureMeta: { ...type.data, fontSize: 12, color: colors.slate },
-  cameraFrame: { borderRadius: 18, backgroundColor: colors.ink, overflow: 'hidden' },
+  // Opaque surfaces guarantee readable controls regardless of live footage or appearance.
+  immersive: { flex: 1, backgroundColor: colors.ink },
+  cameraTop: { paddingHorizontal: spacing.lg, gap: spacing.md },
+  cameraToolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
+  cameraBrand: { ...type.headline, fontSize: 20, color: colors.onInk, backgroundColor: colors.ink, borderRadius: radii.chip, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  cameraPill: { minHeight: 44, paddingHorizontal: spacing.lg, justifyContent: 'center', backgroundColor: colors.ink, borderRadius: radii.chip },
+  cameraSkill: { flexShrink: 1 },
+  helpButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.ink, borderRadius: 22 },
+  helpText: { ...type.headline, color: colors.onInk },
+  reviewDock: { width: '100%', maxWidth: 520, alignSelf: 'center', gap: spacing.md, paddingVertical: spacing.xl },
+  processingStatus: { alignItems: 'center', gap: spacing.md },
+  processingTitle: { ...type.headline, color: colors.onInk, textAlign: 'center' },
+  reviewHint: { ...type.body, fontSize: 15, color: colors.onInk, textAlign: 'center' },
+  cameraBottom: { marginTop: 'auto', paddingHorizontal: spacing.lg, backgroundColor: colors.scrim },
+  immersiveControls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-evenly', paddingTop: spacing.lg, paddingBottom: spacing.md, gap: spacing.sm },
+  cameraControlText: { ...type.label, fontSize: 13, color: colors.onInk, textAlign: 'center' },
+  cameraLimit: { ...type.label, fontSize: 11, color: colors.onInk, textAlign: 'center', fontWeight: '400' },
+  shutter: { width: 84, height: 84, borderRadius: 42, borderWidth: 4, borderColor: colors.onInk, alignItems: 'center', justifyContent: 'center' },
+  shutterInner: { width: 66, height: 66, borderRadius: 33, backgroundColor: colors.onInk },
+  cameraLibraryIcon: { width: 28, height: 23, borderWidth: 1.5, borderColor: colors.onInk, borderRadius: 5, justifyContent: 'center', alignItems: 'center' },
+  cameraLibraryPlay: { width: 0, height: 0, borderTopWidth: 5, borderBottomWidth: 5, borderLeftWidth: 7, borderTopColor: 'transparent', borderBottomColor: 'transparent', borderLeftColor: colors.onInk },
+  cameraFlipIcon: { fontSize: 28, lineHeight: 28, color: colors.onInk },
+  helpBackdrop: { flex: 1, backgroundColor: colors.scrim, justifyContent: 'center', padding: spacing.xl },
+  helpSheet: { maxWidth: 480, maxHeight: '80%', width: '100%', alignSelf: 'center', backgroundColor: colors.panel, borderRadius: radii.card, padding: spacing.xl, gap: spacing.xl },
   viewfinder: { flex: 1 },
+  // Explicit bounds prevent a browser video's intrinsic size from overflowing the screen.
+  videoPreview: { width: '100%', height: '100%' },
   deniedPanel: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.lg, gap: spacing.md },
   permissionTitle: { ...type.headline, color: colors.onInk },
   deniedPanelText: { ...type.body, color: colors.mutedOnInk, fontSize: 14, lineHeight: 22, textAlign: 'center', maxWidth: 320 },
@@ -533,28 +547,17 @@ const styles = StyleSheet.create({
   progressFill: { height: '100%', backgroundColor: colors.accent },
   errorBanner: { backgroundColor: colors.flagSoft, borderRadius: radii.button, margin: spacing.sm, padding: spacing.md },
   errorBannerText: { ...type.body, fontSize: 14, color: colors.flag },
-  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingTop: spacing.xl, paddingBottom: spacing.md },
   recordControl: { alignItems: 'center', gap: spacing.sm },
-  recordButton: { width: 70, height: 70, borderRadius: 35, borderWidth: 2, borderColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
   recordButtonRecording: { borderColor: colors.flag },
-  recordButtonInner: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.accent },
   recordButtonInnerRecording: { width: 28, height: 28, borderRadius: 7, backgroundColor: colors.flag },
-  recordHint: { ...type.label, fontSize: 12, color: colors.chalk },
   galleryButton: { width: 85, minHeight: layout.minTouchTarget, alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
-  galleryButtonText: { ...type.label, fontSize: 12 },
-  libraryIcon: { width: 28, height: 23, borderWidth: 1.5, borderColor: colors.slate, borderRadius: 5, justifyContent: 'center', alignItems: 'center' },
-  libraryPlay: { width: 0, height: 0, borderTopWidth: 5, borderBottomWidth: 5, borderLeftWidth: 7, borderTopColor: 'transparent', borderBottomColor: 'transparent', borderLeftColor: colors.slate },
-  flipIcon: { fontSize: 28, lineHeight: 28, color: colors.slate },
-  previewControls: { flexDirection: 'row', gap: spacing.md, padding: spacing.md, paddingTop: spacing.xl },
-  retakeButton: { flex: 1, minHeight: layout.buttonHeight, borderRadius: radii.button, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
-  retakeButtonText: { ...type.label, fontSize: 15, color: colors.chalk },
-  uploadButton: { flex: 2, minHeight: layout.buttonHeight, borderRadius: radii.button, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
-  uploadButtonText: { ...type.label, fontSize: 15, color: colors.onInk },
-  uploadingRow: { flexDirection: 'row', gap: spacing.md, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, minHeight: 105 },
-  uploadingText: { ...type.body, fontSize: 14, flexShrink: 1 },
+  galleryButtonText: { ...type.label, fontSize: 12, color: colors.onInk },
+  previewControls: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
+  retakeButton: { flex: 1, minWidth: 100, padding: spacing.md, backgroundColor: colors.ink, minHeight: layout.buttonHeight, borderRadius: radii.button, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
+  retakeButtonText: { ...type.label, fontSize: 15, color: colors.onInk },
+  uploadButton: { flex: 2, minWidth: 150, padding: spacing.md, minHeight: layout.buttonHeight, borderRadius: radii.button, backgroundColor: colors.onInk, alignItems: 'center', justifyContent: 'center' },
+  uploadButtonText: { ...type.label, fontSize: 15, color: colors.ink },
   privacyNote: { ...type.label, fontWeight: '400', fontSize: 12, lineHeight: 19, textAlign: 'center', paddingHorizontal: spacing.lg },
-  footer: { borderTopWidth: 1, borderTopColor: colors.line, paddingTop: spacing.xl, flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm },
-  footerText: { ...type.label, fontSize: 12, fontWeight: '400' },
   pressed: { opacity: 0.8 },
   disabled: { opacity: 0.45 },
 });

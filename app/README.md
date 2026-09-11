@@ -2,8 +2,17 @@
 
 The Expo app keeps the existing two-screen flow: Record (camera, library,
 preview, analysis and upload), then Sessions (processing, comparisons and
-history). Its sports-studio interface uses a bright canvas, navy typography,
-blue controls and the existing yellow skeleton annotations.
+history). Capture fills the first page with the camera, a white shutter and
+floating controls. Recorded and library-picked clips stay on that same surface
+for preview, analysis, upload and retry. Retake and Upload & process replace the
+shutter controls; processing status stays in the bottom area. Sessions retains
+the sports-studio layout and yellow skeleton annotations.
+
+Status-bar text uses `expo-status-bar`: light throughout Record, dark in
+Sessions. Avoid native-stack `statusBarStyle` options: existing iOS builds
+disable `UIViewControllerBasedStatusBarAppearance`, so those options trigger a
+native assertion. This JavaScript fix needs a development-client reload, not a
+native rebuild. The capture override unmounts on blur so Sessions keeps dark text.
 
 On Record, **Flip camera** switches between the front and back cameras before
 filming. It is disabled during recording or without camera permission, and
@@ -102,8 +111,15 @@ Existing backend environment configuration is required.
 - `StudioHeader` provides Record / Sessions navigation. Returning to Record
   dismisses to the existing screen, preserving a pending preview. The camera
   is released when Record loses focus.
-- Capture uses a compact phone layout and a wider two-column studio layout.
-  Recording/analysis retain safe-area spacing when navigation is hidden.
+- Capture uses an edge-to-edge camera on phone and wide screens. Skill selection,
+  Sessions and framing tips float above it; Library, an 84-point shutter and Flip
+  sit at the bottom. Controls respect safe areas; status-bar text is light during
+  capture, preview and processing. Framing tips open a dismissible, scrollable modal.
+  Preview uses the same screen shell with a bounded, uncropped video surface;
+  there is no separate studio page after recording or picking a clip.
+- Camera controls reuse navy `#12243E` and white `#FFFFFF` (15.6:1 contrast);
+  a dark scrim protects lower controls over bright footage. System text scales
+  normally; help adds no animation or blur dependency.
 - `AttemptComparisonCard` keeps progressive results, uncropped frame pairs,
   metrics, coaching, drills and progress notes. Reference ranges retain the
   server's values; “In range” / “Focus here” supplement color.
@@ -126,7 +142,13 @@ navigation, camera focus cleanup, library/preview/upload flows, clip limits,
 load failures and retries, multiple skills, progressive comparisons and drills.
 Keep screen tests in `test/`, outside Expo Router's `app/` route directory.
 
-Browser review covered the desktop layout and 375/320-pixel phone layouts,
+Earlier browser review covered the desktop layout and 375/320-pixel phone layouts,
 real basketball/golf history, skill selection, filtering and review modals.
 Native iPhone capture, safe-area rendering and on-device extraction require
 verification on a development build; browser emulation is not that proof.
+
+The unified capture/preview flow passed 144 app tests, app TypeScript checking
+and 244 pipeline tests. Browser inspection with a real basketball reference
+confirmed the full-screen preview and caught/fixed intrinsic video overflow.
+Processing and upload failure/retry are covered by screen tests. Native capture,
+320px phones, large text and safe areas still need device verification.

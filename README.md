@@ -5,16 +5,21 @@ their joints, and the pipeline compares the measured form against a
 gold-standard reference, frame by frame.
 
 **Current scope: pipeline, coaching, data layer, a real application programming interface (API)/worker pair, and
-an Expo app with a redesigned recording studio and film room.**
+an Expo app with full-screen camera capture and a film room.**
 See `docs/ARCHITECTURE.md` for what's here
 and `docs/decisions/0010-api-workers-interim-scope.md` for exactly what's
 real vs. a named interim stand-in.
 
 The app keeps its existing capture, analysis and coaching flow with clearer
-navigation, responsive layouts and larger frame comparisons. Recording includes
-a front/back camera button and framing guidance for the relevant body parts,
-including hands. See the
+navigation, responsive layouts and larger frame comparisons. The first page opens
+with an edge-to-edge camera, a large centered shutter, Library and Flip controls,
+and quick access to skill selection and Sessions. Framing tips are available on
+demand through the question-mark button. Recorded and library-picked clips stay
+in the full-screen camera layout through preview, analysis, upload and retry.
+Retake and Upload & process replace the capture controls. See the
 [app README](app/README.md) for the isolated UI demo and verification steps.
+Status-bar styling uses Expo's component to stay compatible with installed iOS
+development builds; the camera status-bar assertion fix takes effect on reload.
 
 ## Hosting the backend
 

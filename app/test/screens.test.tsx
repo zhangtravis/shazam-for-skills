@@ -17,9 +17,10 @@ vi.mock('react-native', async (original) => {
 });
 vi.mock('expo-router', async () => {
   const { useEffect } = await import('react');
-  return { router: { push: mocks.push, dismissTo: mocks.dismissTo }, useLocalSearchParams: () => ({}), useFocusEffect: (callback: () => () => void) => useEffect(() => { mocks.blur = callback(); return mocks.blur; }, [callback]) };
+  return { Stack: { Screen: () => null }, router: { push: mocks.push, dismissTo: mocks.dismissTo }, useLocalSearchParams: () => ({}), useFocusEffect: (callback: () => () => void) => useEffect(() => { mocks.blur = callback(); return mocks.blur; }, [callback]) };
 });
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
+vi.mock('expo-status-bar', () => ({ StatusBar: ({ style }: { style: string }) => <div data-testid="status-bar" data-style={style} /> }));
 vi.mock('expo-camera', async () => {
   const { forwardRef, useImperativeHandle } = await import('react');
   return {
@@ -31,7 +32,7 @@ vi.mock('expo-camera', async () => {
   };
 });
 vi.mock('expo-image-picker', () => ({ requestMediaLibraryPermissionsAsync: mocks.requestLibrary, launchImageLibraryAsync: mocks.pick, VideoExportPreset: { H264_1280x720: 1 } }));
-vi.mock('expo-video', () => ({ useVideoPlayer: () => ({}), VideoView: () => <div>Video preview</div> }));
+vi.mock('expo-video', () => ({ useVideoPlayer: () => ({}), VideoView: ({ contentFit }: { contentFit: string }) => <div data-fit={contentFit}>Video preview</div> }));
 vi.mock('../lib/skillPreference', () => ({ readStoredSkill: () => null, resolveInitialSkill: () => 'basketball-free-throw', storeSkill: vi.fn() }));
 vi.mock('../lib/localVideoStorage', () => ({ persistRecordingLocally: (uri: string) => uri }));
 vi.mock('../lib/onDeviceExtraction', () => ({ analyzeOnDevice: mocks.analyze, extractPhaseStills: mocks.stills }));
@@ -72,6 +73,33 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('capture flow', () => {
+  it('keeps light status text through capture and review, and releases it on blur', async () => {
+    render(<RecordScreen />);
+    expect(screen.getByTestId('status-bar').getAttribute('data-style')).toBe('light');
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    await screen.findByText('Video preview');
+    expect(screen.getByTestId('status-bar').getAttribute('data-style')).toBe('light');
+    fireEvent.click(screen.getByRole('button', { name: 'Retake' }));
+    expect(screen.getByTestId('status-bar').getAttribute('data-style')).toBe('light');
+    act(() => mocks.blur());
+    expect(screen.queryByTestId('status-bar')).toBeNull();
+  });
+  it('opens with an edge-to-edge camera surface and no studio introduction', async () => {
+    render(<RecordScreen />);
+    expect(getComputedStyle(screen.getByTestId('camera-background')).position).toBe('absolute');
+    expect(screen.queryByText('Your next attempt.')).toBeNull();
+    expect(screen.queryByText('A good clip makes a great starting point.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Framing tips' }));
+    expect(await screen.findByText('A good clip makes a great starting point.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    await waitFor(() => expect(screen.queryByText('A good clip makes a great starting point.')).toBeNull());
+  });
+  it('opens sessions from the camera toolbar with the selected skill', () => {
+    render(<RecordScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Sessions' }));
+    expect(mocks.push).toHaveBeenCalledWith({ pathname: '/session', params: { skill: 'basketball-free-throw' } });
+  });
+
   it('switches from the back camera to the front and back again', async () => {
     mocks.permission = { granted: true, status: 'granted' };
     render(<RecordScreen />);
@@ -104,6 +132,8 @@ describe('capture flow', () => {
     expect(mocks.stopRecording).toHaveBeenCalledOnce();
     await act(async () => finishRecording({ uri: 'file:///recording.mov' }));
     expect(screen.queryByText('Flip camera')).toBeNull();
+    expect(screen.getByTestId('camera-screen').contains(screen.getByText('Video preview'))).toBe(true);
+    expect(screen.queryByText('A new perspective.')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Retake' }));
     expect(screen.getByTestId('camera-feed').getAttribute('data-facing')).toBe('front');
     expect(screen.getByRole('button', { name: 'Switch to back camera' }).hasAttribute('disabled')).toBe(false);
@@ -115,6 +145,7 @@ describe('capture flow', () => {
     render(<RecordScreen />);
     fireEvent.click(screen.getByRole('button', { name: 'Start recording' }));
     expect(await screen.findByRole('alert')).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Switch to front camera' }).hasAttribute('disabled')).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Switch to front camera' }));
     expect(screen.getByTestId('camera-feed').getAttribute('data-facing')).toBe('front');
     log.mockRestore();
@@ -131,6 +162,9 @@ describe('capture flow', () => {
     expect(screen.getByRole('button', { name: 'Start recording' }).hasAttribute('disabled')).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Library' }));
     expect(await screen.findByText('Video preview')).toBeTruthy();
+    expect(screen.getByTestId('camera-background').contains(screen.getByText('Video preview'))).toBe(true);
+    expect(screen.getByText('Video preview').getAttribute('data-fit')).toBe('contain');
+    expect(screen.queryByText('A new perspective.')).toBeNull();
     expect(screen.getByRole('button', { name: 'Upload & process' })).toBeTruthy();
   });
   it('retakes a library clip using the existing camera stage', async () => {
@@ -138,7 +172,7 @@ describe('capture flow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Library' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Retake' }));
     expect(screen.queryByText('Video preview')).toBeNull();
-    expect(screen.getByText('Capture your attempt')).toBeTruthy();
+    expect(screen.getByTestId('camera-screen')).toBeTruthy();
   });
   it('handles a canceled library selection without entering preview', async () => {
     mocks.pick.mockResolvedValue({ canceled: true });
@@ -171,6 +205,33 @@ describe('capture flow', () => {
     );
     expect(mocks.upload).toHaveBeenCalledWith('file:///new-attempt_setup.png', 'https://upload.example/frame', 'image/png');
   });
+  it('keeps the same media surface through analysis, upload failure, and retry', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let finishAnalysis!: (value: unknown) => void;
+    const analysisResult = await mocks.analyze();
+    mocks.analyze.mockImplementationOnce(() => new Promise((resolve) => { finishAnalysis = resolve; }));
+    let failUpload!: (reason: Error) => void;
+    mocks.upload.mockImplementationOnce(() => new Promise((_resolve, reject) => { failUpload = reject; }));
+    render(<RecordScreen />);
+    const surface = screen.getByTestId('camera-background');
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
+    expect(await screen.findByText('Analyzing your form…')).toBeTruthy();
+    await waitFor(() => expect(finishAnalysis).toBeTypeOf('function'));
+    expect(screen.getByTestId('camera-background')).toBe(surface);
+    expect(surface.contains(screen.getByText('Video preview'))).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Retake' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Sessions' })).toBeNull();
+    await act(async () => finishAnalysis(analysisResult));
+    expect(await screen.findByText('Uploading… 0%')).toBeTruthy();
+    expect(screen.getByTestId('camera-background')).toBe(surface);
+    await act(async () => failUpload(new Error('offline')));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByTestId('camera-background')).toBe(surface);
+    fireEvent.click(screen.getByRole('button', { name: 'Upload & process' }));
+    await waitFor(() => expect(mocks.push).toHaveBeenCalled());
+    log.mockRestore();
+  });
   it('returns to preview with an error when analysis fails', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     mocks.analyze.mockRejectedValueOnce(new Error('native extraction failed'));
@@ -178,6 +239,7 @@ describe('capture flow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Library' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
     expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByTestId('camera-screen').contains(screen.getByRole('alert'))).toBe(true);
     expect(screen.getByRole('button', { name: 'Retake' })).toBeTruthy();
     expect(mocks.push).not.toHaveBeenCalled();
     log.mockRestore();

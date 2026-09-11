@@ -12,6 +12,8 @@ export default function RootLayout() {
 
   return (
     <>
+      {/* Match existing native builds; stack statusBarStyle requires a different Info.plist mode. */}
+      <StatusBar style="dark" />
       <Stack
         screenOptions={{
           headerStyle: { backgroundColor: colors.panel },
@@ -28,13 +30,6 @@ export default function RootLayout() {
           flaw-callout pass survives the user navigating away mid-coaching -
           see the component's own doc comment. */}
       <CalloutRenderer attemptId={justSubmittedAttemptId ?? null} />
-      {/* "dark" = dark icons/text, correct for the app's light theme (see
-          theme.ts) - was "light" from before that pivot, invisible on a
-          light background. The camera screen sits under this same global
-          setting; not split per-screen for now since it isn't blocking
-          anything - a real follow-up if it reads poorly over the live
-          viewfinder in practice. */}
-      <StatusBar style="dark" />
     </>
   );
 }
