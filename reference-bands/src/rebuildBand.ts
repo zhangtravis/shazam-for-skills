@@ -37,6 +37,41 @@ export interface RebuildOptions {
    * the truth. Still ADVISORY ONLY: never throws, the band is still
    * written. */
   referenceView?: 'coronal' | 'sagittal';
+  /**
+   * Admit clips whose laterality pick is NOT confident. Off by default, and
+   * it should stay off for anything a user sees.
+   *
+   * The exclusion this overrides exists because an unconfident pick may be
+   * measuring the wrong limb entirely, and for basketball that means
+   * `elbowAngle` and `stanceWidthRatio` read off the guide hand instead of
+   * the shooting hand - a plausible number that is measuring the wrong arm.
+   *
+   * It exists because the abstention is not always evidence of bad footage.
+   * `dominant_limb` picks the limb with greater wrist EXCURSION, and a free
+   * throw is a near-symmetric two-handed motion until the guide hand comes
+   * off, so a small margin is an ordinary reading for good footage rather
+   * than a symptom in itself. What the margin CANNOT do is tell that case
+   * apart from genuinely mistracked footage; only a human looking at the
+   * clip can.
+   *
+   * Do not reach for a camera-view explanation here without checking the
+   * data first. An earlier draft of this comment argued the near-tie was
+   * expected because basketball is filmed coronally, citing the skill's
+   * declared `referenceView`. That declaration says `coronal` and is
+   * believed to be WRONG - `docs/GENERATING-REFERENCE-CLIPS.md` prescribes
+   * "fixed side profile" and rejects front-on footage, and every stored
+   * basketball reference extraction classifies sagittal, which is why every
+   * rebuild prints a mixed-view warning. The cause of the low margin on
+   * these particular clips is not established.
+   *
+   * So this is deliberately an explicit, per-run opt-in that a human has to
+   * type, never a default and never inferred. `admittedAmbiguousLaterality`
+   * records exactly which clips it let in, so a band built this way can
+   * always be traced back. Prefer fixing the root cause (issue #9: a
+   * laterality model that suits a coronal view, or a per-clip manual side
+   * override) over reaching for this.
+   */
+  allowAmbiguousLaterality?: boolean;
 }
 
 export interface RebuildResult {
@@ -62,6 +97,14 @@ export interface RebuildResult {
    * nothing was excluded - callers can check `.length` without an
    * existence check. */
   excludedForAmbiguousLaterality: string[];
+  /** Clip labels that WOULD have been excluded for ambiguous laterality but
+   * were admitted anyway because the caller passed
+   * `allowAmbiguousLaterality`. Empty, not absent, when the option is off or
+   * nothing was ambiguous. A non-empty value here means this band's numbers
+   * may be measured on the wrong limb for these clips - it is the audit
+   * trail for a deliberate, human-authorised compromise, and anything
+   * reporting a band should surface it. */
+  admittedAmbiguousLaterality: string[];
   /** Non-null when contributing clips straddle `classifyCameraView`
    * classifications (`pipeline/src/cameraAngle.ts`), OR (when
    * `options.referenceView` is given) when the clips' majority
@@ -123,14 +166,24 @@ export async function rebuildReferenceBand(
   // this is where that has to be recomputed, once, for every caller.
   const contributing: typeof sourceFiltered = [];
   const excludedForAmbiguousLaterality: string[] = [];
+  const admittedAmbiguousLaterality: string[] = [];
   for (const e of sourceFiltered) {
     // Trimmed to `longestLateralitySegment` first - see that function's doc
     // comment (pipeline's validity.ts) and ondevice-parity-findings.md's
     // "Case 1": a hallucinated tail on the raw landmarks can otherwise
     // inflate the excursion signal enough to flip which limb looks dominant.
     const { confident } = resolveLaterality(longestLateralitySegment(e.landmarks), options.laterality);
-    if (confident) contributing.push(e);
-    else excludedForAmbiguousLaterality.push(e.clip.label ?? e.clip.id);
+    if (confident) {
+      contributing.push(e);
+    } else if (options.allowAmbiguousLaterality) {
+      // Still recorded as admitted-ambiguous, never silently promoted to a
+      // normal contributor: the band is weaker than its nClips suggests and
+      // the caller has to be able to say so.
+      contributing.push(e);
+      admittedAmbiguousLaterality.push(e.clip.label ?? e.clip.id);
+    } else {
+      excludedForAmbiguousLaterality.push(e.clip.label ?? e.clip.id);
+    }
   }
 
   if (contributing.length === 0) {
@@ -215,6 +268,7 @@ export async function rebuildReferenceBand(
     minClips,
     sourceExtractionIds,
     excludedForAmbiguousLaterality,
+    admittedAmbiguousLaterality,
     labels: contributing.map((e) => e.clip.label ?? e.clip.id),
     mixedViewWarning,
   };

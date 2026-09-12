@@ -30,6 +30,10 @@ const MIN_CLIPS = 5;
 // one ADR 0011 wants: the 8 clips seeded from scripts/downloads/ carry
 // source=null, and ADR 0011 says that footage "cannot define correct form".
 // Pass `--source all` deliberately if you want to pool everything anyway.
+// Admits clips whose laterality pick is not confident. Deliberately a typed
+// flag rather than a default: see RebuildOptions.allowAmbiguousLaterality.
+const ALLOW_AMBIGUOUS_LATERALITY = process.argv.includes('--allow-ambiguous-laterality');
+
 const sourceFlagIndex = process.argv.indexOf('--source');
 const sourceArg = sourceFlagIndex === -1 ? 'synthetic' : process.argv[sourceFlagIndex + 1];
 const source: ClipSource | undefined = sourceArg === 'all' ? undefined : (sourceArg as ClipSource);
@@ -54,7 +58,17 @@ async function main() {
   const result = await rebuildReferenceBand(store, SKILL_ID, {
     source, minClips: MIN_CLIPS, tolerances, laterality,
     referenceView: skill.referenceView,
+    allowAmbiguousLaterality: ALLOW_AMBIGUOUS_LATERALITY,
   });
+
+  if (result.admittedAmbiguousLaterality.length > 0) {
+    console.warn(
+      `\n!! --allow-ambiguous-laterality admitted ${result.admittedAmbiguousLaterality.length} clip(s) whose ` +
+        `shooting limb could NOT be confidently identified: ${result.admittedAmbiguousLaterality.join(', ')}.\n` +
+        '!! Metrics from those clips may be measured on the wrong limb, so this band is weaker than its\n' +
+        '!! clip count suggests. Deliberate compromise only - see issue #9 and #45.',
+    );
+  }
 
   if (result.excludedForAmbiguousLaterality.length > 0) {
     console.warn(

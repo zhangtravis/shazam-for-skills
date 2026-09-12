@@ -354,3 +354,64 @@ describe('rebuildReferenceBand', () => {
     ).rejects.toThrow(/no pose extractions/i);
   });
 });
+
+// --allow-ambiguous-laterality is a deliberate, human-authorised compromise
+// (issue #45: basketball's band sits below ADR 0011's floor of 5, and the MVP
+// wants its third synthetic clip back). Two things must hold: it is OFF unless
+// asked for, and a band built with it can always be traced afterwards - a
+// compromise nobody can see is indistinguishable from a bug.
+describe('allowAmbiguousLaterality', () => {
+  const clips = [
+    { id: 'confident-a', source: 'synthetic', value: 80 },
+    { id: 'confident-b', source: 'synthetic', value: 100 },
+    { id: 'ambiguous-c', source: 'synthetic', value: 120, landmarks: AMBIGUOUS_LANDMARKS },
+  ];
+
+  it('is off by default - the unconfident clip is still excluded', async () => {
+    const store = fakeStore(clips);
+    const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
+      tolerances: TOLERANCES, laterality: LATERALITY,
+    });
+
+    expect(result.nClips).toBe(2);
+    expect(result.excludedForAmbiguousLaterality).toEqual(['ambiguous-c']);
+    expect(result.admittedAmbiguousLaterality).toEqual([]);
+    expect(result.labels).not.toContain('ambiguous-c');
+  });
+
+  it('admits the clip when explicitly asked, and the band actually changes', async () => {
+    const store = fakeStore(clips);
+    const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
+      tolerances: TOLERANCES, laterality: LATERALITY, allowAmbiguousLaterality: true,
+    });
+
+    expect(result.nClips).toBe(3);
+    expect(result.labels).toContain('ambiguous-c');
+    // Mean moves 90 -> 100 because the third clip's 120 is now in the pool.
+    // Asserting the band, not just the bookkeeping: an "admitted" clip that
+    // did not actually reach buildToleranceProfile would pass a label check.
+    expect(store.upserts[0].metrics.elbowAngle.mean).toBeCloseTo(100, 6);
+  });
+
+  it('records an admitted clip as admitted, never as a normal contributor', async () => {
+    const store = fakeStore(clips);
+    const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
+      tolerances: TOLERANCES, laterality: LATERALITY, allowAmbiguousLaterality: true,
+    });
+
+    expect(result.admittedAmbiguousLaterality).toEqual(['ambiguous-c']);
+    // A clip is excluded or admitted, never double-reported - otherwise a
+    // caller summing the two lists double-counts it.
+    expect(result.excludedForAmbiguousLaterality).not.toContain('ambiguous-c');
+    expect(result.excludedForAmbiguousLaterality).toEqual([]);
+  });
+
+  it('leaves the field an empty array, not undefined, when the option is off', async () => {
+    const store = fakeStore([{ id: 'a', source: 'synthetic', value: 80 }]);
+    const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', {
+      tolerances: TOLERANCES, laterality: LATERALITY,
+    });
+
+    expect(result.admittedAmbiguousLaterality).toEqual([]);
+  });
+});
