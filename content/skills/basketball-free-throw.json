@@ -2,7 +2,7 @@
   "id": "basketball-free-throw",
   "name": "Basketball Free Throw",
   "estimator": "body",
-  "referenceView": "coronal",
+  "referenceView": "sagittal",
   "laterality": {
     "model": "dominant_limb", "limbSet": "arms", "signal": "excursion", "landmark": "wrist",
     "validatedAgainstFixtures": [

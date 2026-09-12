@@ -6,6 +6,50 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-01 — Travis (agent): the history list 500'd on a Postgres statement timeout
+
+`GET /v1/attempts?skill=golf-iron-swing&limit=50` died with
+`getLatestPoseExtraction: canceling statement due to statement timeout`.
+
+**Not a missing index** — `pose_extractions_clip_id_idx (clip_id, created_at desc)` has existed
+since `0001_schema.sql`. It was `select('*')`. `pose_extractions.landmarks` is every frame's raw
+image+world coordinates, and Postgres TOASTs it out of line, so the row is cheap to FIND and
+expensive to RETURN. Measured on a real 600-frame row:
+
+```
+select *     -> 2.73 MB landmarks, 957ms
+summary cols -> 0.6 KB,            177ms
+```
+
+The list endpoint fetched that full row **twice per attempt** (`getPoseExtractionById` for its
+`clip_id`, then `getLatestPoseExtraction` inside `buildAttemptView`) and read `landmarks`
+**zero times** — `AttemptView` only ever uses id/fps/side/key_frames/features/yaw.
+
+`SupabaseStore` now has `getLatestPoseExtractionSummary` / `getPoseExtractionSummaryById`,
+selecting `POSE_EXTRACTION_SUMMARY_COLUMNS` (everything but `landmarks`), returning a distinct
+`PoseExtractionSummary` type so a caller that needs landmarks cannot be handed one by accident.
+All four `api/` read paths use them. **The full-row reads stay** — `mocapWorker` and `coachWorker`
+draw skeleton overlays and genuinely need every frame.
+
+Verified on the real database: that exact URL is `200 in 2752ms` for golf and `200 in 4064ms` for
+basketball's 21 attempts, where both were 500s.
+
+**Still slow, and worth knowing before you hit it.** 21 attempts costs **176 Supabase round
+trips** — 110 of them `createSignedUrl` (one per still, five per attempt), plus 64 row lookups
+from an N+1 in the list route. It scales linearly, and `session.tsx`'s "Recent" filter calls this
+once PER SKILL. The fix is batching: Supabase Storage has a plural `createSignedUrls` that would
+collapse 110 calls into ~2, and the row lookups would collapse with `.in(...)`. Not done here —
+it changes `SupabaseStore`'s surface and the reported bug was the 500.
+
+**A wrong guess worth recording:** I assumed `videoUrl` was dead weight for attempts, since ADR
+0015 means an attempt video never uploads. It isn't — **10 of 21 attempts have a real video**,
+uploaded before ADR 0015 landed. Don't remove that call.
+
+Verified: `pipeline` 237, `api` 28, `supabase-client` 12 (+5), `workers` 18, `app` 47,
+`scripts` 43, `tsc -p supabase-client` clean.
+
+---
+
 ## 2026-09-01 (later) — Travis (agent): empty COACH panels, and stills cropped to a third
 
 Two bugs off one screenshot of a real golf attempt on the phone. Unrelated causes, both the same

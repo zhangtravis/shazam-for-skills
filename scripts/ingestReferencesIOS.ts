@@ -48,11 +48,17 @@ const ARCHIVE = path.join(HERE, 'reference-archive', SKILL_ID);
 /** Content hash, not a hash of the prompt - see ingestReferences.ts's
  * identical function for why (Flow is non-deterministic; hashing the
  * artefact, not the request, is what actually answers "have I seen this
- * exact video before"). */
+ * exact video before").
+ *
+ * No date component, on purpose: this label is the key `getVideoClipByLabel`
+ * dedups on (backed by the `video_clips(skill, label)` unique index), so it
+ * has to be a pure function of the file's bytes. An earlier version prefixed
+ * today's date, which meant re-ingesting the identical mp4 on a later day
+ * produced a different label, missed the dedup check, and silently
+ * double-counted that clip in the band. */
 function labelFor(mp4Path: string): string {
   const digest = crypto.createHash('sha256').update(fs.readFileSync(mp4Path)).digest('hex');
-  const day = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-  return `${SKILL_ID.replace(/^[a-z]+-/, '')}-${day}-${digest.slice(0, 6)}`;
+  return `${SKILL_ID.replace(/^[a-z]+-/, '')}-${digest.slice(0, 10)}`;
 }
 
 function findPrompt(mp4Path: string, txtFiles: string[]): string | null {

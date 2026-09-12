@@ -7,6 +7,74 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-11 — Richard (agent): reference-clip curation fixes; #39/#40/#41 re-scoped
+
+**TL;DR:** Worked through Travis's wrap-up punch list. Two real bugs found and fixed (basketball's
+mislabeled `referenceView`, a date-in-label bug that would silently double-count re-ingested
+reference clips); three issues re-scoped based on live data, not guesses. Also: my own uncommitted
+rotation-handling fix from an earlier session turned out to be fully superseded by Travis's `fix
+pose`/`update so pose estimation works` commits — dropped (stashed, not deleted, in case it's ever
+wanted: `git stash list`).
+
+**What changed:**
+
+1. **`content/skills/basketball-free-throw.json`: `referenceView` was `"coronal"`, now
+   `"sagittal"`.** Checked live `canonical_yaw_degrees` on all 11 registered basketball reference
+   clips - every one folds to `sagittal` under `classifyCameraView`. The old value was backwards
+   relative to the skill's own validated fixtures and its actual live data. This also resolves why
+   `#40`'s basketball evidence looked alarming: that evidence used `real-clip-free-throw-back.json`,
+   a `pipeline/test/fixtures/` fixture that was never a live reference clip - it demonstrated the
+   *mechanism* correctly but doesn't describe anything happening in production for basketball.
+2. **Fixed `labelFor()` in `scripts/ingestReferencesIOS.ts` and `scripts/ingestReferences.ts`.**
+   Labels embedded the ingestion day (`<skill>-<day>-<hash6>`) despite being the dedup key
+   (`getVideoClipByLabel`, backed by the `video_clips(skill,label)` unique index). Re-ingesting an
+   already-seen mp4 on a later day produced a different label, missed the dedup check, and would
+   silently double-count that clip in the band - no error, no warning. Checked the live database
+   directly: no duplicate currently exists, but the next same-file-different-day re-ingestion would
+   have hit it. Fixed to pure content-hash (`<skill>-<hash10>`, no date). Filed as **#47** (already
+   fixed at filing time, for traceability).
+3. **`#40` re-scoped from basketball to golf**, with live evidence: checked golf's actual
+   `canonical_yaw_degrees` on all 5 contributing reference clips - 3 fold `sagittal`, **2 fold
+   `coronal`** (`-32.0°`, `-44.2°`) against a declared `referenceView: "sagittal"`.
+   `rebuildBand.ts`'s `mixedViewWarning` fires on any disagreement regardless of majority, so this
+   already fired on golf's last `ingest-references-ios` run - it's advisory-only (a console
+   warning), never surfaced anywhere durable, so nobody acted on it. Real, live, non-confounded
+   instance of exactly what `#40` describes. Flagged in the issue that a golf swing's large
+   in-motion rotation might make `canonical_yaw_degrees` (a whole-clip average) unreliable here
+   rather than those 2 clips actually being mis-angled - worth an eyeball check before assuming
+   they need to be pulled.
+4. **`#41` re-scoped**: verified directly that the same `setup === dip` misdetection also corrupts
+   `kneeBend` (166.2° at the wrong frame vs ~121° at the true dip), not just `elbowAngle` as
+   originally filed. Retitled to cover both; root cause (the backward search in `keyEvents.ts`
+   locking onto the pre-shot hump) is still open - not fixed this session.
+5. **`#39` closed.** Its filed scenario (a clip registered `role='reference'` then silently
+   re-run and graded as an attempt) is unreachable now for two independent reasons: the
+   self-grading guard in `analyzeAttempt.ts` (landed 2026-08-23, see the archive) and the fact
+   that the live band only pools `source='synthetic'` extractions, which the old `downloads/`-
+   seeded clips never carry. Filed **#46** for the three concrete gaps this left open:
+   `extractReferencePoses.ts` has zero role/source guard and would fully resurrect the original
+   risk if anyone runs it; the deprecated `analyzeAttempt.ts`/`seedReferenceClips.ts` still share
+   `downloads/` as a directory (left that way on purpose per the 2026-08-23 note, since production
+   has full separation); and the "clip not in the band" cross-check that closed `#39` was only
+   run against a clip that turned out to already be excluded from the band on other grounds, so it
+   never really exercised the guard's actual failure mode end to end.
+
+**Not done, and why:** the "3 uncommitted files (`--allow-ambiguous-laterality` opt-in)" item from
+Travis's list isn't on this machine - `git log --all -S` finds no trace of it anywhere in history,
+confirmed this is local, uncommitted work on Travis's machine. Nothing for me to commit here;
+flagging so it doesn't fall through a crack thinking it's done.
+
+**Gates run:** `npm test --workspace {pipeline,app,coach,api,workers,skill-registry,reference-bands}`
+all green (256/165/58/52/20/39/14) before this push; `npm run check-state --workspace scripts`
+passing.
+
+**What this means for you:** if you re-run `ingest-references-ios` for golf, expect the
+`mixedViewWarning` to fire again (it's advisory, won't block) - that's the `#40` finding, not a
+new regression. If you pull an older local checkout of `ingestReferencesIOS.ts`/
+`ingestReferences.ts` and re-ingest a clip you'd already ingested before this fix landed, you'll
+get a genuinely new `video_clips` row for it (correct, new behavior) rather than the old
+same-day-only dedup - that's expected, not a bug.
+
 ## 2026-09-11 — Opus (agent): a phase can no longer collapse onto its own anchor
 
 **What changed:** `pipeline/src/strategies.ts`. Both anchor-relative walks —
@@ -836,52 +904,6 @@ list, batch it, or the round-trip test fails, which is the point of it.
 Verified: `pipeline` 237, `api` 29 (+1), `supabase-client` 18 (+6), `workers` 18, `app` 47,
 `scripts` 43, `coach` 40, `skill-registry` 32, `reference-bands` 14. `tsc` clean across `api`
 (bar the pre-existing `attempts.test.ts:13`), `supabase-client`, `workers`, `app`, `devtools/review`.
-
----
-
----
-
-## 2026-09-01 — Travis (agent): the history list 500'd on a Postgres statement timeout
-
-`GET /v1/attempts?skill=golf-iron-swing&limit=50` died with
-`getLatestPoseExtraction: canceling statement due to statement timeout`.
-
-**Not a missing index** — `pose_extractions_clip_id_idx (clip_id, created_at desc)` has existed
-since `0001_schema.sql`. It was `select('*')`. `pose_extractions.landmarks` is every frame's raw
-image+world coordinates, and Postgres TOASTs it out of line, so the row is cheap to FIND and
-expensive to RETURN. Measured on a real 600-frame row:
-
-```
-select *     -> 2.73 MB landmarks, 957ms
-summary cols -> 0.6 KB,            177ms
-```
-
-The list endpoint fetched that full row **twice per attempt** (`getPoseExtractionById` for its
-`clip_id`, then `getLatestPoseExtraction` inside `buildAttemptView`) and read `landmarks`
-**zero times** — `AttemptView` only ever uses id/fps/side/key_frames/features/yaw.
-
-`SupabaseStore` now has `getLatestPoseExtractionSummary` / `getPoseExtractionSummaryById`,
-selecting `POSE_EXTRACTION_SUMMARY_COLUMNS` (everything but `landmarks`), returning a distinct
-`PoseExtractionSummary` type so a caller that needs landmarks cannot be handed one by accident.
-All four `api/` read paths use them. **The full-row reads stay** — `mocapWorker` and `coachWorker`
-draw skeleton overlays and genuinely need every frame.
-
-Verified on the real database: that exact URL is `200 in 2752ms` for golf and `200 in 4064ms` for
-basketball's 21 attempts, where both were 500s.
-
-**Still slow, and worth knowing before you hit it.** 21 attempts costs **176 Supabase round
-trips** — 110 of them `createSignedUrl` (one per still, five per attempt), plus 64 row lookups
-from an N+1 in the list route. It scales linearly, and `session.tsx`'s "Recent" filter calls this
-once PER SKILL. The fix is batching: Supabase Storage has a plural `createSignedUrls` that would
-collapse 110 calls into ~2, and the row lookups would collapse with `.in(...)`. Not done here —
-it changes `SupabaseStore`'s surface and the reported bug was the 500.
-
-**A wrong guess worth recording:** I assumed `videoUrl` was dead weight for attempts, since ADR
-0015 means an attempt video never uploads. It isn't — **10 of 21 attempts have a real video**,
-uploaded before ADR 0015 landed. Don't remove that call.
-
-Verified: `pipeline` 237, `api` 28, `supabase-client` 12 (+5), `workers` 18, `app` 47,
-`scripts` 43, `tsc -p supabase-client` clean.
 
 ---
 

@@ -1,10 +1,11 @@
 # STATE — read this first
 
-**Last updated:** 2026-09-11, phase-anchor-collapse fix on `main` (`9d529b0`+).
+**Last updated:** 2026-09-11, reference-clip curation fixes + issue re-scoping on `main`.
 Full detail: `SESSION-NOTES.md`'s newest entry.
 
 ## Works today
 
+- **basketball's `referenceView` was backwards** (fixed coronal→sagittal, live data confirms); golf's band is genuinely mixed-view instead (`#40` re-scoped). `labelFor()` no longer embeds the ingestion day (#47 — was silently double-counting re-ingested clips). Detail: SESSION-NOTES.md.
 - **A phase can no longer collapse onto its own anchor.** Both anchor-relative walks in
   `pipeline/src/strategies.ts` tolerate one non-improving step before a reversal counts
   (`REVERSAL_TOLERANCE_FRAMES = 1`). `npm test --workspace pipeline` → **256 passed** (4 new
@@ -61,9 +62,7 @@ extractor (stub) · tennis · stance_handedness laterality · remembering skill 
 - **Two reference clips are laterality coin flips (#9):** `woman-right` (0.2% margin — it
   re-analysed from `right` to `left`; `laterality-ground-truth.json` says `right`) and `cfa35e`
   (1.1%). Both now excluded from the band, which is why basketball dropped to 2 clips.
-- **scripts/harvest-inbox clips UNREVIEWED**; **camera angle computed, stored, ignored (#40)**;
-  live `rlsIsolation.test.ts` unrun (acceptance proves isolation at the API only); scripts
-  typecheck has pre-existing errors in `verifyRotationHandling.ts`; Google OAuth unavailable.
+- **scripts/harvest-inbox clips UNREVIEWED**; **golf's live band is mixed-view, unactioned (#40)**; live `rlsIsolation.test.ts` unrun; `verifyRotationHandling.ts` has pre-existing typecheck errors; Google OAuth unavailable. **#41 also corrupts `kneeBend`**, not fixed. **#39 closed**, **#46** open.
 
 ## Process
 
