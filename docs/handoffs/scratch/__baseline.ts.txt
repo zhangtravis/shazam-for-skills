@@ -1,0 +1,39 @@
+import { describe, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { analyzeReferenceClip } from '../src/analyzeReferenceClip';
+import { BASKETBALL_LATERALITY_CONFIG } from './fixtures';
+import type { FrameLandmarks } from '../src/types';
+import type { LateralityConfig } from '../src/laterality';
+
+const golf = JSON.parse(readFileSync(new URL('../../content/skills/golf-iron-swing.json', import.meta.url), 'utf8'));
+
+const BB = [
+  'real-clip-free-throw-right', 'real-clip-free-throw-right2', 'real-clip-free-throw-right3',
+  'real-clip-free-throw-back', 'real-clip-free-throw-woman-right', 'real-clip-free-throw-woman-left',
+  'real-clip-free-throw-woman-left2', 'real-clip-free-throw-woman-left3', 'real-clip-free-throw-woman-top-right',
+  
+];
+const GOLF = ['real-clip-golf-dtl-rory', 'real-clip-golf-dtl-slowmo'];
+
+describe('BASELINE', () => {
+  it('prints phases', async () => {
+    const out: string[] = [];
+    for (const n of BB) {
+      const raw = JSON.parse(readFileSync(new URL(`./fixtures/${n}.json`, import.meta.url), 'utf8'));
+      const frames = (Array.isArray(raw) ? raw : raw.results ?? raw.frames) as FrameLandmarks[];
+      try {
+        const a = analyzeReferenceClip(frames, BASKETBALL_LATERALITY_CONFIG);
+        out.push(`${n}\t${JSON.stringify(a.phases)}`);
+      } catch (e) { out.push(`${n}\tERR ${(e as Error).message.slice(0, 80)}`); }
+    }
+    for (const n of GOLF) {
+      const raw = JSON.parse(readFileSync(new URL(`./fixtures/${n}.json`, import.meta.url), 'utf8'));
+      const frames = (Array.isArray(raw) ? raw : raw.results ?? raw.frames) as FrameLandmarks[];
+      try {
+        const a = analyzeReferenceClip(frames, golf.laterality as LateralityConfig, golf);
+        out.push(`${n}\t${JSON.stringify(a.phases)}`);
+      } catch (e) { out.push(`${n}\tERR ${(e as Error).message.slice(0, 80)}`); }
+    }
+    console.log('\n===BASELINE===\n' + out.join('\n') + '\n===END===');
+  });
+});

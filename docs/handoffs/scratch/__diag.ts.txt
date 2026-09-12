@@ -1,0 +1,43 @@
+import { describe, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { deriveRenderableClip } from '../src/renderable';
+import { BASKETBALL_LATERALITY_CONFIG } from './fixtures';
+import type { FrameLandmarks } from '../src/types';
+
+const BB = ['real-clip-free-throw-back','real-clip-free-throw-woman-left','real-clip-free-throw-woman-left2','real-clip-free-throw-woman-top-right','real-clip-free-throw-right','real-clip-free-throw-woman-right'];
+
+function smooth(values: Map<number, number>, idxs: number[], window = 9) {
+  const out = new Map<number, number>(); const n = idxs.length; const half = Math.floor(window / 2);
+  for (let pos = 0; pos < n; pos++) {
+    const lo = Math.max(0, pos - half), hi = Math.min(n, pos + half + 1);
+    let sum = 0; for (let k = lo; k < hi; k++) sum += values.get(idxs[k])!;
+    out.set(idxs[pos], sum / (hi - lo));
+  }
+  return out;
+}
+
+describe('DIAG', () => {
+  it('dumps', () => {
+    const lines: string[] = [];
+    for (const n of BB) {
+      const raw = JSON.parse(readFileSync(new URL(`./fixtures/${n}.json`, import.meta.url), 'utf8'));
+      const frames = (Array.isArray(raw) ? raw : raw.results) as FrameLandmarks[];
+      const { phases, features } = deriveRenderableClip(frames, BASKETBALL_LATERALITY_CONFIG);
+      const idxs: number[] = []; const knee = new Map<number, number>();
+      features.forEach((f, i) => { if (f) { idxs.push(i); knee.set(i, (f.values ? f.values['kneeAngle'] : (f as any).kneeAngle)); } });
+      const anchor = phases.dip; const pos = idxs.indexOf(anchor);
+      const sT = smooth(knee, idxs.slice(0, pos + 1));
+      const sF = smooth(knee, idxs);
+      lines.push(`\n## ${n}  dip=${anchor} setup=${phases.setup} collapsed=${phases.setup === anchor}`);
+      lines.push('  frame   raw      smoothTrunc  smoothFull');
+      for (let j = Math.max(0, pos - 8); j <= pos; j++) {
+        const i = idxs[j];
+        lines.push(`  f${String(i).padStart(3)}  ${knee.get(i)!.toFixed(2).padStart(7)}  ${sT.get(i)!.toFixed(3).padStart(9)}  ${sF.get(i)!.toFixed(3).padStart(9)}`);
+      }
+      const iPrev = idxs[pos - 1];
+      lines.push(`  first comparison (trunc): smoothed(${iPrev})=${sT.get(iPrev)!.toFixed(4)} vs smoothed(${anchor})=${sT.get(anchor)!.toFixed(4)}  delta=${(sT.get(iPrev)! - sT.get(anchor)!).toFixed(4)}`);
+      lines.push(`  first comparison (full) : smoothed(${iPrev})=${sF.get(iPrev)!.toFixed(4)} vs smoothed(${anchor})=${sF.get(anchor)!.toFixed(4)}  delta=${(sF.get(iPrev)! - sF.get(anchor)!).toFixed(4)}`);
+    }
+    console.log('\n===DIAG===' + lines.join('\n') + '\n===END===');
+  });
+});

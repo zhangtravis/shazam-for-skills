@@ -1,0 +1,93 @@
+import { describe, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { deriveRenderableClip } from '../src/renderable';
+import { BASKETBALL_LATERALITY_CONFIG } from './fixtures';
+import type { FrameLandmarks, FrameFeatures } from '../src/types';
+import type { LateralityConfig } from '../src/laterality';
+
+const golf = JSON.parse(readFileSync(new URL('../../content/skills/golf-iron-swing.json', import.meta.url), 'utf8'));
+
+function smooth(values: Map<number, number>, idxs: number[], window: number) {
+  const out = new Map<number, number>(); const n = idxs.length; const half = Math.floor(window / 2);
+  for (let pos = 0; pos < n; pos++) {
+    const lo = Math.max(0, pos - half), hi = Math.min(n, pos + half + 1);
+    let sum = 0; for (let k = lo; k < hi; k++) sum += values.get(idxs[k])!;
+    out.set(idxs[pos], sum / (hi - lo));
+  }
+  return out;
+}
+
+// hysteresis backward walk
+function backward(values: Map<number, number>, idxs: number[], startFrame: number, window: number, k: number) {
+  const pos = idxs.indexOf(startFrame);
+  if (pos === -1) return startFrame;
+  const searchIdxs = idxs.slice(0, pos + 1);
+  const smoothed = smooth(values, searchIdxs, window);
+  let bestIdx = startFrame; let badRun = 0;
+  for (let j = searchIdxs.length - 2; j >= 0; j--) {
+    const i = searchIdxs[j]!, iNext = searchIdxs[j + 1]!;
+    if (smoothed.get(i)! >= smoothed.get(iNext)!) { bestIdx = i; badRun = 0; }
+    else { badRun++; if (badRun > k) break; }
+  }
+  return bestIdx;
+}
+function forward(values: Map<number, number>, idxs: number[], startFrame: number, wantMin: boolean, window: number, k: number) {
+  const pos = idxs.indexOf(startFrame);
+  if (pos === -1) return startFrame;
+  const searchIdxs = idxs.slice(pos);
+  const smoothed = smooth(values, searchIdxs, window);
+  let bestIdx = startFrame; let badRun = 0;
+  for (let j = 1; j < searchIdxs.length; j++) {
+    const i = searchIdxs[j]!, iPrev = searchIdxs[j - 1]!;
+    const a = smoothed.get(i)!, b = smoothed.get(iPrev)!;
+    if (wantMin ? a <= b : a >= b) { bestIdx = i; badRun = 0; }
+    else { badRun++; if (badRun > k) break; }
+  }
+  return bestIdx;
+}
+
+function sig(features: (FrameFeatures | null)[], idxs: number[], name: string) {
+  const m = new Map<number, number>();
+  for (const i of idxs) { const f = features[i]!; m.set(i, (f.values ? f.values[name] : (f as any)[name])!); }
+  return m;
+}
+
+const BB = ['real-clip-free-throw-right','real-clip-free-throw-right2','real-clip-free-throw-right3','real-clip-free-throw-back','real-clip-free-throw-woman-right','real-clip-free-throw-woman-left','real-clip-free-throw-woman-left2','real-clip-free-throw-woman-left3','real-clip-free-throw-woman-top-right'];
+const GF = ['real-clip-golf-dtl-rory','real-clip-golf-dtl-slowmo'];
+const load = (n: string) => { const raw = JSON.parse(readFileSync(new URL(`./fixtures/${n}.json`, import.meta.url), 'utf8')); return (Array.isArray(raw) ? raw : raw.results) as FrameLandmarks[]; };
+
+describe('SWEEP', () => {
+  it('k sweep', () => {
+    const lines: string[] = [];
+    for (const n of BB) {
+      const { phases, features } = deriveRenderableClip(load(n), BASKETBALL_LATERALITY_CONFIG);
+      const idxs: number[] = []; features.forEach((f, i) => { if (f) idxs.push(i); });
+      const wristY = sig(features, idxs, 'wristYImage');
+      const knee = sig(features, idxs, 'kneeAngle');
+      const row: string[] = [];
+      for (const k of [0, 1, 2, 3, 4, 5]) {
+        // release is global min of wristY, unchanged by k
+        const dip = backward(wristY, idxs, phases.release, 9, k);
+        const setup = backward(knee, idxs, dip, 9, k);
+        row.push(`k${k}:d${dip}/s${setup}`);
+      }
+      lines.push(`${n.replace('real-clip-free-throw-', '').padEnd(16)} rel=${phases.release}  ${row.join('  ')}`);
+    }
+    for (const n of GF) {
+      const { phases, features } = deriveRenderableClip(load(n), golf.laterality as LateralityConfig, golf);
+      const idxs: number[] = []; features.forEach((f, i) => { if (f) idxs.push(i); });
+      const sName = golf.phases.find((p: any) => p.name === 'top').params.signal;
+      const s = sig(features, idxs, sName);
+      const w = golf.phases.find((p: any) => p.name === 'top').params.window ?? 9;
+      const row: string[] = [];
+      for (const k of [0, 1, 2, 3, 4, 5]) {
+        const top = forward(s, idxs, phases.address, false, w, k);
+        const impact = forward(s, idxs, top, true, w, k);
+        const finish = forward(s, idxs, impact, false, w, k);
+        row.push(`k${k}:t${top}/i${impact}/f${finish}`);
+      }
+      lines.push(`${n.replace('real-clip-golf-dtl-', 'golf-').padEnd(16)} adr=${phases.address}  ${row.join('  ')}`);
+    }
+    console.log('\n===SWEEP===\n' + lines.join('\n') + '\n===END===');
+  });
+});
