@@ -6,6 +6,56 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-01 (later) — Travis (agent): empty COACH panels, and stills cropped to a third
+
+Two bugs off one screenshot of a real golf attempt on the phone. Unrelated causes, both the same
+family as everything else in this repo: something fitted to basketball that nobody re-checked.
+
+**1. Every COACH panel read "Not detected" for golf.** `api/src/media.ts` signs
+`rendered-frames/<skill>/<extractionId>/<phase>.png` from the primary reference clip's LATEST
+extraction. Golf's five reference clips have one extraction each and **none of them had stills**.
+The bucket did contain five golf folders with correct `address/top/impact/finish.png` — orphans,
+keyed to extraction ids that no longer exist in `pose_extractions`.
+
+Cause: **neither ingest script ever rendered reference stills.** It was a separate manual step
+(`npm run render-frames`), run for basketball back when ingestion was `download-references` →
+`extract-references` → `render-frames`, and never run for golf. So golf ingested, banded and
+analyzed perfectly and was still unrenderable, which is about the least visible way this could
+have failed.
+
+Fixed in two places. The data: `download-references golf-iron-swing` then
+`render-frames golf-iron-swing`, 4 stills × 5 clips uploaded, verified through the real route —
+`GET /v1/attempts/<golf attempt>` now returns four COACH urls where it returned four nulls. The
+cause: `scripts/referenceStills.ts` (new) caches stills as part of BOTH ingest paths, next to the
+extraction row that keys them, before the clip is archived. It never throws — the extraction row
+is already written and re-ingesting is a full Simulator cycle per clip, so it warns and names
+`render-frames` as the recovery.
+
+**2. Stills were cropped to ~32% of their width.** `AttemptComparisonCard` hardcoded
+`aspectRatio: 9/16` with `contentFit="cover"`. Measured, that constant is exactly basketball's
+reference clips (**720x1280**, 0.563) and exactly wrong for golf's (**1280x720**, 1.778):
+`0.5625 / 1.778 = 32%` of a landscape frame's width survives. The club, the hands and half the
+swing were cropped out of every golf still.
+
+Stills now size to the footage — `app/lib/stillAspect.ts` reads each image's real dimensions on
+load, both stills in a pair share one aspect taken from the athlete's own clip so they don't go
+ragged, and `contentFit` is `contain` regardless: a coaching still that crops the athlete's feet
+out of frame is worse than one with a letterbox.
+
+**What this means for you:** if you ingest a skill from now on, its COACH stills come with it —
+nothing extra to run. If you have a skill ingested BEFORE this, it needs `download-references` +
+`render-frames` once. And if you add a UI surface that shows stills, do not assume an aspect:
+reference clips are portrait for basketball and landscape for golf, and both are correct.
+
+Verified: `pipeline` 237, `api` 28, `app` 47 (+3), `scripts` 43 (+3), `check-state` ok, `tsc -p app`
+clean. `tsc -p scripts` errors are confined to `verifyRotationHandling.ts` (pre-existing, `5279a`).
+The COACH-still fix is verified against real storage through the real route; the crop fix is
+unit-verified only, since no agent here can render a screen.
+
+---
+
+---
+
 ## 2026-09-01 (later) — Travis (agent): the app can submit a golf attempt AS golf now
 
 Follow-on from the body-limit fix below. With uploads unblocked, the app still sent every attempt
@@ -2606,3 +2656,4 @@ of this is unit-verified only, same standing blocker as everything else in
 ---
 
 ---
+

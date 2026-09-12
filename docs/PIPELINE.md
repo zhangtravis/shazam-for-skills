@@ -561,11 +561,40 @@ before a shot, practice swings before a swing, a run-up before a jump.
    - Measured `elbowAngle` SD across the three side-view fixtures, by window:
      5 → 33.1 (broken), 7 → 11.0, 9 → 11.2, 11 → 12.1, 15 → 31.4 (real motion
      smoothed away). Prefer the middle of that stable plateau to its argmin.
-2. Walk from the anchor in the declared direction and stop at the **first**
-   frame where the smoothed trend reverses — i.e., the *nearest* local
+2. Walk from the anchor in the declared direction and stop at the nearest
+   **confirmed** reversal of the smoothed trend — i.e., the *nearest* local
    extremum. Never allow the walk to re-extend past a confirmed reversal, even
    if a more extreme value exists further along. This is the key difference
-   from approach B: commit to the first reversal, full stop.
+   from approach B: commit to the reversal, full stop.
+   - **"Confirmed" means more than one frame, and that qualifier is
+     load-bearing.** The walk originally stopped at the first non-improving
+     step, and because it seeds its answer to the anchor, a single bad
+     comparison returned the anchor unchanged — the phase silently collapsed
+     onto the phase it was anchored on. Seen in production 2026-09-11 as
+     `{"dip":102,"setup":102,...}`.
+   - The first comparison is the fragile one: it is the only one involving the
+     anchor, and the anchor's smoothed value can never have the same window
+     shape as its neighbour's, because the anchor sits at the edge of whatever
+     series the smoother is handed. **Two clip shapes invert it, under opposite
+     windowing choices** — a plateau running into the anchor (broken by
+     smoothing truncated at the anchor, which biases it by a fraction of a
+     unit) and a sharp V at the anchor (broken by full-series smoothing, which
+     flattens a sharp extremum until it is no longer extreme). So no choice of
+     window fixes this; a window only selects which shape gets misplaced.
+   - The fix is in the walk, not the window: tolerate **one** consecutive
+     non-improving step before accepting the reversal. One frame is the largest
+     tolerance that changes no phase index on any of the eleven real clips
+     (two moves `free-throw-right`'s setup 78 → 65), and the artifact is one
+     frame wide by construction. A tolerated step is never itself the answer —
+     the walk steps over a wobble but only ever comes to rest on a frame the
+     signal actually climbed to. `REVERSAL_TOLERANCE_FRAMES` in
+     `pipeline/src/strategies.ts` carries the measurements.
+   - **Verify a change like this against the reference extractions, not the fixtures.** The
+     clips in `pipeline/test/fixtures/` came from a different extraction path than the reference
+     clips in `pose_extractions`, which are on-device iOS landmarks and noticeably noisier. The
+     2026-09-11 tolerance change moved nothing on all eleven fixtures and moved 7 of the 16
+     reference clips. `npm run verify-reference-phases --workspace scripts` recomputes them from
+     stored landmarks (read-only, no device or re-extraction needed) — run it before and after.
 3. Apply this identical procedure for every anchored phase, varying only the
    declared (signal, anchor, direction) triple. In the free throw that is `dip`
    (wrist height, from `release`, backward) and `setup` (knee angle, from `dip`,

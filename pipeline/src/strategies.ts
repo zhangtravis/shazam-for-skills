@@ -62,6 +62,46 @@ function windowFrom(params: Record<string, string | number>): number {
   return w;
 }
 
+/**
+ * How many CONSECUTIVE non-improving steps an anchor-relative walk tolerates
+ * before it accepts that the signal has really reversed.
+ *
+ * 0 (stop at the first non-improving step) was the original behaviour and is
+ * what produced the anchor-collapse defect of 2026-09-11: a phase reported at
+ * exactly the frame it was anchored on, because the walk's very first
+ * comparison - the only one involving the anchor - failed. See
+ * `nearestLocalMaxBackward` below for why that one comparison is structurally
+ * fragile and why no choice of smoothing window fixes it.
+ *
+ * 1 is chosen from the fixtures, not from taste. Swept k in 0..5 over all
+ * eleven real clips (nine basketball through dip/setup, two golf through
+ * top/impact/finish), 2026-09-11:
+ *
+ *   k=0  baseline
+ *   k=1  every phase on every clip unchanged
+ *   k=2  free-throw-right setup 78 -> 65
+ *   k=3  free-throw-back dip 76 -> 70, setup 76 -> 55; woman-left setup 79 -> 41
+ *   k=4  woman-left dip 79 -> 58; woman-left2 dip 50 -> 32, setup 50 -> 21;
+ *        woman-top-right setup 26 -> 0; golf-slowmo finish 446 -> 517
+ *   k=5  same as k=4
+ *
+ * So 1 is the largest tolerance that provably changes nothing on real data,
+ * and the defect it has to defeat is a ONE-frame boundary artifact by
+ * construction: only the anchor's smoothed value carries the full one-sided
+ * window bias, so only the one comparison against it is inverted. 2 already
+ * starts walking through real shallow reversals, which is the failure mode
+ * docs/PIPELINE.md §6.2 rejects; 4 is `SMOOTHING_WINDOW`'s half-width, at
+ * which point the tolerance spans the smoother itself and a reversal shorter
+ * than the window can no longer stop the walk at all.
+ *
+ * This does NOT reintroduce §6.2's "track a running best" failure. That one is
+ * unbounded: it can re-extend across an arbitrarily wide dip onto an unrelated
+ * peak. This re-extends across at most one frame, and a real phase transition
+ * is 10-40 units over 10-20 frames - an order of magnitude wider than the
+ * tolerance, so it still stops the walk.
+ */
+const REVERSAL_TOLERANCE_FRAMES = 1;
+
 /** Light moving average - removes single-frame jitter without erasing the
  * real multi-frame shape of the motion. */
 function smooth(values: Map<number, number>, idxs: number[], window = SMOOTHING_WINDOW): Map<number, number> {
@@ -79,10 +119,10 @@ function smooth(values: Map<number, number>, idxs: number[], window = SMOOTHING_
 }
 
 /**
- * Walk backward from startFrame; stop at the FIRST frame where the smoothed
- * value stops increasing further back - i.e. the nearest local max. Never
- * re-extends past a confirmed reversal, even if a more extreme value exists
- * further back.
+ * Walk backward from startFrame; stop once the smoothed value has stopped
+ * increasing further back for `REVERSAL_TOLERANCE_FRAMES + 1` consecutive
+ * frames - i.e. the nearest local max. Never re-extends past a CONFIRMED
+ * reversal, even if a more extreme value exists further back.
  *
  * This is the validated fix for two approaches that look reasonable and are
  * both wrong (see docs/PIPELINE.md §6.1-6.2):
@@ -92,19 +132,70 @@ function smooth(values: Map<number, number>, idxs: number[], window = SMOOTHING_
  *     can re-extend past a small dip onto an even more extreme, unrelated
  *     peak further back, because the check only ever triggers a break, never
  *     commits to a peak once descent has begun.
- * Smoothing + strict first-reversal stop avoids both failure modes.
+ * Smoothing + a reversal stop avoids both failure modes.
  *
- * Smoothing is deliberately computed only over frames up to and including
- * startFrame, not the full series (regression: real-clip-free-throw-woman-right,
- * where startFrame = release lands exactly on a sharp V-shaped minimum in raw
- * wristY). A centered window evaluated AT that minimum blends in the post-release
- * rebound frames just after it, which can make smoothed(release) come out HIGHER
- * (less extreme) than smoothed(release - 1) even though raw release is the true
- * minimum. That inversion fails the walk's very first comparison and collapses
- * dip onto release before a single backward step is taken. Clipping the window
- * at startFrame is exactly how `smooth` already treats the true start/end of the
- * whole series - startFrame is the right edge of what this particular search is
- * allowed to see.
+ * --- Two failure modes live here, not one. Both are real. ---
+ *
+ * The walk's FIRST comparison is structurally the fragile one: it is the only
+ * comparison involving the anchor, and the anchor's smoothed value can never
+ * have the same window shape as its neighbour's. Whatever series `smooth` is
+ * handed, the anchor sits at one of its edges. If that single comparison is
+ * inverted, a walk that stops on the first non-improving step returns the
+ * anchor UNCHANGED - silently, as a plausible frame index rather than an
+ * error - and the phase collapses onto the phase it was located from.
+ *
+ * Two different clip shapes invert it, under OPPOSITE windowing choices:
+ *
+ * 1. SHARP V AT THE ANCHOR - broken by full-series smoothing.
+ *    real-clip-free-throw-woman-right: startFrame = release lands exactly on a
+ *    sharp V-shaped minimum in raw wristY. A centered window evaluated AT that
+ *    minimum blends in the post-release rebound frames just after it, making
+ *    smoothed(release) come out HIGHER (less extreme) than
+ *    smoothed(release - 1) even though raw release is the true minimum. Before
+ *    truncation was introduced this produced setup = dip = release = 88.
+ *
+ * 2. PLATEAU INTO THE ANCHOR - broken by truncated smoothing.
+ *    Observed in production 2026-09-11 on basketball free throw, clip
+ *    e93f1e53-6103-4083-8fb4-64b1270f8587, extraction
+ *    547d2ddb-9af0-492c-9d89-8b1d529b6ea5: key_frames came back
+ *    {"dip":102,"setup":102,...}. Raw kneeAngle walking back from dip at 102
+ *    was f100 159.19 (the true local max, where setup belongs), f101 158.95,
+ *    f102 156.71. On RAW values the walk steps 102 -> 101 -> 100 and stops
+ *    correctly; the anchor's one-sided window lifts smoothed(102) marginally
+ *    above smoothed(101) - a fraction of a degree - the first comparison
+ *    fails, and setup returns 102.
+ *
+ * Smoothing is therefore still computed only over frames up to and including
+ * startFrame, and that truncation is still load-bearing for mechanism 1:
+ * clipping at startFrame is exactly how `smooth` already treats the true
+ * start/end of the whole series, and startFrame is the right edge of what
+ * this particular search is allowed to see. Do NOT "fix" mechanism 2 by
+ * smoothing the full `idxs` and slicing only the search - that was tried on
+ * 2026-09-11, it reintroduces mechanism 1, and the attempt is kept with its
+ * failing output at docs/handoffs/2026-09-11-failed-full-series-smoothing.patch.
+ *
+ * Nor does the reversal tolerance below make the truncation redundant - that
+ * was the obvious follow-up question and it was measured, not assumed. Full-
+ * series smoothing WITH `REVERSAL_TOLERANCE_FRAMES = 1` still fails all three
+ * mechanism-1 guards (both "anchor collapse - sharp V at the anchor" cases and
+ * keyEventsSmoothingBoundary's synthetic case). Tolerating one bad step is not
+ * enough there because a symmetric window does not merely nudge a sharp
+ * extremum, it flattens it across the window's whole half-width, so the
+ * inversion runs for several consecutive frames rather than one. The two
+ * mechanisms need the two different defences; neither replaces the other.
+ *
+ * Any pure windowing choice only selects WHICH clip shape gets misplaced. The
+ * fix is `REVERSAL_TOLERANCE_FRAMES`: the walk survives a single
+ * non-improving step in either direction, so neither a one-sided window's
+ * fractional bias nor a flattened sharp extremum can end it before it has
+ * taken a step, while a real sustained reversal - 10-20 frames wide - still
+ * does. Both mechanisms are pinned by tests in strategies.test.ts
+ * ("anchor collapse - ...") plus keyEventsSmoothingBoundary.test.ts.
+ *
+ * A tolerated step is NEVER itself returned: `bestIdx` only moves on an
+ * improving step. So the walk can step OVER a one-frame wobble and carry on to
+ * whatever real shape lies beyond it, but it can never come to rest on the
+ * wobble - the answer is always a frame the signal actually climbed to.
  */
 export function nearestLocalMaxBackward(
   values: Map<number, number>,
@@ -116,12 +207,14 @@ export function nearestLocalMaxBackward(
   const searchIdxs = idxs.slice(0, pos + 1);
   const smoothed = smooth(values, searchIdxs, window);
   let bestIdx = startFrame;
+  let nonImprovingRun = 0;
   for (let j = searchIdxs.length - 2; j >= 0; j--) {
     const i = searchIdxs[j];
     const iNext = searchIdxs[j + 1];
     if (smoothed.get(i)! >= smoothed.get(iNext)!) {
       bestIdx = i;
-    } else {
+      nonImprovingRun = 0;
+    } else if (++nonImprovingRun > REVERSAL_TOLERANCE_FRAMES) {
       break;
     }
   }
@@ -338,6 +431,18 @@ export const STRATEGIES: Record<string, StrategyFn> = {
  * frames from before the anchor. Same reasoning as the backward walk's own
  * comment: startFrame is the boundary of what THIS search is allowed to see.
  *
+ * It also inherits that function's anchor-collapse defect, mirrored onto this
+ * walk's LEADING edge, and therefore inherits `REVERSAL_TOLERANCE_FRAMES` as
+ * the fix. Read `nearestLocalMaxBackward`'s comment in full before touching
+ * either loop: it records both of the clip shapes that invert the walk's first
+ * comparison and why they cannot both be fixed by a choice of window. This was
+ * NOT a hypothetical mirror - the time-reversed production series collapses
+ * through this function too (strategies.test.ts, "anchor collapse - plateau
+ * into the anchor > forward walk"). Fixing only the backward walk would have
+ * left the defect live on golf, and worse there than on basketball: golf
+ * resolves `top`, `impact` AND `finish` through this walk, so three of its
+ * four phases ride on it, against basketball's one.
+ *
  * Supports both `min` and `max`, unlike `nearest_local_extremum_back`, which
  * delegates to a maximum-only helper and tells a skill to negate its signal
  * instead. Written directly here, so golf needs no inverted frame signal:
@@ -370,6 +475,7 @@ function nearestLocalExtremumForward(
   const searchIdxs = idxs.slice(pos);
   const smoothed = smooth(values, searchIdxs, window);
   let bestIdx = startFrame;
+  let nonImprovingRun = 0;
   for (let j = 1; j < searchIdxs.length; j++) {
     const i = searchIdxs[j]!;
     const iPrev = searchIdxs[j - 1]!;
@@ -377,7 +483,8 @@ function nearestLocalExtremumForward(
     const b = smoothed.get(iPrev)!;
     if (wantMin ? a <= b : a >= b) {
       bestIdx = i;
-    } else {
+      nonImprovingRun = 0;
+    } else if (++nonImprovingRun > REVERSAL_TOLERANCE_FRAMES) {
       break;
     }
   }

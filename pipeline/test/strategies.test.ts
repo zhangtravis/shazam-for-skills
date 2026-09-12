@@ -396,3 +396,111 @@ describe('initial_plateau', () => {
       params: { signal: 's', tolerance: 1.5 }, resolved: {} })).toThrow(/tolerance/);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Anchor collapse: a phase reported at exactly the frame it was anchored on.
+//
+// Both anchor-relative walks seed `bestIdx` to the anchor and stop at the
+// first non-improving step, so if that very FIRST comparison fails they return
+// the anchor unchanged - silently, as a plausible-looking frame index rather
+// than an error. On the results card two phases then share one still, which
+// reads to the athlete as "the setup phase wasn't detected".
+//
+// The first comparison is the fragile one because it is the only comparison
+// involving the anchor, and the anchor's smoothed value can never have the
+// same window shape as its neighbour's: the series handed to `smooth` is
+// truncated AT the anchor, so the anchor sits at an edge and gets a one-sided
+// window while the neighbour one step into the search gets a wider one.
+//
+// There are TWO distinct clip shapes that break that comparison, and they
+// break it under OPPOSITE windowing choices - which is why no choice of window
+// fixes this and the walk itself had to become tolerant instead:
+//
+//   plateau into the anchor  -> broken by TRUNCATED smoothing (the one-sided
+//                               window biases the anchor upward by a fraction
+//                               of a unit). Observed in production on
+//                               2026-09-11: basketball free throw, clip
+//                               e93f1e53-6103-4083-8fb4-64b1270f8587, raw
+//                               kneeAngle f100 159.19 / f101 158.95 /
+//                               f102 156.71 (dip), setup returned 102.
+//   sharp V at the anchor    -> broken by FULL-SERIES smoothing (a symmetric
+//                               window genuinely flattens a sharp extremum, so
+//                               the anchor's smoothed value is not extreme).
+//                               This is the free-throw-woman-right regression
+//                               that keyEventsSmoothingBoundary.test.ts guards,
+//                               and the reason the obvious "smooth the full
+//                               series, slice only the search" fix is rejected
+//                               (docs/handoffs/2026-09-11-*.patch).
+//
+// Both mechanisms are covered below so neither windowing choice can be
+// reintroduced without a test failing.
+// ---------------------------------------------------------------------------
+
+/** Rising ramp, a true local max at 12, a shallow notch at 13-15, recovery at
+ * 16-17, then a cliff into the anchor at 19. The notch sits ~5 frames before
+ * the anchor, which is exactly where the truncated window's edge falls: the
+ * anchor's one-sided 5-frame window excludes the notch while its neighbour's
+ * 6-frame window includes it, so smoothed(19) comes out 0.002 ABOVE
+ * smoothed(18) even though the raw signal falls by 2.24 between them. */
+const PLATEAU_INTO_ANCHOR = [
+  140, 142, 144, 146, 148, 150, 152, 154, 156, 158,
+  159.0, 159.1, 159.19, 158.6, 158.2, 158.0, 158.4, 159.0, 158.95, 156.71,
+];
+
+function mapOf(vals: number[]): Map<number, number> {
+  return new Map(vals.map((v, i) => [i, v]));
+}
+
+function forwardMax(vals: number[], anchor: number): number {
+  const idxs = vals.map((_, i) => i);
+  const signalMap = mapOf(vals);
+  return STRATEGIES.nearest_local_extremum_forward!({
+    features: [], idxs, signalMap, signalOf: (i) => signalMap.get(i)!, fps: 30,
+    params: { signal: 's', from: 'anchor', extremum: 'max' }, resolved: { anchor },
+  });
+}
+
+describe('anchor collapse - plateau into the anchor', () => {
+  it('backward walk does not return the anchor when a one-sided window inverts the first comparison', () => {
+    const vals = PLATEAU_INTO_ANCHOR;
+    const idxs = vals.map((_, i) => i);
+    expect(nearestLocalMaxBackward(mapOf(vals), idxs, 19)).not.toBe(19);
+  });
+
+  it('forward walk does not return the anchor on the mirrored series', () => {
+    // Time-reversed, with six lead-in frames so the anchor is not also the
+    // true start of the series - the truncation is what must create the
+    // boundary, not the end of the clip. Golf resolves top, impact and
+    // finish through this walk, so the mirror bug would misplace three of
+    // its four phases, not one.
+    const mirrored = [130, 132, 134, 136, 138, 139, ...[...PLATEAU_INTO_ANCHOR].reverse()];
+    expect(forwardMax(mirrored, 6)).not.toBe(6);
+  });
+});
+
+describe('anchor collapse - sharp V at the anchor', () => {
+  // The opposite mechanism. These pass under the truncated smoothing the
+  // walks use today and FAIL under full-series smoothing; they exist so that
+  // the rejected "smooth the full series" fix cannot be reintroduced, and so
+  // that adding reversal tolerance did not quietly weaken the woman-right
+  // protection. keyEventsSmoothingBoundary.test.ts covers the same shape
+  // end-to-end through detectPhases and on real captured landmarks.
+  const SHARP_V_AT_ANCHOR = [
+    0.50, 0.50, 0.49, 0.48, 0.47, 0.46, 0.45, 0.44, 0.44, 0.45,
+    0.47, 0.49, 0.51, 0.52, 0.52, 0.51,
+    0.48, 0.44, 0.39, 0.33, 0.27, 0.21, 0.16, 0.11, 0.07, 0.04,
+    0.02, 0.01,
+    0.06, 0.14, 0.25, 0.38, 0.50, 0.56,
+  ];
+
+  it('backward walk does not return the anchor sitting on a sharp minimum', () => {
+    const idxs = SHARP_V_AT_ANCHOR.map((_, i) => i);
+    expect(nearestLocalMaxBackward(mapOf(SHARP_V_AT_ANCHOR), idxs, 27)).not.toBe(27);
+  });
+
+  it('forward walk does not return the anchor on the mirrored sharp minimum', () => {
+    const mirrored = [...SHARP_V_AT_ANCHOR].reverse();
+    const anchor = mirrored.length - 1 - 27;
+    expect(forwardMax(mirrored, anchor)).not.toBe(anchor);
+  });
+});

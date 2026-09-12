@@ -379,6 +379,46 @@ export class SupabaseStore {
     return data;
   }
 
+  /**
+   * Rewrites ONE extraction's derived analysis in place, leaving `landmarks`
+   * untouched. The only legitimate caller is a re-analysis of stored landmarks
+   * after phase detection or feature extraction changed (see
+   * `scripts/reanalyzeReferences.ts`).
+   *
+   * Landmarks are raw instrument output and never change; everything else on
+   * the row is derived from them by code that does. When that code moves, a
+   * stored row keeps numbers no current code would produce, and a tolerance
+   * band built from it is calibrated to an instrument that no longer exists
+   * (docs/ARCHITECTURE.md). Re-deriving is the fix, and it needs no device, no
+   * simulator and no re-extraction.
+   *
+   * Deliberately an UPDATE rather than a new extraction row. A re-analysis
+   * produces no new measurement — it is the same instrument reading, read
+   * correctly — so versioning it would leave two rows where the newer one is
+   * not newer evidence, and every "latest extraction" read would silently
+   * change meaning. Attempts are never re-analysed at all: an old attempt
+   * keeps the numbers the athlete was actually shown.
+   */
+  async updatePoseExtractionAnalysis(
+    id: string,
+    analysis: { keyFrames: Phases; features: ContractMetrics; shootingSide: Side; fps: number; canonicalYawDegrees: number },
+  ): Promise<PoseExtractionRow> {
+    const { data, error } = await this.client
+      .from('pose_extractions')
+      .update({
+        key_frames: analysis.keyFrames,
+        features: analysis.features,
+        shooting_side: analysis.shootingSide,
+        fps: analysis.fps,
+        canonical_yaw_degrees: analysis.canonicalYawDegrees,
+      })
+      .eq('id', id)
+      .select()
+      .single();
+    if (error) throw new Error(`updatePoseExtractionAnalysis(${id}): ${error.message}`);
+    return data;
+  }
+
   async getPoseExtractionById(id: string): Promise<PoseExtractionRow | null> {
     const { data, error } = await this.client.from('pose_extractions').select('*').eq('id', id).maybeSingle();
     if (error) throw new Error(`getPoseExtractionById: ${error.message}`);

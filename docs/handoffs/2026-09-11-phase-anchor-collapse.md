@@ -1,6 +1,30 @@
 # Handoff: a phase can collapse onto its own anchor
 
-**Written:** 2026-09-11 · **Status:** root-caused, not fixed · **Area:** `pipeline/src/strategies.ts`
+**Written:** 2026-09-11 · **Status:** FIXED 2026-09-11 · **Area:** `pipeline/src/strategies.ts`
+
+> **Resolved.** Both walks now tolerate one non-improving step
+> (`REVERSAL_TOLERANCE_FRAMES = 1` in `pipeline/src/strategies.ts`). The reasoning that
+> was in this file now lives in that file's comments, next to the code it constrains;
+> this document is kept as the record of how the bug was found, not as the place to
+> look up current behaviour. What was settled:
+>
+> - **`k = 1`**, swept 0..5 over all eleven real clips. 1 is the largest tolerance that
+>   changes no phase index on any of them; 2 moves `free-throw-right`'s setup 78 -> 65.
+> - **A tolerated step is never itself returned** — `bestIdx` only moves on an improving
+>   step, so the walk steps over a one-frame wobble but can never rest on it.
+> - **Both walks**, and the mirror was not hypothetical: the time-reversed production
+>   series collapses through `nearestLocalExtremumForward` too.
+> - **Truncation is still load-bearing.** Full-series smoothing with the tolerance in
+>   place still fails all three sharp-V guards — measured, not assumed.
+>   - **The fixtures are not the reference extractions.** Nothing moves on the eleven fixtures;
+>     recomputing the real sixteen from their stored landmarks shows 7 moving, including three
+>     live collapses this repairs. Verify with the new read-only
+>     `npm run verify-reference-phases --workspace scripts`, never with the fixture suite alone.
+>   - **Bands are not rebuilt.** Only 1 of the 8 band-contributing extractions is affected.
+>     `npm run reanalyze-references --workspace scripts` (dry-run by default) does the re-analysis
+>     this document's last section calls for; running it is Travis's call.
+>
+> `SESSION-NOTES.md`'s 2026-09-11 entry has the full table and the drift investigation.
 
 You are picking this up cold. Everything you need is here; you should not need to
 re-derive any of it. Read `CLAUDE.md` and `STATE.md` first for repo conventions, then
@@ -198,8 +222,10 @@ Re-ingest therefore means re-**analysis**, not re-extraction:
 2. Then `npm run rebuild-band <skillId>` for each affected skill.
 
 Landmarks are raw instrument output and do not change, so this needs no Xcode, no
-simulator and no re-extraction. There is no script for step 1 yet — writing one is
-part of this work.
+simulator and no re-extraction. **The script for step 1 now exists:**
+`npm run reanalyze-references --workspace scripts` (dry run by default, `--apply` to
+write), and `npm run verify-reference-phases --workspace scripts` is its read-only
+counterpart. Neither has been run against production.
 
 Attempt extractions are deliberately *not* re-analysed. Old attempts keep their stored
 phases, the same way old `coach_output` rows keep their legacy shape.
