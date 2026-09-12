@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import StudioHeader from '../components/StudioHeader';
@@ -58,7 +58,27 @@ export default function SessionScreen() {
     };
   }, [skill, skillContentRetry]);
 
+  // Toggling "Recent" <-> "This skill" re-renders with data already sitting
+  // in memory - refetching both on every tap is what made switching back and
+  // forth feel "horrendously slow" when nothing had actually changed.
+  // Keyed on historyRetry/currentComplete too, not just filter+skill: a
+  // manual retry or a just-finished attempt means a cached list IS stale,
+  // and folding both into the key (rather than clearing the map in a second
+  // effect) means a changed key naturally misses the cache with no separate
+  // invalidation step to keep in sync with this effect's own dependencies.
+  // A ref, not state: populating it must never itself trigger a re-render.
+  const historyCacheRef = useRef<Map<string, AttemptView[]>>(new Map());
+
   useEffect(() => {
+    const cacheKey = `${filter === 'skill' ? `skill:${skill}` : 'all'}:${historyRetry}:${currentComplete}`;
+    const cached = historyCacheRef.current.get(cacheKey);
+    if (cached) {
+      setHistory(cached);
+      setHistoryLoading(false);
+      setHistoryError(null);
+      return;
+    }
+
     let cancelled = false;
     setHistoryLoading(true);
     setHistoryError(null);
@@ -69,7 +89,9 @@ export default function SessionScreen() {
           filter === 'skill'
             ? await listAttempts(skill)
             : await listAcrossAllSkills();
-        if (!cancelled) setHistory(attempts.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+        const sorted = attempts.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        historyCacheRef.current.set(cacheKey, sorted);
+        if (!cancelled) setHistory(sorted);
       } catch (err) {
         console.error('[session] loading attempts failed:', err);
         if (!cancelled) setHistoryError('Your sessions couldn’t load. Check your connection and try again.');

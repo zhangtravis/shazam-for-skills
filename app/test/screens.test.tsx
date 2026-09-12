@@ -260,6 +260,20 @@ describe('session history', () => {
     await waitFor(() => expect(mocks.listAttempts).toHaveBeenCalledWith('basketball-free-throw'));
     expect(mocks.listAttempts).not.toHaveBeenCalledWith('golf-iron-swing');
   });
+  it('does not refetch a filter it already has cached', async () => {
+    render(<SessionScreen />);
+    await screen.findByRole('button', { name: 'Record an attempt' });
+    fireEvent.click(screen.getByRole('button', { name: 'This skill' }));
+    await waitFor(() => expect(mocks.listAttempts).toHaveBeenCalledWith('basketball-free-throw'));
+
+    mocks.listAttempts.mockClear();
+    mocks.listSkills.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Recent' }));
+    fireEvent.click(screen.getByRole('button', { name: 'This skill' }));
+    await screen.findByRole('button', { name: 'Record an attempt' });
+    expect(mocks.listAttempts).not.toHaveBeenCalled();
+    expect(mocks.listSkills).not.toHaveBeenCalled();
+  });
   it('distinguishes a failed load from an empty history and retries', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     mocks.listAttempts.mockRejectedValueOnce(new Error('offline'));

@@ -48,6 +48,21 @@ export const OVERLAY_STYLE = {
   confidentVisibility: 0.5,
 } as const;
 
+/** Dims one of `OVERLAY_STYLE`'s `#RRGGBB` callout colors to the same alpha
+ * the skeleton itself uses for a low-confidence joint - a confident-looking
+ * circle on a coordinate MediaPipe itself was barely sure of (visibility
+ * 0.16 on a real, zoomed-out attempt - not hypothetical) reads as "the app
+ * is wrong" rather than "this joint was hard to see", which is the true
+ * state. Both rasterizers already parse `rgba(r, g, b, a)` for the
+ * skeleton's own dimmed strokes/dots, so this needs no new drawing code on
+ * either side. */
+function dimCalloutColor(hex: string): string {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r}, ${g}, ${b}, 0.5)`;
+}
+
 export const POSE_CONNECTIONS: ReadonlyArray<readonly [number, number]> = [
   [0, 1], [1, 2], [2, 3], [3, 7], [0, 4], [4, 5], [5, 6], [6, 8], [9, 10],
   [11, 12], [11, 13], [13, 15], [15, 17], [15, 19], [15, 21], [17, 19],
@@ -158,7 +173,9 @@ export function buildOverlayPlan(
     circles.push({
       at: [imageLandmarks[idx][0], imageLandmarks[idx][1]],
       radius: OVERLAY_STYLE.calloutRadius,
-      color: calloutColor,
+      // Dimmed exactly like the skeleton is: this landmark's own tracking
+      // confidence, not the coach's confidence in flagging it.
+      color: confident[idx] ? calloutColor : dimCalloutColor(calloutColor),
       width: OVERLAY_STYLE.lineWidth,
     });
   }

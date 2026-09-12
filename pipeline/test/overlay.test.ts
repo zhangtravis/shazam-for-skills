@@ -94,6 +94,26 @@ describe('buildOverlayPlan', () => {
       .toThrow(/JOINT_TO_LANDMARKS/);
   });
 
+  it('dims the callout when its own landmark is low-confidence, not just the skeleton', () => {
+    // Real bug, not hypothetical: a live attempt circled the shooting side's
+    // ankle at visibility 0.157 (a zoomed-out clip) - a confident-looking
+    // circle on a coordinate MediaPipe itself was barely sure of reads as
+    // "the app placed this wrong" rather than "this joint was hard to see".
+    const landmarks: Landmark[] = Array.from({ length: 33 }, () => [0, 0, 0, 1]);
+    landmarks[RIGHT_ELBOW] = [0.7, 0.8, 0, 0.157];
+
+    const plan = buildOverlayPlan(landmarks, 'right', 'elbow');
+    expect(plan.circles[0].color).toBe('rgba(255, 107, 74, 0.5)');
+  });
+
+  it('keeps the confident callout colour when its landmark clears the bar', () => {
+    const landmarks: Landmark[] = Array.from({ length: 33 }, () => [0, 0, 0, 1]);
+    landmarks[RIGHT_ELBOW] = [0.7, 0.8, 0, OVERLAY_STYLE.confidentVisibility];
+
+    const plan = buildOverlayPlan(landmarks, 'right', 'elbow');
+    expect(plan.circles[0].color).toBe(OVERLAY_STYLE.flag);
+  });
+
   it('keeps every coordinate normalized - a rasterizer scales by its own image size', () => {
     const plan = buildOverlayPlan(firstDetectedImageFrame(), 'right', 'elbow');
     for (const stroke of plan.strokes) {

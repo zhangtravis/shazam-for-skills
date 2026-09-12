@@ -5,14 +5,31 @@ import { colors, spacing, type } from '../theme';
 
 export default function MetricRow({ name, diff, metrics }: { name: string; diff: MetricDiff; metrics: MetricInfo[] }) {
   const info = metricInfoFor(metrics, name);
+  const deltaColor = diff.inBand ? colors.improved : colors.flag;
+  const statusText = diff.inBand ? 'In range' : 'Focus here';
+
+  // Degrees are a measurement an athlete never reasons in - "108°" means
+  // nothing without knowing what's anatomically normal for this joint at
+  // this phase, and "acute vs obtuse" isn't how anyone thinks about their
+  // own elbow. The qualitative verdict IS the useful information; the
+  // number under it was noise. Seconds and ratios stay numeric below -
+  // "held it 0.7s" and a stance-width ratio are both intuitive on their own.
+  if (info.unit === 'deg') {
+    return (
+      <View style={styles.row}>
+        <Text style={styles.label}>{info.label}</Text>
+        <Text style={[styles.statusStandalone, { color: deltaColor }]}>{statusText}</Text>
+      </View>
+    );
+  }
+
   const suffix = UNIT_SUFFIX[info.unit];
   const [lo, hi] = diff.referenceRange;
   const target = lo === hi ? `${roundForUnit(lo, info.unit)}${suffix}` : `${roundForUnit(lo, info.unit)}–${roundForUnit(hi, info.unit)}${suffix}`;
-  const deltaColor = diff.inBand ? colors.improved : colors.flag;
   return (
     <View style={styles.row}>
       <View style={styles.description}><Text style={styles.label}>{info.label}</Text><Text style={styles.target}>Reference {target}</Text></View>
-      <View style={styles.result}><Text style={[styles.value, { color: deltaColor }]}>{roundForUnit(diff.userValue, info.unit)}{suffix}</Text><Text style={[styles.status, { color: deltaColor }]}>{diff.inBand ? 'In range' : 'Focus here'}</Text></View>
+      <View style={styles.result}><Text style={[styles.value, { color: deltaColor }]}>{roundForUnit(diff.userValue, info.unit)}{suffix}</Text><Text style={[styles.status, { color: deltaColor }]}>{statusText}</Text></View>
     </View>
   );
 }
@@ -25,4 +42,5 @@ const styles = StyleSheet.create({
   result: { alignItems: 'flex-end', flexShrink: 1 },
   value: { ...type.data, fontSize: 20, lineHeight: 27, textAlign: 'right' },
   status: { ...type.label, fontSize: 10 },
+  statusStandalone: { ...type.label, fontSize: 14 },
 });

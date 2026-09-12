@@ -41,7 +41,8 @@ describe('attempt presentation', () => {
     for (const phase of ['Address', 'Top', 'Impact', 'Finish']) expect(screen.getByText(phase)).toBeTruthy();
     expect(screen.getByText('Keep your head centered.')).toBeTruthy();
     expect(screen.getByText('Your posture is more consistent.')).toBeTruthy();
-    expect(screen.getByText('Reference 31–39°')).toBeTruthy();
+    // Degrees never render as a number - see MetricRow.tsx - just the verdict.
+    expect(screen.queryByText(/°/)).toBeNull();
     expect(screen.getByText('In range')).toBeTruthy();
   });
   it('shows progressive comparisons without falsely saying the attempt finished', () => {
@@ -94,9 +95,15 @@ describe('attempt presentation', () => {
 });
 
 describe('measurements and processing', () => {
-  it('uses words as well as color for out-of-range metrics and single targets', () => {
+  it('shows only the verdict for a degree metric, never the angle itself', () => {
     render(<MetricRow name="spineTilt" metrics={content.metrics} diff={{ ...attempt.diffs!.spineTilt, referenceRange: [35, 35], inBand: false }} />);
-    expect(screen.getByText('Reference 35°')).toBeTruthy();
+    expect(screen.queryByText(/°/)).toBeNull();
+    expect(screen.getByText('Focus here')).toBeTruthy();
+  });
+  it('uses words as well as color for an out-of-range non-degree metric, and formats a single target', () => {
+    const headSway = { phase: 'impact', userValue: -0.04, referenceMean: -0.04, referenceRange: [-0.1, -0.1] as [number, number], deltaFromMean: 0, inBand: false };
+    render(<MetricRow name="headSway" metrics={content.metrics} diff={headSway} />);
+    expect(screen.getByText('Reference -0.1')).toBeTruthy();
     expect(screen.getByText('Focus here')).toBeTruthy();
   });
   it.each(['pending', 'processing', 'analyzing', 'complete'] as const)('renders the real %s stage', (status) => {
