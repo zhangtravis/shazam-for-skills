@@ -1,0 +1,169 @@
+diff --git a/pipeline/src/strategies.ts b/pipeline/src/strategies.ts
+index 4490f7f..85f12fe 100644
+--- a/pipeline/src/strategies.ts
++++ b/pipeline/src/strategies.ts
+@@ -94,17 +94,38 @@ function smooth(values: Map<number, number>, idxs: number[], window = SMOOTHING_
+  *     commits to a peak once descent has begun.
+  * Smoothing + strict first-reversal stop avoids both failure modes.
+  *
+- * Smoothing is deliberately computed only over frames up to and including
+- * startFrame, not the full series (regression: real-clip-free-throw-woman-right,
+- * where startFrame = release lands exactly on a sharp V-shaped minimum in raw
+- * wristY). A centered window evaluated AT that minimum blends in the post-release
+- * rebound frames just after it, which can make smoothed(release) come out HIGHER
+- * (less extreme) than smoothed(release - 1) even though raw release is the true
+- * minimum. That inversion fails the walk's very first comparison and collapses
+- * dip onto release before a single backward step is taken. Clipping the window
+- * at startFrame is exactly how `smooth` already treats the true start/end of the
+- * whole series - startFrame is the right edge of what this particular search is
+- * allowed to see.
++ * Smoothing runs over the FULL `idxs`, not the truncated `searchIdxs` slice
++ * below - even though the walk itself never visits a frame outside that
++ * slice. Smoothing and slicing are two different concerns: smoothing
++ * denoises the signal, slicing bounds where the walk is allowed to look.
++ * Truncating the array BEFORE smoothing conflates them, and gives whichever
++ * frame sits at the slice's boundary - here, startFrame itself - a one-sided
++ * window while its neighbour one step further into the slice gets a full,
++ * symmetric one. That boundary artifact biases the anchor's smoothed value
++ * toward whichever side the slice kept, which can flip the walk's very first
++ * comparison and return the anchor UNCHANGED even though a real local max
++ * sits a few frames away (see the synthetic regression in
++ * "anchor-boundary smoothing bias - backward walk", strategies.test.ts, and
++ * the basketball setup/dip collision this was root-caused from on real data:
++ * clip e93f1e53-6103-4083-8fb4-64b1270f8587, extraction
++ * 547d2ddb-9af0-492c-9d89-8b1d529b6ea5, kneeAngle plateauing into frame 102).
++ * Do not "optimise" this back to smoothing the slice - it is indistinguishable
++ * from smoothing the full series everywhere except exactly at the boundary,
++ * which is precisely where every anchor sits.
++ *
++ * This does NOT reintroduce the free-throw-woman-right regression the
++ * truncated version was originally written to fix (see
++ * keyEventsSmoothingBoundary.test.ts and docs/PIPELINE.md): that fix's
++ * load-bearing property was never "clip the array" as such - it was that
++ * startFrame's smoothed value comes from a WIDE, SYMMETRIC window seeing
++ * frames on both sides of it, so a sharp post-release rebound gets averaged
++ * down into insignificance instead of dominating a narrow one-sided window.
++ * Smoothing the full series gives startFrame exactly that (a symmetric
++ * window, clipped only at the true ends of the whole clip, same as every
++ * other frame `smooth` ever sees) - confirmed by re-running that regression
++ * test after this change; see
++ * .superpowers/sdd/2026-09-10-per-phase-coaching/smoothing-fix-report.md for
++ * the exact numbers.
+  */
+ export function nearestLocalMaxBackward(
+   values: Map<number, number>,
+@@ -114,7 +135,7 @@ export function nearestLocalMaxBackward(
+ ): number {
+   const pos = idxs.indexOf(startFrame);
+   const searchIdxs = idxs.slice(0, pos + 1);
+-  const smoothed = smooth(values, searchIdxs, window);
++  const smoothed = smooth(values, idxs, window);
+   let bestIdx = startFrame;
+   for (let j = searchIdxs.length - 2; j >= 0; j--) {
+     const i = searchIdxs[j];
+@@ -333,10 +354,17 @@ export const STRATEGIES: Record<string, StrategyFn> = {
+  * docs/PIPELINE.md 6.1-6.2 for the two plausible-looking alternatives that
+  * are both wrong).
+  *
+- * Smoothing is clipped at startFrame - here the LEFT edge of the search,
+- * where the backward walk clips the right - so the window never blends in
+- * frames from before the anchor. Same reasoning as the backward walk's own
+- * comment: startFrame is the boundary of what THIS search is allowed to see.
++ * Smoothing runs over the FULL `idxs`, not the truncated `searchIdxs` slice
++ * below (here the LEFT edge of the search, mirroring the backward walk's
++ * right edge) - same reasoning and same fix as `nearestLocalMaxBackward`
++ * above. Smoothing over the slice instead would give startFrame a one-sided
++ * window that only ever sees frames AHEAD of it (the ones truncated away are
++ * exactly the ones before it), biasing its smoothed value toward the forward
++ * side and risking the identical anchor-collapse defect mirrored onto this
++ * walk's leading edge (see "anchor-boundary smoothing bias - forward walk",
++ * strategies.test.ts). Golf's `top`, `impact` and `finish` all resolve
++ * through this function, so this bias would misplace three of golf's four
++ * phases, not one. Do not "optimise" this back to smoothing the slice.
+  *
+  * Supports both `min` and `max`, unlike `nearest_local_extremum_back`, which
+  * delegates to a maximum-only helper and tells a skill to negate its signal
+@@ -368,7 +396,7 @@ function nearestLocalExtremumForward(
+   // bestIdx seed can't silently reintroduce the failure mode this describes.
+   if (pos === -1) return startFrame;
+   const searchIdxs = idxs.slice(pos);
+-  const smoothed = smooth(values, searchIdxs, window);
++  const smoothed = smooth(values, idxs, window);
+   let bestIdx = startFrame;
+   for (let j = 1; j < searchIdxs.length; j++) {
+     const i = searchIdxs[j]!;
+diff --git a/pipeline/test/strategies.test.ts b/pipeline/test/strategies.test.ts
+index 970a882..6916059 100644
+--- a/pipeline/test/strategies.test.ts
++++ b/pipeline/test/strategies.test.ts
+@@ -294,6 +294,70 @@ describe('declarable smoothing window', () => {
+   });
+ });
+ 
++// Regression for the anchor-boundary smoothing bias: both anchor-relative
++// walks used to smooth over the TRUNCATED slice (idxs.slice(0, pos + 1) for
++// the backward walk, idxs.slice(pos) for the forward one), which gives the
++// anchor - sitting at the boundary of that slice - a one-sided window while
++// its neighbour gets a full, symmetric one. The anchor's smoothed value is
++// biased toward whichever side the slice kept, which can flip the walk's
++// very first comparison and return the anchor unchanged even when a real
++// local extremum exists a few frames away. The fix smooths over the FULL
++// idxs and restricts only the SEARCH to the slice - see strategies.ts.
++//
++// These are synthetic, not real-clip, because the point is to isolate the
++// mechanism in a fully controlled series. The real-clip cases already in
++// this file and in keyEventsSmoothingBoundary.test.ts are what confirm (or
++// refute) that the mechanism actually fires on production data.
++describe('anchor-boundary smoothing bias - backward walk', () => {
++  it('does not collapse onto the anchor when the true local max sits a few frames back', () => {
++    // Rising ramp 0..9, a true local max at 10, then a step down at 11-12
++    // (12 is the anchor) and a steady decline continuing well past the
++    // anchor. With the slice truncated at the anchor, the anchor's one-sided
++    // window only ever sees the higher values behind it and never the lower
++    // ones ahead, so its smoothed value comes out inflated - high enough to
++    // beat frame 11 and stop the walk on the very first comparison. With the
++    // full series smoothed instead, the anchor's window also sees the steady
++    // decline ahead of it, its smoothed value comes out correctly low, and
++    // the walk continues back to the real shape.
++    const idxs = Array.from({ length: 25 }, (_, i) => i);
++    const values = new Map<number, number>();
++    for (let i = 0; i <= 9; i++) values.set(i, i); // rising ramp
++    values.set(10, 10); // true local max
++    values.set(11, 9.9);
++    values.set(12, 8.0); // anchor
++    const declineAfter = [6, 4, 2, 0, -2, -4, -6, -8, -9, -9.5, -9.8, -9.9];
++    declineAfter.forEach((v, k) => values.set(13 + k, v));
++
++    const result = nearestLocalMaxBackward(values, idxs, 12);
++    expect(result).not.toBe(12);
++    expect(result).toBe(9);
++  });
++});
++
++// The mirrored case for the forward walk - a time-reversal of the backward
++// series above, so the same bias shows up on the walk's LEADING edge instead
++// (searchIdxs = idxs.slice(pos), so the anchor is the FIRST element of the
++// slice this time, and it is the frames BEFORE it that get truncated away).
++describe('anchor-boundary smoothing bias - forward walk', () => {
++  it('does not collapse onto the anchor when the true local max sits a few frames ahead', () => {
++    const idxs = Array.from({ length: 25 }, (_, i) => i);
++    const values = new Map<number, number>();
++    const declineBefore = [-9.9, -9.8, -9.5, -9, -8, -6, -4, -2, 0, 2, 4, 6];
++    declineBefore.forEach((v, i) => values.set(i, v));
++    values.set(12, 8.0); // anchor
++    values.set(13, 9.9);
++    values.set(14, 10); // true local max, ahead of the anchor
++    for (let i = 0; i <= 9; i++) values.set(15 + i, 9 - i); // falling ramp
++
++    const found = STRATEGIES.nearest_local_extremum_forward!({
++      features: [], idxs, signalMap: values, signalOf: (i) => values.get(i)!, fps: 30,
++      params: { signal: 's', from: 'anchor', extremum: 'max' }, resolved: { anchor: 12 },
++    });
++    expect(found).not.toBe(12);
++    expect(found).toBe(15);
++  });
++});
++
+ describe('nearest_local_extremum_forward', () => {
+   const idxs = Array.from({ length: 60 }, (_, i) => i);
+   // Down, up, down: a local min at 20, a local max at 40.
