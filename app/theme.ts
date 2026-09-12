@@ -2,17 +2,26 @@ import { Platform } from 'react-native';
 
 // Studio chrome is distinct from the yellow skeleton pixels rendered by the
 // analysis workers. Keep telestrator stable so annotations retain their meaning.
+//
+// Warmed off a cool blue-and-white palette (court #F3F6FA, chalk #162B49,
+// accent #245BDB) on real-device feedback: it read as a corporate B2B
+// dashboard, not a consumer coaching app. Every neutral moved off the blue
+// family entirely, and the interactive accent moved to a warm, energetic
+// orange - distinct in hue from `flag` (red), `flagMinor` (amber) and
+// `improved` (green), which were already warm and untouched. `telestrator`
+// is the one color deliberately left alone: it is burned into rendered
+// stills, not swappable after the fact the way a live UI color is.
 export const colors = {
-  court: '#F3F6FA',
+  court: '#FAF7F2',
   panel: '#FFFFFF',
-  line: '#DDE4EE',
-  chalk: '#162B49',
-  slate: '#5D6E84',
-  accent: '#245BDB',
-  accentSoft: '#EAF0FF',
-  ink: '#12243E',
+  line: '#E7E0D6',
+  chalk: '#211D18',
+  slate: '#75695C',
+  accent: '#C2410C',
+  accentSoft: '#FBE7DA',
+  ink: '#211A14',
   onInk: '#FFFFFF',
-  mutedOnInk: '#BDCADB',
+  mutedOnInk: '#C7BCAE',
   telestrator: '#FFD447',
   flag: '#B53D37',
   flagSoft: '#FFF0EE',
@@ -20,7 +29,7 @@ export const colors = {
   flagMinorSoft: '#FFF6E6',
   improved: '#197052',
   improvedSoft: '#EAF6EF',
-  scrim: 'rgba(12, 26, 46, 0.78)',
+  scrim: 'rgba(26, 20, 14, 0.78)',
 } as const;
 
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32, xxxl: 48 } as const;
