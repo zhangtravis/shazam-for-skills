@@ -1,39 +1,38 @@
 # STATE — read this first
 
-**Last updated:** 2026-09-11, real device testing unblocked (EAS auth + a real perf bug fixed).
+**Last updated:** 2026-09-11, hosted API redeployed to current `main`; four real-device UI fixes.
 Full detail: `SESSION-NOTES.md`'s newest entry.
 
 ## Works today
 
 - **basketball's `referenceView` was backwards** (fixed coronal→sagittal, live data confirms); golf's band is genuinely mixed-view instead (`#40` re-scoped). `labelFor()` no longer embeds the ingestion day (#47 — was silently double-counting re-ingested clips). Detail: SESSION-NOTES.md.
-- **A phase can no longer collapse onto its own anchor.** Both anchor-relative walks in
-  `pipeline/src/strategies.ts` tolerate one non-improving step before a reversal counts
-  (`REVERSAL_TOLERANCE_FRAMES = 1`). `npm test --workspace pipeline` → **256 passed** (4 new
-  "anchor collapse" cases). Nothing moves on the 11 fixtures — but fixtures aren't the reference
-  extractions: it moved **7 of the 16 real reference clips**, resolving 3 live collapses incl.
-  `woman-left3`, where dip AND setup both sat one frame from release. Why 1: `docs/PIPELINE.md` §6.2.
+- **A phase can no longer collapse onto its own anchor** (`REVERSAL_TOLERANCE_FRAMES = 1` in
+  `pipeline/src/strategies.ts`) - moved 7 of 16 real reference clips, resolving 3 live collapses.
+  Why 1: `docs/PIPELINE.md` §6.2.
 - **Reference data re-analysed, both bands rebuilt (applied to production).**
-  `npm run verify-reference-phases --workspace scripts` → **0/16 drift** (was 10/16). 10 rows
-  rewritten via `reanalyze-references -- --apply`; landmarks untouched; pre-change values in
-  `scripts/output/reanalyze-backup-2026-09-12T03-29-37-007Z.json`. Golf's band is **byte-identical**.
+  `verify-reference-phases` → **0/16 drift** (was 10/16); landmarks untouched, pre-change values
+  backed up in `scripts/output/`. Golf's band is **byte-identical**.
 - **⚠ basketball's band comes from 2 clips, `confidence=low` on every metric (#45).** Below ADR
-  0011's floor of 5 — "a smoke-test artifact, NOT a reference". **Accepted for the MVP**: at n<3
-  the widths fall back to hand-authored `tolerance` (`diff.ts:53`) so they are deliberate;
-  pooling the 8 `source=null` clips would only widen the band and make it under-flag; nothing
-  reads `confidence`. Fix is more *curated* clips, not more clips.
+  0011's floor of 5. **Accepted for the MVP**: at n<3 widths fall back to hand-authored
+  `tolerance` (deliberate); fix is more *curated* clips, not more clips.
 - **Per-phase coaching on the results card**: severity chip (computed from the diff, never
   trusted from the model), headline, up to three beats, grounded in per-metric `whyItMatters`
   (`content/skills/*.json`, required by `validateSkill`); flaw callout mirrored onto the
   reference still via `GET /v1/skills/:id/reference-frames`, client-side (`docs/PIPELINE.md` §11).
   Proven on a real iPhone against a **local** `api` + `coach-worker` and the production database;
   not hosted, not seen in a browser.
-- **NOT deployed**: hosted `api`/`coach-worker` may run pre-branch code - not verified this
-  session. **NOT verified:** browser check; coach-call latency (ADR 0012's 13-15s unconfirmed).
-- **Attempt overlay stills are JPEG now, not PNG** - opaque composites, no transparency, PNG was
-  5-10x the bytes for nothing. **Needs a new EAS build** (native Swift) - JS reload won't do it.
-- **The hosted backend is live** on `oshmuikxslystkvdomff`: `api` + `coach-worker`, migrations
-  through `20260911034212`, `coach-worker-recovery` cron on — pre-branch code. `docs/DEPLOYMENT.md`.
-- `npm run hosted-acceptance --workspace scripts` → **11/11** (pre-branch): health, 401s, session isolation, a fixture completing with `source: claude`, extraction reuse.
+- **Hosted `api`/`coach-worker` redeployed with current `main`** - was 34 commits stale, the
+  likely cause of some attempts showing "Not detected" phases (server re-derives phases
+  independently and never trusts the client; a stale server can disagree with a fresh phone on a
+  hard clip). `hostedAcceptance.ts` → **11/11** post-deploy incl. a real Claude call. Migrations
+  re-applied (idempotent no-op, already current). `docs/DEPLOYMENT.md`. **NOT verified:** browser
+  check; coach-call latency (ADR 0012's 13-15s unconfirmed); hosted load.
+- **Attempt overlay stills are JPEG, not PNG** (5-10x smaller, no visible loss - opaque composite,
+  no transparency) - **needs a new EAS build** (native Swift), JS reload won't do it. Flaw-callout
+  circle now dims on a low-confidence landmark instead of drawing full-confidence over a guess
+  (pure JS, live on next reload). Degree metrics show only a verdict, never the raw number.
+  Session-history Recent/This-skill toggle is cached (was refetching every tap). Palette warmed
+  off blue-and-white onto warm neutrals + a burnt-orange accent (`app/theme.ts`, token-only).
 - **Queue access needs no dashboard toggle** ([ADR 0019](docs/decisions/0019-queue-access-without-postgrest-schema-exposure.md)); `.claude/hooks/guard-config-push.sh` refuses a blind `supabase config push`.
 - **Offline verification passes** (`docs/DEPLOYMENT.md`): Deno bundle check plus `verifyHostingDatabase.mjs` in disposable Postgres.
 - **Tests:** pipeline 270 · app 165 · scripts 106 (excl. `rlsIsolation`) · api 52 · coach 58 ·

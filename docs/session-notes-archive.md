@@ -6,6 +6,63 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-08 — Travis (agent): the phone draws its own skeleton overlays now (#44)
+
+**TL;DR:** The round trip ADR 0017 was managing is gone, not patched. The app no longer uploads
+raw attempt stills for a worker to draw on - it draws both overlay passes itself and uploads
+finished PNGs straight to `rendered-frames`. `mocapWorker.ts`, the render round trip, and the
+`attempt-stills` bucket are deleted from the codebase (recoverable from `f7f4229` if ever needed).
+See [ADR 0018](docs/decisions/0018-on-device-overlay-rendering.md) for the full reasoning.
+
+**What changed**
+
+- `pipeline/src/overlay.ts` is new: pure geometry, no filesystem, no canvas. It decides what to
+  draw and hands back a renderer-agnostic plan. Two dumb rasterizers consume it -
+  `scripts/renderAnnotatedFrame.ts` (node-canvas, Mac, reference clips) and
+  `app/modules/pose-extractor/ios/OverlayRenderer.swift` (CoreGraphics, phone, attempts). Neither
+  decides any geometry of its own, so they cannot drift apart.
+- **Draw order changed on both rasterizers identically:** it used to interleave dim/confident
+  strokes and dots, so a confident stroke could draw over a dim joint's dot. Re-rendered stills
+  now always draw all strokes, then all dots, then the callout circle - joint dots sit on top,
+  every time. If a re-rendered still looks slightly different from an old one you remember, this
+  is why, not a bug.
+- Pass 2's inputs (the four raw JPEGs + key-frame landmarks) now live on-device at
+  `Paths.document/pending-stills/<attemptId>/` until the flaw-callout pass renders successfully.
+  `app/components/CalloutRenderer.tsx`, mounted in `_layout.tsx`, watches the live attempt and
+  also sweeps anything left pending from a previous launch.
+- Deleted: `workers/src/mocapWorker.ts` + its test, `coachWorker`'s render pass and its
+  `downloadRawStills` retry, `POST /v1/attempts/:id/submit`, the `render_stills_jobs` queue, the
+  `attempt-stills` bucket, `ATTEMPT_STILLS_BUCKET`/`attemptStillPath`. Migration `0011` drops the
+  policy/function/queue; `scripts/dropAttemptStillsBucket.ts` drops the bucket itself through the
+  Storage API (raw SQL can't touch the S3 bytes).
+- [ADR 0017](docs/decisions/0017-no-worker-deletes-raw-attempt-stills.md) is superseded - there's
+  no bucket left for the race it was managing to happen in.
+
+**What this means for you:**
+
+- **If you have a `mocap-worker` process running, stop it.** Its queue (`render_stills_jobs`) no
+  longer exists in the codebase; once migration `0011` is applied, the queue itself will be gone
+  too and a running worker will just error on every poll.
+- **Migration `0011` has NOT been applied yet, and `scripts/dropAttemptStillsBucket.ts` has NOT
+  been run.** Both are needs-human steps - apply the migration, then run the script (that order;
+  the script assumes the policy/function are already gone). Until you do, the app will work fine
+  against a project that still has the old bucket/queue sitting around unused - they're just dead
+  weight, not a blocker - but the code no longer references them, so a NEW project (or someone
+  else's) needs the migration applied before extraction round-trips will resolve cleanly.
+- Nothing on a device has actually been verified - the Swift rasterizer typechecks but has never
+  drawn a pixel. See `STATE.md`'s "Blocked" section.
+
+**Verified:** `pipeline` 244, `skill-registry` 32, `reference-bands` 14, `scripts` 73, `coach` 40,
+`supabase-client` 20, `api` 31, `workers` 10, `app` 73, all passing. `npm run check-state
+--workspace scripts` → ok. `npx tsc --noEmit -p app/tsconfig.json` → clean. Not verified: anything
+on a device or Simulator.
+
+**Housekeeping:** this entry pushed `SESSION-NOTES.md` back up against its 15-entry cap, so the
+oldest entry (2026-08-23, "harvest tool was downloading AV1") rotated into
+`docs/session-notes-archive.md`. Nothing cut, only moved.
+
+---
+
 ## 2026-09-05 — Travis (agent): coachWorker was deleting the stills mocapWorker needed
 
 Both workers were logging `Object not found` for every phase of a golf attempt, and the attempt

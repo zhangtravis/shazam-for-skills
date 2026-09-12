@@ -7,6 +7,61 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-11 — Richard (agent): hosted API redeployed to current main; four real-device UI fixes
+
+**TL;DR:** Continuation of the same day's real-device testing thread (see the JPEG-perf entry
+below). Richard gave a second round of UI feedback after using the app with demo videos: a
+misplaced flaw-callout circle, raw degrees in the coaching UI, a slow Recent/This-skill toggle,
+and "too white and blue." All four are fixed. Separately, diagnosed and fixed the "Not detected"
+phases he was seeing: the hosted API was 34 commits stale, and with his explicit go-ahead,
+redeployed it live.
+
+**The hosted redeploy - real production infra, done carefully:**
+
+The hosted `api`/`coach-worker` functions were still running whatever `main` looked like on
+2026-09-11's original deploy - 34 commits behind by the time this session ran, including the
+phase-anchor-collapse fix. Since `submit-extraction` re-derives phases server-side and never
+trusts the client (ADR 0015), a stale server can genuinely disagree with a fresh phone on a hard
+clip and silently drop the mismatched phase's still - exactly the "Not detected" pattern Richard
+described. Followed `docs/DEPLOYMENT.md`'s sequence: `hostingMigrations.ts` (idempotent, all 3
+already-recorded), `build-edge`, local Deno verify (4/4), `supabase functions deploy api
+coach-worker`, then `hostedAcceptance.ts` post-deploy - **11/11**, including a real Claude call.
+Two of these steps (the migration apply and the actual `functions deploy`) got blocked by the
+auto-mode classifier as touching live infra - Richard ran those himself from `!` after I explained
+exactly what each one does and why; I ran the safe/local/read-only steps myself.
+
+**The four UI fixes, from feedback with concrete evidence, not guesses:**
+
+1. **Flaw-callout circle placement.** Not a coordinate bug - pulled the actual attempt from the
+   live database. The math was right (right side → right ankle landmark), but that landmark's own
+   MediaPipe visibility was **0.157**, way under the app's 0.5 confidence bar - a real
+   zoomed-out-footage tracking problem, not a placement error. The skeleton already dims
+   low-confidence joints; the callout circle didn't. Now it does
+   (`pipeline/src/overlay.ts`) - pure JS, live on next reload, no rebuild.
+2. **Degrees removed from the coaching UI.** `MetricRow.tsx`: angle metrics now show only "In
+   range" / "Focus here", never the raw number - nobody reasons about their own elbow in degrees.
+   Seconds and ratios stay numeric.
+3. **Session-history caching.** Toggling Recent ↔ This-skill was refetching every time, and
+   "Recent" fans out into one `listAttempts` call per skill - now cached per (filter, skill,
+   retry, justCompleted) key in a ref, so a repeat toggle is instant with zero network calls.
+4. **Palette warmed off blue-and-white.** Every neutral (background, both text colors, dividers,
+   dark chrome) was in the blue family, plus a corporate-blue accent - this is what "feels like a
+   B2B dashboard" traced to, concretely. Moved to warm neutrals + a burnt-orange accent, left the
+   existing red/amber/green states and the pose-overlay yellow untouched. Token-only change
+   (`app/theme.ts`) - every screen already reads `colors.*`, so this reaches the whole app.
+
+**What this means for you:** rebuild on EAS before judging the JPEG or ankle-circle fixes visually
+- actually, the ankle-circle and degree/caching/palette fixes are pure JS and show up on a plain
+reload; only the JPEG-encoding fix needs a native rebuild. The hosted API is now current with
+`main` as of this push - if you deploy again later, re-run `hostedAcceptance.ts` the same way to
+confirm, and remember the two steps that need a human: migration apply and `functions deploy`.
+The "not detected" fix is a hypothesis with strong supporting evidence (34 commits including the
+exact relevant fix, matching symptom pattern), not something re-tested against the specific
+attempt Richard saw - worth confirming it's actually gone next time he uploads a hard clip.
+
+Gates run before this push: `npm test --workspace pipeline` (270), `npm test --workspace app`
+(167), `npm run check-state --workspace scripts`.
+
 ## 2026-09-11 — Richard (agent): tennis-forehand real and proven end to end; tennis-backhand's contact phase still unsolved
 
 **What changed:** Went through `.claude/skills/adding-a-movement`'s full process for tennis
@@ -869,62 +924,5 @@ it did nothing. `scripts/downloadReferenceClips.ts` had the same shape and got t
 - Nothing else changed. No schema change, no migration, no `app/` or `pipeline/` change.
 
 ---
-
----
-
-## 2026-09-08 — Travis (agent): the phone draws its own skeleton overlays now (#44)
-
-**TL;DR:** The round trip ADR 0017 was managing is gone, not patched. The app no longer uploads
-raw attempt stills for a worker to draw on - it draws both overlay passes itself and uploads
-finished PNGs straight to `rendered-frames`. `mocapWorker.ts`, the render round trip, and the
-`attempt-stills` bucket are deleted from the codebase (recoverable from `f7f4229` if ever needed).
-See [ADR 0018](docs/decisions/0018-on-device-overlay-rendering.md) for the full reasoning.
-
-**What changed**
-
-- `pipeline/src/overlay.ts` is new: pure geometry, no filesystem, no canvas. It decides what to
-  draw and hands back a renderer-agnostic plan. Two dumb rasterizers consume it -
-  `scripts/renderAnnotatedFrame.ts` (node-canvas, Mac, reference clips) and
-  `app/modules/pose-extractor/ios/OverlayRenderer.swift` (CoreGraphics, phone, attempts). Neither
-  decides any geometry of its own, so they cannot drift apart.
-- **Draw order changed on both rasterizers identically:** it used to interleave dim/confident
-  strokes and dots, so a confident stroke could draw over a dim joint's dot. Re-rendered stills
-  now always draw all strokes, then all dots, then the callout circle - joint dots sit on top,
-  every time. If a re-rendered still looks slightly different from an old one you remember, this
-  is why, not a bug.
-- Pass 2's inputs (the four raw JPEGs + key-frame landmarks) now live on-device at
-  `Paths.document/pending-stills/<attemptId>/` until the flaw-callout pass renders successfully.
-  `app/components/CalloutRenderer.tsx`, mounted in `_layout.tsx`, watches the live attempt and
-  also sweeps anything left pending from a previous launch.
-- Deleted: `workers/src/mocapWorker.ts` + its test, `coachWorker`'s render pass and its
-  `downloadRawStills` retry, `POST /v1/attempts/:id/submit`, the `render_stills_jobs` queue, the
-  `attempt-stills` bucket, `ATTEMPT_STILLS_BUCKET`/`attemptStillPath`. Migration `0011` drops the
-  policy/function/queue; `scripts/dropAttemptStillsBucket.ts` drops the bucket itself through the
-  Storage API (raw SQL can't touch the S3 bytes).
-- [ADR 0017](docs/decisions/0017-no-worker-deletes-raw-attempt-stills.md) is superseded - there's
-  no bucket left for the race it was managing to happen in.
-
-**What this means for you:**
-
-- **If you have a `mocap-worker` process running, stop it.** Its queue (`render_stills_jobs`) no
-  longer exists in the codebase; once migration `0011` is applied, the queue itself will be gone
-  too and a running worker will just error on every poll.
-- **Migration `0011` has NOT been applied yet, and `scripts/dropAttemptStillsBucket.ts` has NOT
-  been run.** Both are needs-human steps - apply the migration, then run the script (that order;
-  the script assumes the policy/function are already gone). Until you do, the app will work fine
-  against a project that still has the old bucket/queue sitting around unused - they're just dead
-  weight, not a blocker - but the code no longer references them, so a NEW project (or someone
-  else's) needs the migration applied before extraction round-trips will resolve cleanly.
-- Nothing on a device has actually been verified - the Swift rasterizer typechecks but has never
-  drawn a pixel. See `STATE.md`'s "Blocked" section.
-
-**Verified:** `pipeline` 244, `skill-registry` 32, `reference-bands` 14, `scripts` 73, `coach` 40,
-`supabase-client` 20, `api` 31, `workers` 10, `app` 73, all passing. `npm run check-state
---workspace scripts` → ok. `npx tsc --noEmit -p app/tsconfig.json` → clean. Not verified: anything
-on a device or Simulator.
-
-**Housekeeping:** this entry pushed `SESSION-NOTES.md` back up against its 15-entry cap, so the
-oldest entry (2026-08-23, "harvest tool was downloading AV1") rotated into
-`docs/session-notes-archive.md`. Nothing cut, only moved.
 
 ---
