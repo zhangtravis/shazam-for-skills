@@ -32,5 +32,5 @@ export function tooLongMessage(durationMs: number | null | undefined): string | 
   // back as e.g. 20,041ms, which is the cap, not a violation of it.
   const seconds = Math.round(durationMs / 1000);
   if (seconds <= MAX_ATTEMPT_DURATION_SECONDS) return null;
-  return `That clip is ${seconds}s. Trim it to ${MAX_ATTEMPT_DURATION_SECONDS}s or less - just the swing.`;
+  return `That clip is ${seconds}s. Trim it to ${MAX_ATTEMPT_DURATION_SECONDS}s or less - just your attempt.`;
 }

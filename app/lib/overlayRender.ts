@@ -18,14 +18,14 @@ export interface PhaseOverlayInput {
   landmarks: Landmark[];
 }
 
-/** Rendered PNGs are upload scratch: once they are in `rendered-frames` the
+/** Rendered JPEGs are upload scratch: once they are in `rendered-frames` the
  * app reads them back through a signed URL like any other client. `cache`,
  * not `document`, so the OS may reclaim them - unlike pendingStills.ts's
  * INPUTS, which must survive a restart. */
 const RENDER_DIR = 'overlay-renders';
 
 /**
- * One PNG per phase, drawn locally, returned as `file://` paths.
+ * One JPEG per phase, drawn locally, returned as `file://` paths.
  *
  * `allSettled`, not `all`: a single bad phase must not cost the others.
  * That matches renderKeyFrameStills' own tolerance and the app's existing
@@ -47,7 +47,7 @@ export async function renderPhaseOverlays(
     phaseNames.map(async (phase) => {
       const { stillPath, landmarks } = phases[phase];
       const plan = buildOverlayPlan(landmarks, side, priorityJointFor(phase), calloutColorFor(phase));
-      const out = new File(dir, `${attemptId}_${phase}.png`);
+      const out = new File(dir, `${attemptId}_${phase}.jpg`);
       return PoseExtractor.renderOverlay(stillPath, JSON.stringify(plan), out.uri);
     }),
   );

@@ -41,8 +41,14 @@ struct OverlayPlan: Decodable {
 }
 
 enum OverlayRenderer {
-  /// Draws `planJson` onto the image at `imageURL` and writes a PNG to
+  /// Draws `planJson` onto the image at `imageURL` and writes a JPEG to
   /// `outURL`. Returns the written path.
+  ///
+  /// JPEG, not PNG: `format.opaque = true` below means this is always a
+  /// fully flattened photo with no alpha to lose, and PNG's lossless
+  /// encoding was costing 5-10x the bytes on both the phone's upload and
+  /// the results screen's download of the same still for zero visible
+  /// benefit - real "why is this so slow" feedback, not a hunch.
   static func render(imageURL: URL, planJson: String, outURL: URL) throws -> String {
     guard let planData = planJson.data(using: .utf8) else {
       throw NSError(domain: "OverlayRenderer", code: 1, userInfo: [NSLocalizedDescriptionKey: "plan JSON was not valid UTF-8"])
@@ -65,7 +71,7 @@ enum OverlayRenderer {
     format.opaque = true
 
     let renderer = UIGraphicsImageRenderer(size: pixelSize, format: format)
-    let png = renderer.pngData { context in
+    let jpeg = renderer.jpegData(withCompressionQuality: 0.9) { context in
       image.draw(in: CGRect(origin: .zero, size: pixelSize))
       let cg = context.cgContext
       cg.setLineCap(.butt)
@@ -100,7 +106,7 @@ enum OverlayRenderer {
       }
     }
 
-    try png.write(to: outURL)
+    try jpeg.write(to: outURL)
     return outURL.absoluteString
   }
 

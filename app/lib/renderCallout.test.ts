@@ -45,7 +45,7 @@ describe('renderCallout', () => {
     vi.clearAllMocks();
     vi.mocked(readPendingStills).mockReturnValue(PENDING);
     vi.mocked(getStillUploadUrls).mockResolvedValue({ stillUploadUrls: { setup: 'https://up/setup', release: 'https://up/release' } });
-    vi.mocked(renderPhaseOverlays).mockResolvedValue({ setup: 'file:///setup.png', release: 'file:///release.png' });
+    vi.mocked(renderPhaseOverlays).mockResolvedValue({ setup: 'file:///setup.jpg', release: 'file:///release.jpg' });
     vi.mocked(uploadFile).mockResolvedValue(undefined);
   });
 
@@ -63,7 +63,7 @@ describe('renderCallout', () => {
     expect(priorityJointFor('release')).toBe('elbow');
     expect(priorityJointFor('setup')).toBeNull();
     expect(uploadFile).toHaveBeenCalledTimes(2);
-    expect(uploadFile).toHaveBeenCalledWith('file:///release.png', 'https://up/release', 'image/png');
+    expect(uploadFile).toHaveBeenCalledWith('file:///release.jpg', 'https://up/release', 'image/jpeg');
   });
 
   // Step 5's entire point: a 'minor' phase gets the amber token, everything
@@ -115,7 +115,7 @@ describe('renderCallout', () => {
     vi.mocked(getStillUploadUrls).mockResolvedValue({ stillUploadUrls: { release: 'https://up/release' } });
     await renderCallout('attempt-1', COACH);
     expect(uploadFile).toHaveBeenCalledTimes(1);
-    expect(uploadFile).toHaveBeenCalledWith('file:///release.png', 'https://up/release', 'image/png');
+    expect(uploadFile).toHaveBeenCalledWith('file:///release.jpg', 'https://up/release', 'image/jpeg');
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('attempt-1/setup'));
     warnSpy.mockRestore();
   });

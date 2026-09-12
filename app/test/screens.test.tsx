@@ -67,7 +67,7 @@ beforeEach(() => {
   mocks.stills.mockResolvedValue({ setup: 'file:///frame.jpg' });
   // null = persisted nothing, so pass 1 renders from the pre-move temp paths.
   mocks.savePendingStills.mockReturnValue(null);
-  mocks.renderPhaseOverlays.mockResolvedValue({ setup: 'file:///new-attempt_setup.png' });
+  mocks.renderPhaseOverlays.mockResolvedValue({ setup: 'file:///new-attempt_setup.jpg' });
   mocks.upload.mockResolvedValue(undefined);
 });
 afterEach(cleanup);
@@ -203,7 +203,7 @@ describe('capture flow', () => {
       'right',
       expect.any(Function),
     );
-    expect(mocks.upload).toHaveBeenCalledWith('file:///new-attempt_setup.png', 'https://upload.example/frame', 'image/png');
+    expect(mocks.upload).toHaveBeenCalledWith('file:///new-attempt_setup.jpg', 'https://upload.example/frame', 'image/jpeg');
   });
   it('keeps the same media surface through analysis, upload failure, and retry', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});

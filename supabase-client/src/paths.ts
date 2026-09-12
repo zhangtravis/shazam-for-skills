@@ -14,10 +14,17 @@ import type { ClipRole, SkillId } from './types';
  *     (storage_path = name) and applies the same reference-or-own rule the
  *     table itself uses. See supabase/migrations/0004_storage_access_scoping.sql.
  *
- *   rendered-frames/<skill>/<pose_extraction_id>/<phase>.png
+ *   rendered-frames/<skill>/<pose_extraction_id>/<phase>.jpg
  *     cached skeleton-overlay stills, regenerable from a pose_extractions
  *     row at any time. Segment 2 is what its SELECT policy scopes on, so a
  *     frame is visible exactly when its extraction is.
+ *
+ *     JPEG, not PNG: this is a fully opaque, flattened composite (photo +
+ *     drawn lines, format.opaque = true on the Swift side) with no
+ *     transparency to preserve, so PNG bought nothing but 5-10x the bytes
+ *     over both the phone's upload and the results screen's download of the
+ *     same still. Changed 2026-09 - any pre-existing `.png` object is now
+ *     orphaned, not migrated (pre-launch, no real user data to preserve).
  *
  *     As of issue #44 the app writes here directly, twice: the base skeleton
  *     right after on-device analysis and the same still re-drawn with a flaw
@@ -44,5 +51,5 @@ export function videoClipPath(skill: SkillId, role: ClipRole, filename: string):
 }
 
 export function renderedFramePath(skill: SkillId, poseExtractionId: string, phase: Phase): string {
-  return `${skill}/${poseExtractionId}/${phase}.png`;
+  return `${skill}/${poseExtractionId}/${phase}.jpg`;
 }

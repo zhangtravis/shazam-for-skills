@@ -61,7 +61,7 @@ export async function renderCallout(attemptId: string, coachOutput: CoachOutput)
       console.warn(`[renderCallout] ${attemptId}/${phase}: no upload URL for a rendered still, skipping`);
       return [];
     }
-    return [uploadFile(localPath, url, 'image/png')];
+    return [uploadFile(localPath, url, 'image/jpeg')];
   });
 
   // Zero dispatched uploads means nothing rendered (or nothing rendered had

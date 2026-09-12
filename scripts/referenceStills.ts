@@ -5,7 +5,7 @@
 // like a different bug entirely: `golf-iron-swing` ingested cleanly, banded
 // cleanly, and analyzed attempts correctly, but every COACH panel in the app
 // read "Not detected" - because `rendered-frames/<skill>/<extractionId>/
-// <phase>.png` had never been written for it. `api/src/media.ts` signs that
+// <phase>.jpg` had never been written for it. `api/src/media.ts` signs that
 // exact path from the reference clip's LATEST extraction, so an extraction
 // row without matching stills is silently un-renderable. Basketball only
 // looked fine because the older multi-step flow (`download-references` ->

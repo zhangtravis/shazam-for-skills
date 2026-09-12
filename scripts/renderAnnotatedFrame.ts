@@ -93,7 +93,11 @@ export async function renderAnnotatedFrame({
     ctx.stroke();
   }
 
-  fs.writeFileSync(outPath, canvas.toBuffer('image/png'));
+  // JPEG, matching the Swift rasterizer this mirrors (OverlayRenderer.swift)
+  // and supabase-client/src/paths.ts's `renderedFramePath` - both draw an
+  // opaque flattened composite with no transparency to lose, so PNG's
+  // lossless encoding bought nothing but bytes.
+  fs.writeFileSync(outPath, canvas.toBuffer('image/jpeg', { quality: 0.9 }));
   // force: true, not unlinkSync: scratch-file cleanup, not a correctness
   // step - a random UUID in stillPath's own name already makes a collision
   // structurally impossible, but there's no reason cleanup itself should be

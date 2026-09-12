@@ -404,7 +404,7 @@ export default function RecordScreen() {
           const localPath = rendered[phase];
           if (!localPath) return [];
           return [
-            uploadFile(localPath, stillUploadUrls[phase], 'image/png').then(() => {
+            uploadFile(localPath, stillUploadUrls[phase], 'image/jpeg').then(() => {
               uploadedCount += 1;
               setUploadPct(uploadedCount / phases.length);
             }),

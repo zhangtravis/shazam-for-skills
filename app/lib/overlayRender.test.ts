@@ -92,7 +92,7 @@ describe('renderPhaseOverlays', () => {
     );
 
     // setup failed, release succeeded
-    expect(result).toEqual({ release: 'file:///cache/overlay-renders/attempt-1_release.png' });
+    expect(result).toEqual({ release: 'file:///cache/overlay-renders/attempt-1_release.jpg' });
 
     // Verify renderOverlay was called once for setup (failed) and once for release (succeeded).
     // Both calls must happen even though setup rejects — Promise.allSettled runs all, not short-circuit.

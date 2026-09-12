@@ -24,7 +24,7 @@ import { renderAnnotatedFrame, type StillSource } from './renderAnnotatedFrame';
 export interface RenderKeyFrameStillsInput {
   store: SupabaseStore;
   skill: SkillId;
-  /** Keys the uploaded paths (`<skill>/<extractionId>/<phase>.png`) - the
+  /** Keys the uploaded paths (`<skill>/<extractionId>/<phase>.jpg`) - the
    * `pose_extractions.id` this landmark data belongs to. */
   extractionId: string;
   /** Where each phase's raw frame comes from - one video, shared across
@@ -101,7 +101,7 @@ export async function renderKeyFrameStills({
         return;
       }
       const stillSource = sourceFor(source, frameIdx);
-      const stillLocal = path.join(workDir, `${extractionId}_${phase}.png`);
+      const stillLocal = path.join(workDir, `${extractionId}_${phase}.jpg`);
       await renderAnnotatedFrame({
         source: stillSource,
         imageLandmarks: fl.image,
@@ -110,7 +110,7 @@ export async function renderKeyFrameStills({
         outPath: stillLocal,
       });
       const remotePath = renderedFramePath(skill, extractionId, phase);
-      await store.uploadObject(RENDERED_FRAMES_BUCKET, remotePath, fs.readFileSync(stillLocal), 'image/png');
+      await store.uploadObject(RENDERED_FRAMES_BUCKET, remotePath, fs.readFileSync(stillLocal), 'image/jpeg');
       console.log(`  uploaded ${remotePath}`);
     }),
   );

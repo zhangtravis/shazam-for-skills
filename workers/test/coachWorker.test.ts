@@ -61,7 +61,7 @@ describe('processEvaluateJob', () => {
   });
 
   // As of issue #44 the phone renders both passes itself and uploads
-  // finished PNGs straight to `rendered-frames` - this worker never reads or
+  // finished JPEGs straight to `rendered-frames` - this worker never reads or
   // writes Storage at all any more.
   it('never touches Storage - the phone owns rendering now', async () => {
     vi.mocked(generateFeedback).mockResolvedValue({

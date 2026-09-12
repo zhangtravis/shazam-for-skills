@@ -69,10 +69,10 @@ describe('renderKeyFrameStills phase coverage', () => {
     expect(input.store.uploadObject).toHaveBeenCalledTimes(4);
     const uploadedPaths = vi.mocked(input.store.uploadObject).mock.calls.map((call) => call[1]);
     expect(uploadedPaths.sort()).toEqual([
-      'golf-iron-swing/extraction-1/address.png',
-      'golf-iron-swing/extraction-1/finish.png',
-      'golf-iron-swing/extraction-1/impact.png',
-      'golf-iron-swing/extraction-1/top.png',
+      'golf-iron-swing/extraction-1/address.jpg',
+      'golf-iron-swing/extraction-1/finish.jpg',
+      'golf-iron-swing/extraction-1/impact.jpg',
+      'golf-iron-swing/extraction-1/top.jpg',
     ]);
   });
 
@@ -83,10 +83,10 @@ describe('renderKeyFrameStills phase coverage', () => {
 
     const uploadedPaths = vi.mocked(input.store.uploadObject).mock.calls.map((call) => call[1]);
     expect(uploadedPaths.sort()).toEqual([
-      'basketball-free-throw/extraction-1/dip.png',
-      'basketball-free-throw/extraction-1/followThrough.png',
-      'basketball-free-throw/extraction-1/release.png',
-      'basketball-free-throw/extraction-1/setup.png',
+      'basketball-free-throw/extraction-1/dip.jpg',
+      'basketball-free-throw/extraction-1/followThrough.jpg',
+      'basketball-free-throw/extraction-1/release.jpg',
+      'basketball-free-throw/extraction-1/setup.jpg',
     ]);
   });
 

@@ -246,7 +246,7 @@ describe('POST /v1/attempts/:id/submit-extraction', () => {
     expect(store.ensureBucket).toHaveBeenCalledWith('rendered-frames');
     const { stillUploadUrls } = res.json();
     expect(Object.keys(stillUploadUrls).sort()).toEqual(['dip', 'followThrough', 'release', 'setup']);
-    expect(store.createSignedUploadUrl).toHaveBeenCalledWith('rendered-frames', 'basketball-free-throw/extraction-1/setup.png', { upsert: true });
+    expect(store.createSignedUploadUrl).toHaveBeenCalledWith('rendered-frames', 'basketball-free-throw/extraction-1/setup.jpg', { upsert: true });
   });
 
   // The five-hardcoded-arrays regression, at the route that MINTS the
@@ -272,7 +272,7 @@ describe('POST /v1/attempts/:id/submit-extraction', () => {
     expect(res.statusCode).toBe(200);
     const { stillUploadUrls } = res.json();
     expect(Object.keys(stillUploadUrls).sort()).toEqual(['address', 'finish', 'impact', 'top']);
-    expect(store.createSignedUploadUrl).toHaveBeenCalledWith('rendered-frames', 'golf-iron-swing/extraction-1/address.png', { upsert: true });
+    expect(store.createSignedUploadUrl).toHaveBeenCalledWith('rendered-frames', 'golf-iron-swing/extraction-1/address.jpg', { upsert: true });
   });
 
   it('mints upload URLs into rendered-frames, keyed by the extraction it just created', async () => {
@@ -291,7 +291,7 @@ describe('POST /v1/attempts/:id/submit-extraction', () => {
 
     expect(store.createSignedUploadUrl).toHaveBeenCalledWith(
       'rendered-frames',
-      'basketball-free-throw/extraction-1/setup.png',
+      'basketball-free-throw/extraction-1/setup.jpg',
       { upsert: true },
     );
     expect(store.createSignedUploadUrl).not.toHaveBeenCalledWith('attempt-stills', expect.anything(), expect.anything());
@@ -353,7 +353,7 @@ describe('POST /v1/attempts/:id/still-upload-urls', () => {
     expect(Object.keys(response.json().stillUploadUrls).sort()).toEqual(['dip', 'followThrough', 'release', 'setup']);
     expect(store.createSignedUploadUrl).toHaveBeenCalledWith(
       'rendered-frames',
-      'basketball-free-throw/extraction-1/setup.png',
+      'basketball-free-throw/extraction-1/setup.jpg',
       { upsert: true },
     );
   });
@@ -379,22 +379,22 @@ describe('POST /v1/attempts/:id/still-upload-urls', () => {
     expect(Object.keys(response.json().stillUploadUrls).sort()).toEqual(['address', 'finish', 'impact', 'top']);
     expect(store.createSignedUploadUrl).toHaveBeenCalledWith(
       'rendered-frames',
-      'golf-iron-swing/extraction-1/address.png',
+      'golf-iron-swing/extraction-1/address.jpg',
       { upsert: true },
     );
     expect(store.createSignedUploadUrl).toHaveBeenCalledWith(
       'rendered-frames',
-      'golf-iron-swing/extraction-1/top.png',
+      'golf-iron-swing/extraction-1/top.jpg',
       { upsert: true },
     );
     expect(store.createSignedUploadUrl).toHaveBeenCalledWith(
       'rendered-frames',
-      'golf-iron-swing/extraction-1/impact.png',
+      'golf-iron-swing/extraction-1/impact.jpg',
       { upsert: true },
     );
     expect(store.createSignedUploadUrl).toHaveBeenCalledWith(
       'rendered-frames',
-      'golf-iron-swing/extraction-1/finish.png',
+      'golf-iron-swing/extraction-1/finish.jpg',
       { upsert: true },
     );
   });
