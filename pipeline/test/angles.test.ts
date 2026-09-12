@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { jointAngle, elbowAngle, kneeAngle, elbowFlare, stanceWidthRatio } from '../src/angles';
+import { jointAngle, elbowAngle, kneeAngle, elbowFlare, stanceWidthRatio, armExtension } from '../src/angles';
 import * as L from '../src/landmarks';
 import { makeWorldLandmarks } from './fixtures';
 
@@ -98,5 +98,39 @@ describe('stanceWidthRatio', () => {
       [L.RIGHT_SHOULDER]: [10, 0, 0],
     });
     expect(stanceWidthRatio(scaledUp)).toBeCloseTo(0.5, 5);
+  });
+});
+
+describe('armExtension', () => {
+  it('is zero when the wrist sits on the shoulder', () => {
+    const world = makeWorldLandmarks({
+      [L.RIGHT_SHOULDER]: [0, 0, 0],
+      [L.RIGHT_WRIST]: [0, 0, 0],
+    });
+    expect(armExtension(world, 'right')).toBeCloseTo(0, 5);
+  });
+
+  it('reports the straight-line wrist-to-shoulder distance regardless of direction', () => {
+    // A tennis forehand's contact point is not distinguishable from a single
+    // joint angle (docs/PIPELINE.md - reaching forward and reaching overhead
+    // during a loopy backswing can read as similar elbow angles). Distance
+    // from the shoulder is direction-agnostic on purpose: "how far the arm
+    // reached away from the body," not which way it reached.
+    const world = makeWorldLandmarks({
+      [L.RIGHT_SHOULDER]: [0, 0, 0],
+      [L.RIGHT_WRIST]: [3, 4, 0],
+    });
+    expect(armExtension(world, 'right')).toBeCloseTo(5, 5);
+  });
+
+  it('resolves the declared side independently of the other arm', () => {
+    const world = makeWorldLandmarks({
+      [L.LEFT_SHOULDER]: [0, 0, 0],
+      [L.LEFT_WRIST]: [0, 1, 0],
+      [L.RIGHT_SHOULDER]: [0, 0, 0],
+      [L.RIGHT_WRIST]: [0, 10, 0],
+    });
+    expect(armExtension(world, 'left')).toBeCloseTo(1, 5);
+    expect(armExtension(world, 'right')).toBeCloseTo(10, 5);
   });
 });

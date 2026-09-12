@@ -51,23 +51,44 @@ export function osVersionFromRuntimeId(runtimeId: string): string {
   return `${m[1]}.${m[2]}`;
 }
 
-/** A stable, dedicated Simulator so repeated ingestion runs don't each pay
+/**
+ * A stable, dedicated Simulator so repeated ingestion runs don't each pay
  * for creating a new device. Created once, reused.
  *
  * Returns the runtime's OS version alongside the udid because `buildHarness`
  * needs it - see that function's comment for why the build destination has to
- * name the OS explicitly. */
+ * name the OS explicitly.
+ *
+ * The OS version comes from the runtime's own `version` field (`simctl list
+ * runtimes`), NOT from `osVersionFromRuntimeId`'s identifier parse - the two
+ * can disagree. Measured on this machine: the runtime identifier is
+ * `...iOS-18-3` (no patch component - identifiers never carry one), but its
+ * `version` field is `18.3.1`, and the actual Simulator device is reported by
+ * `simctl list devices` as running `18.3.1`. `xcodebuild -destination`
+ * matches on the device's ACTUAL OS, so `OS=18.3` finds nothing ("no
+ * available devices matched the request") even though a `name=` match alone
+ * would have found the right device - it refuses instead of guessing. This
+ * is the same fragility the identifier-vs-marketing-version gap already
+ * created for `osVersionFromRuntimeId` (kept, tested, and still used as a
+ * fallback below for the corner case where a runtime looked up by identifier
+ * is somehow missing from `list runtimes`) - a point release is exactly the
+ * kind of drift a hardcoded parse of the identifier can never see coming.
+ */
 function ensureSimulator(): { udid: string; osVersion: string } {
+  const runtimes = JSON.parse(sh('xcrun', ['simctl', 'list', 'runtimes', '--json'])).runtimes as
+    { identifier: string; version: string }[];
+  const versionFor = (runtimeId: string): string =>
+    runtimes.find((r) => r.identifier === runtimeId)?.version ?? osVersionFromRuntimeId(runtimeId);
+
   const list = JSON.parse(sh('xcrun', ['simctl', 'list', 'devices', 'available', '--json']));
   for (const [runtimeId, devices] of Object.entries(list.devices) as [string, any[]][]) {
     const existing = devices.find((d: any) => d.name === SIM_NAME);
-    if (existing) return { udid: existing.udid, osVersion: osVersionFromRuntimeId(runtimeId) };
+    if (existing) return { udid: existing.udid, osVersion: versionFor(runtimeId) };
   }
-  const runtimes = JSON.parse(sh('xcrun', ['simctl', 'list', 'runtimes', '--json']));
-  const iosRuntime = runtimes.runtimes.find((r: any) => r.identifier.includes('iOS'));
+  const iosRuntime = runtimes.find((r) => r.identifier.includes('iOS'));
   if (!iosRuntime) throw new Error('iosExtraction: no iOS Simulator runtime installed - run `xcodebuild -downloadPlatform iOS`');
   const udid = sh('xcrun', ['simctl', 'create', SIM_NAME, 'com.apple.CoreSimulator.SimDeviceType.iPhone-15', iosRuntime.identifier]).trim();
-  return { udid, osVersion: osVersionFromRuntimeId(iosRuntime.identifier) };
+  return { udid, osVersion: versionFor(iosRuntime.identifier) };
 }
 
 function bootIfNeeded(udid: string): void {

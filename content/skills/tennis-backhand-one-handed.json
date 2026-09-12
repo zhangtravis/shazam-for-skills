@@ -1,0 +1,119 @@
+{
+  "id": "tennis-backhand-one-handed",
+  "name": "Tennis one-handed backhand groundstroke",
+  "estimator": "body",
+  "referenceView": "sagittal",
+  "laterality": {
+    "model": "dominant_limb",
+    "limbSet": "arms",
+    "signal": "excursion",
+    "landmark": "wrist"
+  },
+  "frameSignals": [
+    {
+      "name": "wristHeight",
+      "fn": "wristYImage"
+    },
+    {
+      "name": "armExtension",
+      "fn": "armExtension"
+    },
+    {
+      "name": "elbowAngle",
+      "fn": "elbowAngle"
+    },
+    {
+      "name": "elbowFlare",
+      "fn": "elbowFlare"
+    },
+    {
+      "name": "kneeAngle",
+      "fn": "kneeAngle"
+    },
+    {
+      "name": "stanceWidthRatio",
+      "fn": "stanceWidthRatio"
+    },
+    {
+      "name": "armVisibility",
+      "fn": "armVisibility"
+    },
+    {
+      "name": "legVisibility",
+      "fn": "legVisibility"
+    },
+    {
+      "name": "stanceVisibility",
+      "fn": "stanceVisibility"
+    }
+  ],
+  "phases": [
+    {
+      "name": "ready",
+      "strategy": "initial_plateau",
+      "params": {
+        "signal": "wristHeight",
+        "tolerance": 0.06,
+        "window": 13
+      }
+    },
+    {
+      "name": "backswingTop",
+      "strategy": "nearest_local_extremum_forward",
+      "params": {
+        "signal": "wristHeight",
+        "from": "ready",
+        "extremum": "min",
+        "window": 13
+      }
+    },
+    {
+      "name": "contact",
+      "strategy": "global_extremum_after",
+      "params": {
+        "signal": "armExtension",
+        "extremum": "max",
+        "from": "backswingTop"
+      }
+    },
+    {
+      "name": "finish",
+      "strategy": "fixed_offset_after",
+      "params": {
+        "from": "contact",
+        "seconds": 0.2
+      }
+    }
+  ],
+  "phaseOrder": [
+    "ready",
+    "backswingTop",
+    "contact",
+    "finish"
+  ],
+  "metrics": [
+    {
+      "name": "elbowAngleAtContact",
+      "label": "Elbow extension at contact",
+      "unit": "deg",
+      "whyItMatters": "placeholder",
+      "phase": "contact",
+      "signal": "elbowAngle",
+      "visibility": "armVisibility",
+      "tolerance": {
+        "tolerance": 8,
+        "ceiling": 20,
+        "min": 0,
+        "max": 180
+      }
+    }
+  ],
+  "alignmentSignal": [
+    "wristHeight",
+    "elbowAngle"
+  ],
+  "instructions": [
+    "placeholder"
+  ],
+  "drillCatalog": []
+}

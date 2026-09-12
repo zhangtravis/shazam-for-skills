@@ -52,8 +52,8 @@ function locatePhasesFromDeclaration(
 describe('phase strategies', () => {
   it('registers the fixed library of strategies, including forward for golf', () => {
     expect(Object.keys(STRATEGIES).sort()).toEqual([
-      'fixed_offset_after', 'global_extremum', 'initial_plateau', 'nearest_local_extremum_back',
-      'nearest_local_extremum_forward',
+      'fixed_offset_after', 'global_extremum', 'global_extremum_after', 'initial_plateau',
+      'nearest_local_extremum_back', 'nearest_local_extremum_forward',
     ]);
   });
 
@@ -244,6 +244,32 @@ describe('individual strategies on real-clip signals', () => {
     expect(() => STRATEGIES.global_extremum!({
       ...base, params: { signal: 'wristY', extremum: 'lowest' }, resolved: {},
     })).toThrow(/extremum/);
+  });
+
+  it('global_extremum_after finds the argmax from the anchor onward, ignoring an earlier larger value', () => {
+    const anchor = idxs[Math.floor(idxs.length / 2)]!;
+    // Seed a value BEFORE the anchor that is larger than anything after it -
+    // this is exactly the shape that breaks unrestricted global_extremum
+    // (an early setup wobble) and exactly what this strategy exists to rule
+    // out by construction.
+    const rigged = new Map(wristY);
+    const before = idxs[0]!;
+    const maxAfterAnchor = Math.max(...idxs.filter((i) => i >= anchor).map((i) => wristY.get(i)!));
+    rigged.set(before, maxAfterAnchor + 1000);
+    const found = STRATEGIES.global_extremum_after!({
+      ...base, signalMap: rigged, signalOf: (i) => rigged.get(i)!,
+      params: { signal: 'wristY', extremum: 'max', from: 'backswingTop' }, resolved: { backswingTop: anchor },
+    });
+    expect(found).not.toBe(before);
+    let expected = idxs.filter((i) => i >= anchor)[0]!;
+    for (const i of idxs) if (i >= anchor && rigged.get(i)! > rigged.get(expected)!) expected = i;
+    expect(found).toBe(expected);
+  });
+
+  it('global_extremum_after throws if its anchor phase has not been located yet', () => {
+    expect(() => STRATEGIES.global_extremum_after!({
+      ...base, params: { signal: 'wristY', extremum: 'max', from: 'backswingTop' }, resolved: {},
+    })).toThrow(/backswingTop/);
   });
 
   it('fixed_offset_after adds seconds * fps to the anchor', () => {

@@ -7,6 +7,69 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-11 — Richard (agent): tennis-forehand real and proven end to end; tennis-backhand's contact phase still unsolved
+
+**What changed:** Went through `.claude/skills/adding-a-movement`'s full process for tennis
+(issue #22) - screening real harvested clips, hand-verifying phase detection against real frames,
+authoring `content/skills/tennis-forehand.json` and `content/skills/tennis-backhand-one-handed.json`,
+ingesting via the real production path, and proving one real coaching output end to end.
+
+**Forehand works. Read this part if you're touching it next.** Its `contact` phase (the hardest
+part) is `global_extremum_after` on a new measurement, `armExtension` - world-space wrist-to-shoulder
+distance. Neither `wristYImage` nor `elbowAngle` alone could find contact on real clips (see the
+doc comments on both in `pipeline/src/angles.ts`/`strategies.ts` for the specific real-clip
+evidence, not restated here so this note doesn't drift from it). Ingested for real:
+`npm run ingest-references-ios tennis-forehand` did a real Xcode build and real iOS Simulator
+extraction on 5 real clips - `reference_bands` built from 3 (2 excluded on ambiguous laterality,
+ADR 0011's usual honest gap, same shape as basketball's). Then `devtools/review`'s live-run went
+all the way through on one of those clips: real Claude coaching, 4/4 stills, `ok=true` - and a
+basketball clip through the same path afterward as the regression check, unchanged, 6/6 in band.
+**Not proven:** the app, the real `api`→`workers` queue, or a real never-before-seen attempt (the
+live-run test used one of the training clips itself) - same caveat golf's ADR 0016 already logs
+for its own live-run proof.
+
+**Backhand does not work - do not treat the skill file as done because it loads.**
+`tennis-backhand-one-handed.json` exists and validates, but its `contact` phase is unreliable: a
+one-handed backhand's finish reaches further from the shoulder than contact does (backward from
+forehand's wrap-around finish), so `armExtension`'s global max lands on the held finish on 2 of 4
+real clips, confirmed by overlaying the actual frame (arm at full overhead extension, well past
+contact). A local search from `backswingTop` was tried too and never stabilized across a full
+window sweep (9 through 61) on any of the four clips. No metrics, no fixtures, no test file exist
+for backhand - don't build coaching content on top of it. Next session should try a genuinely
+different signal (something that doesn't get fooled by "further from the shoulder = later in the
+swing"), not another variation on the same one.
+
+**Two real bugs fixed in the shared ingest tooling, not tennis workarounds - these would have hit
+basketball or golf's next re-ingest too:**
+- `scripts/iosExtraction.ts` picked the Simulator OS version by regex-parsing the runtime
+  identifier (`...iOS-18-3` → `"18.3"`). The actual installed runtime is `18.3.1`, so
+  `xcodebuild -destination OS=18.3` found no matching device and every clip failed with "no
+  available devices matched the request," even though a device named correctly clearly existed.
+  Now reads the runtime's own `version` field.
+- `scripts/ingestReferencesIOS.ts`'s "already ingested, skip" check only tested for a
+  `video_clips` row, not a `pose_extractions` row. A clip that uploaded fine and then failed
+  extraction (exactly what the bug above caused, for real, mid-session) looked identical to a
+  fully-ingested clip on retry - it got silently archived having never been extracted at all.
+  Now requires both rows before skipping.
+
+**What this means for you:** if `npm run ingest-references-ios` ever reports "already ingested"
+for a clip you know just failed, that used to be this bug; it's fixed, but check your own
+`reference-archive/` for clips that got archived under the OLD code without ever getting a
+`pose_extractions` row (the fix does not retroactively repair those - `getVideoClipByLabel` will
+now correctly say "resuming extraction" for them, but only if you move the file back into
+`reference-inbox/` yourself first; that's why `tennis-forehand`'s inbox needed clips moved back
+from its archive mid-session, see `reference-archive/tennis-forehand/` if you want the history).
+Two new shared-vocabulary primitives now exist for any future skill: `armExtension`
+(`pipeline/src/measurements.ts`) and the `global_extremum_after` phase strategy
+(`pipeline/src/strategies.ts`) - both real, generalizable additions, not tennis-specific hacks.
+
+**Verification:** `npm test --workspace pipeline` → **270 passed**. `npm run check-state
+--workspace scripts` → ok. Nothing committed yet - a concurrent session (same machine, different
+window) had uncommitted work of its own in-flight in `app/components/MetricRow.tsx`,
+`pipeline/src/overlay.ts` and `pipeline/test/overlay.test.ts` at the same time; only the
+tennis-related files are staged here to avoid bundling someone else's in-progress work into this
+commit under this message.
+
 ## 2026-09-11 — Richard (agent): real device testing unblocked; a real perf bug fixed; first UI feedback pass
 
 **TL;DR:** Same day as the entry below, different thread - Richard tried actually using the app
@@ -865,64 +928,3 @@ oldest entry (2026-08-23, "harvest tool was downloading AV1") rotated into
 `docs/session-notes-archive.md`. Nothing cut, only moved.
 
 ---
-
----
-
-## 2026-09-05 — Travis (agent): coachWorker was deleting the stills mocapWorker needed
-
-Both workers were logging `Object not found` for every phase of a golf attempt, and the attempt
-finished with no stills at all.
-
-**The two workers were fighting over the same four JPEGs, and one of them deletes.**
-
-- `render_stills_jobs` (mocapWorker) is enqueued by `POST /v1/attempts/:id/submit` — after the
-  phone's four PUTs resolve.
-- `evaluate_jobs` (coachWorker) is enqueued by `POST /v1/attempts/:id/submit-extraction` — the
-  route that *hands the app the upload URLs*. It is queued before the phone uploads a byte.
-
-coachWorker then deleted all four raw stills once it marked the attempt complete. From the pgmq
-archive tables for clip `0163728f`:
-
-| time (UTC) | event |
-|---|---|
-| 01:10:37.742 | `evaluate_jobs` enqueued |
-| 01:10:39.874 | `render_stills_jobs` enqueued — so all four stills had uploaded by now |
-| 01:10:40.860 | coachWorker finished and deleted all four |
-| 01:10:42.912 | mocapWorker ran, empty prefix, rendered nothing |
-
-**This got worse the faster coaching ran.** The 2026-09-01 and 2026-09-02 attempts rendered fine
-only because a real Claude call took 11s and mocapWorker slipped in first. `COACH_STUB=1` cuts
-coaching to 3s, so the stub breaks it every time — the stub did not cause the bug, it exposed one
-that had been there since ADR 0015.
-
-The same ordering also means **coachWorker's pass-2 flaw-callout render has never once had a still
-to draw on**, on any attempt ever processed. Invisible, because a phase with no still is
-legitimately skipped — a total miss looked identical to a clip with no detected key frames.
-
-Fixed ([ADR 0017](docs/decisions/0017-no-worker-deletes-raw-attempt-stills.md)):
-
-- **coachWorker no longer deletes raw stills.** Neither worker can see whether the other has run,
-  so neither may delete. Cleanup moves to a sweep — **issue #43**, not built.
-- **coachWorker waits for the stills** instead of assuming them: `downloadRawStills` retries each
-  phase for up to 30s, 1s apart. It overlaps the Claude call (the promise is started before
-  `generateFeedback`), so a healthy attempt pays nothing and the worst case stays inside the 60s
-  visibility timeout.
-- mocapWorker untouched — its job is only queued once the uploads are done.
-
-Also: the session screen now renders the processing bar **above** the skill picker, so an arriving
-user sees "is it working?" answered before anything else (`app/app/session.tsx`).
-
-**What this means for you:** if you have a worker running, restart it — an old coachWorker process
-will keep deleting stills out from under the new one. `attempt-stills` now grows unbounded (about
-four small JPEGs an attempt) until #43 lands; that is deliberate, not an oversight. And if you
-have ever wondered why the flaw-callout arrows never showed up on an attempt still, this is why —
-though whether they show up *now* is unverified, since it needs a real device run.
-
-Verified: `npm test --workspace workers` → 19 passed (two new tests: never deletes, and a still
-that arrives late is still picked up), `npm test --workspace pipeline` → 237, `npm test
---workspace app` → 47, `npm run check-state --workspace scripts`. Not verified: anything on a
-phone.
-
-**Housekeeping:** this entry pushed the file to 16 entries and `STATE.md` past 60 non-blank lines,
-so Richard's 2026-08-23 entry (#39 self-grading guard) rotated into `docs/session-notes-archive.md`
-and some older `STATE.md` bullets got tightened. Nothing cut, only moved.

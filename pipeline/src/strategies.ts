@@ -398,6 +398,37 @@ export const STRATEGIES: Record<string, StrategyFn> = {
   },
 
   /**
+   * The global extremum of the declared signal, restricted to frames from an
+   * already-located anchor phase onward - never the whole clip, unlike
+   * `global_extremum`. Added for tennis (issue #22): a one-handed backhand's
+   * ready stance often already holds the racket with some arm extension
+   * (unlike a forehand's close-to-body ready position), so an unrestricted
+   * global search for the most-extended frame can land on an early setup
+   * wobble instead of the true contact that comes later. Measured on
+   * real-clip-tennis-backhand-federer-a: `armExtension`'s unrestricted max is
+   * at frame 10, inside the ready window, 60+ frames before the visually
+   * confirmed contact. Restricting the search to start at `backswingTop`
+   * rules this out by construction - contact cannot precede the backswing
+   * that leads into it.
+   *
+   * Deliberately a search, not a walk: unlike `nearest_local_extremum_*`,
+   * this does not stop at the first reversal, because the failure mode here
+   * is the opposite one - an early spurious extremum, not an unrelated
+   * distant one. The whole remaining clip is searched, same as
+   * `global_extremum`, just with an earlier start.
+   */
+  global_extremum_after: (args) => {
+    const { signalOf, idxs, params } = args;
+    const isMoreExtreme = comparatorFor('global_extremum_after', params.extremum);
+    const start = anchorFrame('global_extremum_after', args);
+    const pos = idxs.indexOf(start);
+    const searchIdxs = pos === -1 ? idxs : idxs.slice(pos);
+    let best = searchIdxs[0]!;
+    for (const i of searchIdxs) if (isMoreExtreme(signalOf(i), signalOf(best))) best = i;
+    return best;
+  },
+
+  /**
    * A fixed time offset after an anchor phase, clamped to the last detected
    * frame. The only strategy that is time-based rather than shape-based, so
    * the only one sensitive to playback rate.

@@ -74,3 +74,29 @@ export function wristYImage(image: Landmark[], side: Side): number {
   const idx = side === 'right' ? L.RIGHT_WRIST : L.LEFT_WRIST;
   return image[idx][1];
 }
+
+/**
+ * World-space straight-line distance from the working wrist to the working
+ * shoulder - how far the arm has reached away from the torso, regardless of
+ * which direction. Added for tennis (issue #22): a forehand/backhand's
+ * contact point is NOT reliably a local extremum of wristYImage (measured on
+ * real-clip-forehand-dimitrov-rep1 - the wrist rises to a genuine peak at
+ * the top of the backswing, then descends *monotonically* through contact,
+ * follow-through and recovery, with no local reversal to search for) nor of
+ * elbowAngle alone (a loopy backswing can hold the arm nearly as extended as
+ * contact does, producing an earlier, smaller local peak that a
+ * nearest-extremum walk commits to and never re-extends past - the exact
+ * "commit to the first reversal" property that makes that walk correct for
+ * basketball/golf makes it wrong here). Distance from the shoulder is
+ * clean on the same clip: it rises monotonically from ready, peaks sharply
+ * and singularly near contact (measured: 0.359 at ready -> 0.516 at the
+ * peak -> 0.450 by recovery), because the arm is reaching AWAY from the body
+ * specifically to meet the ball, not merely straightening. Timing-only
+ * (never a reported metric) - so unlike a reported metric it does not need
+ * to be a ratio for athlete-size invariance; only the FRAME of its extremum
+ * is used, never its value.
+ */
+export function armExtension(world: WorldLandmark[], side: Side): number {
+  const [s, w] = side === 'right' ? [L.RIGHT_SHOULDER, L.RIGHT_WRIST] : [L.LEFT_SHOULDER, L.LEFT_WRIST];
+  return norm(sub(world[w], world[s]));
+}

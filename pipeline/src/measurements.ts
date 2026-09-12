@@ -1,4 +1,4 @@
-import { elbowAngle, kneeAngle, elbowFlare, stanceWidthRatio, wristYImage } from './angles';
+import { elbowAngle, kneeAngle, elbowFlare, stanceWidthRatio, wristYImage, armExtension } from './angles';
 import { minVisibility } from './features';
 import * as L from './landmarks';
 import type { Landmark, Side, WorldLandmark } from './types';
@@ -50,6 +50,7 @@ export const MEASUREMENTS: Record<string, MeasurementFn> = {
   elbowFlare: ({ world, side }) => elbowFlare(world, side),
   stanceWidthRatio: ({ world }) => stanceWidthRatio(world),
   wristYImage: ({ image, side }) => wristYImage(image, side),
+  armExtension: ({ world, side }) => armExtension(world, side),
   armVisibility: ({ image, side }) => minVisibility(image, armIdxs(side)),
   legVisibility: ({ image, side }) => minVisibility(image, legIdxs(side)),
   stanceVisibility: ({ image }) =>

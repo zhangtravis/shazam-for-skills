@@ -6,6 +6,67 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-05 — Travis (agent): coachWorker was deleting the stills mocapWorker needed
+
+Both workers were logging `Object not found` for every phase of a golf attempt, and the attempt
+finished with no stills at all.
+
+**The two workers were fighting over the same four JPEGs, and one of them deletes.**
+
+- `render_stills_jobs` (mocapWorker) is enqueued by `POST /v1/attempts/:id/submit` — after the
+  phone's four PUTs resolve.
+- `evaluate_jobs` (coachWorker) is enqueued by `POST /v1/attempts/:id/submit-extraction` — the
+  route that *hands the app the upload URLs*. It is queued before the phone uploads a byte.
+
+coachWorker then deleted all four raw stills once it marked the attempt complete. From the pgmq
+archive tables for clip `0163728f`:
+
+| time (UTC) | event |
+|---|---|
+| 01:10:37.742 | `evaluate_jobs` enqueued |
+| 01:10:39.874 | `render_stills_jobs` enqueued — so all four stills had uploaded by now |
+| 01:10:40.860 | coachWorker finished and deleted all four |
+| 01:10:42.912 | mocapWorker ran, empty prefix, rendered nothing |
+
+**This got worse the faster coaching ran.** The 2026-09-01 and 2026-09-02 attempts rendered fine
+only because a real Claude call took 11s and mocapWorker slipped in first. `COACH_STUB=1` cuts
+coaching to 3s, so the stub breaks it every time — the stub did not cause the bug, it exposed one
+that had been there since ADR 0015.
+
+The same ordering also means **coachWorker's pass-2 flaw-callout render has never once had a still
+to draw on**, on any attempt ever processed. Invisible, because a phase with no still is
+legitimately skipped — a total miss looked identical to a clip with no detected key frames.
+
+Fixed ([ADR 0017](decisions/0017-no-worker-deletes-raw-attempt-stills.md)):
+
+- **coachWorker no longer deletes raw stills.** Neither worker can see whether the other has run,
+  so neither may delete. Cleanup moves to a sweep — **issue #43**, not built.
+- **coachWorker waits for the stills** instead of assuming them: `downloadRawStills` retries each
+  phase for up to 30s, 1s apart. It overlaps the Claude call (the promise is started before
+  `generateFeedback`), so a healthy attempt pays nothing and the worst case stays inside the 60s
+  visibility timeout.
+- mocapWorker untouched — its job is only queued once the uploads are done.
+
+Also: the session screen now renders the processing bar **above** the skill picker, so an arriving
+user sees "is it working?" answered before anything else (`app/app/session.tsx`).
+
+**What this means for you:** if you have a worker running, restart it — an old coachWorker process
+will keep deleting stills out from under the new one. `attempt-stills` now grows unbounded (about
+four small JPEGs an attempt) until #43 lands; that is deliberate, not an oversight. And if you
+have ever wondered why the flaw-callout arrows never showed up on an attempt still, this is why —
+though whether they show up *now* is unverified, since it needs a real device run.
+
+Verified: `npm test --workspace workers` → 19 passed (two new tests: never deletes, and a still
+that arrives late is still picked up), `npm test --workspace pipeline` → 237, `npm test
+--workspace app` → 47, `npm run check-state --workspace scripts`. Not verified: anything on a
+phone.
+
+**Housekeeping:** this entry pushed the file to 16 entries and `STATE.md` past 60 non-blank lines,
+so Richard's 2026-08-23 entry (#39 self-grading guard) rotated into `docs/session-notes-archive.md`
+and some older `STATE.md` bullets got tightened. Nothing cut, only moved.
+
+---
+
 ## 2026-09-01 — Travis (agent): the history list is 9 round trips now, flat
 
 Follow-on from the statement-timeout fix below, which stopped the 500 but left

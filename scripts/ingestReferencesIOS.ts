@@ -128,12 +128,25 @@ async function main() {
     console.log(`  ${name} -> ${label}`);
 
     try {
+      // A video_clips row alone does NOT mean this clip is done: uploading
+      // and extracting are two separate steps below, and a clip that
+      // uploaded successfully but then failed extraction (a transient
+      // Simulator/build failure, say) used to look identical here to one
+      // that finished cleanly - getVideoClipByLabel found the row either
+      // way, so a retry silently archived the source file having never
+      // created its pose_extractions row at all. Requiring BOTH is what
+      // makes "left in the inbox for a retry" (the failure path below)
+      // actually retryable rather than a one-shot dedup trap.
       const existing = await store.getVideoClipByLabel(SKILL_ID, label);
-      if (existing && !REEXTRACT) {
-        console.log(`    already ingested (video_clips.id=${existing.id}) - archiving`);
+      const existingExtraction = existing ? await store.getLatestPoseExtraction(existing.id) : null;
+      if (existing && existingExtraction && !REEXTRACT) {
+        console.log(`    already ingested (video_clips.id=${existing.id}, pose_extractions.id=${existingExtraction.id}) - archiving`);
         archive(mp4Path, txtFiles);
         skipped++;
         continue;
+      }
+      if (existing && !existingExtraction) {
+        console.log(`    video_clips.id=${existing.id} exists but has no pose_extractions row yet - resuming extraction`);
       }
 
       const promptText = findPrompt(mp4Path, txtFiles);

@@ -1,0 +1,153 @@
+{
+  "id": "tennis-forehand",
+  "name": "Tennis forehand groundstroke",
+  "estimator": "body",
+  "referenceView": "sagittal",
+  "laterality": {
+    "model": "dominant_limb",
+    "limbSet": "arms",
+    "signal": "excursion",
+    "landmark": "wrist"
+  },
+  "frameSignals": [
+    {
+      "name": "wristHeight",
+      "fn": "wristYImage"
+    },
+    {
+      "name": "armExtension",
+      "fn": "armExtension"
+    },
+    {
+      "name": "elbowAngle",
+      "fn": "elbowAngle"
+    },
+    {
+      "name": "elbowFlare",
+      "fn": "elbowFlare"
+    },
+    {
+      "name": "kneeAngle",
+      "fn": "kneeAngle"
+    },
+    {
+      "name": "stanceWidthRatio",
+      "fn": "stanceWidthRatio"
+    },
+    {
+      "name": "armVisibility",
+      "fn": "armVisibility"
+    },
+    {
+      "name": "legVisibility",
+      "fn": "legVisibility"
+    },
+    {
+      "name": "stanceVisibility",
+      "fn": "stanceVisibility"
+    }
+  ],
+  "phases": [
+    {
+      "name": "ready",
+      "strategy": "initial_plateau",
+      "params": {
+        "signal": "wristHeight",
+        "tolerance": 0.06,
+        "window": 13
+      }
+    },
+    {
+      "name": "backswingTop",
+      "strategy": "nearest_local_extremum_forward",
+      "params": {
+        "signal": "wristHeight",
+        "from": "ready",
+        "extremum": "min",
+        "window": 13
+      }
+    },
+    {
+      "name": "contact",
+      "strategy": "global_extremum_after",
+      "params": {
+        "signal": "armExtension",
+        "extremum": "max",
+        "from": "backswingTop"
+      }
+    },
+    {
+      "name": "finish",
+      "strategy": "fixed_offset_after",
+      "params": {
+        "from": "contact",
+        "seconds": 0.2
+      }
+    }
+  ],
+  "phaseOrder": [
+    "ready",
+    "backswingTop",
+    "contact",
+    "finish"
+  ],
+  "metrics": [
+    {
+      "name": "elbowAngleAtContact",
+      "label": "Elbow extension at contact",
+      "unit": "deg",
+      "whyItMatters": "A forehand transfers speed into the ball through a lengthening arm - an elbow that is still noticeably bent at contact is absorbing power rather than delivering it, and usually means contact is being made too close to the body.",
+      "phase": "contact",
+      "signal": "elbowAngle",
+      "visibility": "armVisibility",
+      "tolerance": {
+        "tolerance": 8,
+        "ceiling": 20,
+        "min": 0,
+        "max": 180
+      }
+    },
+    {
+      "name": "stanceWidthAtReady",
+      "label": "Stance width at ready",
+      "unit": "ratio",
+      "whyItMatters": "A stance that is too narrow at the start of the swing leaves no stable base to rotate the hips and shoulders against, so power has to come from the arm instead of the legs and core.",
+      "phase": "ready",
+      "signal": "stanceWidthRatio",
+      "visibility": "stanceVisibility",
+      "tolerance": {
+        "tolerance": 0.5,
+        "ceiling": 1.0,
+        "min": 0
+      }
+    }
+  ],
+  "alignmentSignal": [
+    "wristHeight",
+    "elbowAngle"
+  ],
+  "instructions": [
+    "Film from a side-on or three-quarter angle, camera at about chest height, far enough back that the whole body and a fully extended racket stay in frame throughout the swing.",
+    "One forehand per clip. Start the clip with the player already in a still ready position, racket in front of the body, before any backswing begins.",
+    "Keep the player roughly in one place in the frame - a groundstroke hit while running across the court will trip the pipeline's degenerate-motion checks, which assume the athlete stays put.",
+    "Right-handed and left-handed players are both supported - the working arm is resolved per clip, not assumed."
+  ],
+  "drillCatalog": [
+    {
+      "name": "Wall extension drill",
+      "why": "Trains the arm to keep lengthening through the ball instead of stopping the swing early, which is what a bent elbow at contact usually means.",
+      "how": "Stand an arm's length plus a racket length from a wall, shadow-swing at half speed and freeze at the point you'd normally make contact. Check your elbow is nearly straight and your racket face is flat against an imaginary ball. 15 reps.",
+      "fixes": [
+        "elbowAngleAtContact"
+      ]
+    },
+    {
+      "name": "Wide-stance shadow swings",
+      "why": "Gives the hips and shoulders a stable base to rotate against instead of relying on the arm for power.",
+      "how": "Set your feet outside shoulder width before every shadow swing. Rotate hips and shoulders together, feeling your weight load onto the back leg and transfer forward. 20 reps.",
+      "fixes": [
+        "stanceWidthAtReady"
+      ]
+    }
+  ]
+}

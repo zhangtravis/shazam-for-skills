@@ -36,18 +36,18 @@ Full detail: `SESSION-NOTES.md`'s newest entry.
 - `npm run hosted-acceptance --workspace scripts` → **11/11** (pre-branch): health, 401s, session isolation, a fixture completing with `source: claude`, extraction reuse.
 - **Queue access needs no dashboard toggle** ([ADR 0019](docs/decisions/0019-queue-access-without-postgrest-schema-exposure.md)); `.claude/hooks/guard-config-push.sh` refuses a blind `supabase config push`.
 - **Offline verification passes** (`docs/DEPLOYMENT.md`): Deno bundle check plus `verifyHostingDatabase.mjs` in disposable Postgres.
-- **Tests:** pipeline 256 · app 165 · scripts 106 (excl. `rlsIsolation`) · api 52 · coach 58 · skill-registry 39 · supabase-client 35 · workers 20 · reference-bands 14.
+- **Tests:** pipeline 270 · app 165 · scripts 106 (excl. `rlsIsolation`) · api 52 · coach 58 ·
+  skill-registry 39 · supabase-client 35 · workers 20 · reference-bands 14.
 - **App keeps phone-side extraction and both overlay passes**; web reviewed to 320px; old render
   worker deleted, **pending-still recovery remains**.
+- **tennis-forehand (#22) real, proven end to end** (5 clips real-iOS-ingested, live Claude coaching, basketball regression clean) — **backhand's `contact` phase doesn't work yet.** SESSION-NOTES.md.
 
 ## Not built yet
 
-Apple/Google sign-in · account recovery/linking · real Realtime push (app polls) · Android pose
-extractor (stub) · tennis · stance_handedness laterality · remembering skill selection.
+Apple/Google sign-in · account recovery/linking · real Realtime push · Android pose extractor · tennis backhand/serve · stance_handedness laterality · skill-selection memory.
 
 ## In flight
 
-- **Tennis is next (#22)** — 20 stroke clips in `scripts/harvest-clips/` UNREVIEWED.
 - **finishHold deferred** from golf's metrics (no ground truth for dropMargin); **GPU delegate
   unresolved** — CPU parity proven, Simulator GPU crashes.
 
