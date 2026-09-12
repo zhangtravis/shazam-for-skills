@@ -7,6 +7,79 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-11 — Richard (agent): real device testing unblocked; a real perf bug fixed; first UI feedback pass
+
+**TL;DR:** Same day as the entry below, different thread - Richard tried actually using the app
+on a real iPhone with demo videos after pulling Travis's changes, and hit three real blockers in
+a row. All three are fixed. Then he gave a first round of UI/UX feedback; one skill-agnostic copy
+bug and one real performance bug are fixed from that, the rest (visual "feel") is still open.
+
+**1. `eas build` 403ing on Apple auth.** Root cause was NOT this repo - `eas-cli` was 2 major
+versions behind (22.0.0, now 24.3.0) and, more specifically, `~/.app-store/auth/`'s cached Apple
+Developer Portal session for `popcorn20020806@gmail.com` (the account with the actual Apple
+Developer membership) was 19 days stale. Cleared it so `eas-cli` does a clean login instead of
+reusing it. This is local machine state, not something a `git pull` fixes for you if you hit the
+same thing - if `eas build` 403s on "Logging in..." for you too, check `eas --version` and
+consider clearing your own `~/.app-store/auth/<your-apple-id>/cookie`.
+
+**2. Uploads timing out with `fetch failed: ... request timed out`.** `app/.env` had
+`EXPO_PUBLIC_API_URL` pointing at a literal LAN IP (`192.168.0.167`) left over from a previous
+network - this Mac's real IP had since changed, and nothing was even listening on that port
+locally any more. Pointed it at the hosted API instead (`https://oshmuikxslystkvdomff.supabase.co
+/functions/v1/api`, `EXPO_PUBLIC_API_AUTH=anonymous`) - the same config already proven end-to-end
+in the entry below. **Also local-machine state, not a repo fix** - if you hit this, check
+`ipconfig getifaddr en0` against whatever's in your own `app/.env`, or just use the hosted URL.
+
+**3. `expo-secure-store` wasn't actually installed** despite being a real dependency in
+`app/package.json` - `npm install` at the repo root wasn't re-run after the last pull. Ran it;
+`package-lock.json` picked up the change (committed with the perf fix below, not separately).
+
+**What changed in the repo, from first UI feedback:**
+
+- `app/lib/clipDuration.ts`'s too-long-clip message said "just the swing" - not skill-agnostic
+  (a tennis or golf attempt got basketball-shaped copy). Now "just your attempt", matching the
+  app's existing voice elsewhere.
+- **Real perf bug, not a guess: attempt overlay stills were PNG, should always have been JPEG.**
+  Every rendered still (base skeleton + flaw callout) is a fully opaque flattened composite -
+  `format.opaque = true` on the Swift side, zero transparency anywhere - so PNG's lossless
+  encoding was paying 5-10x the bytes for nothing, on both the phone's upload and the results
+  screen's download of the same image. This is likely a meaningful chunk of "upload and feedback
+  loading take too long." Changed together, to keep the "one geometry, two rasterizers" contract
+  pipeline/src/overlay.ts documents: `OverlayRenderer.swift` (`pngData` → `jpegData(quality:
+  0.9)`), `scripts/renderAnnotatedFrame.ts` (the node-canvas mirror used for reference clips,
+  same quality), and `supabase-client/src/paths.ts`'s `renderedFramePath` (`.png` → `.jpg`).
+  **Needs a new EAS build to take effect** - it's a native Swift change, a JS reload won't do it.
+  Pre-existing `.png` objects in `rendered-frames` are now orphaned, not migrated - fine, this is
+  pre-launch test data, not real users.
+- Did **not** chase every possible perf win - Richard explicitly asked for low-hanging fruit only,
+  not a deep pass. Didn't profile the landmarks-JSON upload size, the on-device MediaPipe
+  inference time, or the results-screen fetch waterfall - any of those could still be worth a
+  look if the JPEG change alone doesn't feel like enough.
+- The "reloading" banner Richard saw repeatedly during upload almost certainly is **not** app
+  code - grepped the whole app for "reload" and any banner/toast component and found nothing that
+  produces that text. Best-evidence guess: Expo/Metro's own dev-client reload indicator,
+  triggered by the Metro websocket connection getting disrupted by the phone's heavy local
+  CPU/network load during on-device extraction + upload. Should not appear at all in a real
+  TestFlight/production build (no Metro attached) - worth confirming next time one exists.
+- **Not started:** the bigger "make it feel like Snapchat, not a B2B dashboard" ask. That's a real
+  design-direction conversation (colors, motion, copy voice, information density), not a bug fix -
+  flagged, not attempted blind.
+
+**What this means for you:** rebuild on EAS before judging the perf fix - it won't show up on a
+device still running the last build. If `eas build` or a real-device upload ever 403s/times out
+for you the way it did for Richard, it's almost certainly your machine's stale `~/.app-store/auth`
+cookie or `app/.env`'s IP, not a new repo bug - check those first. The Snapchat-feel UI work is
+still fully open; nothing in this entry moves that forward.
+
+Gates run before this push: `npm test --workspace pipeline` (256 passed), `npm test --workspace
+app` (165 passed), `npm test --workspace api`/`supabase-client`/`workers`/`scripts` (all passing
+except the pre-existing, documented `rlsIsolation.test.ts` env gap), `npm run check-state
+--workspace scripts`.
+
+---
+
+---
+
 ## 2026-09-11 — Richard (agent): reference-clip curation fixes; #39/#40/#41 re-scoped
 
 **TL;DR:** Worked through Travis's wrap-up punch list. Two real bugs found and fixed (basketball's
@@ -853,59 +926,3 @@ phone.
 **Housekeeping:** this entry pushed the file to 16 entries and `STATE.md` past 60 non-blank lines,
 so Richard's 2026-08-23 entry (#39 self-grading guard) rotated into `docs/session-notes-archive.md`
 and some older `STATE.md` bullets got tightened. Nothing cut, only moved.
-
----
-
----
-
-## 2026-09-01 — Travis (agent): the history list is 9 round trips now, flat
-
-Follow-on from the statement-timeout fix below, which stopped the 500 but left
-`GET /v1/attempts?skill=…&limit=50` at ~4s and **176 Supabase round trips for 21 attempts**.
-
-Now **9 round trips, 1.3s — and the same 9 whether one attempt comes back or thirty.**
-
-| | before | after |
-|---|---|---|
-| golf (6 attempts) | 2752ms | **1166ms** |
-| basketball (21 attempts) | 4064ms, 176 trips | **1290ms, 9 trips** |
-
-Three separate N+1s, all gone:
-
-1. **110 `createSignedUrl` calls** — one per still, five per attempt. Supabase Storage has a plural
-   `createSignedUrls`, which signs every path in one request and, verified against real storage,
-   reports a missing object **per item** rather than failing the whole call. That last part is what
-   made batching safe: an undetected key frame has no rendered still, and "Not detected" has to stay
-   a normal outcome rather than becoming a 500. `stillUrlsFor` is now a one-item wrapper over
-   `stillUrlsForMany`, so the batched and single paths cannot drift.
-2. **21 `getPoseExtractionSummaryById` calls** — fetching an extraction *purely to read its
-   `clip_id`*, which the list query's own join already returned. `listAttemptEvaluationsForSkill`
-   now surfaces `clipId` on each row (`AttemptEvaluationWithClip`) and the lookups are gone
-   entirely, not batched.
-3. **21 clip + 21 extraction lookups** — `getVideoClipsByIds` and
-   `getLatestPoseExtractionSummariesForClips`, one query each. The latter dedupes newest-per-clip
-   client-side, same as `getLatestPoseExtractionsForSkill` already did, and can afford to fetch
-   every row because the summary projection excludes `landmarks`.
-
-`buildAttemptView` split into a fetching half and a pure `assembleAttemptView`, so the list builds
-rows from batched data and the single-attempt route from individual reads, with one definition of
-what an attempt row IS.
-
-**Verified two ways.** A call-count test (`costs a bounded number of round trips no matter how many
-attempts come back`) asserts 1 attempt and 30 issue identical call counts, and zero per-attempt
-lookups — a count assertion, not a timing one, because timing against mocks measures nothing and
-timing against Supabase flakes. And against the real database, every still every attempt reports
-was cross-checked one-by-one against storage: **84 objects, 0 mismatches.**
-
-**What this means for you:** if you add a field to an attempt row, add it in
-`assembleAttemptView` — both endpoints go through it. If you need a new per-attempt lookup in the
-list, batch it, or the round-trip test fails, which is the point of it.
-
-Verified: `pipeline` 237, `api` 29 (+1), `supabase-client` 18 (+6), `workers` 18, `app` 47,
-`scripts` 43, `coach` 40, `skill-registry` 32, `reference-bands` 14. `tsc` clean across `api`
-(bar the pre-existing `attempts.test.ts:13`), `supabase-client`, `workers`, `app`, `devtools/review`.
-
----
-
----
-

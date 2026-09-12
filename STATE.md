@@ -1,6 +1,6 @@
 # STATE — read this first
 
-**Last updated:** 2026-09-11, reference-clip curation fixes + issue re-scoping on `main`.
+**Last updated:** 2026-09-11, real device testing unblocked (EAS auth + a real perf bug fixed).
 Full detail: `SESSION-NOTES.md`'s newest entry.
 
 ## Works today
@@ -27,9 +27,10 @@ Full detail: `SESSION-NOTES.md`'s newest entry.
   reference still via `GET /v1/skills/:id/reference-frames`, client-side (`docs/PIPELINE.md` §11).
   Proven on a real iPhone against a **local** `api` + `coach-worker` and the production database;
   not hosted, not seen in a browser.
-- **NOT deployed**: `origin/main` is `7c83428`; hosted `api`/`coach-worker` run pre-branch code.
-  **NOT verified:** browser check (empty `API_ALLOWED_ORIGINS`); coach-call latency (ADR 0012's
-  13-15s baseline unconfirmed); hosted acceptance against this branch.
+- **NOT deployed**: hosted `api`/`coach-worker` may run pre-branch code - not verified this
+  session. **NOT verified:** browser check; coach-call latency (ADR 0012's 13-15s unconfirmed).
+- **Attempt overlay stills are JPEG now, not PNG** - opaque composites, no transparency, PNG was
+  5-10x the bytes for nothing. **Needs a new EAS build** (native Swift) - JS reload won't do it.
 - **The hosted backend is live** on `oshmuikxslystkvdomff`: `api` + `coach-worker`, migrations
   through `20260911034212`, `coach-worker-recovery` cron on — pre-branch code. `docs/DEPLOYMENT.md`.
 - `npm run hosted-acceptance --workspace scripts` → **11/11** (pre-branch): health, 401s, session isolation, a fixture completing with `source: claude`, extraction reuse.
@@ -52,10 +53,10 @@ extractor (stub) · tennis · stance_handedness laterality · remembering skill 
 
 ## Blocked / needs a human
 
-- **Three device checks remain (#8):** camera path, SecureStore across a cold start, overlay
-  appearance — the proven run was a library pick. Rebuild on EAS, never locally (Swift 6.2 vs
-  Xcode 16.2); EAS builds **committed** code. A dev client reads `extra` from the Metro manifest,
-  so `app/.env` picks the API at `expo start --dev-client` time.
+- **Three device checks remain (#8):** camera path, SecureStore cold start, overlay appearance -
+  proven run was a library pick. Rebuild on EAS, never locally; builds **committed** code. EAS
+  Apple auth was 403ing on a stale cached login - cleared, `eas-cli` → 24.3.0, unblocked.
+  `app/.env`'s `EXPO_PUBLIC_API_URL`: use the hosted URL, not a laptop LAN IP (goes stale).
 - **`expo start --web` cannot reach the hosted API**: `API_ALLOWED_ORIGINS` is empty, so the browser gets no `access-control-allow-origin`. Phones unaffected; RN doesn't enforce CORS.
 - **Hosted load is unmeasured** — no 20s clip run on hosted Edge Runtime. `supabase functions
   logs` doesn't exist in CLI 2.111.0; use the dashboard.

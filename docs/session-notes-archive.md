@@ -6,6 +6,58 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-01 — Travis (agent): the history list is 9 round trips now, flat
+
+Follow-on from the statement-timeout fix below, which stopped the 500 but left
+`GET /v1/attempts?skill=…&limit=50` at ~4s and **176 Supabase round trips for 21 attempts**.
+
+Now **9 round trips, 1.3s — and the same 9 whether one attempt comes back or thirty.**
+
+| | before | after |
+|---|---|---|
+| golf (6 attempts) | 2752ms | **1166ms** |
+| basketball (21 attempts) | 4064ms, 176 trips | **1290ms, 9 trips** |
+
+Three separate N+1s, all gone:
+
+1. **110 `createSignedUrl` calls** — one per still, five per attempt. Supabase Storage has a plural
+   `createSignedUrls`, which signs every path in one request and, verified against real storage,
+   reports a missing object **per item** rather than failing the whole call. That last part is what
+   made batching safe: an undetected key frame has no rendered still, and "Not detected" has to stay
+   a normal outcome rather than becoming a 500. `stillUrlsFor` is now a one-item wrapper over
+   `stillUrlsForMany`, so the batched and single paths cannot drift.
+2. **21 `getPoseExtractionSummaryById` calls** — fetching an extraction *purely to read its
+   `clip_id`*, which the list query's own join already returned. `listAttemptEvaluationsForSkill`
+   now surfaces `clipId` on each row (`AttemptEvaluationWithClip`) and the lookups are gone
+   entirely, not batched.
+3. **21 clip + 21 extraction lookups** — `getVideoClipsByIds` and
+   `getLatestPoseExtractionSummariesForClips`, one query each. The latter dedupes newest-per-clip
+   client-side, same as `getLatestPoseExtractionsForSkill` already did, and can afford to fetch
+   every row because the summary projection excludes `landmarks`.
+
+`buildAttemptView` split into a fetching half and a pure `assembleAttemptView`, so the list builds
+rows from batched data and the single-attempt route from individual reads, with one definition of
+what an attempt row IS.
+
+**Verified two ways.** A call-count test (`costs a bounded number of round trips no matter how many
+attempts come back`) asserts 1 attempt and 30 issue identical call counts, and zero per-attempt
+lookups — a count assertion, not a timing one, because timing against mocks measures nothing and
+timing against Supabase flakes. And against the real database, every still every attempt reports
+was cross-checked one-by-one against storage: **84 objects, 0 mismatches.**
+
+**What this means for you:** if you add a field to an attempt row, add it in
+`assembleAttemptView` — both endpoints go through it. If you need a new per-attempt lookup in the
+list, batch it, or the round-trip test fails, which is the point of it.
+
+Verified: `pipeline` 237, `api` 29 (+1), `supabase-client` 18 (+6), `workers` 18, `app` 47,
+`scripts` 43, `coach` 40, `skill-registry` 32, `reference-bands` 14. `tsc` clean across `api`
+(bar the pre-existing `attempts.test.ts:13`), `supabase-client`, `workers`, `app`, `devtools/review`.
+
+---
+
+---
+
+
 ## 2026-09-01 — Travis (agent): the history list 500'd on a Postgres statement timeout
 
 `GET /v1/attempts?skill=golf-iron-swing&limit=50` died with
