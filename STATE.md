@@ -39,7 +39,7 @@ Full detail: `SESSION-NOTES.md`'s newest entry.
 - **App keeps phone-side extraction and both overlay passes**; web reviewed to 320px; old render
   worker deleted, **pending-still recovery remains**.
 - **tennis-forehand (#22) real, proven end to end** (5 clips real-iOS-ingested, live Claude coaching, basketball regression clean) — **backhand's `contact` phase doesn't work yet.** SESSION-NOTES.md.
-- **Privacy policy published + real delete-my-data now exists** (`docs/PRIVACY.md`), tested; no in-app button yet (fine for TestFlight, not App Store). SESSION-NOTES.md.
+- **Privacy policy + real delete-my-data, verified live** (`docs/PRIVACY.md`). Redeployed hosted `api`/`coach-worker`; `hostedAcceptance.ts` → **14/14** incl. deleting a real attempt and confirming it's gone. No in-app button yet (fine for TestFlight, not App Store). SESSION-NOTES.md.
 
 ## Not built yet
 

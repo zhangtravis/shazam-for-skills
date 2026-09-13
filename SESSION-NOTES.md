@@ -33,9 +33,13 @@ needing a human, rather than either fixing everything blindly or writing the who
 - `scripts/hostedAcceptance.ts` now ends its run by calling the new route for both its throwaway
   accounts and asserting the owner's attempt is actually gone afterward (`GET /v1/attempts/:id`
   denies, not just omits it from history) - the strongest available proof it deletes for real.
-  **Not yet run against the live hosted project** - it mutates production (real accounts, a real
-  Claude call, now also a real delete), so that's for whoever runs it next with eyes open, same
-  standing rule as every other use of this script.
+  **Run against the live project, with your go-ahead:** redeployed `api`/`coach-worker`
+  (`npm run build-edge --workspace scripts`, the Deno network-double check, then
+  `supabase functions deploy api coach-worker --project-ref oshmuikxslystkvdomff --use-api` -
+  no migration needed, this change touched no schema), then the acceptance script itself →
+  **14/14**, including a real attempt created, deleted, and confirmed gone (`clipsDeleted: 1`,
+  then `GET /v1/attempts/:id` → 404). The original 11 checks still pass unchanged, so this
+  redeploy did not regress anything the last one proved.
 - Tests: `supabase-client` +7 (`test/deleteAllData.test.ts`), `api` +3 (`test/account.test.ts`).
   `npm test --workspace pipeline` (270), `--workspace scripts` (110, excl. `rlsIsolation`),
   `--workspace api` (55), `--workspace supabase-client` (45), `--workspace coach` (58),
