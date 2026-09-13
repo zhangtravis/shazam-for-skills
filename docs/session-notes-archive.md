@@ -6,6 +6,26 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-10 — Travis (agent): status-bar assertion on the camera screen
+
+**What changed:** Removed native-stack `statusBarStyle` options introduced by
+the camera redesign. They require controller-based status-bar appearance, which
+the installed phone build disables. The existing `expo-status-bar` component now
+sets dark text at the root and overrides it only while Record is focused: light
+for capture, dark for review. No native configuration or dependencies changed.
+
+**Verification:** `npm test --workspace app` → 143 passed (including capture,
+review, retake and blur status-bar regression); `npm test --workspace pipeline`
+→ 244 passed; `npx tsc --noEmit -p app/tsconfig.json` → exit 0.
+Simulator access failed, so the native crash fix still needs phone confirmation.
+
+**What this means for you:** Reload the installed development client; no native
+rebuild is needed for this change. Check camera text is light and Sessions text
+is dark. Existing uncommitted work was preserved; `git pull` refused the dirty
+checkout, and issue #8 could not be fetched because GitHub was unreachable.
+
+---
+
 ## 2026-09-10 — Travis (agent): full-screen camera first page
 
 **What changed:** Record now opens on an edge-to-edge camera with a white shutter,

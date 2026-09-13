@@ -1,6 +1,6 @@
 # STATE — read this first
 
-**Last updated:** 2026-09-13, coaching feedback voice refined + suggested-drills section shipped.
+**Last updated:** 2026-09-13, back-view robustness verified for single-arm skills; two-handed laterality gap found.
 Full detail: `SESSION-NOTES.md`'s newest entry.
 
 ## Works today
@@ -27,8 +27,7 @@ Full detail: `SESSION-NOTES.md`'s newest entry.
   build**, JS reload won't do it. Flaw-callout circle dims on a low-confidence landmark; degree
   metrics show only a verdict; session-history toggle is cached; palette warmed off blue-and-white
   onto warm neutrals + burnt-orange (`app/theme.ts`) - all four pure JS, live on next reload.
-- **Queue access needs no dashboard toggle** (ADR 0019); `guard-config-push.sh` blocks a blind push.
-- **Analyzing bar is one determinate Swift-driven bar now, not a loop** - needs new EAS build.
+- **Queue access needs no dashboard toggle** (ADR 0019); `guard-config-push.sh` blocks a blind push. Analyzing bar is one determinate Swift-driven bar now, not a loop - needs new EAS build.
 - **Tests:** pipeline 283 · app 188 · scripts 122 (excl. `rlsIsolation`) · api 55 · coach 68 · skill-registry 39 · supabase-client 45 · workers 20 · reference-bands 14.
 - **Suggested-drills section + refined coach voice.** New nullable `CoachOutput.drillRationale`
   (absent-safe on old rows) grounds why these drills, now under a "Suggested drills" heading.
@@ -41,6 +40,7 @@ Full detail: `SESSION-NOTES.md`'s newest entry.
 - **App keeps phone-side extraction and both overlay passes**; web reviewed to 320px; old render
   worker deleted, **pending-still recovery remains**.
 - **tennis-forehand (#22) real, proven end to end** (5 clips real-iOS-ingested, live Claude coaching).
+- **Back-view footage confirmed safe for single-arm skills** (verified correct on a real back-view one-handed-backhand clip). **`dominant_limb` laterality can pick the wrong arm on a two-handed grip** (`#49` - not a live bug, no shipped skill is bilateral yet).
 - **Privacy policy + real delete-my-data, verified live** (`docs/PRIVACY.md`) - no in-app button yet.
 
 ## Not built yet

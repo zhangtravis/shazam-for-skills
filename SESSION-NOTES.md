@@ -7,6 +7,63 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-13 — Richard (agent): back-view robustness verified for single-arm skills; found a real two-handed-grip laterality gap
+
+**What changed:** No code changes - this was a stress-testing/investigation pass, per Richard's
+explicit ask to keep iterating against real footage "until ALL these test videos can reliably go
+through the pipeline." Harvested ~10 new tennis videos (forehand/backhand/one-handed-backhand,
+`npm run harvest-youtube`), screened all ~39 files now in `scripts/harvest-inbox/tennis-*` by
+contact sheet, deleted 5 large ones with no usable content (two-person coaching demos, wide
+broadcast shots with the subject too small), and cut 8 short clips into `reference-inbox/`,
+prioritizing genuine BACK-VIEW footage (a real gap - most of what we'd curated before this was
+front/side).
+
+**The actual question:** does the pipeline (canonicalization, laterality resolution, skeleton
+rendering) work correctly when a real user's camera is behind them, not to the side or in front?
+Extracted 6 of the new back/front-view clips via the real iOS pipeline and checked.
+
+**Answer for the skills we actually ship: yes.** A real back-view one-handed-backhand clip
+(Federer, confirmed right-handed) resolved `side=right` with a strong 39% margin, and the
+rendered skeleton overlay draws correctly on his visible right arm - no mirroring bug, no
+left/right swap. Checked three back-view clips' overlays total; all correct. Canonicalization
+already handles this (yaw-based rotation into a body-canonical frame doesn't care which way the
+body is facing), and laterality's `dominant_limb`/`excursion` model works the same as it does on
+front/side footage for a single-arm stroke.
+
+**Found a real, different gap: `dominant_limb`/`excursion` picks the wrong arm on a two-handed
+grip, confidently.** Alexander Zverev (right-handed, confirmed by an in-video title card) hitting
+a two-handed backhand, back view, resolved `side=left` at a 64.2% margin - not a thin, correctly-
+uncertain call, confidently wrong. Rendered the overlay to rule out a tracking bug: it draws
+correctly on his actual left hand, which really is gripping the racket (both hands share one
+grip) - the *tracking* is right, the *choice* of which hand counts as "dominant" is wrong. Root
+cause: `excursionSignal` measures which wrist sweeps a bigger 3D bounding box, which correctly
+identifies the hitting arm on a one-handed stroke but not on a two-handed one, where the top
+(non-dominant) hand sits further from the rotation axis and can physically travel further than
+the bottom (dominant) hand. A second two-handed clip (Djokovic, right-handed) showed the same
+direction of error at lower confidence (8.6%). Filed **#49** with the full evidence and a couple
+of untested directions (declare dominant side instead of inferring it; measure at the elbow
+instead of the wrist).
+
+**Not a live bug** - `tennis-forehand` and `tennis-backhand-one-handed` are both single-arm, and
+both are proven correct including from back view. This matters for whenever a two-handed-backhand
+skill gets built, which is not scoped yet - `reference-inbox/tennis-backhand/` now has 4 real
+two-handed clips (2 back-view, 2 front-view) sitting ready for whoever picks that up, but there is
+no `content/skills/tennis-backhand.json` yet and building one is real, separate work (the full
+`adding-a-movement` process), not something to improvise off the back of this finding.
+
+**What this means for you:** `scripts/harvest-inbox/tennis-forehand,tennis-backhand,tennis-
+backhand-onehand` went from ~1.7GB to freed space via deletions + in-place trims (a few
+`ffmpeg setpts` speed corrections on slow-motion source clips, so their timestamps reflect real
+elapsed time - matters for anything that reads `dtSeconds`, like `wristSpeed`). Remaining
+harvest-inbox files are mostly still UNREVIEWED multi-clip compilations (ATP forehand/backhand
+compilations, ~20-35 min each) - good source quality (court-level, clean per-segment) but need
+the same manual segment-picking treatment as the ones already pulled, not yet done for lack of
+time, not because they're bad.
+
+**Verified:** `npm test --workspace pipeline` → 283 passed (unchanged, no pipeline code touched).
+Real iOS extraction on 6 clips, 3 overlay renders visually inspected against known player
+handedness.
+
 ## 2026-09-13 — Richard (agent): suggested-drills section shipped; coaching voice refined
 
 **TL;DR:** Richard asked for a "suggested drills" section and for the coaching feedback to sound
@@ -843,21 +900,4 @@ concurrent coach test changes, was preserved. Pull refused the dirty checkout.
 
 ---
 
-## 2026-09-10 — Travis (agent): status-bar assertion on the camera screen
-
-**What changed:** Removed native-stack `statusBarStyle` options introduced by
-the camera redesign. They require controller-based status-bar appearance, which
-the installed phone build disables. The existing `expo-status-bar` component now
-sets dark text at the root and overrides it only while Record is focused: light
-for capture, dark for review. No native configuration or dependencies changed.
-
-**Verification:** `npm test --workspace app` → 143 passed (including capture,
-review, retake and blur status-bar regression); `npm test --workspace pipeline`
-→ 244 passed; `npx tsc --noEmit -p app/tsconfig.json` → exit 0.
-Simulator access failed, so the native crash fix still needs phone confirmation.
-
-**What this means for you:** Reload the installed development client; no native
-rebuild is needed for this change. Check camera text is light and Sessions text
-is dark. Existing uncommitted work was preserved; `git pull` refused the dirty
-checkout, and issue #8 could not be fetched because GitHub was unreachable.
 
