@@ -160,13 +160,18 @@ export function computePhaseMetrics(
     }
 
     const phaseFrame = phases[m.phase];
-    if (!features[phaseFrame]) {
-      throw new Error(`computePhaseMetrics: phase "${m.phase}" (frame ${phaseFrame}) has no detected landmarks`);
-    }
 
     if (m.baselinePhase) {
+      // Deliberately no bestVisibleFrameNear recovery here (see MetricDecl.
+      // visibility's own doc comment) - a displacement between two named
+      // moments has no single "best nearby frame" to substitute. Currently
+      // safe in practice too: every skill with a baselinePhase metric (golf)
+      // resolves both its phases via idxs-constrained strategies, never
+      // fixed_offset_after, so phases[m.phase]/[m.baselinePhase] are always
+      // an actually-detected frame already - this throw is a real invariant
+      // check, not a live gap, unlike the single-phase case below.
       const baseFrame = phases[m.baselinePhase];
-      if (baseFrame === undefined || !features[baseFrame]) {
+      if (!features[phaseFrame] || baseFrame === undefined || !features[baseFrame]) {
         throw new Error(`computePhaseMetrics: metric "${m.name}" declares baselinePhase "${m.baselinePhase}", which is not a resolved phase with detected landmarks`);
       }
       const delta = features[phaseFrame]!.values[m.signal]! - features[baseFrame]!.values[m.signal]!;
@@ -182,7 +187,18 @@ export function computePhaseMetrics(
       continue;
     }
 
+    // `bestVisibleFrameNear` already treats a null target frame exactly like
+    // a target with the worst possible visibility (see its own doc comment)
+    // and searches outward regardless - so it must run BEFORE any "is this
+    // frame detected" check, not after, or it never gets the chance to do
+    // the one thing it exists for. Only genuinely give up (throw) if the
+    // search comes back empty-handed too - a gap wider than
+    // VISIBILITY_SEARCH_RADIUS around a key phase is a real, rarer failure,
+    // not the common one-frame dropout this search recovers from.
     const idx = bestVisibleFrameNear(features, phaseFrame, m.visibility!);
+    if (!features[idx]) {
+      throw new Error(`computePhaseMetrics: phase "${m.phase}" (frame ${phaseFrame}) has no detected landmarks within ${VISIBILITY_SEARCH_RADIUS} frames`);
+    }
     result[m.name] = { phase: m.phase, value: features[idx]!.values[m.signal] };
   }
 

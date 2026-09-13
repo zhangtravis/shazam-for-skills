@@ -1,4 +1,4 @@
-import { elbowAngle, kneeAngle, elbowFlare, stanceWidthRatio, wristYImage, armExtension } from './angles';
+import { elbowAngle, kneeAngle, elbowFlare, stanceWidthRatio, wristYImage, armExtension, wristSpeed } from './angles';
 import { minVisibility } from './features';
 import * as L from './landmarks';
 import type { Landmark, Side, WorldLandmark } from './types';
@@ -8,6 +8,18 @@ export interface MeasurementArgs {
   image: Landmark[];
   side: Side;
   params: Record<string, string | number>;
+  /** The previous DETECTED frame's world landmarks, or null for the first
+   * detected frame in the clip (or when there is no prior detection to
+   * compare against) - null means "no motion history", not "at frame
+   * zero". Only a velocity-style measurement (wristSpeed) reads this;
+   * every other measurement ignores it, same as `params` for one that
+   * takes no parameters. */
+  prevWorld: WorldLandmark[] | null;
+  /** Elapsed time, in seconds, since `prevWorld` was captured - the TRUE
+   * gap since the last detected frame, not a fixed 1/fps, so a dropped-
+   * detection frame widens this instead of understating it. 0 when
+   * `prevWorld` is null. */
+  dtSeconds: number;
 }
 
 export type MeasurementFn = (args: MeasurementArgs) => number;
@@ -51,6 +63,7 @@ export const MEASUREMENTS: Record<string, MeasurementFn> = {
   stanceWidthRatio: ({ world }) => stanceWidthRatio(world),
   wristYImage: ({ image, side }) => wristYImage(image, side),
   armExtension: ({ world, side }) => armExtension(world, side),
+  wristSpeed: ({ world, side, prevWorld, dtSeconds }) => wristSpeed(prevWorld, world, side, dtSeconds),
   armVisibility: ({ image, side }) => minVisibility(image, armIdxs(side)),
   legVisibility: ({ image, side }) => minVisibility(image, legIdxs(side)),
   stanceVisibility: ({ image }) =>

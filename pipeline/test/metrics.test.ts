@@ -97,9 +97,22 @@ describe('computePhaseMetrics - visibility-gated frame selection', () => {
     expect(metrics.stanceWidthRatio!.value).toBeCloseTo(1.05, 5); // kept frame 5, stance was fine there
   });
 
-  it('throws if the phase frame itself has no detection at all (not just poor visibility)', () => {
-    const features: (FrameFeatures | null)[] = Array.from({ length: 25 }, (_, i) => baseFrame({}, i));
+  it('recovers via the same nearby-frame search when the phase frame itself has no detection at all, not just poor visibility', () => {
+    // A real dropout (motion blur/occlusion), not a bad-visibility frame -
+    // bestVisibleFrameNear must run BEFORE any "is this frame detected" gate,
+    // or a one-frame gap around a fixed_offset_after phase (basketball's
+    // followThrough, tennis's finish - neither is constrained to a detected
+    // index the way every other phase strategy is) fails outright instead of
+    // reading the perfectly good neighbour one frame away.
+    const features: (FrameFeatures | null)[] = Array.from({ length: 25 }, (_, i) => baseFrame({ kneeAngle: 100 + i }, i));
     features[PHASES.dip!] = null;
+    const metrics = computePhaseMetrics(features, PHASES, 24);
+    expect(metrics.kneeBend!.value).toBe(100 + (PHASES.dip! - 1)); // nearest detected frame, one away
+  });
+
+  it('still throws when a gap wider than the search radius swallows the phase frame entirely', () => {
+    const features: (FrameFeatures | null)[] = Array.from({ length: 25 }, (_, i) => baseFrame({ kneeAngle: 100 + i }, i));
+    for (let i = PHASES.dip! - 4; i <= PHASES.dip! + 4; i++) features[i] = null; // wider than VISIBILITY_SEARCH_RADIUS (3) on both sides
     expect(() => computePhaseMetrics(features, PHASES, 24)).toThrow();
   });
 });

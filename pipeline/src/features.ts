@@ -1,4 +1,4 @@
-import type { FrameLandmarks, FrameFeatures, Side, Landmark } from './types';
+import type { FrameLandmarks, FrameFeatures, Side, Landmark, WorldLandmark } from './types';
 import type { SkillDefinition, FrameSignalDecl } from './skill';
 import { resolveMeasurement } from './measurements';
 
@@ -61,15 +61,37 @@ export function extractFeatureSeries(
   side: Side,
   skill: Pick<SkillDefinition, 'frameSignals'> = { frameSignals: PROTECTED_TEST_DEFAULT_FRAME_SIGNALS },
 ): (FrameFeatures | null)[] {
-  return frames.map((fl) => {
-    if (!fl.detected || !fl.world || !fl.image) return null;
+  // Sequential, not `.map`, because a velocity-style measurement (wristSpeed)
+  // needs the previous DETECTED frame's world landmarks and the true elapsed
+  // time since it - which may span more than one array index if a frame in
+  // between went undetected. `prev` tracks the last detection seen so far;
+  // an undetected frame leaves it unchanged, so the NEXT detection compares
+  // against the last real one and dtSeconds widens accordingly, rather than
+  // comparing against a null/missing neighbour or understating the gap.
+  let prev: { world: WorldLandmark[]; timestampMs: number } | null = null;
+  const out: (FrameFeatures | null)[] = [];
+  for (const fl of frames) {
+    if (!fl.detected || !fl.world || !fl.image) {
+      out.push(null);
+      continue;
+    }
 
+    const dtSeconds = prev ? (fl.timestampMs - prev.timestampMs) / 1000 : 0;
     const values: Record<string, number> = {};
     for (const decl of skill.frameSignals) {
       const measure = resolveMeasurement(decl.fn);
-      values[decl.name] = measure({ world: fl.world, image: fl.image, side, params: decl.params ?? {} });
+      values[decl.name] = measure({
+        world: fl.world,
+        image: fl.image,
+        side,
+        params: decl.params ?? {},
+        prevWorld: prev ? prev.world : null,
+        dtSeconds,
+      });
     }
 
-    return { frameIdx: fl.frameIdx, timestampMs: fl.timestampMs, values };
-  });
+    prev = { world: fl.world, timestampMs: fl.timestampMs };
+    out.push({ frameIdx: fl.frameIdx, timestampMs: fl.timestampMs, values });
+  }
+  return out;
 }

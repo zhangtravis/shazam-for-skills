@@ -100,3 +100,34 @@ export function armExtension(world: WorldLandmark[], side: Side): number {
   const [s, w] = side === 'right' ? [L.RIGHT_SHOULDER, L.RIGHT_WRIST] : [L.LEFT_SHOULDER, L.LEFT_WRIST];
   return norm(sub(world[w], world[s]));
 }
+
+/**
+ * World-space speed (meters/second) of the working wrist between the
+ * previous detected frame and this one. `prevWorld === null` (the clip's
+ * first detected frame, or no prior detection to compare against) reads as
+ * "at rest" rather than an error - matching `initial_plateau`'s own
+ * assumption that a clip opens with the athlete still, and avoiding a
+ * spurious speed spike from comparing across an undetected gap that isn't
+ * this function's job to know about (the caller passes the true elapsed
+ * time since the last DETECTED frame, not a fixed 1/fps, precisely so a
+ * dropped-detection gap widens dtSeconds instead of silently shrinking it).
+ *
+ * Added for tennis (issue #22): armExtension's single global max after
+ * backswingTop is contact for a forehand (see armExtension's own doc
+ * comment) but NOT for a one-handed backhand - measured on real clips
+ * (federer-a/b/courtlevel, wawrinka), the backhand's follow-through
+ * extends the arm FURTHER from the shoulder than contact does (the
+ * opposite of forehand's wrap-around finish), so armExtension's max lands
+ * on the held finish, 20-40 frames past the true strike. Wrist speed does
+ * not have this failure mode: contact is where the racket head (and
+ * therefore the wrist driving it) is moving fastest for both stroke
+ * shapes - a real physical event, not a shape that happens to match one
+ * stroke's finish. Verified on the same four backhand clips before this
+ * was adopted - see content/skills/tennis-backhand-one-handed.json's
+ * `contact` phase declaration and docs/PIPELINE.md for the numbers.
+ */
+export function wristSpeed(prevWorld: WorldLandmark[] | null, world: WorldLandmark[], side: Side, dtSeconds: number): number {
+  if (prevWorld === null || dtSeconds <= 0) return 0;
+  const idx = side === 'right' ? L.RIGHT_WRIST : L.LEFT_WRIST;
+  return norm(sub(world[idx], prevWorld[idx])) / dtSeconds;
+}
