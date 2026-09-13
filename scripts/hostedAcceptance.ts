@@ -243,6 +243,30 @@ async function run(baseUrl: string, checks: Check[]): Promise<void> {
     ownerIds.includes(attemptId) && !intruderIds.includes(attemptId) && intruderIds.length === 0,
     `owner ${ownerIds.length} attempts, second session ${intruderIds.length}`,
   ));
+
+  // Delete-my-data (docs/PRIVACY.md), run last and against the owner
+  // session's real attempt above - the strongest available proof it deletes
+  // for real, not just that the route returns 200. The intruder session
+  // (which owns nothing) proves the route itself needs no data to succeed.
+  const intruderDelete = await callApi(baseUrl, '/v1/me/delete-data', { method: 'POST', token: intruder.access_token });
+  checks.push(check(
+    'delete-my-data succeeds with zero owned attempts',
+    intruderDelete.status === 200 && (intruderDelete.body as { clipsDeleted?: number }).clipsDeleted === 0,
+    `${intruderDelete.status} ${JSON.stringify(intruderDelete.body)}`,
+  ));
+  const ownerDelete = await callApi(baseUrl, '/v1/me/delete-data', { method: 'POST', token: owner.access_token });
+  const deleteCount = (ownerDelete.body as { clipsDeleted?: number }).clipsDeleted;
+  checks.push(check(
+    'delete-my-data removes the owner\'s one attempt',
+    ownerDelete.status === 200 && deleteCount === 1,
+    `${ownerDelete.status} clipsDeleted=${deleteCount}`,
+  ));
+  const afterDelete = await callApi(baseUrl, `/v1/attempts/${attemptId}`, { token: owner.access_token });
+  checks.push(check(
+    'the deleted attempt is actually gone, not just unlisted',
+    denied(afterDelete.status),
+    `GET /v1/attempts/:id -> ${afterDelete.status}`,
+  ));
 }
 
 async function main(): Promise<void> {

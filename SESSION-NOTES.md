@@ -7,6 +7,65 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-12 — Richard (agent): privacy policy + real delete-my-data, against a TestFlight-review gap list
+
+**What changed:** Pulled Travis's latest two commits first (`5061178`, `f00e68b` - progress-bar
+and reference-stills work below) - clean fast-forward, no conflicts. Then went through a friend's
+pre-review gap list (7 items) and decided what to actually build versus document versus flag as
+needing a human, rather than either fixing everything blindly or writing the whole list off.
+
+**Built, tested, real:**
+
+- **`docs/PRIVACY.md`** + a published policy (link in that file) - verified every factual claim
+  against the actual code first (video never uploaded - ADR 0015; only measurements reach Claude -
+  `coach/src/prompt.ts`'s own system prompt; anonymous accounts can't be recovered - true, no
+  sign-in exists yet) rather than restating the reviewer's claims on faith.
+- **A real delete-my-data path**, not just a promise in the policy: `SupabaseStore.
+  deleteAllDataForUser()` (`supabase-client/src/SupabaseStore.ts`) deletes every `video_clips` row
+  the caller's verified anonymous session owns (cascading to `pose_extractions`/
+  `attempt_evaluations` via the existing FK) plus their `rendered-frames` stills, and
+  `POST /v1/me/delete-data` (`api/src/routes/account.ts`) exposes it. This was buildable for real,
+  not just a documentation fix - despite `docs/ARCHITECTURE.md` still saying "no auth system
+  exists", real anonymous Supabase Auth + per-account quota (`consume_api_quota`, 20 attempts/60
+  submissions per hour) already shipped since that doc was written, and `video_clips.user_id` IS
+  populated for every hosted attempt. Worth a fresh look next time a doc says something is
+  unbuilt - check the code, not just the doc.
+- `scripts/hostedAcceptance.ts` now ends its run by calling the new route for both its throwaway
+  accounts and asserting the owner's attempt is actually gone afterward (`GET /v1/attempts/:id`
+  denies, not just omits it from history) - the strongest available proof it deletes for real.
+  **Not yet run against the live hosted project** - it mutates production (real accounts, a real
+  Claude call, now also a real delete), so that's for whoever runs it next with eyes open, same
+  standing rule as every other use of this script.
+- Tests: `supabase-client` +7 (`test/deleteAllData.test.ts`), `api` +3 (`test/account.test.ts`).
+  `npm test --workspace pipeline` (270), `--workspace scripts` (110, excl. `rlsIsolation`),
+  `--workspace api` (55), `--workspace supabase-client` (45), `--workspace coach` (58),
+  `--workspace skill-registry` (39), `--workspace workers` (20), `--workspace reference-bands`
+  (18), `--workspace app` (177) all passing. `npm run check-state --workspace scripts` → ok.
+
+**Decided NOT to build, and why - read this before redoing the same analysis:**
+
+- **No in-app "delete my data" button.** The reviewer's own bar for TestFlight is "a support
+  email that handles deletion requests is probably enough," and the app has no settings/account
+  screen at all yet to put a button on. A real App Store submission (not just TestFlight) needs
+  one, per Apple's account-deletion requirement - track that separately, don't treat this session
+  as having closed it.
+- **No crash reporting (Sentry or similar).** TestFlight's own crash reports and screenshot
+  feedback are the accepted tool for a small beta; revisit before a public launch.
+- **Cost/abuse controls beyond the existing quota are a human action, not code:** set a spend
+  limit in the Anthropic console, and check Supabase's anonymous sign-in rate limit (Auth → Rate
+  Limits) before sharing a TestFlight link widely. Anonymous identity alone was never meant to be
+  a signup-abuse control (`docs/DEPLOYMENT.md` already said this) - anyone can mint a fresh
+  account and quota window. Nothing in code closes this; it needs someone with dashboard access.
+- **Hosted load measurement** - still unmeasured, still needs a human to actually run a 20s clip
+  against the hosted Edge Runtime and watch it. The acceptance script above proves correctness,
+  not load, on purpose - they're different questions.
+- **Android** - no action. TestFlight is iOS-only and there is no Android pose extractor; both
+  were already known, documented limitations, not new information from this list.
+
+**What this means for you:** if you're the one sharing the TestFlight link next, do the two
+dashboard checks above first (spend limit, rate limit) - those are the one item on this list that
+is a real, live risk right now and nothing in this session's work protects against it.
+
 ## 2026-09-12 — Travis (agent): analyzing progress bar is one real bar, not a loop
 
 **TL;DR:** The "Analyzing your form" bar on the record screen used to loop: a 180px chunk slid
@@ -834,67 +893,3 @@ success or hosted runtime performance is claimed. Phone testing remains pending.
 
 Unrelated skills-lock.json and .agents/skills/apple-design changes were preserved;
 git pull refused because of those pre-existing edits. No commit or push made.
-
----
-
-## 2026-09-09 (latest) — Travis (agent): the UI redesign is merged into `main`
-
-**TL;DR:** `codex/ui-redesign` (two commits, built in the `/private/tmp/shazam-ui-redesign`
-worktree off `1b1b0ed`) is now merged into `main` alongside the on-device skeleton-overlay work
-that landed in parallel. Nine files were touched by both sides. Four conflicted textually; the
-one that mattered was a file git merged *cleanly* and still broke.
-
-**How the two sides overlapped**
-
-The redesign branched from `1b1b0ed`, before `acf0246`/`60cb21c` moved overlay rendering onto the
-phone (ADR 0018) and deleted `mocapWorker`. So the branch redesigned the same two screens whose
-data flow `main` had just rewritten underneath it.
-
-- `app/app/session.tsx` — conflicted. Took the redesign's whole render tree; `main`'s only change
-  there was a comment correcting "mocapWorker writes extraction" to "submit-extraction writes it
-  synchronously", so that comment is re-applied above the featured card.
-- `app/app/index.tsx` — **merged clean and was wrong.** Both sides edited it, in different hunks,
-  so git had nothing to complain about: `main`'s `savePendingStills` → `renderPhaseOverlays` →
-  upload-a-PNG sequence and the redesign's studio layout, camera flip and framing guide all
-  survived intact. What did not survive was the branch's own screen test.
-- `app/test/screens.test.tsx` (new on the branch) mocks every module that reaches
-  `expo-file-system`, because that package pulls in `expo-modules-core`, which needs a `__DEV__`
-  global that jsdom does not have. `main` then added two more such imports to the screen -
-  `../lib/overlayRender` and `../lib/pendingStills` - which the branch's test had no way to know
-  about. Post-merge it failed with `ReferenceError: __DEV__ is not defined`, and its upload
-  assertion still expected the pre-ADR-0018 behaviour (`file:///frame.jpg`, `image/jpeg`, plus a
-  `submitAttempt` call that no longer exists).
-- Fixed by mocking those two modules the way the file already mocks `upload` and
-  `localVideoStorage`, and by asserting the real merged contract: `renderPhaseOverlays` is called
-  with the attempt id, the pre-move still path and the detected side, and the PNG it returns is
-  what gets uploaded. `resolvePass1Inputs` is stubbed to return the fallback map - the real
-  function is unit-tested in `app/lib/pendingStills.test.ts`, and returning the fallback is
-  exactly what it does when `savePendingStills` persisted nothing, which is the case this test
-  sets up.
-- `app/components/AttemptComparisonCard.tsx`, `app/components/ProcessingBar.tsx`,
-  `app/app/_layout.tsx` — merged clean and correct. The redesign's visuals plus `main`'s
-  `CalloutRenderer` mount and corrected pipeline comments. `_layout.tsx` keeps the redesign's
-  `headerShown: false` on `/session`, since `StudioHeader` is the header now.
-- `STATE.md`, `SESSION-NOTES.md`, `docs/session-notes-archive.md` — conflicted, resolved by hand.
-  The branch's copy of the 2026-08-23 skill-registry-design entry was dropped: `main` had already
-  rotated it into the archive, so keeping it would have duplicated it.
-
-**What this means for you:** the app looks different from top to bottom - shared `StudioHeader`
-navigation, a framed viewfinder with corner guides, a front/back camera button (disabled while
-recording and without permission), an accessible `ProcessingBar` with a `progressbar` role, and a
-phase grid that goes two-up on wide screens. Nothing about the data flow changed: on-device
-extraction, pass-1/pass-2 overlay rendering, the 20-second clip cap and the coaching path are all
-still `main`'s. If you had `app/` open, expect the theme tokens to have moved -
-`colors.telestrator` is still there but the redesign's palette adds `accentSoft`, `improvedSoft`,
-`onInk` and `mutedOnInk`, and `layout.wideBreakpoint` is the new responsive switch. Phone
-rendering of both overlay passes is still device-unverified; a redesign does not change that.
-
-**Verified after the merge:** `npm install` at the root, then `pipeline` 244, `app` 121,
-`scripts` 83, `coach` 40, `supabase-client` 20, `api` 31, `workers` 10, `skill-registry` 32,
-`reference-bands` 14 - all passing. `npx tsc --noEmit -p app/tsconfig.json` → exit 0.
-`npm run check-state --workspace scripts` → ok.
-
-Housekeeping: this entry and the redesign's own entry put the file at 17, so the two oldest
-(2026-08-24 "final review of #11 steps 1-5" and 2026-08-23 "#11 steps 1-5 done") rotated into
-`docs/session-notes-archive.md`. Nothing cut, only moved. The prepend anchor had drifted to the
-middle of the file on `main`; it is back at the top.

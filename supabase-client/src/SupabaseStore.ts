@@ -1,7 +1,8 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { FrameLandmarks, Phases, Side, ToleranceProfile, ContractMetrics, DiffResult } from 'pipeline';
+import type { FrameLandmarks, Phase, Phases, Side, ToleranceProfile, ContractMetrics, DiffResult } from 'pipeline';
 import type { CoachOutput } from 'coach';
 import type { AttemptEvaluationRow, ClipRole, ClipSource, DtwConfidence, ExtractionSource, GenerationMetadata, PoseExtractionRow, ProcessingStatus, ReferenceBandRow, SkillId, VideoClipRow } from './types';
+import { RENDERED_FRAMES_BUCKET, renderedFramePath } from './paths';
 
 export type SupabaseRole = 'anon' | 'service';
 
@@ -704,5 +705,67 @@ export class SupabaseStore {
     }
     const { error: deleteError } = await this.client.storage.deleteBucket(bucket);
     if (deleteError) throw new Error(`deleteBucketEntirely(${bucket}): deleteBucket: ${deleteError.message}`);
+  }
+
+  /**
+   * Permanently deletes every attempt this user owns - `video_clips` rows
+   * (which cascade to `pose_extractions` and `attempt_evaluations`, see
+   * `supabase/migrations/0001_schema.sql`'s `on delete cascade`) plus every
+   * `rendered-frames` still those extractions produced. Backs the
+   * delete-my-data request path - see docs/PRIVACY.md.
+   *
+   * Filtering on `user_id` alone can never touch a reference clip: no
+   * reference row has ever had one set (see docs/ARCHITECTURE.md's data
+   * model - `user_id` is populated only for attempts, by hosted `api/`'s
+   * per-request `SupabaseStore`).
+   *
+   * Storage cleanup is best-effort and runs BEFORE the row delete on
+   * purpose: a stray orphaned still is harmless (unreachable the instant its
+   * extraction row is gone, since `rendered-frames`' own read policy scopes
+   * on the extraction id - see paths.ts), but a storage failure must never
+   * block the row deletion an account-deletion request actually depends on.
+   *
+   * Takes no id argument on purpose, unlike `consumeApiQuota` - this always
+   * acts on `this.userId` (validated as a real UUID at construction, see the
+   * constructor's own check), the same per-request-owner binding
+   * `createVideoClip`/`updateSubmissionFailure` already trust, so a caller
+   * can never pass the wrong id and delete someone else's data by mistake.
+   */
+  async deleteAllDataForUser(): Promise<{ clipsDeleted: number }> {
+    if (!this.userId) throw new Error('deleteAllDataForUser requires an owner');
+    const { data: clips, error: clipsError } = await this.client
+      .from('video_clips')
+      .select('id, skill')
+      .eq('user_id', this.userId);
+    if (clipsError) throw new Error(`deleteAllDataForUser: list clips: ${clipsError.message}`);
+    if (!clips || clips.length === 0) return { clipsDeleted: 0 };
+
+    const clipIds = clips.map((c: { id: string }) => c.id);
+    const skillByClip = new Map(clips.map((c: { id: string; skill: SkillId }) => [c.id, c.skill]));
+
+    const { data: extractions, error: extractionsError } = await this.client
+      .from('pose_extractions')
+      .select('id, clip_id, key_frames')
+      .in('clip_id', clipIds);
+    if (extractionsError) throw new Error(`deleteAllDataForUser: list extractions: ${extractionsError.message}`);
+
+    const stillPaths: string[] = [];
+    for (const ext of (extractions ?? []) as { id: string; clip_id: string; key_frames: Phases | null }[]) {
+      const skill = skillByClip.get(ext.clip_id);
+      if (!skill || !ext.key_frames) continue;
+      for (const phase of Object.keys(ext.key_frames)) {
+        stillPaths.push(renderedFramePath(skill, ext.id, phase as Phase));
+      }
+    }
+    if (stillPaths.length > 0) {
+      const { error: removeError } = await this.client.storage.from(RENDERED_FRAMES_BUCKET).remove(stillPaths);
+      // Logged, not thrown: the rows below are the part of this request that
+      // must succeed. A leftover still is unreachable once its row is gone.
+      if (removeError) console.error(`deleteAllDataForUser: storage cleanup failed for user ${this.userId}: ${removeError.message}`);
+    }
+
+    const { error: deleteError } = await this.client.from('video_clips').delete().eq('user_id', this.userId);
+    if (deleteError) throw new Error(`deleteAllDataForUser: delete clips: ${deleteError.message}`);
+    return { clipsDeleted: clips.length };
   }
 }

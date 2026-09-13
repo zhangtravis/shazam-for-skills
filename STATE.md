@@ -1,6 +1,6 @@
 # STATE — read this first
 
-**Last updated:** 2026-09-12, basketball + golf reference stills re-rendered as `.jpg` (COACH panels showed "Not detected").
+**Last updated:** 2026-09-12, privacy policy + real delete-my-data shipped; pulled Travis's latest (no conflicts).
 Full detail: `SESSION-NOTES.md`'s newest entry.
 
 ## Works today
@@ -28,12 +28,10 @@ Full detail: `SESSION-NOTES.md`'s newest entry.
   hard clip). `hostedAcceptance.ts` → **11/11** post-deploy incl. a real Claude call. Migrations
   re-applied (idempotent no-op, already current). `docs/DEPLOYMENT.md`. **NOT verified:** browser
   check; coach-call latency (ADR 0012's 13-15s unconfirmed); hosted load.
-- **Attempt overlay stills are JPEG, not PNG** (5-10x smaller, no visible loss - opaque composite,
-  no transparency) - **needs a new EAS build** (native Swift), JS reload won't do it. Flaw-callout
-  circle now dims on a low-confidence landmark instead of drawing full-confidence over a guess
-  (pure JS, live on next reload). Degree metrics show only a verdict, never the raw number.
-  Session-history Recent/This-skill toggle is cached (was refetching every tap). Palette warmed
-  off blue-and-white onto warm neutrals + a burnt-orange accent (`app/theme.ts`, token-only).
+- **Attempt overlay stills are JPEG, not PNG** (5-10x smaller, no visible loss) - **needs a new EAS
+  build**, JS reload won't do it. Flaw-callout circle dims on a low-confidence landmark; degree
+  metrics show only a verdict; session-history toggle is cached; palette warmed off blue-and-white
+  onto warm neutrals + burnt-orange (`app/theme.ts`) - all four pure JS, live on next reload.
 - **Queue access needs no dashboard toggle** ([ADR 0019](docs/decisions/0019-queue-access-without-postgrest-schema-exposure.md)); `.claude/hooks/guard-config-push.sh` refuses a blind `supabase config push`.
 - **Offline verification passes** (`docs/DEPLOYMENT.md`): Deno bundle check plus `verifyHostingDatabase.mjs` in disposable Postgres.
 - **Analyzing bar: one determinate bar from real Swift `onExtractProgress`**, not a loop. Tests pass, harness builds; **needs new EAS build**, unseen on device. SESSION-NOTES.md.
@@ -41,6 +39,7 @@ Full detail: `SESSION-NOTES.md`'s newest entry.
 - **App keeps phone-side extraction and both overlay passes**; web reviewed to 320px; old render
   worker deleted, **pending-still recovery remains**.
 - **tennis-forehand (#22) real, proven end to end** (5 clips real-iOS-ingested, live Claude coaching, basketball regression clean) — **backhand's `contact` phase doesn't work yet.** SESSION-NOTES.md.
+- **Privacy policy published + real delete-my-data now exists** (`docs/PRIVACY.md`), tested; no in-app button yet (fine for TestFlight, not App Store). SESSION-NOTES.md.
 
 ## Not built yet
 
@@ -58,8 +57,7 @@ Apple/Google sign-in · account recovery/linking · real Realtime push · Androi
   Apple auth was 403ing on a stale cached login - cleared, `eas-cli` → 24.3.0, unblocked.
   `app/.env`'s `EXPO_PUBLIC_API_URL`: use the hosted URL, not a laptop LAN IP (goes stale).
 - **`expo start --web` cannot reach the hosted API**: `API_ALLOWED_ORIGINS` is empty, so the browser gets no `access-control-allow-origin`. Phones unaffected; RN doesn't enforce CORS.
-- **Hosted load is unmeasured** — no 20s clip run on hosted Edge Runtime. `supabase functions
-  logs` doesn't exist in CLI 2.111.0; use the dashboard.
+- **Hosted load is unmeasured** (`hostedAcceptance.ts` proves correctness, not load; `supabase functions logs` doesn't exist in CLI 2.111.0, use the dashboard). **Before sharing a TestFlight link widely:** set an Anthropic spend limit + check Supabase's anonymous sign-in rate limit (`docs/PRIVACY.md`).
 - **Two reference clips are laterality coin flips (#9):** `woman-right` (0.2% margin — it
   re-analysed from `right` to `left`; `laterality-ground-truth.json` says `right`) and `cfa35e`
   (1.1%). Both now excluded from the band, which is why basketball dropped to 2 clips.
