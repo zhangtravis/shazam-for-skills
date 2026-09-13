@@ -102,6 +102,26 @@ If Wi-Fi is not `en0`, substitute the Mac's Wi-Fi address from System Settings
 in `EXPO_PUBLIC_API_URL`. Allow the development build Local Network access.
 Existing backend environment configuration is required.
 
+## Ship to TestFlight
+
+`eas.json`'s `production` profile targets the hosted API. Its `env` block sets
+`EXPO_PUBLIC_API_URL` and `EXPO_PUBLIC_API_AUTH` because EAS builds on its own
+servers from committed code, and `.env` is gitignored. Without the block, a
+TestFlight build throws `EXPO_PUBLIC_API_URL is not set` on launch. Development
+builds don't need it: Metro on the laptop reads `.env`.
+
+`appVersionSource` is `remote` because `app.config.js` is dynamic, and EAS cannot
+write an incremented `buildNumber` back into it. EAS tracks the build number and
+`autoIncrement` bumps it for every build, which App Store Connect requires.
+
+```sh
+# from app/, after committing
+eas build --profile production --platform ios --auto-submit
+```
+
+App Store Connect processes the upload, then the build appears under TestFlight,
+where internal testers install it through the TestFlight app.
+
 ## UI structure
 
 - `theme.ts` defines color, typography, spacing and responsive layout tokens.

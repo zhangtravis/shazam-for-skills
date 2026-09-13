@@ -1,7 +1,7 @@
 {
   "cli": {
     "version": ">= 21.0.0",
-    "appVersionSource": "local"
+    "appVersionSource": "remote"
   },
   "build": {
     "development": {
@@ -10,6 +10,19 @@
       "ios": {
         "resourceClass": "m-medium"
       }
+    },
+    "production": {
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://oshmuikxslystkvdomff.supabase.co/functions/v1/api",
+        "EXPO_PUBLIC_API_AUTH": "anonymous"
+      },
+      "ios": {
+        "resourceClass": "m-medium"
+      }
     }
+  },
+  "submit": {
+    "production": {}
   }
 }
