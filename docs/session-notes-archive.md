@@ -6,6 +6,39 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-10 — Travis (agent): the app is now called Skill Issue, and it has an icon
+
+**What changed:** The Expo app's display name is `Skill Issue` instead of
+`Shazam for Skills`, and it has a real app icon for the first time — before this it
+shipped Expo's default. The icon is three SVG layers in `app/assets/icon/`: a
+measured limb in telestrator yellow, the reference limb it should have matched
+ghosted 34 degrees behind it, and the joint they pivot on. The gap between limb and
+joint makes the pair read as an exclamation mark. Default, dark, tinted, Android
+adaptive and favicon variants are all rendered from those sources; the rationale and
+the regeneration command are in `app/assets/icon/README.md`.
+
+`StudioHeader` now draws the same mark at 34 px next to a `skill issue` wordmark
+instead of the old three-bar wave, and `app/app/index.tsx`'s footer says the new
+name. Two tests in `app/components/studio.test.tsx` lock the header's
+accessibility label to `app.config.js`'s `name` and check that every icon path the
+config points at exists on disk.
+
+**What this means for you:** Only the display name moved. `slug`, `scheme`,
+`bundleIdentifier` and the Android `package` are all unchanged, so the EAS project
+still resolves, existing development builds still install over each other, and no
+deep link breaks. The repository, the workspaces and the Supabase project keep the
+`shazam-for-skills` name — renaming those is a separate decision nobody has made.
+If you want the icon in an Xcode-native build, feed the three layer SVGs to Icon
+Composer rather than the flattened PNGs.
+
+**Verified:** `npm test --workspace app` → 140 passed (was 138). `npm test
+--workspace pipeline` → 244 passed. `npm run check-state --workspace scripts` → ok.
+Rendered the header at `expo start --web` and read the mark at full size and at
+34 px; the icon was checked at 1024, 180, 60 and 29 px and under the Android circle
+mask.
+
+---
+
 ## 2026-09-09 (latest) — Travis (agent): the UI redesign is merged into `main`
 
 **TL;DR:** `codex/ui-redesign` (two commits, built in the `/private/tmp/shazam-ui-redesign`

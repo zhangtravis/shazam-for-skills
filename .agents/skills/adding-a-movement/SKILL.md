@@ -48,8 +48,14 @@ can and cannot express), `references/vocabulary.md` (what is declarable today),
 Answer all four in writing before touching a file. Each is a hard limit today, not a
 preference (ADR 0016 § Scope of the claim):
 
-1. **Phases defined by position, not speed?** `MeasurementFn` sees exactly one frame - no
-   neighbours, no fps, no frame index. Velocity and acceleration are not expressible.
+1. **Speed IS now expressible, with a caveat.** `MeasurementFn` can see the previous
+   DETECTED frame's world landmarks and the true elapsed time since it (`prevWorld`/
+   `dtSeconds` - added for tennis backhand's `wristSpeed`, issue #22). A differenced
+   velocity signal is much noisier than a position signal, though: `global_extremum_after`
+   now smooths before searching for exactly this reason (measured on real backhand clips -
+   a single-frame landmark-jitter spike in raw wristSpeed exceeded the genuine swing peak).
+   Expect to need a wider smoothing window and more real-clip verification than a
+   position-based signal - do not assume a velocity signal will just work.
 2. **Body landmarks only?** MediaPipe Pose returns 33 body landmarks. No racket, club, bat,
    ball. `estimator: "body"` is the only implemented value.
 3. **One repetition per clip?** `Phases` is `Record<string, number>` - one frame per phase.

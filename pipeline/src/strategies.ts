@@ -416,15 +416,32 @@ export const STRATEGIES: Record<string, StrategyFn> = {
    * is the opposite one - an early spurious extremum, not an unrelated
    * distant one. The whole remaining clip is searched, same as
    * `global_extremum`, just with an earlier start.
+   *
+   * Smooths the signal first (same `smooth()`/`windowFrom` every other
+   * strategy here uses), unlike an earlier version of this function which
+   * searched the raw signal directly - fine for `armExtension` (a spatial
+   * distance, already fairly smooth frame to frame) but wrong for a
+   * velocity-style signal like `wristSpeed` (added for one-handed backhand's
+   * contact, see measurements.ts): differencing two frames' positions
+   * amplifies landmark jitter, so the RAW signal has single-frame spikes
+   * throughout the whole clip - including during quiet, non-swing moments -
+   * that can exceed the genuine swing peak. Measured on
+   * real-clip-tennis-backhand-federer-courtlevel: raw wristSpeed's global
+   * max after backswingTop was a one-frame glitch during an unrelated
+   * recovery step, nowhere near the visually-confirmed contact; smoothed,
+   * the same search lands within a couple of frames of it. Smoothing an
+   * already-smooth signal like armExtension changes nothing material - this
+   * is strictly a robustness improvement, not a per-skill special case.
    */
   global_extremum_after: (args) => {
-    const { signalOf, idxs, params } = args;
+    const { signalMap, idxs, params } = args;
     const isMoreExtreme = comparatorFor('global_extremum_after', params.extremum);
     const start = anchorFrame('global_extremum_after', args);
     const pos = idxs.indexOf(start);
     const searchIdxs = pos === -1 ? idxs : idxs.slice(pos);
+    const smoothed = smooth(signalMap, searchIdxs, windowFrom(params));
     let best = searchIdxs[0]!;
-    for (const i of searchIdxs) if (isMoreExtreme(signalOf(i), signalOf(best))) best = i;
+    for (const i of searchIdxs) if (isMoreExtreme(smoothed.get(i)!, smoothed.get(best)!)) best = i;
     return best;
   },
 

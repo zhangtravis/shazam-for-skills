@@ -2,7 +2,7 @@
   "id": "tennis-backhand-one-handed",
   "name": "Tennis one-handed backhand groundstroke",
   "estimator": "body",
-  "referenceView": "sagittal",
+  "referenceView": "coronal",
   "laterality": {
     "model": "dominant_limb",
     "limbSet": "arms",
@@ -15,8 +15,8 @@
       "fn": "wristYImage"
     },
     {
-      "name": "armExtension",
-      "fn": "armExtension"
+      "name": "wristSpeed",
+      "fn": "wristSpeed"
     },
     {
       "name": "elbowAngle",
@@ -71,7 +71,7 @@
       "name": "contact",
       "strategy": "global_extremum_after",
       "params": {
-        "signal": "armExtension",
+        "signal": "wristSpeed",
         "extremum": "max",
         "from": "backswingTop"
       }
@@ -96,7 +96,7 @@
       "name": "elbowAngleAtContact",
       "label": "Elbow extension at contact",
       "unit": "deg",
-      "whyItMatters": "placeholder",
+      "whyItMatters": "A one-handed backhand relies on a firm, extended arm to transfer the racket's speed into the ball - an elbow that is still noticeably bent at contact absorbs that speed instead, which is what turns a driving groundstroke into a weak, floating shot.",
       "phase": "contact",
       "signal": "elbowAngle",
       "visibility": "armVisibility",
@@ -113,7 +113,11 @@
     "elbowAngle"
   ],
   "instructions": [
-    "placeholder"
+    "One-handed backhand only - a two-handed backhand is a different motion (a second hand sharing the grip changes the arm/racket relationship this skill measures) and is not supported here.",
+    "Film from behind or in front of the player, roughly along the court's length (the way a broadcast tennis camera shoots from behind the baseline) - NOT side-on. This skill's reference clips are all filmed this way (confirmed against their measured camera angle - see SESSION-NOTES.md); a side-on attempt would be compared against a band built from a different camera angle, which reads as form error that isn't real (see issue tracking this class of risk). Camera at about chest height, far enough back that the whole body and a fully extended racket stay in frame throughout the swing.",
+    "One backhand per clip. Start the clip with the player already in a still ready position, racket in front of the body, before any backswing begins.",
+    "Keep the player roughly in one place in the frame - a groundstroke hit while running across the court will trip the pipeline's degenerate-motion checks, which assume the athlete stays put.",
+    "Right-handed and left-handed players are both supported - the working arm is resolved per clip, not assumed."
   ],
   "drillCatalog": []
 }

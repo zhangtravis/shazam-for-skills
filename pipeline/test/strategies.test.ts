@@ -256,14 +256,24 @@ describe('individual strategies on real-clip signals', () => {
     const before = idxs[0]!;
     const maxAfterAnchor = Math.max(...idxs.filter((i) => i >= anchor).map((i) => wristY.get(i)!));
     rigged.set(before, maxAfterAnchor + 1000);
+    // The genuine post-anchor peak is a PLATEAU (9 consecutive frames, at
+    // least as wide as the default smoothing window this strategy now
+    // applies - see its own doc comment on why raw-signal search was wrong
+    // for a noisy velocity-style signal), not a single-frame spike: a
+    // smoothed center frame of a plateau this wide samples only plateau
+    // frames, so the expected answer doesn't depend on smoothing's exact
+    // edge behaviour, only on "restricted to search after the anchor" -
+    // the actual thing this test verifies.
+    const plateauCenter = idxs[Math.floor((idxs.indexOf(anchor) + idxs.length) / 2)]!;
+    const plateauValue = maxAfterAnchor + 500;
+    const plateauStart = idxs.indexOf(plateauCenter) - 4;
+    for (let j = plateauStart; j <= plateauStart + 8; j++) rigged.set(idxs[j]!, plateauValue);
     const found = STRATEGIES.global_extremum_after!({
       ...base, signalMap: rigged, signalOf: (i) => rigged.get(i)!,
       params: { signal: 'wristY', extremum: 'max', from: 'backswingTop' }, resolved: { backswingTop: anchor },
     });
     expect(found).not.toBe(before);
-    let expected = idxs.filter((i) => i >= anchor)[0]!;
-    for (const i of idxs) if (i >= anchor && rigged.get(i)! > rigged.get(expected)!) expected = i;
-    expect(found).toBe(expected);
+    expect(rigged.get(found)).toBe(plateauValue);
   });
 
   it('global_extremum_after throws if its anchor phase has not been located yet', () => {

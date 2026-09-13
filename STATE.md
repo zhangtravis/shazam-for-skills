@@ -1,6 +1,6 @@
 # STATE — read this first
 
-**Last updated:** 2026-09-12, uploads no longer need the screen held open; retry-with-backoff on network calls.
+**Last updated:** 2026-09-12, tennis-backhand-one-handed has a real band; both tennis skills' referenceView fixed.
 Full detail: `SESSION-NOTES.md`'s newest entry.
 
 ## Works today
@@ -35,17 +35,17 @@ Full detail: `SESSION-NOTES.md`'s newest entry.
 - **Queue access needs no dashboard toggle** ([ADR 0019](docs/decisions/0019-queue-access-without-postgrest-schema-exposure.md)); `.claude/hooks/guard-config-push.sh` refuses a blind `supabase config push`.
 - **Offline verification passes** (`docs/DEPLOYMENT.md`): Deno bundle check plus `verifyHostingDatabase.mjs` in disposable Postgres.
 - **Analyzing bar: one determinate bar from real Swift `onExtractProgress`**, not a loop. Tests pass, harness builds; **needs new EAS build**, unseen on device. SESSION-NOTES.md.
-- **Tests:** pipeline 271 · app 187 · scripts 122 (excl. `rlsIsolation`) · api 52 · coach 58 · skill-registry 39 · supabase-client 35 · workers 20 · reference-bands 14.
+- **Tests:** pipeline 283 · app 187 · scripts 122 (excl. `rlsIsolation`) · api 52 · coach 58 · skill-registry 39 · supabase-client 35 · workers 20 · reference-bands 14.
 - **Uploads no longer need the screen held open.** `app/lib/api.ts`/`upload.ts` retry a timeout/5xx/network failure twice before failing; `index.tsx` checkpoints extraction/attempt-creation/still-uploads by video URI so a retry resumes instead of redoing work; Sessions/skill-picker reachable mid-upload. **Not** true OS backgrounding (needs `UIBackgroundModes` + EAS rebuild + device test) - pure JS, unverified on device. SESSION-NOTES.md.
-- **`wristSpeed` measurement added** (pipeline vocabulary, tested) for tennis-backhand's contact detection - `armExtension`'s single max lands on the backhand's held finish, not contact. **Not wired into the skill JSON yet** - Phase 4 of `adding-a-movement` remains.
+- **tennis-backhand-one-handed (#22) has a real band now** (3 clips, `wristSpeed` fixes contact - `armExtension` landed on the held finish). Both tennis skills' `referenceView` was also backwards (declared sagittal, real clips are coronal, `#48`) - fixed, instructions rewritten to match. Contact framing is a real improvement, not frame-perfect - SESSION-NOTES.md.
 - **App keeps phone-side extraction and both overlay passes**; web reviewed to 320px; old render
   worker deleted, **pending-still recovery remains**.
-- **tennis-forehand (#22) real, proven end to end** (5 clips real-iOS-ingested, live Claude coaching, basketball regression clean) — **backhand's `contact` phase doesn't work yet.** SESSION-NOTES.md.
+- **tennis-forehand (#22) real, proven end to end** (5 clips real-iOS-ingested, live Claude coaching, basketball regression clean).
 - **Privacy policy + real delete-my-data, verified live** (`docs/PRIVACY.md`). Redeployed hosted `api`/`coach-worker`; `hostedAcceptance.ts` → **14/14** incl. deleting a real attempt and confirming it's gone. No in-app button yet (fine for TestFlight, not App Store). SESSION-NOTES.md.
 
 ## Not built yet
 
-Apple/Google sign-in · account recovery/linking · real Realtime push · Android pose extractor · tennis backhand/serve · stance_handedness laterality · skill-selection memory.
+Apple/Google sign-in · account recovery/linking · real Realtime push · Android pose extractor · tennis serve · stance_handedness laterality · skill-selection memory.
 
 ## In flight
 
