@@ -6,6 +6,26 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-10 — Travis (agent): full-screen camera first page
+
+**What changed:** Record now opens on an edge-to-edge camera with a white shutter,
+Library and Flip below, skill selection and Sessions above, and framing tips in
+an on-demand modal. The review/processing studio and recording lifecycle remain.
+The native stack switches status-bar contrast between capture and review.
+Apple design guidance informed safe-area placement, readable control surfaces
+and 44-point minimum touch targets. No new native dependencies.
+
+**Verification:** App tests 142/142, pipeline tests 244/244, app TypeScript exit 0.
+No browser was available through the computer-use tool, so visual/device checks
+remain pending; these tests mock native camera behavior.
+
+**What this means for you:** Reload the development client to see the new first
+page. Test live capture, short phones/landscape, large text and safe areas on the
+phone before calling the visual design verified. Issue #8 remains open; this
+session does not satisfy its device acceptance checks. Changes are uncommitted.
+
+---
+
 ## 2026-09-11 — Travis (agent): the backend is deployed, and a phone has used it
 
 **TL;DR:** the hosted backend is real, and a real iPhone completed an attempt on it

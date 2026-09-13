@@ -34,6 +34,13 @@ describe('fallbackCoaching', () => {
     expect(result.progressNote).toBeNull();
   });
 
+  it('names the actual flagged metrics in the drill rationale', () => {
+    const result = fallbackCoaching(groupDiffByPhase(makeDiff(), makeSkill().phaseOrder), makeSkill());
+    // makeDiff() flags elbowAngle, stanceWidthRatio, elbowFlare, releaseElbowExtension, followThroughHold.
+    expect(result.drillRationale).toContain('Elbow angle');
+    expect(result.drillRationale).toContain('Follow-through hold');
+  });
+
   it('handles an all-in-band attempt gracefully', () => {
     const diff = makeDiff();
     const allGood = Object.fromEntries(
@@ -42,6 +49,14 @@ describe('fallbackCoaching', () => {
     const result = fallbackCoaching(groupDiffByPhase(allGood, makeSkill().phaseOrder), makeSkill());
     expect(result.overallFeedback).toMatch(/inside the reference range/i);
     expect(result.drillNames).toHaveLength(2); // still returns a practice plan
+    expect(result.drillRationale).toMatch(/nothing flagged/i);
+  });
+
+  it('never gives a rationale for zero drills', () => {
+    const noDrills = { ...makeSkill(), drills: [] };
+    const result = fallbackCoaching(groupDiffByPhase(makeDiff(), noDrills.phaseOrder), noDrills);
+    expect(result.drillNames).toEqual([]);
+    expect(result.drillRationale).toBeNull();
   });
 
   it('fills every widened field without a model call', () => {

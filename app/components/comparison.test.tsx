@@ -86,11 +86,18 @@ describe('attempt presentation', () => {
     expect(() => render(<AttemptComparisonCard attempt={attempt} skillContent={null} />)).not.toThrow();
     expect(screen.queryByText('Spine tilt at address')).toBeNull();
   });
-  it('renders known drills and skips unresolved names', () => {
-    render(<AttemptComparisonCard attempt={{ ...attempt, coachOutput: { ...attempt.coachOutput!, drillNames: ['Steady head', 'unknown'] } }} skillContent={{ ...content, drillCatalog: [{ name: 'Steady head', why: 'Build consistency.', how: 'Practice slowly.', fixes: [] }] }} />);
-    expect(screen.getByText('Practice drill 1')).toBeTruthy();
+  it('renders known drills under one section heading, and skips unresolved names', () => {
+    render(<AttemptComparisonCard attempt={{ ...attempt, coachOutput: { ...attempt.coachOutput!, drillNames: ['Steady head', 'unknown'], drillRationale: 'Both target head stability.' } }} skillContent={{ ...content, drillCatalog: [{ name: 'Steady head', why: 'Build consistency.', how: 'Practice slowly.', fixes: [] }] }} />);
+    expect(screen.getByText('Suggested drills')).toBeTruthy();
+    expect(screen.getByText('Both target head stability.')).toBeTruthy();
+    expect(screen.getByText('Steady head')).toBeTruthy();
     expect(screen.getByText('Practice slowly.')).toBeTruthy();
     expect(screen.queryByText('unknown')).toBeNull();
+  });
+  it('renders the drills section with no rationale line when the attempt predates it', () => {
+    render(<AttemptComparisonCard attempt={{ ...attempt, coachOutput: { ...attempt.coachOutput!, drillNames: ['Steady head'] } }} skillContent={{ ...content, drillCatalog: [{ name: 'Steady head', why: 'Build consistency.', how: 'Practice slowly.', fixes: [] }] }} />);
+    expect(screen.getByText('Suggested drills')).toBeTruthy();
+    expect(screen.getByText('Steady head')).toBeTruthy();
   });
 });
 

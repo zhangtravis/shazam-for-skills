@@ -264,6 +264,9 @@ export interface CoachOutput {
   perPhaseFeedback: Partial<Record<string, PhaseFeedback>>;
   overallFeedback: string;
   drillNames: string[];
+  /** Absent on any coach_output row written before this field existed -
+   * treat missing exactly like null, never as a rendering error. */
+  drillRationale?: string | null;
   progressNote: string | null;
 }
 

@@ -95,6 +95,12 @@ export interface CoachOutput {
   perPhaseFeedback: Partial<Record<Phase, PhaseFeedback>>;
   overallFeedback: string;
   drillNames: string[];
+  /** 1-2 sentences tying the picked drills to the specific flaws just
+   * described - "why these, why now", not a restatement of the catalog's own
+   * why/how text (which stays static per drill). Null whenever drillNames is
+   * empty; absent on any coach_output row written before this field existed,
+   * which the app must treat identically to null. */
+  drillRationale: string | null;
   progressNote: string | null;
 }
 

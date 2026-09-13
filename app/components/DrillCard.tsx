@@ -2,12 +2,13 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { DrillContent } from '../lib/api';
 import { colors, layout, radii, spacing, type } from '../theme';
 
-// `order` (1-based, "DRILL 01" - coaches say "first drill") is derived from
-// array position where this is rendered, not part of the drill data itself.
-export default function DrillCard({ drill, order }: { drill: DrillContent; order: number }) {
+// No per-card "Practice drill N" label: the section it lives in
+// (AttemptComparisonCard's "Suggested drills") already says what this list
+// is, and repeating that on every card was clutter, not clarity - the
+// drill's own name is the headline here.
+export default function DrillCard({ drill }: { drill: DrillContent }) {
   return (
     <View style={styles.card}>
-      <Text style={type.label}>Practice drill {order}</Text>
       <Text style={styles.name}>{drill.name}</Text>
       <Text style={styles.why}>{drill.why}</Text>
       <Text style={styles.how}>{drill.how}</Text>

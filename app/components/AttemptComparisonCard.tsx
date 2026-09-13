@@ -161,8 +161,15 @@ export default function AttemptComparisonCard({
 
       {drills.length > 0 && (
         <View style={styles.drills}>
-          {drills.map((drill, i) => (
-            <DrillCard key={drill.name} drill={drill} order={i + 1} />
+          <View style={styles.drillsHeading}>
+            <Text style={styles.drillsEyebrow}>Suggested drills</Text>
+            {/* Optional and nullable on CoachOutput - absent on any row written
+                before this field existed, which must render exactly like null,
+                not like a missing-data error. */}
+            {attempt.coachOutput?.drillRationale && <Text style={styles.drillsRationale}>{attempt.coachOutput.drillRationale}</Text>}
+          </View>
+          {drills.map((drill) => (
+            <DrillCard key={drill.name} drill={drill} />
           ))}
         </View>
       )}
@@ -190,6 +197,9 @@ const styles = StyleSheet.create({
   overallText: { ...type.body, fontSize: 17, lineHeight: 28, color: colors.chalk, maxWidth: 850 },
   progressNoteCard: { backgroundColor: colors.improvedSoft, borderRadius: radii.still, padding: spacing.xl, gap: spacing.sm },
   progressNoteEyebrow: { ...type.label, color: colors.improved },
+  drillsHeading: { gap: spacing.xs },
+  drillsEyebrow: { ...type.label, color: colors.accent },
+  drillsRationale: { ...type.body, fontSize: 14, color: colors.slate },
   progressNoteText: { ...type.body, color: colors.chalk },
   drills: { gap: spacing.md },
 });

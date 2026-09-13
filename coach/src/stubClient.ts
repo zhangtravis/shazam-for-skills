@@ -48,10 +48,15 @@ export function createStubCoachClient(): CoachClient {
                   priorityJoint: JOINTS[i % JOINTS.length],
                 })),
                 overallFeedback: '[stub] Placeholder overall feedback. No Claude call was made.',
-                // Absent property (empty catalog) must stay absent: parseResult
+                // Absent together (empty catalog) must stay absent: parseResult
                 // tolerates undefined but rejects any other non-array, and the
-                // real API omits it for a schema that declares no drillNames.
-                ...(drillNames.length > 0 ? { drillNames: drillNames.slice(0, 2) } : {}),
+                // real API omits both for a schema that declares no drillNames.
+                // Paired, not just drillNames alone, because the real schema
+                // requires drillRationale whenever drillNames is present - a
+                // stub missing it would never exercise that pass-through path.
+                ...(drillNames.length > 0
+                  ? { drillNames: drillNames.slice(0, 2), drillRationale: '[stub] Placeholder drill rationale. No Claude call was made.' }
+                  : {}),
                 progressNote: '[stub] Placeholder progress note.',
               },
             },

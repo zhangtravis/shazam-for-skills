@@ -53,6 +53,7 @@ export function makeToolInput(): Record<string, unknown> {
     ],
     overallFeedback: 'Biggest fix: elbow flare at release.',
     drillNames: ['Wall form shooting', 'One-hand form shots'],
+    drillRationale: 'Wall form shooting locks the elbow path first; one-hand shots then prove it holds without the guide hand.',
     progressNote: 'model wrote this unprompted',
   };
 }

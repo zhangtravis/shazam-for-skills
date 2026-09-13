@@ -76,5 +76,23 @@ export function fallbackCoaching(grouped: PhaseDiffGroup[], skill: SkillConfig):
   const padded = [...targeted, ...skill.drills.filter((d) => !targeted.includes(d))];
   const drillNames = padded.slice(0, 2).map((d) => d.name);
 
-  return { source: 'fallback', perPhaseFeedback, overallFeedback, drillNames, progressNote: null };
+  // Same rule as the Claude path: no rationale for no drills. Otherwise names
+  // what's actually flagged rather than a generic "these will help" - there is
+  // no model here to write it, but there is no reason for the deterministic
+  // path to be less specific than it can be.
+  const drillRationale =
+    drillNames.length === 0
+      ? null
+      : flagged.length === 0
+        ? 'Nothing flagged this time - these keep the fundamentals sharp.'
+        : `These target ${joinNaturally([...new Set(flagged)].map((name) => metricInfoFor(skill, name).label))}.`;
+
+  return { source: 'fallback', perPhaseFeedback, overallFeedback, drillNames, drillRationale, progressNote: null };
+}
+
+/** "A", "A and B", "A, B, and C" - no Intl.ListFormat dependency for three items. */
+function joinNaturally(items: string[]): string {
+  if (items.length <= 1) return items[0] ?? '';
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
 }

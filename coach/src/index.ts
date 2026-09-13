@@ -158,6 +158,10 @@ function parseResult(
     perPhaseFeedback,
     overallFeedback: String(input.overallFeedback ?? ''),
     drillNames,
+    // Forced null on zero drills regardless of what the model said, same
+    // reasoning as a clean phase's whyItMatters/correction above: a
+    // rationale for nothing picked isn't a rationale, it's an invented line.
+    drillRationale: drillNames.length > 0 ? ((input.drillRationale as string | null | undefined) ?? null) : null,
     // null on the user's first session, whatever the model said.
     progressNote: priorFlaws ? ((input.progressNote as string | null) ?? null) : null,
   };

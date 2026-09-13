@@ -18,6 +18,25 @@ describe('buildSystemPrompt', () => {
   it('tells the model it may not assert a mechanism absent from that copy', () => {
     expect(buildSystemPrompt(makeSkill())).toMatch(/may not assert a mechanism/i);
   });
+
+  it('frames the coach as physically present, not a report writer', () => {
+    expect(buildSystemPrompt(makeSkill())).toMatch(/standing next to/i);
+  });
+
+  it('bans stock hedging and filler phrases outright', () => {
+    const prompt = buildSystemPrompt(makeSkill());
+    expect(prompt).toMatch(/it's important to note/i);
+    expect(prompt).toMatch(/do not write/i);
+  });
+
+  it('asks for a drill rationale tied to the specific attempt when drills exist', () => {
+    expect(buildSystemPrompt(makeSkill())).toMatch(/drillRationale/);
+  });
+
+  it('drops the drill rationale instruction along with drillNames when there are no drills', () => {
+    const withoutDrills = buildSystemPrompt({ ...makeSkill(), drills: [] });
+    expect(withoutDrills).not.toMatch(/drillRationale/);
+  });
 });
 
 describe('buildUserPayload', () => {

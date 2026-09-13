@@ -26,6 +26,21 @@ describe('buildCoachTool with an empty drill catalog', () => {
     expect(schema.required).not.toContain('drillNames');
   });
 
+  // drillRationale only makes sense paired with drillNames - a rationale
+  // property with nothing to explain would be dead weight in the schema, and
+  // an unsatisfiable "explain your drills" instruction with no drills to name.
+  it('omits drillRationale alongside drillNames when the catalog is empty', () => {
+    const schema = schemaOf([]);
+    expect(schema.properties).not.toHaveProperty('drillRationale');
+    expect(schema.required).not.toContain('drillRationale');
+  });
+
+  it('requires drillRationale alongside drillNames when the catalog has drills', () => {
+    const schema = schemaOf(['Wall form shooting']);
+    expect(schema.properties).toHaveProperty('drillRationale');
+    expect(schema.required).toContain('drillRationale');
+  });
+
   it('never emits an empty enum anywhere in the schema', () => {
     const enums: unknown[][] = [];
     JSON.stringify(buildCoachTool(['setup'], []), (_k, v) => {

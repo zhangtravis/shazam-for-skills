@@ -22,6 +22,18 @@ describe('generateFeedback — Claude path', () => {
     expect(result.drillNames).toEqual(['Wall form shooting', 'One-hand form shots']);
   });
 
+  it('passes through the model\'s drill rationale', async () => {
+    const result = await generateFeedback({ ...base, client: fakeClient(toolUseResponse(makeToolInput())) });
+    expect(result.drillRationale).toBe(makeToolInput().drillRationale);
+  });
+
+  it('forces drillRationale to null when no drills were picked, whatever the model wrote', async () => {
+    const input = { ...makeToolInput(), drillNames: [], drillRationale: 'invented rationale for nothing' };
+    const result = await generateFeedback({ ...base, client: fakeClient(toolUseResponse(input)) });
+    expect(result.drillNames).toEqual([]);
+    expect(result.drillRationale).toBeNull();
+  });
+
   it('rejects an invented drill name (degrades to fallback)', async () => {
     const input = { ...makeToolInput(), drillNames: ['Made-up drill'] };
     const result = await generateFeedback({ ...base, client: fakeClient(toolUseResponse(input)) });

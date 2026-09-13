@@ -52,12 +52,18 @@ export function buildCoachTool(phases: string[], drillNames: string[]): Record<s
         },
         overallFeedback: { type: 'string' },
         ...(hasDrills
-          ? { drillNames: { type: 'array', items: { type: 'string', enum: drillNames } } }
+          ? {
+              drillNames: { type: 'array', items: { type: 'string', enum: drillNames } },
+              // Nullable, not omitted: a well-behaved model can still pick zero
+              // drills (nothing flagged worth targeting) even when the catalog
+              // is non-empty, and that case has no rationale to give.
+              drillRationale: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+            }
           : {}),
         progressNote: { anyOf: [{ type: 'string' }, { type: 'null' }] },
       },
       required: hasDrills
-        ? ['phases', 'overallFeedback', 'drillNames', 'progressNote']
+        ? ['phases', 'overallFeedback', 'drillNames', 'drillRationale', 'progressNote']
         : ['phases', 'overallFeedback', 'progressNote'],
       additionalProperties: false,
     },
