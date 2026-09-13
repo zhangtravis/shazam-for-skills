@@ -7,6 +7,53 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-12 — Richard (agent): uploads no longer need the screen held open; retry-with-backoff on every network call; wristSpeed vocabulary for backhand
+
+**What changed:** Fixed the "Unable to resolve module ../../App" crash (documented in
+`app/README.md`) - it only reproduces when the dev server is started from the repo root
+instead of `app/`, a workspace-hoisting footgun, not a code bug.
+
+The real ask: why must the screen stay open during upload? Answer was "it doesn't have to,
+nothing actually depends on foreground" - so `app/lib/api.ts` and `app/lib/upload.ts` now
+retry a timeout/5xx/network failure twice (500ms, 1500ms backoff) before giving up, sharing
+one `withRetry` policy via a duck-typed `.retryable` tag (a 4xx never retries - it'll fail the
+same way again). `app/app/index.tsx` checkpoints each expensive step (on-device pose
+extraction, attempt creation, still uploads) in a ref keyed by video URI, so a retry resumes
+instead of re-running analysis from scratch. The Sessions button and skill picker are now
+reachable mid-upload instead of hidden, and copy no longer tells the user to keep the screen
+open. **What this does NOT do:** true OS-level backgrounding (home button, app switch) - that
+still needs `UIBackgroundModes`, native changes, and an EAS rebuild on a real device, none of
+which happened here. This is "don't block the UI thread and survive a network blip," not
+Snapchat's actual background upload.
+
+Also fixed a real bug the auth test surfaced: `getSessionManager`'s `create`/`refresh` were
+independently wrapped in `withRetry` *and* called from inside `requestOnce`, which is itself
+retried by the outer `request()` - a stalled auth backend was retrying up to 3×3=9 times, not
+3, and the fix (drop the inner wrap, rely on the outer one) is in `app/lib/api.ts`.
+
+Separately, left over from tennis-backhand work: `pipeline/src/angles.ts` gained `wristSpeed`
+(world-space wrist velocity, needs the previous DETECTED frame + true elapsed time, not a
+fixed 1/fps) and `pipeline/src/features.ts`'s `extractFeatureSeries` now threads that through
+sequentially instead of `.map`. Added because `armExtension`'s single global max - which
+works for forehand contact - lands on the backhand's *held finish* instead (measured on
+federer-a/b/courtlevel, wawrinka), and wrist speed doesn't have that failure mode. **Not yet
+wired into `content/skills/tennis-backhand-one-handed.json`** - the primitive exists, the
+skill doesn't declare it yet. `pipeline/src/metrics.ts`'s `bestVisibleFrameNear` recovery now
+also runs when the phase frame itself has zero detection, not just poor visibility - it was
+silently skipping that recovery before, for no reason tied to what the function actually does.
+
+**What this means for you:** Nothing here needs a new EAS build - all pure JS, live on next
+reload. If you pick up tennis-backhand: the vocabulary work for a speed-based contact
+detector is done and tested, only Phase 4 (author the skill JSON with `wristSpeed` as a frame
+signal, sweep phase-detection strategies against it) is left.
+
+**Verified:** `npm test --workspace app` → 187 passed (26 files). `npm test --workspace
+pipeline` → 271 passed. `npm run check-state --workspace scripts` → ok. `tsc --noEmit -p
+app/tsconfig.json` → clean. **Not verified:** on a real device or simulator - this is unit-test
+and typecheck only, same standing gap as most of `app/`.
+
+---
+
 ## 2026-09-12 — Richard (agent): privacy policy + real delete-my-data, against a TestFlight-review gap list
 
 **What changed:** Pulled Travis's latest two commits first (`5061178`, `f00e68b` - progress-bar
@@ -859,41 +906,3 @@ Rendered the header at `expo start --web` and read the mark at full size and at
 34 px; the icon was checked at 1024, 180, 60 and 29 px and under the Android circle
 mask.
 
----
-
-## 2026-09-10 — Travis (agent): Supabase backend implementation; rollout pending
-
-**What changed:** Added Supabase API and private coach-worker function entry points,
-workspace/skill bundling, and a Fetch adapter preserving the existing API routes.
-Hosted requests authenticate anonymous Supabase accounts, stamp ownership, scope
-history and coaching memory, and enforce persistent per-account attempt quotas.
-The app stores refresh credentials securely and coalesces session refreshes.
-
-Coaching now has a bounded hosted runner and explicit provider deadlines. New
-additive migrations atomically submit/enqueue and complete evaluations, preserve
-existing duplicate history, and define scheduled recovery (initially disabled).
-Review caught and fixed late invalid submissions overwriting completed work and
-archive failures turning successful evaluations into errors. Local launchers keep
-the pre-migration behavior so existing local development can continue.
-
-**What this means for you:** Nothing changes in the running hosted project yet.
-Automatic approval review rejected the live migrations, secret upload and Auth
-setting change; none ran. The local CLI is linked to Shazam for Skills, but no
-function has been deployed. Use [the deployment guide](docs/DEPLOYMENT.md) after
-production approval. Do not run blanket database push: pending migration 0011 is
-unrelated cleanup. The app now depends on SecureStore, so hosted phone testing
-requires a new native development build. Keep the local API URL until rollout.
-Anonymous accounts are per installation; existing unowned attempts stay private
-to development and are not assigned to newly created identities.
-
-**Verified:** pipeline 244, API 45, workers 19, coach 41, data layer 30,
-skill-registry 37, app 138. Offline scripts suite 75 (excludes live row-isolation).
-Generated function bundles run in Deno with network doubles; disposable Postgres
-passes the real transactional SQL, quota/replay/privilege and scheduler tests.
-Required `npm run check-state --workspace scripts` → checkState: ok.
-Package typechecks pass except scripts' pre-existing verifyRotationHandling.ts
-errors. Live row-isolation initially failed on sandbox networking; no live test
-success or hosted runtime performance is claimed. Phone testing remains pending.
-
-Unrelated skills-lock.json and .agents/skills/apple-design changes were preserved;
-git pull refused because of those pre-existing edits. No commit or push made.

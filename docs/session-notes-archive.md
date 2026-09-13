@@ -3033,3 +3033,42 @@ of this is unit-verified only, same standing blocker as everything else in
 
 ---
 
+
+## 2026-09-10 — Travis (agent): Supabase backend implementation; rollout pending
+
+**What changed:** Added Supabase API and private coach-worker function entry points,
+workspace/skill bundling, and a Fetch adapter preserving the existing API routes.
+Hosted requests authenticate anonymous Supabase accounts, stamp ownership, scope
+history and coaching memory, and enforce persistent per-account attempt quotas.
+The app stores refresh credentials securely and coalesces session refreshes.
+
+Coaching now has a bounded hosted runner and explicit provider deadlines. New
+additive migrations atomically submit/enqueue and complete evaluations, preserve
+existing duplicate history, and define scheduled recovery (initially disabled).
+Review caught and fixed late invalid submissions overwriting completed work and
+archive failures turning successful evaluations into errors. Local launchers keep
+the pre-migration behavior so existing local development can continue.
+
+**What this means for you:** Nothing changes in the running hosted project yet.
+Automatic approval review rejected the live migrations, secret upload and Auth
+setting change; none ran. The local CLI is linked to Shazam for Skills, but no
+function has been deployed. Use [the deployment guide](docs/DEPLOYMENT.md) after
+production approval. Do not run blanket database push: pending migration 0011 is
+unrelated cleanup. The app now depends on SecureStore, so hosted phone testing
+requires a new native development build. Keep the local API URL until rollout.
+Anonymous accounts are per installation; existing unowned attempts stay private
+to development and are not assigned to newly created identities.
+
+**Verified:** pipeline 244, API 45, workers 19, coach 41, data layer 30,
+skill-registry 37, app 138. Offline scripts suite 75 (excludes live row-isolation).
+Generated function bundles run in Deno with network doubles; disposable Postgres
+passes the real transactional SQL, quota/replay/privilege and scheduler tests.
+Required `npm run check-state --workspace scripts` → checkState: ok.
+Package typechecks pass except scripts' pre-existing verifyRotationHandling.ts
+errors. Live row-isolation initially failed on sandbox networking; no live test
+success or hosted runtime performance is claimed. Phone testing remains pending.
+
+Unrelated skills-lock.json and .agents/skills/apple-design changes were preserved;
+git pull refused because of those pre-existing edits. No commit or push made.
+
+---

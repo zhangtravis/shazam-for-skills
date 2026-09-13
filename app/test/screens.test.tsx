@@ -205,10 +205,11 @@ describe('capture flow', () => {
     );
     expect(mocks.upload).toHaveBeenCalledWith('file:///new-attempt_setup.jpg', 'https://upload.example/frame', 'image/jpeg');
   });
-  it('keeps the same media surface through analysis, upload failure, and retry', async () => {
+  it('keeps the same media surface through analysis and upload failure, and resumes - not restarts - on retry', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     let finishAnalysis!: (value: unknown) => void;
     const analysisResult = await mocks.analyze();
+    mocks.analyze.mockClear(); // that call above is test setup, not part of the flow under test
     mocks.analyze.mockImplementationOnce(() => new Promise((resolve) => { finishAnalysis = resolve; }));
     let failUpload!: (reason: Error) => void;
     mocks.upload.mockImplementationOnce(() => new Promise((_resolve, reject) => { failUpload = reject; }));
@@ -221,16 +222,72 @@ describe('capture flow', () => {
     expect(screen.getByTestId('camera-background')).toBe(surface);
     expect(surface.contains(screen.getByText('Video preview'))).toBe(true);
     expect(screen.queryByRole('button', { name: 'Retake' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Sessions' })).toBeNull();
+    // Navigating away mid-analysis is no longer blocked - see the "allows
+    // navigating to Sessions while an upload is still in flight" test below
+    // for what happens on the other side of that tap.
+    expect(screen.getByRole('button', { name: 'Sessions' })).toBeTruthy();
     await act(async () => finishAnalysis(analysisResult));
     expect(await screen.findByText('Uploading… 0%')).toBeTruthy();
     expect(screen.getByTestId('camera-background')).toBe(surface);
     await act(async () => failUpload(new Error('offline')));
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.getByTestId('camera-background')).toBe(surface);
+    // The resumed retry: jumps straight back to "Uploading…", never
+    // "Analyzing…" again - the slow on-device step is not repeated.
     fireEvent.click(screen.getByRole('button', { name: 'Upload & process' }));
+    expect(screen.queryByText(/Analyzing your form/)).toBeNull();
     await waitFor(() => expect(mocks.push).toHaveBeenCalled());
+    // The real point of this test: a network failure after the slow step
+    // completed must never cost that work again, and must never mint a
+    // second attempt row for the same clip.
+    expect(mocks.analyze).toHaveBeenCalledTimes(1);
+    expect(mocks.createAttempt).toHaveBeenCalledTimes(1);
+    expect(mocks.submitExtraction).toHaveBeenCalledTimes(1);
     log.mockRestore();
+  });
+  it('starts clean on a genuinely new clip rather than inheriting the previous one\'s cached attempt', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.upload.mockRejectedValueOnce(new Error('offline'));
+    render(<RecordScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    // Retake, pick a DIFFERENT clip, and upload it clean - this must not
+    // reuse the first clip's cached analysis or attemptId.
+    fireEvent.click(screen.getByRole('button', { name: 'Retake' }));
+    mocks.pick.mockResolvedValueOnce({ canceled: false, assets: [{ uri: 'file:///second-attempt.mov', duration: 4000 }] });
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
+    await waitFor(() => expect(mocks.push).toHaveBeenCalled());
+    expect(mocks.analyze).toHaveBeenCalledTimes(2);
+    expect(mocks.analyze).toHaveBeenLastCalledWith('file:///second-attempt.mov', expect.anything(), expect.anything(), expect.anything(), expect.any(Function));
+    expect(mocks.createAttempt).toHaveBeenCalledTimes(2);
+    log.mockRestore();
+  });
+  it('keeps uploading after the screen loses focus - navigating to Sessions must not cancel it', async () => {
+    let finishAnalysis!: (value: unknown) => void;
+    const analysisResult = await mocks.analyze();
+    mocks.analyze.mockClear();
+    mocks.analyze.mockImplementationOnce(() => new Promise((resolve) => { finishAnalysis = resolve; }));
+    render(<RecordScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
+    await waitFor(() => expect(finishAnalysis).toBeTypeOf('function'));
+
+    // Tap to Sessions, then simulate the navigation actually taking this
+    // screen out of focus - uploadAndProcess is not cancelled by blur (see
+    // useFocusEffect's cleanup, which only touches recording state), and
+    // Stack keeps this screen mounted rather than unmounting it, so nothing
+    // here should stop the in-flight attempt from finishing.
+    fireEvent.click(screen.getByRole('button', { name: 'Sessions' }));
+    expect(mocks.push).toHaveBeenCalledWith({ pathname: '/session', params: { skill: 'basketball-free-throw' } });
+    act(() => mocks.blur());
+
+    await act(async () => finishAnalysis(analysisResult));
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith(
+      expect.objectContaining({ pathname: '/session', params: expect.objectContaining({ justSubmittedAttemptId: 'new-attempt' }) }),
+    ));
+    expect(mocks.upload).toHaveBeenCalled();
   });
   // The analyzing bar used to loop a sliding chunk forever. It is now one
   // determinate bar filled by the native extractor's own progress events.

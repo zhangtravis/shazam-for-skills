@@ -1,4 +1,5 @@
 import { File, UploadType } from 'expo-file-system';
+import { withRetry } from './api';
 
 /**
  * Streams one local file to a signed upload URL api/ minted. As of ADR 0015
@@ -40,21 +41,40 @@ import { File, UploadType } from 'expo-file-system';
  *
  * No Authorization header needed - the signed URL's token IS the
  * authorization, embedded in the URL api/ returned.
+ *
+ * Retries on a dead connection or a 5xx from Storage (`withRetry`, shared
+ * with `api.ts` so the two don't drift onto different policies) - the same
+ * transient blip a phone on a real network hits constantly. NOT retried: a
+ * 4xx. A signed upload URL is single-use and time-limited, so a 403/404
+ * there means this exact URL is no longer good - retrying the same URL
+ * fails the same way every time, and the fix is a fresh one from api/, not
+ * another attempt at this one. `onProgress` resets to 0 on each attempt
+ * rather than accumulating, since a retry restarts the PUT from byte zero.
  */
 export async function uploadFile(localUri: string, uploadUrl: string, mimeType: string, onProgress?: (fraction: number) => void): Promise<void> {
-  const file = new File(localUri);
-  const result = await file.upload(uploadUrl, {
-    httpMethod: 'PUT',
-    uploadType: UploadType.BINARY_CONTENT,
-    mimeType,
-    onProgress: ({ bytesSent, totalBytes }) => {
-      if (totalBytes > 0) onProgress?.(bytesSent / totalBytes);
-    },
+  await withRetry(async () => {
+    const file = new File(localUri);
+    let result;
+    try {
+      result = await file.upload(uploadUrl, {
+        httpMethod: 'PUT',
+        uploadType: UploadType.BINARY_CONTENT,
+        mimeType,
+        onProgress: ({ bytesSent, totalBytes }) => {
+          if (totalBytes > 0) onProgress?.(bytesSent / totalBytes);
+        },
+      });
+    } catch (err) {
+      // upload() throwing at all means it never got a response - a dead
+      // connection, not a file this device can't read (that would already
+      // have failed on every earlier phase-still read this same file
+      // survived) - so this is the "try again" case, not the "give up" one.
+      throw Object.assign(new Error(String(err instanceof Error ? err.message : err)), { retryable: true });
+    }
+    // upload() only rejects on a dead connection - an HTTP error still
+    // *resolves*, so this status check is the real error gate.
+    if (result.status >= 300) {
+      throw Object.assign(new Error(`Upload failed (${result.status}): ${result.body}`), { retryable: result.status >= 500 });
+    }
   });
-
-  // upload() only rejects on an unreadable file or a dead connection - an
-  // HTTP error still *resolves*, so this status check is the real error gate.
-  if (result.status >= 300) {
-    throw new Error(`Upload failed (${result.status}): ${result.body}`);
-  }
 }

@@ -38,6 +38,58 @@ function apiConfig(): { url: string; useAnonymousAuth: boolean } {
  */
 const REQUEST_TIMEOUT_MS = 120_000;
 const AUTH_TIMEOUT_MS = 15_000;
+
+/**
+ * Distinguishes "this is worth trying again" from "this will fail the same
+ * way every time" - the two errors `request()` can throw look identical
+ * (both are plain `Error`s with a message) unless something tags which is
+ * which. A 4xx (bad skill id, expired signed URL) means the request itself
+ * is wrong and a second attempt wastes a network round trip on an answer
+ * that cannot change; a timeout, a 5xx, or a network failure below the HTTP
+ * layer (no connectivity, DNS, TLS) are exactly the transient blips a phone
+ * on real mobile networks hits constantly, and Snapchat-smooth means the
+ * user never sees those as a hard failure at all.
+ *
+ * A plain `.retryable` property, not `instanceof` alone, is what `withRetry`
+ * actually checks below - `upload.ts` tags a plain `Error` with the same
+ * property rather than importing this class, so the two modules share one
+ * retry policy without `app/lib/upload.ts` needing to know this class exists.
+ */
+class RequestFailure extends Error {
+  constructor(message: string, readonly retryable: boolean) {
+    super(message);
+  }
+}
+
+function isRetryable(err: unknown): boolean {
+  const tagged = (err as { retryable?: unknown } | null)?.retryable;
+  return typeof tagged === 'boolean' ? tagged : true;
+}
+
+/** 500ms, 1500ms - short enough that two retries add well under the time a
+ * human notices as "hanging", long enough to clear a momentary Wi-Fi/cell
+ * handoff blip rather than hammering a server that is still down. */
+const RETRY_DELAYS_MS = [500, 1_500];
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Wraps any single-attempt request function with retry-on-transient-failure.
+ * Generic over the underlying call so both `request()` (JSON API calls) and
+ * `uploadFile()` (binary still uploads) share one retry policy instead of
+ * two hand-rolled copies that could drift. */
+export async function withRetry<T>(attempt: () => Promise<T>): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await attempt();
+    } catch (err) {
+      if (!isRetryable(err) || i >= RETRY_DELAYS_MS.length) throw err;
+      await sleep(RETRY_DELAYS_MS[i]);
+    }
+  }
+}
+
 let sessionManager: AnonymousSessionManager | null = null;
 
 function getSessionManager(baseUrl: string): AnonymousSessionManager {
@@ -51,6 +103,15 @@ function getSessionManager(baseUrl: string): AnonymousSessionManager {
   return sessionManager;
 }
 
+/** NOT independently retried - `requestOnce` calls `manager.getAccessToken()`
+ * on every attempt, and `requestOnce` is itself wrapped in `withRetry` by
+ * `request()` below. Wrapping `create`/`refresh` in their own `withRetry`
+ * too would nest two retry loops: a stalled auth backend would then take a
+ * stalled-request attempt up to (outer attempts) x (inner attempts) real
+ * tries - up to 9, not 3 - before finally failing. One retry loop, at the
+ * outer level, is enough: a fresh call to `getAccessToken()` on the next
+ * outer attempt already gets a fresh `fetchSession` call with its own
+ * controller/timeout. */
 async function fetchSession(baseUrl: string, path: string, body: object): Promise<SessionTokens> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), AUTH_TIMEOUT_MS);
@@ -63,7 +124,7 @@ async function fetchSession(baseUrl: string, path: string, body: object): Promis
     });
     if (!response.ok) {
       const responseBody = await response.text().catch(() => '');
-      throw new Error(`POST ${path} -> ${response.status}: ${responseBody}`);
+      throw new RequestFailure(`POST ${path} -> ${response.status}: ${responseBody}`, response.status >= 500);
     }
     const value = await response.json() as { access_token?: string; refresh_token?: string; expires_at?: number };
     return {
@@ -72,20 +133,25 @@ async function fetchSession(baseUrl: string, path: string, body: object): Promis
       expiresAt: value.expires_at ?? Number.NaN,
     };
   } catch (error) {
-    if (controller.signal.aborted) throw new Error(`POST ${path} timed out after ${AUTH_TIMEOUT_MS}ms`);
-    throw error;
+    if (error instanceof RequestFailure) throw error;
+    if (controller.signal.aborted) throw new RequestFailure(`POST ${path} timed out after ${AUTH_TIMEOUT_MS}ms`, true);
+    // A bare fetch() rejection below the HTTP layer (no connectivity, DNS,
+    // TLS) - exactly the shape of failure a phone on a real network hits
+    // constantly and recovers from a second later.
+    throw new RequestFailure(String(error instanceof Error ? error.message : error), true);
   } finally {
     clearTimeout(timeout);
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function requestOnce<T>(path: string, init?: RequestInit): Promise<T> {
   // AbortController + setTimeout rather than `AbortSignal.timeout()`: Hermes
   // ships the controller, not the static helper.
   const controller = new AbortController();
-  const abortFromCaller = () => controller.abort();
+  let callerAborted = false;
+  const abortFromCaller = () => { callerAborted = true; controller.abort(); };
   init?.signal?.addEventListener('abort', abortFromCaller, { once: true });
-  if (init?.signal?.aborted) controller.abort();
+  if (init?.signal?.aborted) abortFromCaller();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     // Content-Type only when there's actually a body - confirmed live: a
@@ -104,21 +170,38 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     if (!res.ok) {
       const body = await res.text().catch(() => '');
-      throw new Error(`${init?.method ?? 'GET'} ${path} -> ${res.status}: ${body}`);
+      throw new RequestFailure(`${init?.method ?? 'GET'} ${path} -> ${res.status}: ${body}`, res.status >= 500);
     }
     return (await res.json()) as T;
   } catch (err) {
+    if (err instanceof RequestFailure) throw err;
+    // A caller-initiated cancellation is intentional, never a failure to
+    // retry - it must propagate as itself, not get relabelled as a timeout
+    // or silently retried into a request the caller already gave up on.
+    if (callerAborted) throw err;
     // An abort surfaces as a bare "Aborted" DOMException, which says nothing
     // about which call stalled - rethrow it as the thing that actually
-    // happened, since this string is what reaches console.error.
+    // happened, since this string is what reaches console.error. OUR OWN
+    // timeout firing is exactly the "slow network, try again" case.
     if (controller.signal.aborted) {
-      throw new Error(`${init?.method ?? 'GET'} ${path} timed out after ${REQUEST_TIMEOUT_MS}ms`);
+      throw new RequestFailure(`${init?.method ?? 'GET'} ${path} timed out after ${REQUEST_TIMEOUT_MS}ms`, true);
     }
-    throw err;
+    // A bare fetch() rejection below the HTTP layer (no connectivity, DNS,
+    // TLS mid-handshake) - not classified above because it never reached an
+    // HTTP response at all. Exactly the shape of blip a phone on a real
+    // network recovers from a second later, so `withRetry`'s default
+    // (retryable unless told otherwise) already does the right thing here;
+    // wrapped explicitly anyway so every path out of this function carries
+    // the same typed signal instead of leaving one case to an implicit default.
+    throw new RequestFailure(String(err instanceof Error ? err.message : err), true);
   } finally {
     clearTimeout(timeout);
     init?.signal?.removeEventListener('abort', abortFromCaller);
   }
+}
+
+function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return withRetry(() => requestOnce<T>(path, init));
 }
 
 function fetchWithToken(

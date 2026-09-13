@@ -97,8 +97,12 @@ describe('hosted API anonymous authorization', () => {
     })));
     const { listSkills } = await import('./api');
 
+    // A timeout is retryable (session creation shares api.ts's withRetry
+    // policy - see api.test.ts's identical reasoning), so a stalled auth
+    // endpoint now has to time out for all three attempts, with a backoff
+    // between each, before this finally gives up.
     const assertion = expect(listSkills()).rejects.toThrow(/auth\/anonymous timed out after 15000ms/);
-    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.advanceTimersByTimeAsync(15_000 + 500 + 15_000 + 1_500 + 15_000);
     await assertion;
   });
 

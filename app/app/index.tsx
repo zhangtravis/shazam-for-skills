@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Animated, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { Phase } from 'pipeline';
+import type { AttemptAnalysis, FrameLandmarks, Phase } from 'pipeline';
 import CaptureGuide from '../components/CaptureGuide';
 import SkillPicker from '../components/SkillPicker';
 import { createAttempt, getReferenceBand, getSkillContent, listSkills, submitOnDeviceExtraction } from '../lib/api';
@@ -45,6 +45,36 @@ function formatTimecode(ms: number): string {
 
 type Stage = 'camera' | 'preview' | 'analyzing' | 'uploading';
 
+/**
+ * What survives a failed `uploadAndProcess` call across a manual retry.
+ * Deliberately narrow: only the steps that are either SLOW (on-device
+ * extraction, minutes of CPU) or NOT SAFE to repeat (`createAttempt`/
+ * `submitOnDeviceExtraction` each mint a real server-side row - calling
+ * either twice for the same attempt leaves an orphan or a second, unlinked
+ * `pose_extractions` row outside hosted mode's own idempotency check) are
+ * cached here. Everything else in the pipeline - grabbing fresh phase
+ * stills from the still-local video, drawing the overlay, uploading a
+ * still to its signed URL - is fast, on-device or naturally idempotent
+ * (re-PUTting to the same URL just overwrites the same object), so it is
+ * simpler and safer to let those re-run on every attempt than to also
+ * checkpoint file paths that a previous run may have already moved.
+ */
+interface AttemptCheckpoint {
+  videoUri: string;
+  frames?: FrameLandmarks[];
+  analysis?: AttemptAnalysis;
+  attemptId?: string;
+  extractionId?: string;
+  stillUploadUrls?: Record<Phase, string>;
+}
+
+/** The one place that decides "same clip, keep what we have" vs "different
+ * clip, start clean" - a retake or a fresh library pick must never inherit
+ * another clip's cached attemptId. */
+function attemptCheckpointFor(current: AttemptCheckpoint, videoUri: string): AttemptCheckpoint {
+  return current.videoUri === videoUri ? current : { videoUri };
+}
+
 export default function RecordScreen() {
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [cameraFacing, setCameraFacing] = useState<CameraType>('back');
@@ -72,6 +102,16 @@ export default function RecordScreen() {
   const isRecordingRef = useRef(false);
   const cancelledByBlurRef = useRef(false);
   const startingRef = useRef(false);
+  // What `uploadAndProcess` has already finished for THIS clip, so a retry
+  // after a failed network step resumes from there instead of re-running
+  // minutes of on-device MediaPipe extraction (`analyzeOnDevice`) or minting
+  // a second `video_clips` row (`createAttempt`) for the same attempt. Keyed
+  // to `videoUri` so a genuinely new clip (retake, a fresh library pick)
+  // starts clean rather than inheriting a stale attemptId - see
+  // `attemptCheckpointFor` below for the one place that decides "same clip
+  // or not". Not React state: nothing here should ever cause a re-render on
+  // its own, only the `stage`/`*Pct` state already does that.
+  const checkpointRef = useRef<AttemptCheckpoint>({ videoUri: '' });
 
   const player = useVideoPlayer(videoUri ?? null, (p) => {
     p.loop = true;
@@ -272,50 +312,67 @@ export default function RecordScreen() {
 
   async function uploadAndProcess() {
     if (!videoUri) return;
-    // 'analyzing', not 'uploading' - what happens first is minutes of
-    // on-device MediaPipe inference over every frame, with nothing on the
-    // network yet. Labelling that "Uploading… 0%" is how a server-side
-    // failure got read as a stuck upload: the screen was already claiming to
-    // upload before the first request was even made.
-    setStage('analyzing');
     setErrorMessage(null);
     setUploadPct(0);
-    setAnalyzePct(0);
+    // A retry after a failure resumes from whatever this clip already has
+    // cached (attemptCheckpointFor resets to empty for a genuinely new
+    // clip) - see AttemptCheckpoint's own doc comment for exactly what is
+    // and is not kept across a retry, and why.
+    const checkpoint = attemptCheckpointFor(checkpointRef.current, videoUri);
+    checkpointRef.current = checkpoint;
+    // Jump straight to the upload bar on a resumed retry: the slow part is
+    // already done, and re-showing "Analyzing…" for a step that finished
+    // minutes ago is how a resumed retry gets misread as starting over.
+    setStage(checkpoint.analysis ? 'uploading' : 'analyzing');
+    setAnalyzePct(checkpoint.analysis ? 1 : 0);
     try {
-      // ADR 0015: extract + analyze on-device FIRST, before anything ever
-      // touches the network. An invalid clip (no real shot detected) is
-      // rejected instantly and locally - no attempt row, no upload, no
-      // round trip.
-      const [referenceBand, skillContent] = await Promise.all([getReferenceBand(skill), getSkillContent(skill)]);
-      // `skillContent.definition` is what makes this analysis THIS skill's.
-      // It used to be `undefined`, which falls back to pipeline's basketball-
-      // shaped defaults - so every attempt, golf included, was measured as a
-      // free throw. `analyzeOnDevice` now requires it.
-      const { frames, analysis } = await analyzeOnDevice(videoUri, referenceBand, skillContent.laterality, skillContent.definition, setAnalyzePct);
-
-      if (!analysis.valid) {
-        setStage('preview');
-        setErrorMessage(analysis.validity.message ?? UPLOAD_ERROR);
-        return;
+      let { frames, analysis } = checkpoint;
+      if (!frames || !analysis) {
+        // ADR 0015: extract + analyze on-device FIRST, before anything ever
+        // touches the network. An invalid clip (no real shot detected) is
+        // rejected instantly and locally - no attempt row, no upload, no
+        // round trip.
+        const [referenceBand, skillContent] = await Promise.all([getReferenceBand(skill), getSkillContent(skill)]);
+        // `skillContent.definition` is what makes this analysis THIS skill's.
+        // It used to be `undefined`, which falls back to pipeline's basketball-
+        // shaped defaults - so every attempt, golf included, was measured as a
+        // free throw. `analyzeOnDevice` now requires it.
+        const result = await analyzeOnDevice(videoUri, referenceBand, skillContent.laterality, skillContent.definition, setAnalyzePct);
+        if (!result.analysis.valid) {
+          setStage('preview');
+          setErrorMessage(result.analysis.validity.message ?? UPLOAD_ERROR);
+          return;
+        }
+        ({ frames } = result);
+        analysis = result.analysis;
+        // Cached from here on: a later step failing (network, most likely)
+        // must never cost this clip another multi-minute re-analysis.
+        checkpoint.frames = frames;
+        checkpoint.analysis = analysis;
+        setStage('uploading');
       }
 
-      const { attemptId } = await createAttempt(skill, extensionOf(videoUri));
+      let { attemptId, extractionId, stillUploadUrls } = checkpoint;
+      if (!attemptId || !stillUploadUrls) {
+        attemptId ??= (await createAttempt(skill, extensionOf(videoUri))).attemptId;
+        checkpoint.attemptId = attemptId;
 
-      // Landmarks go up and the 4 phase stills get grabbed on-device
-      // concurrently - the still extraction needs nothing submitExtraction's
-      // response produces, only analysis.phases/fps, already in hand. The
-      // video itself never uploads at all (ADR 0015): only these 4 small
-      // stills leave the device.
-      const [submitResult, localStills] = await Promise.all([
-        submitOnDeviceExtraction(attemptId, skill, frames),
-        extractPhaseStills(videoUri, analysis.phases, analysis.fps),
-      ]);
-      if (!submitResult.stillUploadUrls) {
-        setStage('preview');
-        setErrorMessage(submitResult.validity?.message ?? UPLOAD_ERROR);
-        return;
+        const submitResult = await submitOnDeviceExtraction(attemptId, skill, frames);
+        if (!submitResult.stillUploadUrls) {
+          setStage('preview');
+          setErrorMessage(submitResult.validity?.message ?? UPLOAD_ERROR);
+          return;
+        }
+        extractionId = submitResult.extractionId;
+        stillUploadUrls = submitResult.stillUploadUrls;
+        checkpoint.extractionId = extractionId;
+        checkpoint.stillUploadUrls = stillUploadUrls;
       }
-      const { stillUploadUrls } = submitResult;
+
+      // Grabbed fresh every attempt, retry included: on-device, no network,
+      // fast enough that checkpointing it would only add complexity for no
+      // real saving (unlike `frames`/`analysis` above).
+      const localStills = await extractPhaseStills(videoUri, analysis.phases, analysis.fps);
 
       // `stillUploadUrls`' keys (server, from the just-created extraction's
       // key_frames) and `analysis.phases`/`localStills`' keys (local, from
@@ -326,7 +383,7 @@ export default function RecordScreen() {
       // into a hard failure for the whole attempt. Intersect instead of
       // trusting either side alone, and say so if they ever actually differ.
       const serverPhases = Object.keys(stillUploadUrls) as Phase[];
-      const phases = serverPhases.filter((phase) => phase in analysis.phases && phase in localStills);
+      const phases = serverPhases.filter((phase) => phase in analysis!.phases && phase in localStills);
       if (phases.length !== serverPhases.length) {
         console.warn(
           `[record] ${attemptId}: server minted upload URLs for phases the on-device analysis does not have ` +
@@ -352,7 +409,7 @@ export default function RecordScreen() {
       // not also mean zero stills for pass 1.
       const savedPhases = savePendingStills(attemptId, {
         skill,
-        extractionId: submitResult.extractionId!,
+        extractionId: extractionId!,
         side: analysis.side,
         createdAt: Date.now(),
         phases: phaseInputs,
@@ -390,7 +447,12 @@ export default function RecordScreen() {
       );
 
       router.push({ pathname: '/session', params: { justSubmittedAttemptId: attemptId, skill } });
-      // Reset for next time this screen is revisited.
+      // Reset for next time this screen is revisited. Clearing the
+      // checkpoint too: a fully-succeeded attempt has nothing left to
+      // resume, and holding onto a completed attemptId would let a future,
+      // unrelated recording somehow reuse it if `videoUri` were ever
+      // recycled by the OS (unlikely, but this costs nothing to rule out).
+      checkpointRef.current = { videoUri: '' };
       setStage('camera');
       setVideoUri(null);
     } catch (err) {
@@ -433,20 +495,27 @@ export default function RecordScreen() {
         </View>}
       </View>
       <View style={[styles.cameraTop, { paddingTop: insets.top + spacing.md }]}>
-        {!isRecording && !busy && <>
-          <View style={styles.cameraToolbar}>
-            <Text style={styles.cameraBrand}>{reviewing ? 'Review your clip' : 'skill issue'}</Text>
-            <Pressable accessibilityRole="button" style={styles.cameraPill} onPress={() => router.push({ pathname: '/session', params: { skill } })}>
-              <Text style={styles.cameraControlText}>Sessions</Text>
-            </Pressable>
-          </View>
-          <View style={styles.cameraToolbar}>
-            <View style={styles.cameraSkill}><SkillPicker value={skill} onChange={chooseSkill} /></View>
-            {!reviewing && <Pressable accessibilityRole="button" accessibilityLabel="Framing tips" style={styles.helpButton} onPress={() => setGuideOpen(true)}>
-              <Text style={styles.helpText}>?</Text>
-            </Pressable>}
-          </View>
-        </>}
+        {/* The brand/Sessions row stays up through analyzing and uploading -
+            nothing in uploadAndProcess is tied to this screen staying
+            focused (it isn't cancelled on blur, and Stack keeps this screen
+            mounted rather than tearing it down), so there is no real reason
+            to trap someone here while their attempt finishes. Only the skill
+            picker hides during busy: switching skills mid-upload cannot
+            affect an attempt whose skill was already captured by closure
+            when "Upload & process" was tapped, but letting someone tap it
+            while it visibly does nothing is its own kind of confusing. */}
+        {!isRecording && <View style={styles.cameraToolbar}>
+          <Text style={styles.cameraBrand}>{reviewing ? 'Review your clip' : 'skill issue'}</Text>
+          <Pressable accessibilityRole="button" style={styles.cameraPill} onPress={() => router.push({ pathname: '/session', params: { skill } })}>
+            <Text style={styles.cameraControlText}>Sessions</Text>
+          </Pressable>
+        </View>}
+        {!isRecording && !busy && <View style={styles.cameraToolbar}>
+          <View style={styles.cameraSkill}><SkillPicker value={skill} onChange={chooseSkill} /></View>
+          {!reviewing && <Pressable accessibilityRole="button" accessibilityLabel="Framing tips" style={styles.helpButton} onPress={() => setGuideOpen(true)}>
+            <Text style={styles.helpText}>?</Text>
+          </Pressable>}
+        </View>}
       </View>
       <View style={[styles.cameraBottom, { paddingBottom: insets.bottom + spacing.md }]}>
         {errorMessage && <View accessibilityRole="alert" style={styles.errorBanner}><Text style={styles.errorBannerText}>{errorMessage}</Text></View>}
@@ -469,7 +538,7 @@ export default function RecordScreen() {
                   <View testID="processing-progress-fill" style={[styles.progressFill, { width: `${busyPct}%` }]} />
                 </View>
                 <Text style={styles.processingTitle}>{stage === 'analyzing' ? `Analyzing your form… ${busyPct}%` : `Uploading… ${busyPct}%`}</Text>
-                <Text style={styles.reviewHint}>Keep this screen open.</Text>
+                <Text style={styles.reviewHint}>Feel free to check Sessions - this keeps going.</Text>
               </View>
             ) : (
               <>

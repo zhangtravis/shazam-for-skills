@@ -98,6 +98,21 @@ command will just fail.
 
 Scan the terminal's QR code with the iPhone Camera and open the Shazam
 **development build**. Expo Go cannot load this project's native extractor.
+
+**"Unable to resolve module ../../App from .../node_modules/expo/AppEntry.js"**
+means `expo start` ran from the wrong directory - the monorepo root instead of
+`app/`. This repo is npm workspaces, so `expo` itself lives in the ROOT
+`node_modules/` (hoisted), and Metro only reads `app/package.json`'s
+`"main": "expo-router/entry"` override and `app/metro.config.js`'s workspace
+`watchFolders` setup when it's actually started from inside `app/`. Started
+from the root instead, Metro silently falls back to Expo's own generic default
+entry, which looks for a root-level `App.js` - this project doesn't have one
+(it uses Expo Router's file-based `app/app/` routing instead), so it 404s on
+every extension it tries. Not a code bug, and not fixed by editing anything -
+`cd app` (or re-run via `npm run ios --workspace app`, `npm run web --workspace
+app`, etc., which `cd` for you) and start again. Kill the stale Metro process
+first if one is still running from the wrong directory; a new one that finds
+the right `package.json` on top of it will not help.
 If Wi-Fi is not `en0`, substitute the Mac's Wi-Fi address from System Settings
 in `EXPO_PUBLIC_API_URL`. Allow the development build Local Network access.
 Existing backend environment configuration is required.

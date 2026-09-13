@@ -37,12 +37,21 @@ describe('request timeouts', () => {
   // response never surfaced to the app, and with no timeout the record screen
   // waited forever on "Uploading… 0%". A stalled request must FAIL, so the
   // screen can show its error banner.
+  //
+  // A timeout is retryable (it's exactly the "slow network" case retries
+  // exist for), so a request that NEVER comes back now has to time out,
+  // back off, and time out again for every attempt before it finally gives
+  // up - three timeouts and two backoff delays with the current policy.
+  // Advancing by their sum in one call is what real time would do; fake
+  // timers need it spelled out because nothing here waits in wall-clock time.
+  const TOTAL_RETRY_WAIT_MS = 120_000 + 500 + 120_000 + 1_500 + 120_000;
+
   it('fails a request that never comes back, rather than hanging forever', async () => {
     vi.stubGlobal('fetch', hangingFetch());
 
     const pending = listSkills();
     const assertion = expect(pending).rejects.toThrow(/timed out/);
-    await vi.advanceTimersByTimeAsync(120_000);
+    await vi.advanceTimersByTimeAsync(TOTAL_RETRY_WAIT_MS);
     await assertion;
   });
 
@@ -51,8 +60,38 @@ describe('request timeouts', () => {
 
     const pending = getStillUploadUrls('clip-1');
     const assertion = expect(pending).rejects.toThrow(/POST \/v1\/attempts\/clip-1\/still-upload-urls/);
-    await vi.advanceTimersByTimeAsync(120_000);
+    await vi.advanceTimersByTimeAsync(TOTAL_RETRY_WAIT_MS);
     await assertion;
+  });
+
+  it('retries a stalled request rather than giving up after one timeout', async () => {
+    let calls = 0;
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => {
+      calls += 1;
+      // Only the LAST attempt ever answers - proves every earlier attempt
+      // really did time out and get retried, not just that the call count
+      // happens to be right for some other reason (e.g. StrictMode double-
+      // invoking something).
+      if (calls < 3) {
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ['basketball-free-throw'] });
+    }));
+
+    const pending = listSkills();
+    await vi.advanceTimersByTimeAsync(TOTAL_RETRY_WAIT_MS);
+    await expect(pending).resolves.toEqual(['basketball-free-throw']);
+    expect(calls).toBe(3);
+  });
+
+  it('does not retry a real client error - a 4xx will not change on a second try', async () => {
+    const fetchMock = jsonFetch({ error: 'unknown skill' }, 400);
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(listSkills()).rejects.toThrow(/400/);
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it('does not abort a request that answers in time', async () => {
