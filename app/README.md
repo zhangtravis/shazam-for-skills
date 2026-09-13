@@ -137,6 +137,10 @@ eas build --profile production --platform ios --auto-submit
 App Store Connect processes the upload, then the build appears under TestFlight,
 where internal testers install it through the TestFlight app.
 
+External testing (a public link) also needs Beta App Review and a Privacy Policy
+URL. The published policy's URL, and where the code keeps each of its promises,
+are in [`docs/PRIVACY.md`](../docs/PRIVACY.md).
+
 ## UI structure
 
 - `theme.ts` defines color, typography, spacing and responsive layout tokens.

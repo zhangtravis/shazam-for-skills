@@ -6,6 +6,128 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-11 — Travis (agent): the backend is deployed, and a phone has used it
+
+**TL;DR:** the hosted backend is real, and a real iPhone completed an attempt on it
+end to end. Read the `supabase config push` warning below before you touch project
+settings - it cost this session an outage.
+
+**What changed:** The Supabase rollout in the previous entry actually ran. On project
+`oshmuikxslystkvdomff`: the two hosting migrations applied, function secrets uploaded,
+`api` and `coach-worker` deployed, Vault given `coach_worker_url` and `coach_worker_secret`,
+and the `coach-worker-recovery` cron job enabled.
+
+**Read this part even if you skip the rest.** `supabase config push` is not a partial
+override and it is not safe to run blind. It pushes every setting it manages, and any key
+your `config.toml` omits goes up as the CLI's *local-development* default rather than being
+left alone. Ours declared four keys. One push - aimed at turning on anonymous sign-ins -
+rewrote the live project: dropped `pgmq_public` from the exposed API schemas, disabled TOTP
+enrolment and email confirmations, shortened the email OTP to 6 digits, and cut the email
+rate limit from 1 minute to 1 second. Worse, it applied with no prompt at all, because the
+CLI detects agent execution and auto-confirms; and with `--agent no`, each service prompt is
+`[Y/n]`, so a prompt that hits end of file answers *yes*. The only safe preview is one `n`
+per service prompt:
+
+```sh
+printf 'n\nn\nn\nn\n' | supabase config push --project-ref oshmuikxslystkvdomff --agent no
+```
+
+All of it is restored, and `supabase/config.toml` now records the project's real values, so
+that command prints "up to date" for every service. Keep it that way: a setting you change
+in the dashboard and do not mirror into that file gets reverted by the next push. There is
+no `config pull` in CLI 2.111.0.
+
+You should not have to remember any of that. `.claude/hooks/guard-config-push.sh`, wired up
+as a `PreToolUse` hook in the new `.claude/settings.json`, now refuses any `supabase config
+push` that is not the preview form, whoever or whatever runs it, and prints the safe command
+in the refusal. `scripts/test/guardConfigPush.test.ts` covers it - including the two ways the
+guard itself failed while being written, both of which looked fine on inspection: `grep -o`
+exiting 1 on no match let a BARE push through under `set -e`, and a command-splitting attempt
+using escapes BSD `sed` does not honour silently stopped matching `cd app && supabase ...`.
+
+That push is also what caused the outage below - worth reading even if you never touch the
+backend, because every signal said the system was healthy. The first live attempt hung in
+`analyzing` forever. The worker
+deployed, answered the 401/202 auth contract correctly, and `pg_cron` woke it every ten
+seconds with `net._http_response` recording an unbroken run of `202 {"accepted":true}`.
+The queue said otherwise: depth 1, `read_ct` **0**. The job was enqueued and never read.
+PostgREST, asked directly, gave the reason - `PGRST106 Invalid schema: pgmq_public`.
+
+`QueueStore` read the queue through the `pgmq_public` schema, which is reachable over
+PostgREST only while that schema is exposed - which the config push had just undone. The
+hosted *enqueue* never noticed,
+because it runs as SQL inside `submit_extraction_and_enqueue` and never crosses PostgREST.
+So a half-configured project accepts work and silently drops it. The failure landed in
+`EdgeRuntime.waitUntil`, after the 202 was already returned, which is why nothing outside
+the database could see it.
+
+Fixed in code rather than only restoring the setting, per Travis's call: migration
+`20260911034212_queue_access_via_public_schema.sql` adds `public.queue_send` /
+`queue_read` / `queue_archive` (SECURITY INVOKER, execute revoked from `anon` and
+`authenticated`, granted to `service_role`), and `QueueStore` calls those. `public` is
+always exposed, so the toggle stops being a deployment dependency. Reasoning and the
+measurements are in [ADR 0019](docs/decisions/0019-queue-access-without-postgrest-schema-exposure.md).
+
+Two verification gaps that allowed this are also closed. `scripts/edge/verifyRuntime.ts`
+was printing PASS while that exact read failed against its own network double, because it
+asserted the worker's 202 - which is returned before any work happens; it now records every
+RPC the bundle issues, fails on a rejected background task, and requires `queue_read` to
+have been called. And `scripts/hostedAcceptance.ts` is new: it runs the whole app flow
+against the live project and prints one line per check.
+
+**What this means for you:** The hosted backend is real and you can point things at it -
+`https://oshmuikxslystkvdomff.supabase.co/functions/v1/api`. Three things to know:
+
+1. **`app/.env` now points at the hosted API** with `EXPO_PUBLIC_API_AUTH=anonymous`.
+   Nothing has run against it yet. A device needs a new native build because
+   `expo-secure-store` is a native module - build it on **EAS**, not locally: the Swift 6.2
+   vs Xcode 16.2 gap only blocks a local build, two iOS `development` builds already
+   succeeded on EAS (2026-08-30), and both iPhones are registered (Apple team ST4VT3SRN7).
+   EAS builds *committed* code, so `expo-secure-store` has to be committed first. A dev
+   client reads `extra` from the Metro manifest, so `app/.env` on the laptop supplies the
+   API URL at `expo start --dev-client` time - nothing needs baking into the build.
+   `expo start --web` is separately blocked by CORS: `API_ALLOWED_ORIGINS` is empty, so the
+   browser gets no `access-control-allow-origin` and every call fails as
+   `TypeError: Failed to fetch`. React Native does not enforce CORS, so this does not affect
+   a phone. The open device issue is **#8**, not #44 (which is closed, and is the overlay work).
+2. **`npm run hosted-acceptance --workspace scripts` mutates the project it is given.**
+   Two anonymous accounts, one attempt, one real Anthropic call per run. It requires
+   `HOSTED_API_URL` explicitly so it cannot hit a project by accident.
+3. **If you are running a worker locally against the hosted project, pull first.** The old
+   `QueueStore` calls `pgmq_public` and that schema is not exposed, so a stale checkout
+   reads nothing and looks idle rather than erroring.
+
+Also: `supabase config push` is not safe for this project. Its diff against remote wanted to
+drop `pgmq_public` from the exposed API schemas and turn off MFA enrolment and email
+confirmations, because our `config.toml` only names a few keys and a push rewrites the rest.
+Change single Auth settings in the dashboard. `supabase functions logs` does not exist in
+CLI 2.111.0 either - read function logs in the dashboard, or query `net._http_response`.
+
+**The phone works.** EAS `development` build `dda4a325` from commit `131d9af`
+(built in the cloud - the Swift 6.2 vs local Xcode 16.2 gap only ever blocked a
+*local* build, and two iOS builds had already succeeded on EAS back on 2026-08-30).
+Installed on a registered iPhone, pointed at the hosted API through `app/.env`, it
+created an anonymous account and completed a library-picked golf clip: attempt
+`5db23577`, `complete`, owned, one `ios_ondevice` extraction, `coachOutput.source`
+= `claude`. That is the first attempt in this project owned by a real account.
+
+Three device checks are still open, tracked on **#8** (not #44, which is closed and
+is the overlay work - `STATE.md` had that reference wrong): the camera capture path
+is untested because the proven run used a library pick, SecureStore surviving a
+cold start is unproven, and nobody has looked at whether the overlays line up.
+
+**Verified:** hosted acceptance 11/11 against the live project, including a real fixture
+reaching `complete` with `coachOutput.source === 'claude'` and exactly one `pose_extractions`
+and one `attempt_evaluations` row for the attempt. The scheduled recovery path proved itself
+by accident: the attempt stranded by the bug above drained and completed with `source: claude`
+once the fix deployed, delivered by `pg_cron` with no API wake-up involved. Local: pipeline
+244, app 140, scripts 86 (excluding `rlsIsolation`), api 45, coach 41, skill-registry 37,
+supabase-client 35, workers 19. Disposable-Postgres verification PASS including the new
+privilege assertions. Deno runtime verification PASS with the strengthened checks.
+`npm run check-state --workspace scripts` → ok. No commit or push made.
+
+---
+
 ## 2026-09-10 — Travis (agent): the app is now called Skill Issue, and it has an icon
 
 **What changed:** The Expo app's display name is `Skill Issue` instead of
