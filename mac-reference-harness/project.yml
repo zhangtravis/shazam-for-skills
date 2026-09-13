@@ -4,11 +4,11 @@
 # `pod spec cat MediaPipeTasksVision`), so "the same implementation on Mac"
 # means the same iOS binary, hosted by Simulator, not a native macOS build.
 #
-# The two `sources:` entries pointing into ../app/modules/pose-extractor/ios
+# The three `sources:` entries pointing into ../app/modules/pose-extractor/ios
 # are NOT copies - this project.yml lists those exact files as members of
 # THIS target too, so there is structurally one copy of the extraction code
 # on disk shared by both the production app module and this tool. Only
-# those two files (no Expo/ExpoModulesCore dependency) are listed
+# those three files (no Expo/ExpoModulesCore dependency) are listed
 # individually, deliberately not the whole directory - PoseExtractorModule.swift
 # imports ExpoModulesCore, which this plain app target doesn't have and
 # doesn't need.
@@ -24,6 +24,7 @@ targets:
     sources:
       - path: ../app/modules/pose-extractor/ios/ExtractionOutput.swift
       - path: ../app/modules/pose-extractor/ios/PoseExtractionHarness.swift
+      - path: ../app/modules/pose-extractor/ios/ExtractionProgress.swift
       - path: Sources/MacReferenceHarness
       - path: Resources
     info:

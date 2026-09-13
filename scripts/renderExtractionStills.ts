@@ -4,7 +4,7 @@
 // MediaPipe extraction or re-rendering on every read.
 //
 // Uploads, per reference clip's most recent pose_extractions row:
-//   rendered-frames/<skill>/<pose_extraction_id>/<phase>.png
+//   rendered-frames/<skill>/<pose_extraction_id>/<phase>.jpg
 //
 // No flaw-callout marker is drawn - a reference still is the gold standard
 // by definition, nothing to flag (see renderKeyFrameStills.ts). Uploaded

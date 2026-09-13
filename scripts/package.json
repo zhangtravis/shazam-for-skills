@@ -25,6 +25,7 @@
     "reanalyze-references": "tsx reanalyzeReferences.ts",
     "rebuild-band": "tsx rebuildBand.ts",
     "verify-reference-phases": "tsx verifyReferencePhases.ts",
+    "verify-reference-stills": "tsx verifyReferenceStills.ts",
     "inspect": "tsx inspectSupabase.ts",
     "drop-attempt-stills-bucket": "tsx dropAttemptStillsBucket.ts",
     "build-edge": "node --import tsx buildEdgeFunctions.ts",

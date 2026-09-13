@@ -200,6 +200,13 @@ COACH panel - `render-frames` remains the backfill for clips ingested before
 this, and the recovery if a render fails mid-ingest (it warns, it never fails
 the ingest over it).
 
+`npm run verify-reference-stills --workspace scripts` is the read-only check
+that every skill's primary reference clip actually has a signable still for
+each key-frame phase at the path the API reads today. Run it after any change
+to `renderedFramePath`, a reference re-extraction, or a change of primary clip:
+the `.png` → `.jpg` switch on 2026-09-12 left basketball and golf showing "Not
+detected" in every COACH panel, and nothing else reported it.
+
 `render-frames` and `download-references` both close with a tally
 (`Rendered 11 extraction(s), skipped 0.`) and **exit 1 when they did nothing at
 all** - every clip skipped, typically because `scripts/downloads/` is empty and

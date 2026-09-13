@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/Users/traviszhang/AIS-OS/projects/shazam-for-skills/.codex/hooks/guard-config-push.sh'",
+            "timeout": 10,
+            "statusMessage": "Checking for an unsafe supabase config push"
+          }
+        ]
+      }
+    ]
+  }
+}

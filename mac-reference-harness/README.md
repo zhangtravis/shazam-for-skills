@@ -10,9 +10,11 @@ the iOS Simulator - not a native macOS build. Simulator CPU delegate on Apple Si
 real arm64 instruction stream, which is why that's a valid accuracy proxy (not a latency one).
 
 `project.yml`'s `sources:` list points directly at `../app/modules/pose-extractor/ios/
-ExtractionOutput.swift` and `PoseExtractionHarness.swift` as individual files - not copies. Editing
+ExtractionOutput.swift`, `PoseExtractionHarness.swift` and `ExtractionProgress.swift` as individual
+files - not copies. Editing
 extraction logic in one place changes it for both this tool and the app; there is no second copy
-to keep in sync.
+to keep in sync. Adding a file to that shared set means adding it to `project.yml` and re-running
+`xcodegen generate` + `pod install`, or this target stops compiling.
 
 ## Building
 

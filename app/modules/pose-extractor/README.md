@@ -5,7 +5,7 @@ calls on-device to extract pose landmarks from an attempt video - no server-side
 third-party React Native MediaPipe wrapper. See `docs/decisions/0015-on-device-ios-extraction.md`
 for why.
 
-`ios/PoseExtractionHarness.swift` and `ios/ExtractionOutput.swift` are shared, by file path (not
+`ios/PoseExtractionHarness.swift`, `ios/ExtractionOutput.swift` and `ios/ExtractionProgress.swift` are shared, by file path (not
 copied), with `mac-reference-harness/` at the repo root - the tool that runs the same extraction
 inside the iOS Simulator on a Mac for reference clips. One copy of the extraction logic, two Xcode
 targets, so the phone path and the reference path cannot drift apart.
@@ -21,6 +21,18 @@ targets, so the phone path and the reference path cannot drift apart.
   string shaped like `extract_poses.py`'s own output (`{width, height, fps, frameCount, results}`).
   `delegate` is `'cpu'` or `'gpu'` - CPU is the production default (GPU crashes in the iOS
   Simulator; untested on a physical device, see the ADR's "Revisit when").
+- Event `onExtractProgress` `{ videoPath, fraction }` - fired while `extract` runs: at most once per
+  whole percent, capped at `0.99` until decoding finishes, then exactly `1`. The denominator is the
+  container's own frame-count estimate (duration x nominal frame rate); a clip with no usable
+  estimate reports only the final `1`. `app/lib/onDeviceExtraction.ts` forwards it to the record
+  screen's analyzing bar and warns if a build sends none (a native build older than the event).
+
+## Tests
+
+`ios/ExtractionProgress.swift` (the percent math) imports only Foundation, so it has standalone
+Swift tests in `tests/extraction-progress/main.swift`, outside `ios/` so the podspec never compiles
+them into the app. `app/lib/extractionProgressSwift.test.ts` runs them with `swiftc` during
+`npm test --workspace app` (skipped when `swiftc` is missing).
 
 ## Building
 

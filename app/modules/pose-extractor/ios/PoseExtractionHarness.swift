@@ -137,7 +137,17 @@ enum PoseExtractionHarness {
     ///   - delegate: `.cpu` or `.gpu`. Production default is decided by
     ///     ADR 0015's spot-check, not hardcoded here - callers pass it
     ///     explicitly.
-    static func extract(videoURL: URL, fps: Double, modelURL: URL, delegate: ExtractionDelegate) throws -> ExtractionResultJSON {
+    ///   - onProgress: called with the fraction of the clip processed so far,
+    ///     in [0, 1], at most once per whole percent, and always with exactly
+    ///     1 once decoding finishes. Optional so the reference-clip harness,
+    ///     which shows no progress UI, calls this unchanged.
+    static func extract(
+        videoURL: URL,
+        fps: Double,
+        modelURL: URL,
+        delegate: ExtractionDelegate,
+        onProgress: ((Double) -> Void)? = nil
+    ) throws -> ExtractionResultJSON {
         let asset = AVURLAsset(url: videoURL)
         guard let track = asset.tracks(withMediaType: .video).first else {
             throw NSError(domain: "PoseExtractionHarness", code: 1, userInfo: [NSLocalizedDescriptionKey: "no video track in \(videoURL)"])
@@ -195,6 +205,7 @@ enum PoseExtractionHarness {
 
         var results: [FrameResult] = []
         var frameIdx = 0
+        var progress = ExtractionProgress(expectedFrameCount: Self.expectedFrameCount(of: asset, track: track))
 
         while let sampleBuffer = trackOutput.copyNextSampleBuffer() {
             guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
@@ -225,6 +236,9 @@ enum PoseExtractionHarness {
                 results.append(FrameResult(frameIdx: frameIdx, timestampMs: timestampMs, detected: false, image: nil, world: nil))
             }
             frameIdx += 1
+            if let onProgress, let fraction = progress.fractionToReport(afterFrames: frameIdx) {
+                onProgress(fraction)
+            }
         }
 
         if reader.status == .failed {
@@ -234,6 +248,18 @@ enum PoseExtractionHarness {
         // frameCount is what was ACTUALLY decoded, not a container estimate -
         // same reasoning as extract_poses.py's own comment on this exact
         // field (some encoders' metadata frame counts are wrong).
+        onProgress?(1)
         return ExtractionResultJSON(width: width, height: height, fps: fps, frameCount: results.count, results: results)
+    }
+
+    /// The container's own estimate of how many frames the decode loop will
+    /// see - only ever a progress denominator, never a result field, because
+    /// some encoders' metadata is wrong (see the `frameCount` comment above).
+    /// Nil when the container declares no usable duration or rate.
+    static func expectedFrameCount(of asset: AVAsset, track: AVAssetTrack) -> Int? {
+        let seconds = CMTimeGetSeconds(asset.duration)
+        let rate = Double(track.nominalFrameRate)
+        guard seconds.isFinite, seconds > 0, rate > 0 else { return nil }
+        return Int((seconds * rate).rounded())
     }
 }

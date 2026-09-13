@@ -117,6 +117,10 @@ Existing backend environment configuration is required.
   capture, preview and processing. Framing tips open a dismissible, scrollable modal.
   Preview uses the same screen shell with a bounded, uncropped video surface;
   there is no separate studio page after recording or picking a clip.
+- Processing shows one determinate bar per stage. Analyzing fills once, 0-100%, from the native
+  extractor's `onExtractProgress` events (frames decoded / the container's frame-count estimate);
+  it replaced a looping indeterminate animation. Uploading fills by stills uploaded. A native build
+  older than the event leaves the analyzing bar empty until done and logs a rebuild warning.
 - Camera controls reuse navy `#12243E` and white `#FFFFFF` (15.6:1 contrast);
   a dark scrim protects lower controls over bright footage. System text scales
   normally; help adds no animation or blur dependency.

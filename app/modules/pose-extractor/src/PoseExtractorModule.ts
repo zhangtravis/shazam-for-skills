@@ -2,7 +2,15 @@ import { NativeModule, requireNativeModule } from 'expo';
 
 export type ExtractionDelegate = 'cpu' | 'gpu';
 
-declare class PoseExtractorModule extends NativeModule<{}> {
+/** One `extract` call's progress. `fraction` is in [0, 1], rises at most once
+ * per whole percent, and is exactly 1 only when extraction has finished. */
+export type ExtractProgressEvent = { videoPath: string; fraction: number };
+
+type PoseExtractorEvents = {
+  onExtractProgress: (event: ExtractProgressEvent) => void;
+};
+
+declare class PoseExtractorModule extends NativeModule<PoseExtractorEvents> {
   /** Local path to the model bundled into the native module at build time
    * (see ios/Resources/README.md), or null if it wasn't staged before the
    * last build. Pass straight through to `extract`'s `modelPath`. */

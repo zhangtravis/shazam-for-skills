@@ -43,6 +43,7 @@ export async function analyzeOnDevice(
   referenceBand: ReferenceBand,
   laterality: LateralityConfig,
   skill: Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics' | 'validity'>,
+  onProgress?: (fraction: number) => void,
 ): Promise<OnDeviceResult> {
   // The type stops a call site from omitting this; this stops a server that
   // doesn't serve `definition` (an older api/, a hand-edited skill file) from
@@ -56,10 +57,40 @@ export async function analyzeOnDevice(
     throw new Error('analyzeOnDevice: no bundled model - see modules/pose-extractor/ios/Resources/README.md');
   }
   const fps = await PoseExtractor.probeFps(videoUri);
-  const json = await PoseExtractor.extract(videoUri, modelPath, fps, 'cpu'); // ADR 0015 decision #6 - GPU crashes in Simulator, unevaluated on a physical device yet
+  const json = await extractWithProgress(videoUri, modelPath, fps, onProgress);
   const parsed = JSON.parse(json) as { results: FrameLandmarks[] };
   const analysis = analyzeAttempt(parsed.results, referenceBand.metrics, laterality, skill);
   return { frames: parsed.results, analysis };
+}
+
+/** `PoseExtractor.extract`, with its `onExtractProgress` events forwarded to
+ * `onProgress` for this clip only. The listener is removed however the call
+ * ends, so a failed extraction cannot leave one behind to fire into the next
+ * attempt's bar. */
+async function extractWithProgress(
+  videoUri: string,
+  modelPath: string,
+  fps: number,
+  onProgress: ((fraction: number) => void) | undefined,
+): Promise<string> {
+  let progressEvents = 0;
+  const subscription = PoseExtractor.addListener('onExtractProgress', (event) => {
+    if (event.videoPath !== videoUri) return;
+    progressEvents += 1;
+    onProgress?.(event.fraction);
+  });
+  try {
+    const json = await PoseExtractor.extract(videoUri, modelPath, fps, 'cpu'); // ADR 0015 decision #6 - GPU crashes in Simulator, unevaluated on a physical device yet
+    if (progressEvents === 0) {
+      // Every build with the event reports at least its final 1, so silence
+      // here means the installed native build predates it: the bar sat empty
+      // the whole time. Worth saying, because a JS reload cannot fix it.
+      console.warn('[analyzeOnDevice] no onExtractProgress events - this native build predates them; rebuild with EAS to show progress');
+    }
+    return json;
+  } finally {
+    subscription.remove();
+  }
 }
 
 /** Grabs the key-frame stills a valid `analyzeOnDevice` result identified,

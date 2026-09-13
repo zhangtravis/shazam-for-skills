@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Phase } from 'pipeline';
@@ -57,6 +57,7 @@ export default function RecordScreen() {
   const [stage, setStage] = useState<Stage>('camera');
   const [videoUri, setVideoUri] = useState<string | null>(null);
   const [uploadPct, setUploadPct] = useState(0);
+  const [analyzePct, setAnalyzePct] = useState(0);
   // Seeded synchronously from disk rather than in an effect - expo-file-
   // system's API is sync, so there is no reason to render the wrong skill for
   // a frame and correct it afterwards.
@@ -66,7 +67,6 @@ export default function RecordScreen() {
   const cameraRef = useRef<CameraView>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pulseAnim = useRef(new Animated.Value(1)).current;
-  const indeterminateAnim = useRef(new Animated.Value(0)).current;
 
   const isFocusedRef = useRef(true);
   const isRecordingRef = useRef(false);
@@ -156,30 +156,6 @@ export default function RecordScreen() {
     loop.start();
     return () => loop.stop();
   }, [isRecording, reducedMotion, pulseAnim]);
-
-  // Drive the indeterminate progress bar during on-device analysis. The fill
-  // enters from the left edge, travels to the right, and re-enters from the
-  // left in a continuous loop - there is no progress signal from MediaPipe
-  // extraction, so a determinate percentage would be invented. A bar claiming
-  // progress before any network request is the lesson from a past server
-  // failure that got misread as a stuck upload instead.
-  useEffect(() => {
-    if (stage !== 'analyzing' || reducedMotion) {
-      indeterminateAnim.setValue(0);
-      return;
-    }
-    const loop = Animated.loop(
-      Animated.timing(indeterminateAnim, {
-        toValue: 1,
-        duration: 1500,
-        easing: Easing.linear,
-        useNativeDriver: true,
-      }),
-      { resetBeforeIteration: true },
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [stage, reducedMotion, indeterminateAnim]);
 
   useEffect(() => () => {
     if (intervalRef.current) clearInterval(intervalRef.current);
@@ -304,6 +280,7 @@ export default function RecordScreen() {
     setStage('analyzing');
     setErrorMessage(null);
     setUploadPct(0);
+    setAnalyzePct(0);
     try {
       // ADR 0015: extract + analyze on-device FIRST, before anything ever
       // touches the network. An invalid clip (no real shot detected) is
@@ -314,7 +291,7 @@ export default function RecordScreen() {
       // It used to be `undefined`, which falls back to pipeline's basketball-
       // shaped defaults - so every attempt, golf included, was measured as a
       // free throw. `analyzeOnDevice` now requires it.
-      const { frames, analysis } = await analyzeOnDevice(videoUri, referenceBand, skillContent.laterality, skillContent.definition);
+      const { frames, analysis } = await analyzeOnDevice(videoUri, referenceBand, skillContent.laterality, skillContent.definition, setAnalyzePct);
 
       if (!analysis.valid) {
         setStage('preview');
@@ -429,6 +406,7 @@ export default function RecordScreen() {
 
   const reviewing = stage !== 'camera';
   const busy = stage === 'analyzing' || stage === 'uploading';
+  const busyPct = Math.round((stage === 'analyzing' ? analyzePct : uploadPct) * 100);
 
 
   return (
@@ -477,39 +455,20 @@ export default function RecordScreen() {
           <View style={styles.reviewDock}>
             {busy ? (
               <View style={styles.processingStatus} accessibilityLiveRegion="polite">
-                {stage === 'analyzing' ? (
-                  <View
-                    style={styles.progressTrack}
-                    accessibilityRole="progressbar"
-                    accessibilityLabel="Analyzing your form"
-                  >
-                    <Animated.View
-                      style={[
-                        styles.progressFillIndeterminate,
-                        {
-                          transform: [
-                            {
-                              translateX: indeterminateAnim.interpolate({
-                                inputRange: [0, 1],
-                                outputRange: [0, 180], // ~35% of typical track width on mobile
-                              }),
-                            },
-                          ],
-                        },
-                      ]}
-                    />
-                  </View>
-                ) : (
-                  <View
-                    style={styles.progressTrack}
-                    accessibilityRole="progressbar"
-                    accessibilityLabel="Upload progress"
-                    accessibilityValue={{ min: 0, max: 100, now: Math.round(uploadPct * 100) }}
-                  >
-                    <View style={[styles.progressFill, { width: `${Math.round(uploadPct * 100)}%` }]} />
-                  </View>
-                )}
-                <Text style={styles.processingTitle}>{stage === 'analyzing' ? 'Analyzing your form…' : `Uploading… ${Math.round(uploadPct * 100)}%`}</Text>
+                {/* One determinate bar per stage. Analyzing fills from the
+                    native extractor's own frame count, so it moves once from
+                    empty to full instead of looping - and an old native
+                    build without progress events shows an honest empty track,
+                    not an invented fill. */}
+                <View
+                  style={styles.progressTrack}
+                  accessibilityRole="progressbar"
+                  accessibilityLabel={stage === 'analyzing' ? 'Analyzing your form' : 'Upload progress'}
+                  accessibilityValue={{ min: 0, max: 100, now: busyPct }}
+                >
+                  <View testID="processing-progress-fill" style={[styles.progressFill, { width: `${busyPct}%` }]} />
+                </View>
+                <Text style={styles.processingTitle}>{stage === 'analyzing' ? `Analyzing your form… ${busyPct}%` : `Uploading… ${busyPct}%`}</Text>
                 <Text style={styles.reviewHint}>Keep this screen open.</Text>
               </View>
             ) : (
@@ -601,7 +560,6 @@ const styles = StyleSheet.create({
   recDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.telestrator },
   progressTrack: { height: 4, backgroundColor: colors.line, marginTop: spacing.sm, overflow: 'hidden', borderRadius: 2 },
   progressFill: { height: '100%', backgroundColor: colors.accent },
-  progressFillIndeterminate: { width: 180, height: '100%', backgroundColor: colors.accent },
   errorBanner: { backgroundColor: colors.flagSoft, borderRadius: radii.button, margin: spacing.sm, padding: spacing.md },
   errorBannerText: { ...type.body, fontSize: 14, color: colors.flag },
   recordControl: { alignItems: 'center', gap: spacing.sm },

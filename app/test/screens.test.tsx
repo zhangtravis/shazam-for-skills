@@ -193,7 +193,7 @@ describe('capture flow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Library' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
     await waitFor(() => expect(mocks.push).toHaveBeenCalledWith({ pathname: '/session', params: { justSubmittedAttemptId: 'new-attempt', skill: 'basketball-free-throw' } }));
-    expect(mocks.analyze).toHaveBeenCalledWith('file:///attempt.mov', { metrics: {} }, {}, {});
+    expect(mocks.analyze).toHaveBeenCalledWith('file:///attempt.mov', { metrics: {} }, {}, {}, expect.any(Function));
     // The phone draws the skeleton itself and uploads a finished PNG (ADR 0018) -
     // the raw JPEG never leaves the device, and there is no submitAttempt call to
     // kick off a server-side render any more.
@@ -216,7 +216,7 @@ describe('capture flow', () => {
     const surface = screen.getByTestId('camera-background');
     fireEvent.click(screen.getByRole('button', { name: 'Library' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
-    expect(await screen.findByText('Analyzing your form…')).toBeTruthy();
+    expect(await screen.findByText('Analyzing your form… 0%')).toBeTruthy();
     await waitFor(() => expect(finishAnalysis).toBeTypeOf('function'));
     expect(screen.getByTestId('camera-background')).toBe(surface);
     expect(surface.contains(screen.getByText('Video preview'))).toBe(true);
@@ -231,6 +231,54 @@ describe('capture flow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Upload & process' }));
     await waitFor(() => expect(mocks.push).toHaveBeenCalled());
     log.mockRestore();
+  });
+  // The analyzing bar used to loop a sliding chunk forever. It is now one
+  // determinate bar filled by the native extractor's own progress events.
+  it('fills a single analyzing bar from extraction progress instead of looping', async () => {
+    let reportProgress!: (fraction: number) => void;
+    let finishAnalysis!: (value: unknown) => void;
+    const analysisResult = await mocks.analyze();
+    mocks.analyze.mockImplementationOnce((_uri, _band, _laterality, _definition, onProgress) => {
+      reportProgress = onProgress;
+      return new Promise((resolve) => { finishAnalysis = resolve; });
+    });
+    render(<RecordScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
+    await waitFor(() => expect(reportProgress).toBeTypeOf('function'));
+
+    const bars = screen.getAllByRole('progressbar');
+    expect(bars).toHaveLength(1);
+    expect(bars[0].getAttribute('aria-label')).toBe('Analyzing your form');
+    expect(screen.getByTestId('processing-progress-fill').style.width).toBe('0%');
+
+    await act(async () => reportProgress(0.42));
+    expect(screen.getByText('Analyzing your form… 42%')).toBeTruthy();
+    expect(screen.getByTestId('processing-progress-fill').style.width).toBe('42%');
+
+    // The same single bar carries on into upload, starting from its own 0.
+    await act(async () => finishAnalysis(analysisResult));
+    await waitFor(() => expect(mocks.push).toHaveBeenCalled());
+  });
+  it('starts a second attempt\'s analyzing bar empty, not where the first one ended', async () => {
+    const progressCallbacks: Array<(fraction: number) => void> = [];
+    const analysisResult = await mocks.analyze();
+    mocks.analyze.mockImplementation(async (_uri, _band, _laterality, _definition, onProgress) => {
+      progressCallbacks.push(onProgress);
+      onProgress(1);
+      return { ...analysisResult, analysis: { valid: false, validity: { valid: false, message: 'No shot found' } } };
+    });
+    render(<RecordScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+
+    let finishAnalysis!: (value: unknown) => void;
+    mocks.analyze.mockImplementationOnce(() => new Promise((resolve) => { finishAnalysis = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Upload & process' }));
+    expect(await screen.findByText('Analyzing your form… 0%')).toBeTruthy();
+    expect(progressCallbacks).toHaveLength(1);
+    await act(async () => finishAnalysis(analysisResult));
   });
   it('returns to preview with an error when analysis fails', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});

@@ -6,7 +6,7 @@ import { analyzeAttempt } from 'pipeline';
 // does not exist off-device - mocked with a factory so importing the module
 // under test never loads it at all.
 vi.mock('../modules/pose-extractor/src/PoseExtractorModule', () => ({
-  default: { extractStills: vi.fn(), extract: vi.fn(), probeFps: vi.fn(), bundledModelPath: vi.fn() },
+  default: { extractStills: vi.fn(), extract: vi.fn(), probeFps: vi.fn(), bundledModelPath: vi.fn(), addListener: vi.fn() },
 }));
 
 // Only analyzeAttempt is stubbed: these tests are about WHAT gets handed to
@@ -24,6 +24,10 @@ const BASKETBALL_PHASES: Phases = { setup: 0, dip: 6, release: 12, followThrough
 // analyzeAttempt with `undefined` for the skill, which silently falls back to
 // pipeline's PROTECTED_TEST_DEFAULT_* arrays - basketball's signals, phases
 // and metrics. A golf swing analyzed that way is measured as a free throw.
+type ProgressListener = (event: { videoPath: string; fraction: number }) => void;
+let progressListener: ProgressListener | undefined;
+const removeListener = vi.fn();
+
 describe('analyzeOnDevice', () => {
   const GOLF_DEFINITION = {
     frameSignals: [{ name: 'handHeight' }],
@@ -40,6 +44,12 @@ describe('analyzeOnDevice', () => {
     vi.mocked(PoseExtractor.probeFps).mockResolvedValue(30);
     vi.mocked(PoseExtractor.extract).mockResolvedValue(JSON.stringify({ results: [{ frameIdx: 0, timestampMs: 0, detected: true }] }));
     vi.mocked(analyzeAttempt).mockReturnValue({ valid: false, validity: { valid: false } } as never);
+    progressListener = undefined;
+    removeListener.mockReset();
+    vi.mocked(PoseExtractor.addListener).mockImplementation(((_name: string, listener: ProgressListener) => {
+      progressListener = listener;
+      return { remove: removeListener };
+    }) as never);
   });
 
   it("hands the skill it was given straight to analyzeAttempt, so golf is measured as golf", async () => {
@@ -61,6 +71,49 @@ describe('analyzeOnDevice', () => {
       /no skill definition/,
     );
     expect(analyzeAttempt).not.toHaveBeenCalled();
+  });
+  // The record screen's analyzing bar is filled from these events. Forwarded
+  // while extract runs, for this clip only.
+  it('forwards native extraction progress for this clip to onProgress', async () => {
+    const onProgress = vi.fn();
+    vi.mocked(PoseExtractor.extract).mockImplementation(async () => {
+      progressListener!({ videoPath: 'file:///swing.mov', fraction: 0.25 });
+      progressListener!({ videoPath: 'file:///other.mov', fraction: 0.9 });
+      progressListener!({ videoPath: 'file:///swing.mov', fraction: 1 });
+      return JSON.stringify({ results: [] });
+    });
+
+    await analyzeOnDevice('file:///swing.mov', BAND, LATERALITY, GOLF_DEFINITION, onProgress);
+
+    expect(PoseExtractor.addListener).toHaveBeenCalledWith('onExtractProgress', expect.any(Function));
+    expect(onProgress.mock.calls).toEqual([[0.25], [1]]);
+    expect(removeListener).toHaveBeenCalledOnce();
+  });
+
+  it('removes its progress listener when extraction fails, so it cannot fire into a later attempt', async () => {
+    vi.mocked(PoseExtractor.extract).mockRejectedValue(new Error('decode failed'));
+
+    await expect(analyzeOnDevice('file:///swing.mov', BAND, LATERALITY, GOLF_DEFINITION, vi.fn())).rejects.toThrow('decode failed');
+
+    expect(removeListener).toHaveBeenCalledOnce();
+  });
+
+  it('warns when a native build predates progress events, since a JS reload cannot fix the empty bar', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await analyzeOnDevice('file:///swing.mov', BAND, LATERALITY, GOLF_DEFINITION, vi.fn());
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('rebuild with EAS'));
+    warn.mockRestore();
+  });
+
+  it('still works with no onProgress callback', async () => {
+    vi.mocked(PoseExtractor.extract).mockImplementation(async () => {
+      progressListener!({ videoPath: 'file:///swing.mov', fraction: 1 });
+      return JSON.stringify({ results: [] });
+    });
+
+    await expect(analyzeOnDevice('file:///swing.mov', BAND, LATERALITY, GOLF_DEFINITION)).resolves.toBeDefined();
   });
 });
 

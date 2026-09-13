@@ -6,6 +6,106 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-09 — Travis (agent): isolated app UI redesign
+
+Redesigned Record and Sessions in the user-requested separate worktree,
+`/private/tmp/shazam-ui-redesign`, on `codex/ui-redesign` from `1b1b0ed`.
+The main checkout had active edits, so its attempted `git pull` refused;
+nothing was stashed, overwritten, merged or pushed there.
+
+The app now has shared studio navigation, a framed viewfinder, a compact phone
+layout, readable capture controls, session history and larger frame comparisons.
+Metrics pair the reference range with explicit “In range” / “Focus here” labels.
+The underlying recording, 20-second clip limit, analysis, uploads and coaching
+remain the existing flow. The camera releases on blur, and returning to Record
+reuses its screen rather than stacking new recording routes.
+
+Follow-up: Record now has a front/back camera button, disabled during capture
+and without permission. Retake retains the camera choice. The guide asks for
+the relevant body parts, including hands; analysis models remain unchanged.
+At Travis's request, stopped the web Expo server on 8083. The phone Expo server
+on 8084 and API on 8789 remain running; reload the phone demo for this change.
+
+Real browser checks exposed two presentation problems: history thumbnails assumed
+“setup”, and cross-skill review pointed to a picker hidden behind its modal.
+Thumbnails now use the earliest detected phase. The modal loads its own matching
+skill content, including a loading/error/retry state. No backend or native module
+changes; the demo displays real records, including existing stub feedback.
+
+**What this means for you:** this is now on `main` - see the merge entry above for how it
+landed alongside the on-device overlay work.
+Startup instructions and platform limits are in [app/README.md](app/README.md) - the port
+numbers in it are whatever you pass to `expo start` / `api`, not fixed. No new native build
+dependency. Do not treat browser review as proof of native capture or on-device extraction.
+
+Verified: `npm test --workspace app` → 85 passed; `npx tsc --noEmit -p app/tsconfig.json`
+→ clean; `npm test --workspace pipeline` → 237 passed;
+`npm run check-state --workspace scripts` → ok; Expo web export succeeded. Browser review: desktop and 375/320-pixel layouts, live basketball/golf
+history, filtering, skill selection and review modals. Independent review findings
+were fixed. Native iPhone recording/extraction remains unverified this session.
+
+Housekeeping: moved the oldest entry to the archive and restored the prepend
+anchor above the newest entry; it had drifted halfway down this file.
+
+## 2026-09-09 — Travis (agent): `render-frames` stops claiming success when it renders nothing
+
+**TL;DR:** `scripts/renderExtractionStills.ts` skipped every reference clip whose video was not in
+`scripts/downloads/`, then printed `Done. Reference stills cached in the rendered-frames bucket.`
+and exited 0. Eleven of eleven clips skipped, zero stills uploaded, and the only thing the caller
+saw was a success line. It now counts what actually happened, says both numbers, and exits 1 when
+it did nothing. `scripts/downloadReferenceClips.ts` had the same shape and got the same fix.
+
+**What changed**
+
+- `scripts/runReport.ts` is new and tiny: a `RunTally` of `{ completed, skipped }`, `runExitCode`
+  (the rule), and `formatRunSummary` (the closing line). It exists as a shared module rather than
+  a copy in each script because the exit-code rule is the part worth unit-testing, and a
+  `scripts/*.ts` entry point cannot be. `scripts/test/runReport.test.ts` covers it, 10 tests.
+- Both scripts now increment a tally in their loop, close with e.g.
+  `Rendered 11 extraction(s), skipped 0.`, and set `process.exitCode` from the tally.
+  `process.exitCode` rather than `process.exit()` on purpose: `process.exit` can cut off buffered
+  stdout, and the summary line is the whole point of the change.
+- When the run accomplished nothing the line says so in words too:
+  `Rendered 0 extraction(s), skipped 11. FAILED - nothing was rendered.` An exit code is invisible
+  in scrollback and in a pasted log; the words are not.
+- **A partial run still exits 0.** Having only one skill's clips present locally is a normal
+  working state, and failing the whole run for it would make a non-zero exit too noisy to mean
+  anything. The skip count in the summary is what keeps a partial run from hiding.
+- `downloadReferenceClips.ts`'s "no rows for this skill" early return is untouched. It already
+  said `nothing to download` rather than claiming success, so there was nothing dishonest to fix.
+- Nothing about the rendering itself changed. `renderKeyFrameStills.ts`, `renderAnnotatedFrame.ts`
+  and everything under `pipeline/` are byte-identical.
+
+**How it was proven** (no test suite can cover an entry point, so these were real runs)
+
+- Before the fix, all 11 basketball clips moved out of `scripts/downloads/`: 11 skip lines, the
+  `Done.` line, `echo $?` → **0**. That is the defect, observed.
+- After the fix, same state: `Rendered 0 extraction(s), skipped 11. FAILED - nothing was
+  rendered.`, exit **1**.
+- 10 of 11 present: `Rendered 10 extraction(s), skipped 1.`, exit **0**.
+- All clips restored (`ls scripts/downloads/*.mp4 | wc -l` → 16; 11 basketball + 5 golf), then the
+  real runs: basketball → `Rendered 11 extraction(s), skipped 0.`, 44 uploads, 0 skips, exit 0;
+  golf → `Rendered 5 extraction(s), skipped 0.`, 20 uploads, 0 skips, exit 0. Both match the
+  counts STATE.md had recorded for the last known-good run.
+- `npx tsx downloadReferenceClips.ts golf-iron-swing` → `Downloaded 5 clip(s), skipped 0.`, exit 0.
+- Gates: `pipeline` 244 passing, `scripts` 83 passing (was 73), `npm run check-state --workspace
+  scripts` → ok.
+
+**What this means for you:**
+
+- If you have a script in `scripts/` that loops and `continue`s past items it cannot handle, it is
+  probably lying about its exit code too. `runReport.ts` is three lines of wiring to fix it.
+- A `render-frames` run that exits non-zero now means *nothing was rendered*, not "something was
+  odd". Read the summary line for the split.
+- I removed one stale row from STATE.md's Blocked list: `rlsIsolation.test.ts` was listed as
+  needing `SUPABASE_PUBLISHABLE_KEY` in `scripts/.env`. That key is set now and those 12 tests
+  pass. If you were counting on that row, it was out of date before this session.
+- Nothing else changed. No schema change, no migration, no `app/` or `pipeline/` change.
+
+---
+
+---
+
 ## 2026-09-08 — Travis (agent): the phone draws its own skeleton overlays now (#44)
 
 **TL;DR:** The round trip ADR 0017 was managing is gone, not patched. The app no longer uploads

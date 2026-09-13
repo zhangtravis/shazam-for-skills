@@ -1,10 +1,11 @@
 # STATE — read this first
 
-**Last updated:** 2026-09-11, hosted API redeployed to current `main`; four real-device UI fixes.
+**Last updated:** 2026-09-12, basketball + golf reference stills re-rendered as `.jpg` (COACH panels showed "Not detected").
 Full detail: `SESSION-NOTES.md`'s newest entry.
 
 ## Works today
 
+- **Reference (COACH) stills render again for basketball and golf.** The `.png` → `.jpg` switch in `renderedFramePath` orphaned every pre-existing reference still; re-rendered with `render-frames`. `npm run verify-reference-stills --workspace scripts` → OK 4/4 for basketball, golf, tennis-forehand (backhand SKIP, no clip). **NOT verified:** on a phone/results card - check was the same sign-the-path call `api/src/media.ts` makes.
 - **basketball's `referenceView` was backwards** (fixed coronal→sagittal, live data confirms); golf's band is genuinely mixed-view instead (`#40` re-scoped). `labelFor()` no longer embeds the ingestion day (#47 — was silently double-counting re-ingested clips). Detail: SESSION-NOTES.md.
 - **A phase can no longer collapse onto its own anchor** (`REVERSAL_TOLERANCE_FRAMES = 1` in
   `pipeline/src/strategies.ts`) - moved 7 of 16 real reference clips, resolving 3 live collapses.
@@ -35,8 +36,8 @@ Full detail: `SESSION-NOTES.md`'s newest entry.
   off blue-and-white onto warm neutrals + a burnt-orange accent (`app/theme.ts`, token-only).
 - **Queue access needs no dashboard toggle** ([ADR 0019](docs/decisions/0019-queue-access-without-postgrest-schema-exposure.md)); `.claude/hooks/guard-config-push.sh` refuses a blind `supabase config push`.
 - **Offline verification passes** (`docs/DEPLOYMENT.md`): Deno bundle check plus `verifyHostingDatabase.mjs` in disposable Postgres.
-- **Tests:** pipeline 270 · app 165 · scripts 106 (excl. `rlsIsolation`) · api 52 · coach 58 ·
-  skill-registry 39 · supabase-client 35 · workers 20 · reference-bands 14.
+- **Analyzing bar: one determinate bar from real Swift `onExtractProgress`**, not a loop. Tests pass, harness builds; **needs new EAS build**, unseen on device. SESSION-NOTES.md.
+- **Tests:** pipeline 270 · app 177 · scripts 122 (excl. `rlsIsolation`) · api 52 · coach 58 · skill-registry 39 · supabase-client 35 · workers 20 · reference-bands 14.
 - **App keeps phone-side extraction and both overlay passes**; web reviewed to 320px; old render
   worker deleted, **pending-still recovery remains**.
 - **tennis-forehand (#22) real, proven end to end** (5 clips real-iOS-ingested, live Claude coaching, basketball regression clean) — **backhand's `contact` phase doesn't work yet.** SESSION-NOTES.md.

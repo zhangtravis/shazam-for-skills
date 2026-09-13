@@ -19,6 +19,11 @@ public class PoseExtractorModule: Module {
   public func definition() -> ModuleDefinition {
     Name("PoseExtractor")
 
+    // Fired during `extract` so the app can fill one real progress bar
+    // instead of looping an animation. Carries `videoPath` so a listener can
+    // ignore a different clip's extraction still finishing in the background.
+    Events(PoseExtractorModule.extractProgressEvent)
+
     // Real attempt videos (from expo-camera / the library picker) don't come
     // with a known fps the way a downloaded reference clip does (ffprobe,
     // via scripts/probeVideo.ts) - this reads the container's own declared
@@ -48,7 +53,15 @@ public class PoseExtractorModule: Module {
       let resolvedDelegate = ExtractionDelegate(rawValue: delegate) ?? .cpu
       let videoURL = PoseExtractorModule.fileURL(from: videoPath)
       let modelURL = PoseExtractorModule.fileURL(from: modelPath)
-      let result = try PoseExtractionHarness.extract(videoURL: videoURL, fps: fps, modelURL: modelURL, delegate: resolvedDelegate)
+      let result = try PoseExtractionHarness.extract(
+        videoURL: videoURL,
+        fps: fps,
+        modelURL: modelURL,
+        delegate: resolvedDelegate,
+        onProgress: { [weak self] fraction in
+          self?.sendEvent(PoseExtractorModule.extractProgressEvent, ["videoPath": videoPath, "fraction": fraction])
+        }
+      )
       let data = try JSONEncoder().encode(result)
       guard let json = String(data: data, encoding: .utf8) else {
         throw NSError(domain: "PoseExtractorModule", code: 2, userInfo: [NSLocalizedDescriptionKey: "failed to encode result as UTF-8 JSON"])
@@ -80,6 +93,8 @@ public class PoseExtractorModule: Module {
       )
     }
   }
+
+  static let extractProgressEvent = "onExtractProgress"
 
   /// A local `file://` URI (what expo-camera/expo-image-picker/expo-asset
   /// all hand back) parses directly via `URL(string:)`. Accepts a bare

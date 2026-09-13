@@ -7,6 +7,82 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-12 — Travis (agent): analyzing progress bar is one real bar, not a loop
+
+**TL;DR:** The "Analyzing your form" bar on the record screen used to loop: a 180px chunk slid
+right and snapped back every 1.5s, forever. Travis asked for a single bar. It is now one
+determinate bar that fills once from 0 to 100%, driven by real progress from the Swift extractor.
+Travis picked real Swift progress over a JavaScript-only estimated fill. Ran alongside the
+reference-stills session below in the same checkout; the two touch no common code.
+
+**What changed:**
+
+- `app/modules/pose-extractor/ios/ExtractionProgress.swift` (new, Foundation-only): turns frames
+  decoded into a whole percent, one report per percent, capped at 99% until decoding really ends.
+  The denominator is the container's duration x nominal frame rate - an estimate, which is why the
+  cap exists (an underestimate would otherwise show 100% while still decoding).
+- `PoseExtractionHarness.extract` takes an optional `onProgress`, calls it from the decode loop and
+  with exactly 1 at the end. Optional, so `mac-reference-harness` calls it unchanged.
+- `PoseExtractorModule.swift` registers and sends `onExtractProgress { videoPath, fraction }`.
+- `app/lib/onDeviceExtraction.ts`: `analyzeOnDevice` takes an optional `onProgress`, listens only
+  for its own `videoPath`, always removes the listener (including on failure), and
+  `console.warn`s if a build sent zero events.
+- `app/app/index.tsx`: one `progressbar` for both stages; the label shows the percent
+  ("Analyzing your form… 42%"). The looping `Animated` code is gone.
+- `mac-reference-harness/project.yml` lists the new shared file.
+
+**Verified:**
+
+- `npm test --workspace app` → 177 passed (new: progress forwarding, listener cleanup, stale-build
+  warning, single bar fills to 42%, a retry starts back at 0%, and the Swift tests via `swiftc`).
+- `swiftc` standalone run of `tests/extraction-progress/main.swift` → "all passed" (7 checks).
+- `mac-reference-harness`: `xcodegen generate && pod install`, then `xcodebuild ... -sdk
+  iphonesimulator build` → `BUILD SUCCEEDED`, so the shared harness change compiles.
+- `npx tsc --noEmit -p app/tsconfig.json` clean; `npm test --workspace pipeline` 270 passed;
+  `check-state` ok.
+
+**NOT verified:** `PoseExtractorModule.swift` itself was not compiled. A local
+`expo prebuild` + `xcodebuild` fails before reaching it (`package 'apple' is using Swift tools
+version 6.2.0 but the installed version is 6.0.0`), which is why builds go through EAS. The
+`Events`/`sendEvent` calls were checked against `expo-modules-core/ios` source
+(`Module.sendEvent(_:_:)`, `Events(_ names: String...)`) and match expo-file-system's
+`[weak self]` pattern. The first EAS build is the real compile check. Not seen on a phone yet.
+
+**What this means for you:** The bar only fills after a **new EAS development build**. On an older
+build it stays empty until analysis finishes, and Metro logs
+`no onExtractProgress events - this native build predates them`. If you regenerate
+`mac-reference-harness`, re-run `pod install` as usual; the new file is already in `project.yml`.
+
+## 2026-09-12 — Travis (agent): basketball and golf reference stills showed "Not detected"
+
+**Symptom:** the REFERENCE (COACH) side of every basketball free-throw phase read "Not detected".
+
+**Root cause:** yesterday's JPEG perf commit (`e014041`) changed `renderedFramePath` from `.png`
+to `.jpg`. Readers moved; the reference stills already in `rendered-frames` did not. The commit
+called the old `.png` objects "orphaned, no real user data", but reference stills are not user
+data, and nothing re-rendered them. `api/src/media.ts` signs `<skill>/<extractionId>/<phase>.jpg`,
+gets null, and the app renders null as "Not detected". Golf had the same problem. Tennis-forehand
+was fine only because it was ingested after the change. Confirmed by listing storage: basketball's
+primary extraction `c0ffb60f…` held `dip.png`, `setup.png`, `release.png`, `followThrough.png`, no `.jpg`.
+
+**Fix (production storage, additive only):** `npm run download-references` then
+`npm run render-frames` for `basketball-free-throw` (11 extractions) and `golf-iron-swing` (5).
+New `.jpg` objects uploaded next to the old `.png` ones. Nothing deleted, no DB rows touched.
+Viewed one re-rendered still (basketball `release`): correct frame, skeleton drawn.
+
+**New guard:** `npm run verify-reference-stills --workspace scripts` (read-only). For every skill,
+it signs the primary reference clip's latest-extraction still paths exactly the way the API does and
+exits 1 on any missing one. `hostedAcceptance.ts` never caught this because it only checks the
+athlete's own stills. Unit tests: `scripts/test/verifyReferenceStills.test.ts`.
+
+**What this means for you:** no rebuild or redeploy needed. The API reads storage live, so the next
+results-card load should show reference stills. Not yet checked on a phone. If you change
+`renderedFramePath` again, re-run `render-frames` for every skill and then `verify-reference-stills`.
+The orphaned `.png` objects are harmless and still there.
+
+Gates: `npm test --workspace pipeline` (270), `npm test --workspace scripts` (122),
+`npm run check-state --workspace scripts`.
+
 ## 2026-09-11 — Richard (agent): hosted API redeployed to current main; four real-device UI fixes
 
 **TL;DR:** Continuation of the same day's real-device testing thread (see the JPEG-perf entry
@@ -822,107 +898,3 @@ Housekeeping: this entry and the redesign's own entry put the file at 17, so the
 (2026-08-24 "final review of #11 steps 1-5" and 2026-08-23 "#11 steps 1-5 done") rotated into
 `docs/session-notes-archive.md`. Nothing cut, only moved. The prepend anchor had drifted to the
 middle of the file on `main`; it is back at the top.
-
----
-
-## 2026-09-09 — Travis (agent): isolated app UI redesign
-
-Redesigned Record and Sessions in the user-requested separate worktree,
-`/private/tmp/shazam-ui-redesign`, on `codex/ui-redesign` from `1b1b0ed`.
-The main checkout had active edits, so its attempted `git pull` refused;
-nothing was stashed, overwritten, merged or pushed there.
-
-The app now has shared studio navigation, a framed viewfinder, a compact phone
-layout, readable capture controls, session history and larger frame comparisons.
-Metrics pair the reference range with explicit “In range” / “Focus here” labels.
-The underlying recording, 20-second clip limit, analysis, uploads and coaching
-remain the existing flow. The camera releases on blur, and returning to Record
-reuses its screen rather than stacking new recording routes.
-
-Follow-up: Record now has a front/back camera button, disabled during capture
-and without permission. Retake retains the camera choice. The guide asks for
-the relevant body parts, including hands; analysis models remain unchanged.
-At Travis's request, stopped the web Expo server on 8083. The phone Expo server
-on 8084 and API on 8789 remain running; reload the phone demo for this change.
-
-Real browser checks exposed two presentation problems: history thumbnails assumed
-“setup”, and cross-skill review pointed to a picker hidden behind its modal.
-Thumbnails now use the earliest detected phase. The modal loads its own matching
-skill content, including a loading/error/retry state. No backend or native module
-changes; the demo displays real records, including existing stub feedback.
-
-**What this means for you:** this is now on `main` - see the merge entry above for how it
-landed alongside the on-device overlay work.
-Startup instructions and platform limits are in [app/README.md](app/README.md) - the port
-numbers in it are whatever you pass to `expo start` / `api`, not fixed. No new native build
-dependency. Do not treat browser review as proof of native capture or on-device extraction.
-
-Verified: `npm test --workspace app` → 85 passed; `npx tsc --noEmit -p app/tsconfig.json`
-→ clean; `npm test --workspace pipeline` → 237 passed;
-`npm run check-state --workspace scripts` → ok; Expo web export succeeded. Browser review: desktop and 375/320-pixel layouts, live basketball/golf
-history, filtering, skill selection and review modals. Independent review findings
-were fixed. Native iPhone recording/extraction remains unverified this session.
-
-Housekeeping: moved the oldest entry to the archive and restored the prepend
-anchor above the newest entry; it had drifted halfway down this file.
-
----
-
-## 2026-09-09 — Travis (agent): `render-frames` stops claiming success when it renders nothing
-
-**TL;DR:** `scripts/renderExtractionStills.ts` skipped every reference clip whose video was not in
-`scripts/downloads/`, then printed `Done. Reference stills cached in the rendered-frames bucket.`
-and exited 0. Eleven of eleven clips skipped, zero stills uploaded, and the only thing the caller
-saw was a success line. It now counts what actually happened, says both numbers, and exits 1 when
-it did nothing. `scripts/downloadReferenceClips.ts` had the same shape and got the same fix.
-
-**What changed**
-
-- `scripts/runReport.ts` is new and tiny: a `RunTally` of `{ completed, skipped }`, `runExitCode`
-  (the rule), and `formatRunSummary` (the closing line). It exists as a shared module rather than
-  a copy in each script because the exit-code rule is the part worth unit-testing, and a
-  `scripts/*.ts` entry point cannot be. `scripts/test/runReport.test.ts` covers it, 10 tests.
-- Both scripts now increment a tally in their loop, close with e.g.
-  `Rendered 11 extraction(s), skipped 0.`, and set `process.exitCode` from the tally.
-  `process.exitCode` rather than `process.exit()` on purpose: `process.exit` can cut off buffered
-  stdout, and the summary line is the whole point of the change.
-- When the run accomplished nothing the line says so in words too:
-  `Rendered 0 extraction(s), skipped 11. FAILED - nothing was rendered.` An exit code is invisible
-  in scrollback and in a pasted log; the words are not.
-- **A partial run still exits 0.** Having only one skill's clips present locally is a normal
-  working state, and failing the whole run for it would make a non-zero exit too noisy to mean
-  anything. The skip count in the summary is what keeps a partial run from hiding.
-- `downloadReferenceClips.ts`'s "no rows for this skill" early return is untouched. It already
-  said `nothing to download` rather than claiming success, so there was nothing dishonest to fix.
-- Nothing about the rendering itself changed. `renderKeyFrameStills.ts`, `renderAnnotatedFrame.ts`
-  and everything under `pipeline/` are byte-identical.
-
-**How it was proven** (no test suite can cover an entry point, so these were real runs)
-
-- Before the fix, all 11 basketball clips moved out of `scripts/downloads/`: 11 skip lines, the
-  `Done.` line, `echo $?` → **0**. That is the defect, observed.
-- After the fix, same state: `Rendered 0 extraction(s), skipped 11. FAILED - nothing was
-  rendered.`, exit **1**.
-- 10 of 11 present: `Rendered 10 extraction(s), skipped 1.`, exit **0**.
-- All clips restored (`ls scripts/downloads/*.mp4 | wc -l` → 16; 11 basketball + 5 golf), then the
-  real runs: basketball → `Rendered 11 extraction(s), skipped 0.`, 44 uploads, 0 skips, exit 0;
-  golf → `Rendered 5 extraction(s), skipped 0.`, 20 uploads, 0 skips, exit 0. Both match the
-  counts STATE.md had recorded for the last known-good run.
-- `npx tsx downloadReferenceClips.ts golf-iron-swing` → `Downloaded 5 clip(s), skipped 0.`, exit 0.
-- Gates: `pipeline` 244 passing, `scripts` 83 passing (was 73), `npm run check-state --workspace
-  scripts` → ok.
-
-**What this means for you:**
-
-- If you have a script in `scripts/` that loops and `continue`s past items it cannot handle, it is
-  probably lying about its exit code too. `runReport.ts` is three lines of wiring to fix it.
-- A `render-frames` run that exits non-zero now means *nothing was rendered*, not "something was
-  odd". Read the summary line for the split.
-- I removed one stale row from STATE.md's Blocked list: `rlsIsolation.test.ts` was listed as
-  needing `SUPABASE_PUBLISHABLE_KEY` in `scripts/.env`. That key is set now and those 12 tests
-  pass. If you were counting on that row, it was out of date before this session.
-- Nothing else changed. No schema change, no migration, no `app/` or `pipeline/` change.
-
----
-
----
