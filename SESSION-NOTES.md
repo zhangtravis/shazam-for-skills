@@ -7,6 +7,66 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-13 — Richard (agent): golf's address/top phase detection fixed against 12 real organic clips; impact/finish and left-handed support still open
+
+**What changed:** Travis dropped 12 real iPhone golf-swing recordings (both
+right- and left-handed golfers) into `scripts/harvest-inbox/golf/`. Ran them
+through the actual `golf-iron-swing` pipeline, rendered the skeleton overlay
+on the detected phase frames, looked at every one, and fixed what the images
+showed was wrong.
+
+`address` broke on two real patterns a curated fixture never had: a brief
+practice waggle before the real stance, and a long natural sway that drifted
+past a fixed-reference tolerance no matter how it was tuned. Fixed with two
+new, general (not golf-specific) params on `initial_plateau`
+(`pipeline/src/strategies.ts`): `minLengthFrames` (require a candidate still
+run to last a minimum length, falling back to the longest run found, never
+the clip's last frame) and `lagFrames` (compare each frame to a recent point
+instead of a fixed anchor, so slow genuine drift doesn't fail a check that a
+fixed reference can't survive). `top` sometimes found the follow-through
+instead of the real backswing peak (a tall finish can out-reach a compact
+top) — fixed with a new `maxFrameFraction` on `global_extremum_after`,
+bounding the search to a fraction of the clip's own remaining length. A
+real-seconds version of that same bound was tried first and rejected — it
+broke golf's own slow-motion golden fixture, because the same real motion
+spans far more frames on a slow-mo capture.
+
+**What's still broken:** `impact` and `finish` still collapse onto `top` on
+most of these 12 clips. The downswing is a handful of frames where the
+backswing is dozens — no single smoothing window handled both, and every
+narrower-window or lagged-tolerance variant that fixed some of these clips
+regressed one of the two curated golden fixtures (`real-clip-golf-dtl-rory`,
+`real-clip-golf-dtl-slowmo`). Reverted `impact`/`finish` to their prior,
+still-safe config rather than ship a regression — this is real, unsolved
+work, not swept under anything. Separately: `IMG_9732` "succeeds"
+structurally (four distinct phases) but `top` is a peace-sign pose, not a
+backswing — the clip doesn't contain a clean single swing, a data problem
+no signal tuning fixes. And left-handed stance support was not started:
+`earlyExtension`/`headSway` are raw image-x displacement with no facing
+resolution, so they'll read backwards for the left-handed clips in this same
+batch regardless of phase-detection quality — filed as `#50`, since real
+data for both stances now exists to build and verify it against.
+
+**Verification:** `npm test --workspace pipeline` → 289 passed (was 283; 6
+new tests cover `minLengthFrames`, `lagFrames`, and `maxFrameFraction`
+directly, including the off-by-one-prone "falls back to the longest run, not
+the last frame" case). Both golden real-clip fixtures still pass unchanged.
+Visual proof is in `scripts/golf-review/` (gitignored, not pushed) — every
+clip's four phase frames as rendered PNGs plus a `README.md` explaining what
+to look at, most usefully `IMG_9725.address-f35.png` /
+`IMG_9725.top-f59.png` (both genuinely correct) next to `IMG_9732.top-f87.png`
+(the pose, not a backswing).
+
+**What this means for you:** `address`/`top` are real improvements, safe to
+build on. Don't trust `impact`/`finish` timing on organic footage yet — the
+metrics that read off those phases (`spineTiltAtImpact`, `earlyExtension`,
+`headSway`) inherit whatever frame got picked, right or not. Don't trust any
+metric on a left-handed clip at all until `#50` lands. `scripts/golf-review/`
+is local-only (gitignored) — ask if you want the PNGs directly rather than
+regenerating them.
+
+---
+
 ## 2026-09-13 — Richard (agent): back-view robustness verified for single-arm skills; found a real two-handed-grip laterality gap
 
 **What changed:** No code changes - this was a stress-testing/investigation pass, per Richard's
@@ -873,31 +933,4 @@ Deploy order, per Travis: this docs commit → a final whole-branch review → p
 merge to main → `supabase functions deploy api coach-worker` → `npm run hosted-acceptance`. The
 branch adds no migrations, so `supabase config push` is not part of this deploy and — as
 always — should never be run blind.
-
----
-
-## 2026-09-10 — Travis (agent): preview and processing stay in the full-screen camera
-
-**What changed:** Removed the old studio render after recording/library selection.
-Capture, preview, analysis, upload and errors share one media surface. Retake and
-Upload & process replace the shutter controls; processing stays in the bottom area.
-Status-bar text stays light throughout Record, with the dark root default for
-Sessions. Native capture and submission handlers are unchanged. Explicit video
-bounds fix browser intrinsic-size overflow while preserving the full clip frame.
-
-**Verification:** `npm test --workspace app` → 144 passed;
-`npx tsc --noEmit -p app/tsconfig.json` → exit 0;
-`npm test --workspace pipeline` → 244 passed. Screen tests cover both clip
-sources, stable media surface through processing, upload failure/retry and blur.
-Chrome preview inspected with `scripts/downloads/free-throw-right.mp4`.
-Hosted browser requests remain blocked by cross-origin policy; native capture,
-processing, small-phone layout and safe areas still need device verification.
-
-**What this means for you:** Reload the development client; no native rebuild.
-Stopping a recording or selecting a clip no longer opens the old studio page.
-Sessions/results remain their own screen. Existing uncommitted work, including
-concurrent coach test changes, was preserved. Pull refused the dirty checkout.
-
----
-
 

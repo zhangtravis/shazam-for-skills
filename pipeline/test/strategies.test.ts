@@ -282,6 +282,31 @@ describe('individual strategies on real-clip signals', () => {
     })).toThrow(/backswingTop/);
   });
 
+  // Added for golf (real organic phone footage): hand height's true global
+  // max after `address` is sometimes the follow-through/finish, not the top
+  // of backswing - a high, extended finish can out-reach a more compact
+  // backswing. A real-time bound (seconds * fps) was tried and rejected: it
+  // does not generalize across golf's own real-time vs slow-motion reference
+  // fixtures, since the same real motion spans far more frames in slow
+  // motion. `maxFrameFraction` bounds proportionally to frames actually
+  // remaining in the clip instead.
+  it('global_extremum_after with maxFrameFraction ignores a later, larger value outside the fraction', () => {
+    const anchor = idxs[Math.floor(idxs.length / 2)]!;
+    const lastIdx = idxs[idxs.length - 1]!;
+    const rigged = new Map(wristY);
+    // a plausible "top" plateau just after the anchor...
+    const nearPeakIdx = idxs[idxs.indexOf(anchor) + 3]!;
+    const nearPeakValue = Math.max(...idxs.map((i) => wristY.get(i)!)) + 100;
+    for (let j = idxs.indexOf(nearPeakIdx) - 2; j <= idxs.indexOf(nearPeakIdx) + 2; j++) rigged.set(idxs[j]!, nearPeakValue);
+    // ...and a bigger, later "finish" spike near the very end of the clip
+    rigged.set(lastIdx, nearPeakValue + 1000);
+    const found = STRATEGIES.global_extremum_after!({
+      ...base, signalMap: rigged, signalOf: (i) => rigged.get(i)!,
+      params: { signal: 'wristY', extremum: 'max', from: 'backswingTop', maxFrameFraction: 0.2 }, resolved: { backswingTop: anchor },
+    });
+    expect(rigged.get(found)).toBe(nearPeakValue); // not the bigger, later spike
+  });
+
   it('fixed_offset_after adds seconds * fps to the anchor', () => {
     const found = STRATEGIES.fixed_offset_after!({
       ...base, params: { from: 'release', seconds: 0.3 }, resolved: { release: 100 },
@@ -430,6 +455,77 @@ describe('initial_plateau', () => {
     const f = STRATEGIES.initial_plateau;
     expect(() => f({ features: [], idxs, signalMap: v, signalOf: (i) => v.get(i)!, fps: 30,
       params: { signal: 's', tolerance: 1.5 }, resolved: {} })).toThrow(/tolerance/);
+  });
+
+  // Added for golf (real organic phone footage, scripts/harvest-inbox/golf/):
+  // a brief practice waggle - a short rise-and-return - right at the start of
+  // the clip, followed by the real, much longer address stance. Without
+  // minLengthFrames, the walk-from-frame-0 default reads the waggle's own
+  // brief plateau as "the" initial period.
+  it('minLengthFrames: default (1) accepts the first plateau found, however short', () => {
+    // flat 0-4, waggle rises 5-9, flat (real address) 10-39, rises after 40
+    const idxs = Array.from({ length: 60 }, (_, i) => i);
+    const v = new Map(idxs.map((i) => {
+      if (i < 5) return [i, 0.5];
+      if (i < 10) return [i, 0.5 + (i - 4) * 0.03]; // waggle up to ~0.65
+      if (i < 40) return [i, 0.5];
+      return [i, 0.5 + (i - 39) * 0.02];
+    }));
+    const f = STRATEGIES.initial_plateau;
+    const got = f({ features: [], idxs, signalMap: v, signalOf: (i) => v.get(i)!, fps: 30,
+      params: { signal: 's', window: 1, tolerance: 0.05 }, resolved: {} });
+    expect(got).toBeLessThan(10); // stuck inside/near the waggle, not the real address
+  });
+
+  it('minLengthFrames: skips a too-short plateau and finds the real, longer one after it', () => {
+    const idxs = Array.from({ length: 60 }, (_, i) => i);
+    const v = new Map(idxs.map((i) => {
+      if (i < 5) return [i, 0.5];
+      if (i < 10) return [i, 0.5 + (i - 4) * 0.03];
+      if (i < 40) return [i, 0.5];
+      return [i, 0.5 + (i - 39) * 0.02];
+    }));
+    const f = STRATEGIES.initial_plateau;
+    const got = f({ features: [], idxs, signalMap: v, signalOf: (i) => v.get(i)!, fps: 30,
+      params: { signal: 's', window: 1, tolerance: 0.05, minLengthFrames: 15 }, resolved: {} });
+    expect(got).toBeGreaterThanOrEqual(35);
+    expect(got).toBeLessThan(40);
+  });
+
+  it('minLengthFrames: falls back to the longest run found, not the clip\'s last frame, when no run meets the minimum', () => {
+    // Every plateau in this clip is short (a rushed swing with barely a pause) - none reaches 30.
+    const idxs = Array.from({ length: 60 }, (_, i) => i);
+    const v = new Map(idxs.map((i) => [i, 0.5 + Math.floor(i / 8) * 0.2])); // steps every 8 frames
+    const f = STRATEGIES.initial_plateau;
+    const got = f({ features: [], idxs, signalMap: v, signalOf: (i) => v.get(i)!, fps: 30,
+      params: { signal: 's', window: 1, tolerance: 0.05, minLengthFrames: 30 }, resolved: {} });
+    expect(got).toBeLessThan(59); // NOT the literal last frame
+  });
+
+  // Added for golf: a real clip's hand height drifted 0.49 -> 0.46 over 90
+  // visually-still frames (natural sway, not jitter) - genuine, sustained
+  // drift that a fixed-anchor tolerance check cannot survive no matter how
+  // long the run, because it eventually accumulates past any fixed budget.
+  it('lagFrames: default (unbounded) cannot sustain a 60-frame run under a slow but genuine drift', () => {
+    const idxs = Array.from({ length: 100 }, (_, i) => i);
+    // Drift of 0.000222/frame pre-90 (total 0.02 over 90 frames), then a real,
+    // fast rise (0.05/frame) after frame 90 - range ~0.52, tol (2%) ~0.0104.
+    // A fixed-anchor run breaks once cumulative drift exceeds tol, at ~frame 47.
+    const v = new Map(idxs.map((i) => [i, i < 90 ? 0.5 - i * 0.000222 : 0.4800 + (i - 90) * 0.05]));
+    const f = STRATEGIES.initial_plateau;
+    const got = f({ features: [], idxs, signalMap: v, signalOf: (i) => v.get(i)!, fps: 30,
+      params: { signal: 's', window: 1, tolerance: 0.02, minLengthFrames: 60 }, resolved: {} });
+    expect(got).toBeLessThan(89); // never reaches the real address (frame 89), unlike the lagFrames case below
+  });
+
+  it('lagFrames: a short lag survives the same slow drift by comparing to a recent point instead of a fixed start', () => {
+    const idxs = Array.from({ length: 100 }, (_, i) => i);
+    const v = new Map(idxs.map((i) => [i, i < 90 ? 0.5 - i * 0.000222 : 0.4800 + (i - 90) * 0.05]));
+    const f = STRATEGIES.initial_plateau;
+    const got = f({ features: [], idxs, signalMap: v, signalOf: (i) => v.get(i)!, fps: 30,
+      params: { signal: 's', window: 1, tolerance: 0.02, minLengthFrames: 60, lagFrames: 10 }, resolved: {} });
+    expect(got).toBeGreaterThanOrEqual(88);
+    expect(got).toBeLessThanOrEqual(90);
   });
 });
 

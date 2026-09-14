@@ -6,6 +6,30 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-10 — Travis (agent): preview and processing stay in the full-screen camera
+
+**What changed:** Removed the old studio render after recording/library selection.
+Capture, preview, analysis, upload and errors share one media surface. Retake and
+Upload & process replace the shutter controls; processing stays in the bottom area.
+Status-bar text stays light throughout Record, with the dark root default for
+Sessions. Native capture and submission handlers are unchanged. Explicit video
+bounds fix browser intrinsic-size overflow while preserving the full clip frame.
+
+**Verification:** `npm test --workspace app` → 144 passed;
+`npx tsc --noEmit -p app/tsconfig.json` → exit 0;
+`npm test --workspace pipeline` → 244 passed. Screen tests cover both clip
+sources, stable media surface through processing, upload failure/retry and blur.
+Chrome preview inspected with `scripts/downloads/free-throw-right.mp4`.
+Hosted browser requests remain blocked by cross-origin policy; native capture,
+processing, small-phone layout and safe areas still need device verification.
+
+**What this means for you:** Reload the development client; no native rebuild.
+Stopping a recording or selecting a clip no longer opens the old studio page.
+Sessions/results remain their own screen. Existing uncommitted work, including
+concurrent coach test changes, was preserved. Pull refused the dirty checkout.
+
+---
+
 ## 2026-09-10 — Travis (agent): status-bar assertion on the camera screen
 
 **What changed:** Removed native-stack `statusBarStyle` options introduced by

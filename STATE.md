@@ -1,6 +1,6 @@
 # STATE — read this first
 
-**Last updated:** 2026-09-13, back-view robustness verified for single-arm skills; two-handed laterality gap found.
+**Last updated:** 2026-09-13, golf address/top phase detection fixed for real organic footage.
 Full detail: `SESSION-NOTES.md`'s newest entry.
 
 ## Works today
@@ -39,9 +39,9 @@ Full detail: `SESSION-NOTES.md`'s newest entry.
 - **tennis-backhand-one-handed (#22) has a real band now** (3 clips) - both tennis `referenceView`s were backwards (`#48`), now fixed. Not frame-perfect yet.
 - **App keeps phone-side extraction and both overlay passes**; web reviewed to 320px; old render
   worker deleted, **pending-still recovery remains**.
-- **tennis-forehand (#22) real, proven end to end** (5 clips real-iOS-ingested, live Claude coaching).
-- **Back-view footage confirmed safe for single-arm skills** (verified correct on a real back-view one-handed-backhand clip). **`dominant_limb` laterality can pick the wrong arm on a two-handed grip** (`#49` - not a live bug, no shipped skill is bilateral yet).
+- **tennis-forehand (#22) real, proven end to end** (5 clips real-iOS-ingested, live Claude coaching). Back-view footage confirmed safe for single-arm skills; **`dominant_limb` laterality can pick the wrong arm on a two-handed grip** (`#49` - not live, no shipped skill is bilateral).
 - **Privacy policy + real delete-my-data, verified live** (`docs/PRIVACY.md`) - no in-app button yet.
+- **Golf's `address`/`top` phase detection fixed for real organic phone footage** (`initial_plateau`'s `minLengthFrames`/`lagFrames`, `global_extremum_after`'s `maxFrameFraction` - all in `pipeline/src/strategies.ts`, zero regression on curated fixtures). **`impact`/`finish` still collapse on most real clips** - a separate, harder, unsolved problem (fast downswing vs. slow backswing needs a different window; tuning one broke the other). Visual review: `scripts/golf-review/` (gitignored, regenerate with `_golf-render-review.ts`-style script). **Left-handed golfers still unsupported** (`#50` - stance_handedness never implemented, `earlyExtension`/`headSway` invert sign for a lefty).
 
 ## Not built yet
 

@@ -353,12 +353,19 @@ export const STRATEGIES: Record<string, StrategyFn> = {
           `${JSON.stringify(params.extremum)}.`,
       );
     }
+    const rawLag = params.lagFrames;
+    if (rawLag !== undefined && (typeof rawLag !== 'number' || !(rawLag >= 1))) {
+      throw new Error(
+        `phase strategy "nearest_local_extremum_forward": "lagFrames" must be a number >= 1, got ${JSON.stringify(rawLag)}`,
+      );
+    }
     return nearestLocalExtremumForward(
       signalMap,
       idxs,
       anchorFrame('nearest_local_extremum_forward', args),
       params.extremum === 'min',
       windowFrom(params),
+      rawLag as number | undefined,
     );
   },
 
@@ -394,7 +401,21 @@ export const STRATEGIES: Record<string, StrategyFn> = {
           `got ${JSON.stringify(raw)}`,
       );
     }
-    return initialPlateau(signalMap, idxs, tol, windowFrom(params));
+    const rawMinLength = params.minLengthFrames;
+    const minLengthFrames = rawMinLength === undefined ? 1 : rawMinLength;
+    if (typeof minLengthFrames !== 'number' || !Number.isInteger(minLengthFrames) || minLengthFrames < 1) {
+      throw new Error(
+        `phase strategy "initial_plateau": "minLengthFrames" must be a positive integer, got ${JSON.stringify(rawMinLength)}`,
+      );
+    }
+    const rawLag = params.lagFrames;
+    const lagFrames = rawLag === undefined ? Infinity : rawLag;
+    if (typeof lagFrames !== 'number' || !(lagFrames >= 1)) {
+      throw new Error(
+        `phase strategy "initial_plateau": "lagFrames" must be a number >= 1, got ${JSON.stringify(rawLag)}`,
+      );
+    }
+    return initialPlateau(signalMap, idxs, tol, windowFrom(params), minLengthFrames, lagFrames);
   },
 
   /**
@@ -432,13 +453,39 @@ export const STRATEGIES: Record<string, StrategyFn> = {
    * the same search lands within a couple of frames of it. Smoothing an
    * already-smooth signal like armExtension changes nothing material - this
    * is strictly a robustness improvement, not a per-skill special case.
+   *
+   * `maxFrameFraction` (optional, unbounded by default - exact prior
+   * behaviour) caps how far past the anchor the search looks, as a fraction
+   * of the frames remaining in the clip after the anchor - NOT a real-world
+   * time bound. Added for golf's `top`: on real organic swings, hand
+   * height's true global max after `address` is sometimes the FOLLOW-
+   * THROUGH/finish, not the top of backswing - a high, extended finish can
+   * out-reach a more compact backswing. Measured on real clips dropped into
+   * scripts/harvest-inbox/golf/: the unbounded search's chosen frame fell
+   * 69-78% through the clip on several of them, far later than a backswing
+   * should land. A REAL-TIME bound (seconds * fps) was tried first and
+   * rejected: golf's own reference fixtures mix real-time and slow-motion
+   * capture (`real-clip-golf-dtl-rory.json` vs `-slowmo.json`), and a
+   * slow-motion clip's true backswing spans far more frames for the same
+   * real motion - 1.5 seconds' worth of frames cut the slow-motion
+   * fixture's search off at frame 129, nowhere near its real top at 263.
+   * A bound proportional to the clip's OWN remaining length doesn't carry
+   * that assumption: verified against both fixtures (0.35-0.45 all land
+   * within tolerance of the hand-read ground truth on both) and all 12 real
+   * clips.
    */
   global_extremum_after: (args) => {
     const { signalMap, idxs, params } = args;
     const isMoreExtreme = comparatorFor('global_extremum_after', params.extremum);
     const start = anchorFrame('global_extremum_after', args);
     const pos = idxs.indexOf(start);
-    const searchIdxs = pos === -1 ? idxs : idxs.slice(pos);
+    let searchIdxs = pos === -1 ? idxs : idxs.slice(pos);
+    if (params.maxFrameFraction !== undefined) {
+      const maxFrameFraction = Number(params.maxFrameFraction);
+      const lastIdx = idxs[idxs.length - 1]!;
+      const cutoff = start + Math.round(maxFrameFraction * (lastIdx - start));
+      searchIdxs = searchIdxs.filter((i) => i <= cutoff);
+    }
     const smoothed = smooth(signalMap, searchIdxs, windowFrom(params));
     let best = searchIdxs[0]!;
     for (const i of searchIdxs) if (isMoreExtreme(smoothed.get(i)!, smoothed.get(best)!)) best = i;
@@ -500,6 +547,21 @@ export const STRATEGIES: Record<string, StrategyFn> = {
  * Golf uses it three times. Measured on five real down-the-line clips, the
  * resulting address -> top -> impact -> finish chain lands within 3 frames of
  * ground truth on four clips and 9 on the slow-motion one.
+ *
+ * `lagFrames` (optional - when absent, exact prior behaviour: consecutive-
+ * frame comparison plus `REVERSAL_TOLERANCE_FRAMES`) switches the comparison
+ * from "this frame vs. the previous one" to "this frame vs. `lagFrames`
+ * back", the same generalization `initial_plateau` uses for the identical
+ * reason (see its own doc comment): a brief, real pause right at the anchor
+ * - e.g. golf's real, natural beat at the top of the backswing before the
+ * downswing starts - produces a short run of consecutive non-improving
+ * frames from pure landmark jitter, more than `REVERSAL_TOLERANCE_FRAMES`
+ * can survive without risking walking through a genuine reversal elsewhere.
+ * Comparing across a wider lag instead asks "has this moved much in the last
+ * `lagFrames`", which a brief pause answers no to and a real, sustained
+ * reversal answers yes to - verified against both golf's real-time and
+ * slow-motion reference fixtures (lag 3-5 lands `impact` within 1-2 frames
+ * of hand-read ground truth on both) before use.
  */
 function nearestLocalExtremumForward(
   values: Map<number, number>,
@@ -507,6 +569,7 @@ function nearestLocalExtremumForward(
   startFrame: number,
   wantMin: boolean,
   window: number,
+  lagFrames?: number,
 ): number {
   const pos = idxs.indexOf(startFrame);
   // An anchor outside idxs (e.g. a frame dropped for missed landmarks) must be
@@ -523,6 +586,17 @@ function nearestLocalExtremumForward(
   const searchIdxs = idxs.slice(pos);
   const smoothed = smooth(values, searchIdxs, window);
   let bestIdx = startFrame;
+  if (lagFrames !== undefined) {
+    for (let j = 1; j < searchIdxs.length; j++) {
+      const i = searchIdxs[j]!;
+      const iLagged = searchIdxs[Math.max(0, j - lagFrames)]!;
+      const a = smoothed.get(i)!;
+      const b = smoothed.get(iLagged)!;
+      if (wantMin ? a <= b : a >= b) bestIdx = i;
+      else break; // a real, sustained reversal over lagFrames - stop
+    }
+    return bestIdx;
+  }
   let nonImprovingRun = 0;
   for (let j = 1; j < searchIdxs.length; j++) {
     const i = searchIdxs[j]!;
@@ -555,25 +629,79 @@ function nearestLocalExtremumForward(
  *
  * `tolerance` is a fraction of the smoothed signal's full range, not an
  * absolute value, so it does not need retuning per camera distance.
+ *
+ * `minLengthFrames` (default 1, i.e. no-op - exact prior behaviour) exists
+ * because that curated-clip assumption ("every clip opens already
+ * addressing the ball") is false for real organic phone footage: measured
+ * on real recordings dropped into `scripts/harvest-inbox/golf/`, several
+ * open with a brief practice waggle - a short rise-and-return in hand
+ * height BEFORE the golfer settles into the real, much longer address
+ * stance. The original algorithm (extend from frame 0 while within
+ * tolerance, stop at the first frame outside it) reads that waggle's own
+ * brief plateau as "the" initial period and returns a frame still inside
+ * it - 7 of 12 real clips checked this way collapsed `address` onto a
+ * frame just 1-3 indices in, with `top` then walking forward from there
+ * and finding nothing (collapsing onto the same frame too, since the real
+ * backswing hasn't started yet at that point). Declaring `minLengthFrames`
+ * makes a too-short candidate run get skipped rather than accepted: keep
+ * scanning forward for the next stable run, and only stop once one lasts
+ * at least that long. A clip whose real address hold is itself shorter than
+ * `minLengthFrames` (a rushed amateur swing with barely a pause) falls back
+ * to the LONGEST run actually found, not the clip's last frame outright -
+ * an earlier version of this fallback did that, and on several real clips
+ * shorter than the declared minimum it returned a frame deep in the
+ * follow-through instead of anywhere near the real address.
+ *
+ * `lagFrames` (default Infinity, i.e. no-op - exact prior behaviour) changes
+ * what each frame is compared against: instead of the run's fixed starting
+ * value, it compares to the value `lagFrames` back (clamped to the run's own
+ * start, so this can only shrink the effective window, never look outside
+ * the current run). A fixed-anchor comparison cannot survive slow, genuine
+ * DRIFT - not jitter, an actual gradual trend - because a long enough run
+ * eventually drifts past any fixed tolerance no matter how still the golfer
+ * really is. Measured on a real clip: hand height drifted 0.49 -> 0.46 over
+ * 90 real, visually-still frames (natural sway while waiting), exceeding a
+ * 6%-of-range tolerance well before the real swing began, so the fixed-
+ * anchor version fragmented that whole plateau into short sub-runs and
+ * `minLengthFrames` skipped past all of them. A short lag only cares
+ * whether the signal moved much in the last `lagFrames`, which a slow
+ * multi-second drift never does even though a fixed-start comparison
+ * eventually flags it.
  */
 function initialPlateau(
   values: Map<number, number>,
   idxs: number[],
   toleranceFraction: number,
   window: number,
+  minLengthFrames: number,
+  lagFrames: number,
 ): number {
   const smoothed = smooth(values, idxs, window);
   const all = idxs.map((i) => smoothed.get(i)!);
   const range = Math.max(...all) - Math.min(...all);
   if (range === 0) return idxs[idxs.length - 1]!;
-  const start = smoothed.get(idxs[0]!)!;
   const tol = toleranceFraction * range;
-  let best = idxs[0]!;
-  for (const i of idxs) {
-    if (Math.abs(smoothed.get(i)! - start) <= tol) best = i;
-    else break;
+
+  let bestEnd = idxs[0]!;
+  let bestLength = 0;
+  let i = 0;
+  while (i < idxs.length) {
+    let j = i;
+    while (j + 1 < idxs.length) {
+      const laggedPos = Math.max(i, j + 1 - lagFrames);
+      if (Math.abs(smoothed.get(idxs[j + 1]!)! - smoothed.get(idxs[laggedPos]!)!) > tol) break;
+      j++;
+    }
+    const runLength = j - i + 1;
+    if (runLength >= minLengthFrames) return idxs[j]!;
+    if (runLength > bestLength) {
+      bestLength = runLength;
+      bestEnd = idxs[j]!;
+    }
+    if (j === idxs.length - 1) break;
+    i = j + 1; // this run was a too-short blip - skip past it and look for the next one
   }
-  return best;
+  return bestEnd;
 }
 
 export function resolveStrategy(name: string): StrategyFn {

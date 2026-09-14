@@ -18,8 +18,8 @@
     { "name": "torsoVisibility", "fn": "torsoVisibility" }
   ],
   "phases": [
-    { "name": "address", "strategy": "initial_plateau", "params": { "signal": "handHeight", "tolerance": 0.06, "window": 25 } },
-    { "name": "top", "strategy": "nearest_local_extremum_forward", "params": { "signal": "handHeight", "from": "address", "extremum": "max", "window": 25 } },
+    { "name": "address", "strategy": "initial_plateau", "params": { "signal": "handHeight", "tolerance": 0.06, "window": 25, "minLengthFrames": 20, "lagFrames": 15 } },
+    { "name": "top", "strategy": "global_extremum_after", "params": { "signal": "handHeight", "from": "address", "extremum": "max", "window": 25, "maxFrameFraction": 0.4 } },
     { "name": "impact", "strategy": "nearest_local_extremum_forward", "params": { "signal": "handHeight", "from": "top", "extremum": "min", "window": 25 } },
     { "name": "finish", "strategy": "nearest_local_extremum_forward", "params": { "signal": "handHeight", "from": "impact", "extremum": "max", "window": 25 } }
   ],

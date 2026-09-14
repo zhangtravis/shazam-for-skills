@@ -31,6 +31,11 @@ node_modules/
 # before cutting with it. Overwritten every run; never an input to anything.
 /scripts/preview.png
 
+# rendered phase-annotation review outputs (skeleton overlays + metrics) for
+# eyeballing a batch of clips against real footage - a local review artifact,
+# not source or reference data. Regenerated on demand, never an input.
+/scripts/golf-review/
+
 # trimmed candidate stroke windows cut from the above with ffmpeg - still
 # UNREVIEWED (Richard is watching these next), still not reference-inbox/.
 /scripts/harvest-clips/*/
