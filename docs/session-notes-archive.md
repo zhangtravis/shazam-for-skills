@@ -6,6 +6,73 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-11 — Opus (agent): per-phase coaching lands on the results card, not deployed yet
+
+**What changed:** Branch `per-phase-coaching` (`439f976..27739d7`, 12 plan tasks plus one
+approved out-of-plan UI change). The results card used to show only raw angle deltas per phase;
+`CoachOutput.perPhaseFeedback` had carried a coaching line per phase since the coach package
+shipped, and the card discarded it. Now every phase gets a severity verdict chip
+(`good`/`minor`/`major`, computed from the diff — never trusted from the model, so a `good` chip
+can never sit above a flagged `MetricRow`), a headline, and up to three labelled beats (WHAT
+HAPPENED / WHY IT MATTERS / WHAT TO FEEL). WHY IT MATTERS is grounded in `whyItMatters`, a
+mechanism line authored per metric in `content/skills/*.json` — the model may only combine and
+rephrase the flagged metrics' lines, never assert a mechanism they don't contain. The flaw
+callout is coloured by severity and mirrored onto the *reference* still via a new
+`GET /v1/skills/:id/reference-frames` route, drawn client-side as a positioned ring rather than
+a second render pass (`docs/PIPELINE.md` §11 has the reasoning). Stills stack instead of
+splitting the card below 800px card width. Out-of-plan: the upload stage now shows a real
+determinate progress bar instead of a spinner (the `analyzing` stage keeps its spinner
+deliberately — no progress signal exists there, and a stalled bar previously got misread as a
+stuck upload). Design: `docs/superpowers/specs/2026-09-10-per-phase-coaching-design.md`. Full
+task-by-task ledger, every ruling, every deferred finding:
+`.superpowers/sdd/2026-09-10-per-phase-coaching/progress.md`.
+
+**Verification:** `npm test --workspace pipeline` → 252 passed · `npm test --workspace app` →
+165 passed · `npm test --workspace coach` → 58 passed · `npm test --workspace api` → 51 passed ·
+`npm test --workspace workers` → 20 passed · `npm test --workspace skill-registry` → 39 passed ·
+`npx tsc --noEmit` clean in `app/` and `api/`. Travis ran the new coaching end to end on a real
+iPhone against a local `api` + `coach-worker` on the LAN, talking to the production database,
+and confirmed the new results card renders — the strongest evidence this branch has, but it is a
+device run against a **local** backend, not the hosted one.
+
+**Explicitly NOT verified, so don't assume it:** nothing on this branch is deployed —
+`origin/main` is `7c83428`, the hosted `api`/`coach-worker` Edge Functions still run the old
+code, and a deploy is planned but hasn't happened. The Task 12 browser check (stacked stills at
+390px/1200px via `expo start --web`) never completed — the hosted API's empty
+`API_ALLOWED_ORIGINS` means the browser gets no CORS response and no completed attempt to render
+a results card from, so the layout was seen on a phone, never in a browser. Coach-call latency
+was not measured against the larger, phase-flagged output the model now returns — ADR 0012's
+13-15s baseline (of a 23-25s total) is unconfirmed for this branch; if you measure it and the
+total has grown past roughly 35s, that's the signal to revisit the one-call design over the
+two-call split the spec rejected. The hosted acceptance run hasn't been re-run against this
+branch's code.
+
+**What this means for you — two things that will bite if you miss them:**
+
+1. **`coach_output` rows now carry a different shape.** Rows written before this branch have
+   only a `feedback` string; the app renders those through a legacy branch keyed on
+   `observation` being absent. Do not remove that branch while pre-branch rows can still appear
+   in a history list — old attempts will never show the new verdict/beats format, only attempts
+   coached after this branch merges and deploys will.
+2. **Every new skill file must author `whyItMatters` on every metric, or `validateSkill` throws
+   at load.** If you're adding a movement, `.claude/skills/adding-a-movement/SKILL.md`'s Phase 4
+   checklist now says so — one sentence, true of the measurement (not of an athlete), pointer to
+   the spec's §3.
+
+Also worth knowing, not a decision, just a data point: `vitest` doesn't typecheck, and this
+branch shipped a real `tsc --noEmit` error its own green suite couldn't catch (Task 9's
+`Severity` re-export) plus an earlier one on Task 8 (a `Side | null` strict error). CLAUDE.md's
+two required gates are `npm test --workspace pipeline` and `npm run check-state --workspace
+scripts`; `tsc --noEmit` isn't one of them and has now caught two real problems this branch.
+Worth considering as a third gate — not something this session decided on its own.
+
+Deploy order, per Travis: this docs commit → a final whole-branch review → push the branch and
+merge to main → `supabase functions deploy api coach-worker` → `npm run hosted-acceptance`. The
+branch adds no migrations, so `supabase config push` is not part of this deploy and — as
+always — should never be run blind.
+
+---
+
 ## 2026-09-10 — Travis (agent): preview and processing stay in the full-screen camera
 
 **What changed:** Removed the old studio render after recording/library selection.

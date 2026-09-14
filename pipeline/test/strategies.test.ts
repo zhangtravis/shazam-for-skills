@@ -527,6 +527,39 @@ describe('initial_plateau', () => {
     expect(got).toBeGreaterThanOrEqual(88);
     expect(got).toBeLessThanOrEqual(90);
   });
+
+  // Added for golf (real organic phone footage): on IMG_9735 the true
+  // address plateau (frames ~0-31) got fragmented by smoothing into runs
+  // each individually short of minLengthFrames, while the clip's chaotic
+  // follow-through happened to smooth into a coincidentally longer flat-
+  // looking run near the end - the unbounded "longest run anywhere"
+  // fallback picked that one. Both runs below are short of minLengthFrames
+  // (25) on purpose, so the fallback path is what's under test; the later
+  // run (frames 80-99, length 20) is deliberately longer than the early one
+  // (frames 0-14, length 15) to reproduce exactly that shape.
+  it('maxFallbackFraction: default (1.0, unbounded) fallback picks the longer late run over the true early plateau', () => {
+    const idxs = Array.from({ length: 100 }, (_, i) => i);
+    const v = new Map<number, number>();
+    for (let i = 0; i < 15; i++) v.set(i, 0);
+    for (let i = 15; i < 80; i++) v.set(i, i % 2 === 0 ? 1000 : -1000); // no run here can reach 15 frames
+    for (let i = 80; i < 100; i++) v.set(i, 500);
+    const f = STRATEGIES.initial_plateau;
+    const got = f({ features: [], idxs, signalMap: v, signalOf: (i) => v.get(i)!, fps: 30,
+      params: { signal: 's', window: 1, tolerance: 0.05, minLengthFrames: 25 }, resolved: {} });
+    expect(got).toBe(99); // the late 20-frame run wins on length alone
+  });
+
+  it('maxFallbackFraction: bounding the fallback search excludes the late run, correctly returning the early plateau instead', () => {
+    const idxs = Array.from({ length: 100 }, (_, i) => i);
+    const v = new Map<number, number>();
+    for (let i = 0; i < 15; i++) v.set(i, 0);
+    for (let i = 15; i < 80; i++) v.set(i, i % 2 === 0 ? 1000 : -1000);
+    for (let i = 80; i < 100; i++) v.set(i, 500);
+    const f = STRATEGIES.initial_plateau;
+    const got = f({ features: [], idxs, signalMap: v, signalOf: (i) => v.get(i)!, fps: 30,
+      params: { signal: 's', window: 1, tolerance: 0.05, minLengthFrames: 25, maxFallbackFraction: 0.5 }, resolved: {} });
+    expect(got).toBe(14); // the late run starts at 80% through - excluded, early run wins instead
+  });
 });
 
 // ---------------------------------------------------------------------------

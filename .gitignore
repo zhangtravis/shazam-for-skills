@@ -35,6 +35,7 @@ node_modules/
 # eyeballing a batch of clips against real footage - a local review artifact,
 # not source or reference data. Regenerated on demand, never an input.
 /scripts/golf-review/
+/scripts/quality-audit/
 
 # trimmed candidate stroke windows cut from the above with ffmpeg - still
 # UNREVIEWED (Richard is watching these next), still not reference-inbox/.

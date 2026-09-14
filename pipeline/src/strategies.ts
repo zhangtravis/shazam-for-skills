@@ -415,7 +415,14 @@ export const STRATEGIES: Record<string, StrategyFn> = {
         `phase strategy "initial_plateau": "lagFrames" must be a number >= 1, got ${JSON.stringify(rawLag)}`,
       );
     }
-    return initialPlateau(signalMap, idxs, tol, windowFrom(params), minLengthFrames, lagFrames);
+    const rawMaxFallbackFraction = params.maxFallbackFraction;
+    const maxFallbackFraction = rawMaxFallbackFraction === undefined ? 1 : rawMaxFallbackFraction;
+    if (typeof maxFallbackFraction !== 'number' || !(maxFallbackFraction > 0) || !(maxFallbackFraction <= 1)) {
+      throw new Error(
+        `phase strategy "initial_plateau": "maxFallbackFraction" must be a number in (0, 1], got ${JSON.stringify(rawMaxFallbackFraction)}`,
+      );
+    }
+    return initialPlateau(signalMap, idxs, tol, windowFrom(params), minLengthFrames, lagFrames, maxFallbackFraction);
   },
 
   /**
@@ -668,6 +675,48 @@ function nearestLocalExtremumForward(
  * multi-second drift never does even though a fixed-start comparison
  * eventually flags it.
  */
+/**
+ * `maxFallbackFraction` (default 1.0 - no bound, exact prior behaviour):
+ * caps which runs the "longest run found" FALLBACK (only reached when no run
+ * meets `minLengthFrames`) is allowed to consider, as a fraction of the
+ * clip's own length - a run starting past this fraction is invisible to the
+ * fallback, even if it is numerically the longest.
+ *
+ * Found on real organic golf footage (2026-09-13/14, `scripts/harvest-inbox/
+ * golf/`), after `minLengthFrames`/`lagFrames` above already shipped: on
+ * IMG_9735 (128 frames), the true address plateau (frames ~0-31, visually
+ * unambiguous - address:jpeg confirms a still stance) gets FRAGMENTED by
+ * smoothing-window edge effects near frame 0 into runs of length 10/8/12/10 -
+ * each individually short of `minLengthFrames`. Deep in the clip's erratic
+ * follow-through, the same window=25 smoothing happens to average frames
+ * 108-125's chaotic motion into a coincidentally flatter-looking run of
+ * length 18 - shorter than the threshold too, but the LONGEST one found
+ * anywhere, so the un-bounded fallback returned frame 125 (mid-swing, club
+ * raised) as "address". Same mechanism confirmed on IMG_9729 (fallback
+ * landed at frame 91/103 = 88% through the clip, mid-backswing) and IMG_9733
+ * (frame 50/81 = 62% through, a big swing motion, when the real address is
+ * at frame 8).
+ *
+ * The skill's own filming instructions already guarantee the fix: golf-
+ * iron-swing.json's instructions require "Start the clip with the golfer
+ * already addressing the ball and still" - so on a correctly-filmed clip,
+ * address can ONLY legitimately be found early. A run starting well past
+ * that point, however flat smoothing makes it look, cannot be it.
+ *
+ * 0.4 is what golf-iron-swing.json declares, chosen by sweeping {0.3, 0.4,
+ * 0.5, 0.6, 0.7, 1.0} against all 12 IMG_97xx clips plus both curated golden
+ * fixtures (real-clip-golf-dtl-rory, real-clip-golf-dtl-slowmo): the two
+ * golden fixtures satisfy `minLengthFrames` directly and never reach the
+ * fallback at all (identical result at every fraction); 8 of the 12 real
+ * clips are likewise unaffected; IMG_9729/9733/9735 are fixed at both 0.3 and
+ * 0.4 (verified against the actual video frames, not just the numbers) but
+ * NOT at 0.5+, where the bound is already loose enough to let the same
+ * artifact back in for IMG_9733. IMG_9724 (31 frames) is unchanged in
+ * character at every fraction - visually it never contains a real address in
+ * the first place (a data-quality gap like IMG_9732's, not fixable by tuning
+ * this search). No default change: any skill not declaring this gets the
+ * exact prior fallback (whichever run is longest, anywhere in the clip).
+ */
 function initialPlateau(
   values: Map<number, number>,
   idxs: number[],
@@ -675,6 +724,7 @@ function initialPlateau(
   window: number,
   minLengthFrames: number,
   lagFrames: number,
+  maxFallbackFraction: number,
 ): number {
   const smoothed = smooth(values, idxs, window);
   const all = idxs.map((i) => smoothed.get(i)!);
@@ -694,7 +744,7 @@ function initialPlateau(
     }
     const runLength = j - i + 1;
     if (runLength >= minLengthFrames) return idxs[j]!;
-    if (runLength > bestLength) {
+    if (i / idxs.length <= maxFallbackFraction && runLength > bestLength) {
       bestLength = runLength;
       bestEnd = idxs[j]!;
     }

@@ -7,6 +7,91 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-14 — Richard (agent): multi-skill visual quality audit finds and fixes a second golf address bug, confirms basketball's known dip/setup gap, finds a new (low-severity) tennis one
+
+**What changed:** Richard asked for a broader pass than golf alone: sample real
+clips across ALL FOUR shipped skills, run them through the actual pipeline,
+render the skeleton overlay at every resolved phase PLUS several evenly-spaced
+frames across the rest of each clip (to catch a marker or laterality bug even
+on a frame no phase lands on), and look at every one against the real video -
+specifically hunting for "runs with no error but is still wrong," not just
+crashes. Picked 14 clips (mostly an actual RNG draw, 3 per skill, plus 2 added
+by hand for coverage a draw happened to skip) from the pool of real clips this
+repo already has cached landmarks for - golf's 12 IMG_97xx phones clips,
+tennis-forehand and tennis-backhand-one-handed's reference-archive clips plus
+one back-view reference-inbox clip each, and 4 of basketball's downloaded
+free-throws (including the one basketball clip actually in the official
+band). Contact sheets + a summary of every clip's raw phase/laterality
+numbers are in `scripts/quality-audit/` (gitignored - see its `README.md`
+for the full writeup this note summarizes).
+
+**Found and FIXED:** golf's `address` fallback (added just yesterday via
+`minLengthFrames`/`lagFrames`) had a second failure mode - on 3 of the 12
+real clips (IMG_9735, IMG_9729, IMG_9733), the true early address plateau
+got fragmented by smoothing into runs individually too short to satisfy
+`minLengthFrames`, while the clip's OWN chaotic follow-through happened to
+smooth into a coincidentally longer flat-looking run much later - the
+"pick the longest run anywhere" fallback picked that instead, reporting
+`address` 62-97% through the clip (mid-swing, not the real stance). Fixed
+with a new `maxFallbackFraction` param (`pipeline/src/strategies.ts`,
+declared as `0.4` on golf's `address`) that makes the fallback blind to any
+run starting past that fraction of the clip - justified by golf's own
+filming instructions, which already require the clip to open on a still
+address. Swept against all 12 real clips plus both golden fixtures; verified
+against actual video frames, not just numbers. `npm test --workspace
+pipeline` → 291 passed (was 289; 2 new synthetic tests pin the exact failure
+shape). Zero regression on the golden fixtures - they satisfy
+`minLengthFrames` directly and never reach this fallback at all.
+
+**Found, NOT fixed, filed as `#51`:** `tennis-backhand-one-handed`'s `ready`
+phase (`initial_plateau` on `wristHeight`, no `minLengthFrames` declared -
+unlike golf, so the first plateau found is accepted no matter how short)
+can collapse onto a mid-stride walking frame instead of a real stance -
+confirmed unambiguously on `federer-a.mp4` (a real, currently-ingested
+reference clip: frame 7 shows Federer walking, racket down, while the real
+backswing top is visibly frame 37). Lower severity than it sounds: this
+skill's only metric reads `contact`, not `ready` or `backswingTop`, so
+today's scoring is unaffected - only the "ready" key-frame shown to a
+user/coach would be visually wrong. Not fixed here because this skill has
+only 3-4 real clips to tune and verify a fix against, well short of golf's
+12-clip bar - a rushed port of golf's exact params would be exactly the kind
+of unverified tuning this repo's process exists to prevent.
+
+**Confirmed, not new:** basketball's `dip`/`setup` collapsing onto a
+mid-dribble frame (2 of the 4 basketball clips sampled) is already
+root-caused and pinned in `pipeline/test/realClipCoverage.test.ts` and
+`docs/PIPELINE.md` §6.4 as real motion variance (a pre-shot dribble can
+genuinely bring the wrist lower than the actual shot's gather does) with an
+explicit "do not tune the heuristic" directive - this audit corroborates
+that existing finding rather than surfacing something new, so it wasn't
+touched.
+
+**Also found, both are data-curation gaps in `reference-inbox/` (unreviewed
+by convention, never touched):** `tennis-forehand/drill-backview.mp4` is a
+ball-machine drill with dozens of reps, not one swing - `contact` landed on
+frame 722, a much later repetition, the same class of problem as the
+earlier-found `federer-courtlevel` multi-shot rally. `tennis-backhand-one-
+handed/federer-backview.mp4` looks trimmed to start already at/after
+contact - the whole "ready" through "contact" arc the overlays show is
+really all follow-through. Neither should be promoted to `reference-archive/`
+without re-trimming first.
+
+**What looked clean:** pose tracking itself (joint placement, side
+selection, skeleton connectivity) was visually correct on every one of the
+14 clips, including every back-view clip - no drifted marker, no limb-swap,
+no backwards side pick anywhere in this sample.
+
+**What this means for you:** golf's `address` is now more robust than
+yesterday's note claimed - if you were about to build on "golf address/top
+are fixed," that was true for 9 of 12 clips, now closer to 11 of 12 (IMG_9724
+still has no real address in frame at all, a data clip, not a fix). Basketball
+and tennis-forehand/backhand-one-handed did NOT get code changes this
+session - `#51` is real but low-priority and unclaimed. `scripts/quality-
+audit/` and `scripts/golf-review/` are both local-only (gitignored) - ask if
+you want the images directly rather than regenerating them.
+
+---
+
 ## 2026-09-13 — Richard (agent): golf's address/top phase detection fixed against 12 real organic clips; impact/finish and left-handed support still open
 
 **What changed:** Travis dropped 12 real iPhone golf-swing recordings (both
@@ -866,71 +951,4 @@ all. And the golf `finish` shift of 2 frames on one clip is small but real.
    genuinely rising knee angle — the docs/PIPELINE.md §6.4 "no distinct static dip" case. The
    production defect failed by a fraction of a degree. I measured the difference rather than
    assuming they were the same fault.
-
----
-
-## 2026-09-11 — Opus (agent): per-phase coaching lands on the results card, not deployed yet
-
-**What changed:** Branch `per-phase-coaching` (`439f976..27739d7`, 12 plan tasks plus one
-approved out-of-plan UI change). The results card used to show only raw angle deltas per phase;
-`CoachOutput.perPhaseFeedback` had carried a coaching line per phase since the coach package
-shipped, and the card discarded it. Now every phase gets a severity verdict chip
-(`good`/`minor`/`major`, computed from the diff — never trusted from the model, so a `good` chip
-can never sit above a flagged `MetricRow`), a headline, and up to three labelled beats (WHAT
-HAPPENED / WHY IT MATTERS / WHAT TO FEEL). WHY IT MATTERS is grounded in `whyItMatters`, a
-mechanism line authored per metric in `content/skills/*.json` — the model may only combine and
-rephrase the flagged metrics' lines, never assert a mechanism they don't contain. The flaw
-callout is coloured by severity and mirrored onto the *reference* still via a new
-`GET /v1/skills/:id/reference-frames` route, drawn client-side as a positioned ring rather than
-a second render pass (`docs/PIPELINE.md` §11 has the reasoning). Stills stack instead of
-splitting the card below 800px card width. Out-of-plan: the upload stage now shows a real
-determinate progress bar instead of a spinner (the `analyzing` stage keeps its spinner
-deliberately — no progress signal exists there, and a stalled bar previously got misread as a
-stuck upload). Design: `docs/superpowers/specs/2026-09-10-per-phase-coaching-design.md`. Full
-task-by-task ledger, every ruling, every deferred finding:
-`.superpowers/sdd/2026-09-10-per-phase-coaching/progress.md`.
-
-**Verification:** `npm test --workspace pipeline` → 252 passed · `npm test --workspace app` →
-165 passed · `npm test --workspace coach` → 58 passed · `npm test --workspace api` → 51 passed ·
-`npm test --workspace workers` → 20 passed · `npm test --workspace skill-registry` → 39 passed ·
-`npx tsc --noEmit` clean in `app/` and `api/`. Travis ran the new coaching end to end on a real
-iPhone against a local `api` + `coach-worker` on the LAN, talking to the production database,
-and confirmed the new results card renders — the strongest evidence this branch has, but it is a
-device run against a **local** backend, not the hosted one.
-
-**Explicitly NOT verified, so don't assume it:** nothing on this branch is deployed —
-`origin/main` is `7c83428`, the hosted `api`/`coach-worker` Edge Functions still run the old
-code, and a deploy is planned but hasn't happened. The Task 12 browser check (stacked stills at
-390px/1200px via `expo start --web`) never completed — the hosted API's empty
-`API_ALLOWED_ORIGINS` means the browser gets no CORS response and no completed attempt to render
-a results card from, so the layout was seen on a phone, never in a browser. Coach-call latency
-was not measured against the larger, phase-flagged output the model now returns — ADR 0012's
-13-15s baseline (of a 23-25s total) is unconfirmed for this branch; if you measure it and the
-total has grown past roughly 35s, that's the signal to revisit the one-call design over the
-two-call split the spec rejected. The hosted acceptance run hasn't been re-run against this
-branch's code.
-
-**What this means for you — two things that will bite if you miss them:**
-
-1. **`coach_output` rows now carry a different shape.** Rows written before this branch have
-   only a `feedback` string; the app renders those through a legacy branch keyed on
-   `observation` being absent. Do not remove that branch while pre-branch rows can still appear
-   in a history list — old attempts will never show the new verdict/beats format, only attempts
-   coached after this branch merges and deploys will.
-2. **Every new skill file must author `whyItMatters` on every metric, or `validateSkill` throws
-   at load.** If you're adding a movement, `.claude/skills/adding-a-movement/SKILL.md`'s Phase 4
-   checklist now says so — one sentence, true of the measurement (not of an athlete), pointer to
-   the spec's §3.
-
-Also worth knowing, not a decision, just a data point: `vitest` doesn't typecheck, and this
-branch shipped a real `tsc --noEmit` error its own green suite couldn't catch (Task 9's
-`Severity` re-export) plus an earlier one on Task 8 (a `Side | null` strict error). CLAUDE.md's
-two required gates are `npm test --workspace pipeline` and `npm run check-state --workspace
-scripts`; `tsc --noEmit` isn't one of them and has now caught two real problems this branch.
-Worth considering as a third gate — not something this session decided on its own.
-
-Deploy order, per Travis: this docs commit → a final whole-branch review → push the branch and
-merge to main → `supabase functions deploy api coach-worker` → `npm run hosted-acceptance`. The
-branch adds no migrations, so `supabase config push` is not part of this deploy and — as
-always — should never be run blind.
 

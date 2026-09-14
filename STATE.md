@@ -1,6 +1,6 @@
 # STATE — read this first
 
-**Last updated:** 2026-09-13, golf address/top phase detection fixed for real organic footage.
+**Last updated:** 2026-09-14, multi-skill visual quality audit; golf address fallback fixed again.
 Full detail: `SESSION-NOTES.md`'s newest entry.
 
 ## Works today
@@ -28,7 +28,7 @@ Full detail: `SESSION-NOTES.md`'s newest entry.
   metrics show only a verdict; session-history toggle is cached; palette warmed off blue-and-white
   onto warm neutrals + burnt-orange (`app/theme.ts`) - all four pure JS, live on next reload.
 - **Queue access needs no dashboard toggle** (ADR 0019); `guard-config-push.sh` blocks a blind push. Analyzing bar is one determinate Swift-driven bar now, not a loop - needs new EAS build.
-- **Tests:** pipeline 283 · app 188 · scripts 122 (excl. `rlsIsolation`) · api 55 · coach 68 · skill-registry 39 · supabase-client 45 · workers 20 · reference-bands 14.
+- **Tests:** pipeline 291 · app 188 · scripts 122 (excl. `rlsIsolation`) · api 55 · coach 68 · skill-registry 39 · supabase-client 45 · workers 20 · reference-bands 14.
 - **Suggested-drills section + refined coach voice.** New nullable `CoachOutput.drillRationale`
   (absent-safe on old rows) grounds why these drills, now under a "Suggested drills" heading.
   System prompt gained a Voice section (no hedge/filler, length matches severity, corrections as
@@ -41,7 +41,7 @@ Full detail: `SESSION-NOTES.md`'s newest entry.
   worker deleted, **pending-still recovery remains**.
 - **tennis-forehand (#22) real, proven end to end** (5 clips real-iOS-ingested, live Claude coaching). Back-view footage confirmed safe for single-arm skills; **`dominant_limb` laterality can pick the wrong arm on a two-handed grip** (`#49` - not live, no shipped skill is bilateral).
 - **Privacy policy + real delete-my-data, verified live** (`docs/PRIVACY.md`) - no in-app button yet.
-- **Golf's `address`/`top` phase detection fixed for real organic phone footage** (`initial_plateau`'s `minLengthFrames`/`lagFrames`, `global_extremum_after`'s `maxFrameFraction` - all in `pipeline/src/strategies.ts`, zero regression on curated fixtures). **`impact`/`finish` still collapse on most real clips** - a separate, harder, unsolved problem (fast downswing vs. slow backswing needs a different window; tuning one broke the other). Visual review: `scripts/golf-review/` (gitignored, regenerate with `_golf-render-review.ts`-style script). **Left-handed golfers still unsupported** (`#50` - stance_handedness never implemented, `earlyExtension`/`headSway` invert sign for a lefty).
+- **Golf's `address`/`top` phase detection fixed for real organic phone footage** (`initial_plateau`'s `minLengthFrames`/`lagFrames`/`maxFallbackFraction`, `global_extremum_after`'s `maxFrameFraction` - all in `pipeline/src/strategies.ts`, zero regression on curated fixtures). `maxFallbackFraction` added after a follow-up **multi-skill visual quality audit (14 real clips across all 4 skills, `scripts/quality-audit/`, gitignored)** caught the fallback still picking a smoothing artifact deep in 3 of 12 golf clips instead of the true early address. Same audit **confirmed basketball's dip/setup mid-dribble collapse is already-documented real-motion variance, not a bug** (`docs/PIPELINE.md` §6.4) and **found tennis-backhand-one-handed's `ready` phase can collapse onto a walking frame** (`#51` - no scoring impact, no metric reads `ready`, not yet fixed - too few real clips to tune against safely). **`impact`/`finish` still collapse on most real golf clips** - harder, unsolved (fast downswing vs. slow backswing need different windows). **Left-handed golfers still unsupported** (`#50`).
 
 ## Not built yet
 
