@@ -10,6 +10,7 @@ import * as L from '../src/landmarks';
 import type { FrameLandmarks } from '../src/types';
 import type { SkillDefinition } from '../src/skill';
 import realRight from './fixtures/real-clip-free-throw-right.json';
+import realWomanLeftRotated from './fixtures/real-clip-free-throw-woman-left.json';
 
 const FPS = 24;
 
@@ -28,7 +29,10 @@ const basketballSkill = JSON.parse(fs.readFileSync(
 )) as SkillDefinition;
 
 /** A frame with the shooting wrist at a given image-y, plus a fixed
- * shoulder/ankle so body-height scale is well-defined. */
+ * shoulder/hip/ankle - BOTH sides, so this reads as a realistic upright
+ * body (shoulder < hip < ankle in image-y) to `checkAttemptValidity`'s
+ * generic orientation checks, not just to the side-specific wrist-travel
+ * check that used to be the only thing reading these frames. */
 function shotFrame(wristY: number, frameIdx: number, detected = true): FrameLandmarks {
   return {
     frameIdx,
@@ -36,7 +40,11 @@ function shotFrame(wristY: number, frameIdx: number, detected = true): FrameLand
     detected,
     image: makeImageLandmarks({
       [L.RIGHT_WRIST]: [0.5, wristY, 0, 1],
+      [L.LEFT_SHOULDER]: [0.4, 0.3, 0, 1],
       [L.RIGHT_SHOULDER]: [0.5, 0.3, 0, 1],
+      [L.LEFT_HIP]: [0.4, 0.6, 0, 1],
+      [L.RIGHT_HIP]: [0.5, 0.6, 0, 1],
+      [L.LEFT_ANKLE]: [0.4, 0.9, 0, 1],
       [L.RIGHT_ANKLE]: [0.5, 0.9, 0, 1], // body height ~0.6 of frame
     }),
     world: makeWorldLandmarks(),
@@ -114,6 +122,78 @@ describe('checkAttemptValidity - degenerate input rejection', () => {
     expect(r.failure).toBeNull();
   });
 
+  it('rejects a clip whose tracked body is wider than it is tall (sideways footage)', () => {
+    // A body lying on its side in image space: shoulders/wrists spread wide
+    // on the x-axis, ankles/hips close together vertically - the inverse of
+    // a standing person's bounding box. Mirrors the real, confirmed shape of
+    // real-clip-free-throw-woman-left (see the real-clip test below).
+    const frames = Array.from({ length: 20 }, (_, i) => ({
+      frameIdx: i,
+      timestampMs: (i / FPS) * 1000,
+      detected: true,
+      image: makeImageLandmarks({
+        [L.RIGHT_SHOULDER]: [0.2, 0.5, 0, 1],
+        [L.LEFT_SHOULDER]: [0.25, 0.55, 0, 1],
+        [L.RIGHT_HIP]: [0.5, 0.5, 0, 1],
+        [L.LEFT_HIP]: [0.5, 0.55, 0, 1],
+        [L.RIGHT_ANKLE]: [0.8, 0.5, 0, 1],
+        [L.LEFT_ANKLE]: [0.8, 0.45, 0, 1],
+        [L.RIGHT_WRIST]: [0.1, 0.5, 0, 1],
+        [L.LEFT_WRIST]: [0.15, 0.6, 0, 1],
+      }),
+      world: makeWorldLandmarks(),
+    }));
+    const r = checkAttemptValidity(frames, 'right');
+    expect(r.valid).toBe(false);
+    expect(r.failure).toBe('clip_appears_rotated');
+  });
+
+  it('rejects a clip that is upside down (same aspect ratio as upright, so the sideways check above cannot catch it)', () => {
+    // Shoulders BELOW hips BELOW ankles in image-y - a 180-degree rotation
+    // of a normal standing frame. Width/height are unchanged by a 180
+    // rotation, so MIN_BODY_ASPECT_RATIO alone would wave this through.
+    const frames = Array.from({ length: 20 }, (_, i) => ({
+      frameIdx: i,
+      timestampMs: (i / FPS) * 1000,
+      detected: true,
+      image: makeImageLandmarks({
+        [L.LEFT_SHOULDER]: [0.4, 0.9, 0, 1],
+        [L.RIGHT_SHOULDER]: [0.5, 0.9, 0, 1],
+        [L.LEFT_HIP]: [0.4, 0.6, 0, 1],
+        [L.RIGHT_HIP]: [0.5, 0.6, 0, 1],
+        [L.LEFT_ANKLE]: [0.4, 0.3, 0, 1],
+        [L.RIGHT_ANKLE]: [0.5, 0.3, 0, 1],
+        [L.RIGHT_WRIST]: [0.5, 0.5, 0, 1],
+      }),
+      world: makeWorldLandmarks(),
+    }));
+    const r = checkAttemptValidity(frames, 'right');
+    expect(r.valid).toBe(false);
+    expect(r.failure).toBe('clip_appears_upside_down');
+  });
+
+  it('does not reject a real shot for one momentary upside-down-looking frame (majority vote, not any-frame)', () => {
+    // A real clip's head can briefly dip low enough to distort a per-frame
+    // reading (measured on real footage - see isUprightFrame's doc comment).
+    // A single inverted frame among many upright ones must not fail the clip.
+    const wristYs = [0.6, 0.6, 0.58, 0.5, 0.4, 0.3, 0.2, 0.15, 0.2, 0.3, 0.5, 0.6];
+    const frames = wristYs.map((y, i) => shotFrame(y, i));
+    frames[3] = {
+      ...frames[3]!,
+      image: makeImageLandmarks({
+        [L.LEFT_SHOULDER]: [0.4, 0.9, 0, 1],
+        [L.RIGHT_SHOULDER]: [0.5, 0.9, 0, 1],
+        [L.LEFT_HIP]: [0.4, 0.6, 0, 1],
+        [L.RIGHT_HIP]: [0.5, 0.6, 0, 1],
+        [L.LEFT_ANKLE]: [0.4, 0.3, 0, 1],
+        [L.RIGHT_ANKLE]: [0.5, 0.3, 0, 1],
+        [L.RIGHT_WRIST]: [0.5, 0.5, 0, 1],
+      }),
+    };
+    const r = checkAttemptValidity(frames, 'right');
+    expect(r.valid).toBe(true);
+  });
+
   it('reports scale-invariant travel: a shooter far from the camera still passes', () => {
     // everything scaled to half size (person appears smaller/farther) but
     // the same shot proportions - must still pass
@@ -124,7 +204,11 @@ describe('checkAttemptValidity - degenerate input rejection', () => {
       detected: true,
       image: makeImageLandmarks({
         [L.RIGHT_WRIST]: [0.5, y, 0, 1],
+        [L.LEFT_SHOULDER]: [0.4, 0.45, 0, 1],
         [L.RIGHT_SHOULDER]: [0.5, 0.45, 0, 1],
+        [L.LEFT_HIP]: [0.4, 0.6, 0, 1],
+        [L.RIGHT_HIP]: [0.5, 0.6, 0, 1],
+        [L.LEFT_ANKLE]: [0.4, 0.75, 0, 1],
         [L.RIGHT_ANKLE]: [0.5, 0.75, 0, 1], // body height 0.3 (small/far)
       }),
       world: makeWorldLandmarks(),
@@ -215,5 +299,21 @@ describe('validity gate on real captured data (must not reject good clips)', () 
     const phases = detectPhases(features, FPS);
     const post = checkReleaseIsRaise(features, phases.setup, phases.release, 'wristYImage');
     expect(post.valid).toBe(true);
+  });
+
+  // Regression: this clip's pixel content is confirmed rotated ~90 degrees
+  // with no rotation metadata on the container at all (see
+  // realClipCoverage.test.ts's own doc comment on this fixture) - had a live
+  // attempt been filmed or picked-from-library this way, the pipeline used
+  // to silently measure a sideways body as upright (stanceWidthRatio 1.68,
+  // kneeBend 108.8, both outlying every other real clip). Now caught before
+  // any metric is computed.
+  it('rejects the known sideways-encoded clip as an attempt, instead of silently scoring it', () => {
+    const frames = realWomanLeftRotated as unknown as FrameLandmarks[];
+    const { side } = resolveLaterality(frames, BASKETBALL_LATERALITY_CONFIG);
+
+    const r = checkAttemptValidity(frames, side);
+    expect(r.valid).toBe(false);
+    expect(r.failure).toBe('clip_appears_rotated');
   });
 });

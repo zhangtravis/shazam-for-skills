@@ -7,6 +7,81 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-14 — Richard (agent): a live attempt filmed sideways or upside down is now caught before scoring; re-investigated #41, didn't force a fix
+
+**What changed:** Richard asked to keep pushing on robustness toward a bar
+where users won't hit algo bugs. Rather than keep tuning phase detection
+(diminishing returns there this week - see the audit two entries back),
+looked for a different class of risk: garbage input that the pipeline
+currently accepts and scores as if it were normal.
+
+**Shipped: `checkAttemptValidity` (`pipeline/src/validity.ts`) now rejects a
+clip that's sideways or upside down, before any metric is computed.** Two
+new generic sub-checks, both running for every skill (not basketball-only,
+unlike the existing wrist-travel check):
+
+- **Sideways**: the tracked body's own bounding box (shoulders/hips/ankles/
+  wrists) is wider than tall by more than `MIN_BODY_ASPECT_RATIO` (0.65).
+  Not a metadata check - `FrameRotator` in `app/modules/pose-extractor`
+  already fixes a clip whose rotation is carried as display-matrix metadata.
+  This catches the OTHER case: rotation baked into the pixels with no
+  metadata to read at all, which is a confirmed real failure
+  (`real-clip-free-throw-woman-left`, already in `pipeline/test/fixtures/` -
+  `ffprobe` reports no rotation tag on it whatsoever). Checked this is a
+  real path a live attempt can take, not just a curation-pipeline concern:
+  `app/app/index.tsx` uses `ImagePicker`, so a user can pick a video from
+  their library, not just record live - exactly where a video re-encoded by
+  some other app could pick up this defect.
+- **Upside down**: shoulders below hips below ankles on a majority of
+  frames. A 180-degree rotation has the SAME bounding-box aspect ratio as
+  upright, so the sideways check alone can't see it - this is a separate,
+  logical (not tuned) invariant: a real standing/moving human's shoulders
+  are never below their hips. Majority vote, not any-frame, because a real
+  clip's head can momentarily distort a naive per-frame reading (measured:
+  1/150 frames on a real golf clip, from a head tilt during the swing, not
+  bad footage).
+
+Both thresholds are backed by real data, not guessed: checked against every
+real clip already discovered this week - the 9 basketball fixtures, the 12
+golf `IMG_97xx` clips, and 7 tennis clips from the multi-skill audit two
+entries back - 28 legitimate clips across all three shipped skills, all
+comfortably clear of both thresholds, plus the one confirmed-real rotated
+clip, comfortably on the other side. `npm test --workspace pipeline` → 295
+passed (was 291) - one real-clip regression test (this rejects the known
+rotated fixture now, where it used to silently score it - `stanceWidthRatio`
+1.68 and `kneeBend` 108.8, both outlying every other real clip) plus five
+synthetic ones pinning the exact mechanics. Every other workspace (api,
+workers, coach, app, skill-registry, reference-bands, supabase-client) still
+green - this only touches `pipeline/`.
+
+**Investigated `#41` further, did NOT ship a fix.** Re-checked the pinned
+fixture (`real-clip-free-throw-right2`): the structural `setup === dip`
+collapse this issue originally reported is already gone, as a side effect
+of unrelated tuning that landed since. The underlying wrong answer is not -
+rendered the real video at the current `dip`/`setup` frames and they're
+still mid-dribble, not the loaded shot pocket, which sits at a real,
+unambiguous knee-angle minimum the current search never reaches. Checked
+the obvious fix (bound how far back the search may look, the same style of
+fix that worked for golf's `address` this week) against all 9 basketball
+fixtures and it does NOT generalize: the clip this issue is about needs a
+tighter bound than `right3`'s own, already-verified-correct answer can
+survive - distance-from-anchor discriminates nothing here, unlike golf.
+Wrote up the full evidence on the issue rather than guess under time
+pressure at a fix for a metric (`kneeBend`, `elbowAngle`) real coaching
+depends on.
+
+**What this means for you:** a real user picking a badly-encoded video from
+their library, or somehow recording sideways, now gets an actionable
+message instead of confidently wrong coaching - this closes a real gap, not
+a hypothetical one. Basketball's `dip`/`setup` accuracy on a real dribble-
+into-shot motion (both the already-documented cases and `#41`'s) is
+unchanged - still open, now better understood. Nothing else in this
+session's list moved: golf's `impact`/`finish`, left-handed golf (`#50`),
+tennis-backhand-one-handed's `ready` phase (`#51`), and basketball's 2-clip
+band (`#45`) are all exactly where the last two entries left them.
+
+---
+
 ## 2026-09-14 — Richard (agent): multi-skill visual quality audit finds and fixes a second golf address bug, confirms basketball's known dip/setup gap, finds a new (low-severity) tennis one
 
 **What changed:** Richard asked for a broader pass than golf alone: sample real
@@ -713,242 +788,4 @@ except the pre-existing, documented `rlsIsolation.test.ts` env gap), `npm run ch
 --workspace scripts`.
 
 ---
-
----
-
-## 2026-09-11 — Richard (agent): reference-clip curation fixes; #39/#40/#41 re-scoped
-
-**TL;DR:** Worked through Travis's wrap-up punch list. Two real bugs found and fixed (basketball's
-mislabeled `referenceView`, a date-in-label bug that would silently double-count re-ingested
-reference clips); three issues re-scoped based on live data, not guesses. Also: my own uncommitted
-rotation-handling fix from an earlier session turned out to be fully superseded by Travis's `fix
-pose`/`update so pose estimation works` commits — dropped (stashed, not deleted, in case it's ever
-wanted: `git stash list`).
-
-**What changed:**
-
-1. **`content/skills/basketball-free-throw.json`: `referenceView` was `"coronal"`, now
-   `"sagittal"`.** Checked live `canonical_yaw_degrees` on all 11 registered basketball reference
-   clips - every one folds to `sagittal` under `classifyCameraView`. The old value was backwards
-   relative to the skill's own validated fixtures and its actual live data. This also resolves why
-   `#40`'s basketball evidence looked alarming: that evidence used `real-clip-free-throw-back.json`,
-   a `pipeline/test/fixtures/` fixture that was never a live reference clip - it demonstrated the
-   *mechanism* correctly but doesn't describe anything happening in production for basketball.
-2. **Fixed `labelFor()` in `scripts/ingestReferencesIOS.ts` and `scripts/ingestReferences.ts`.**
-   Labels embedded the ingestion day (`<skill>-<day>-<hash6>`) despite being the dedup key
-   (`getVideoClipByLabel`, backed by the `video_clips(skill,label)` unique index). Re-ingesting an
-   already-seen mp4 on a later day produced a different label, missed the dedup check, and would
-   silently double-count that clip in the band - no error, no warning. Checked the live database
-   directly: no duplicate currently exists, but the next same-file-different-day re-ingestion would
-   have hit it. Fixed to pure content-hash (`<skill>-<hash10>`, no date). Filed as **#47** (already
-   fixed at filing time, for traceability).
-3. **`#40` re-scoped from basketball to golf**, with live evidence: checked golf's actual
-   `canonical_yaw_degrees` on all 5 contributing reference clips - 3 fold `sagittal`, **2 fold
-   `coronal`** (`-32.0°`, `-44.2°`) against a declared `referenceView: "sagittal"`.
-   `rebuildBand.ts`'s `mixedViewWarning` fires on any disagreement regardless of majority, so this
-   already fired on golf's last `ingest-references-ios` run - it's advisory-only (a console
-   warning), never surfaced anywhere durable, so nobody acted on it. Real, live, non-confounded
-   instance of exactly what `#40` describes. Flagged in the issue that a golf swing's large
-   in-motion rotation might make `canonical_yaw_degrees` (a whole-clip average) unreliable here
-   rather than those 2 clips actually being mis-angled - worth an eyeball check before assuming
-   they need to be pulled.
-4. **`#41` re-scoped**: verified directly that the same `setup === dip` misdetection also corrupts
-   `kneeBend` (166.2° at the wrong frame vs ~121° at the true dip), not just `elbowAngle` as
-   originally filed. Retitled to cover both; root cause (the backward search in `keyEvents.ts`
-   locking onto the pre-shot hump) is still open - not fixed this session.
-5. **`#39` closed.** Its filed scenario (a clip registered `role='reference'` then silently
-   re-run and graded as an attempt) is unreachable now for two independent reasons: the
-   self-grading guard in `analyzeAttempt.ts` (landed 2026-08-23, see the archive) and the fact
-   that the live band only pools `source='synthetic'` extractions, which the old `downloads/`-
-   seeded clips never carry. Filed **#46** for the three concrete gaps this left open:
-   `extractReferencePoses.ts` has zero role/source guard and would fully resurrect the original
-   risk if anyone runs it; the deprecated `analyzeAttempt.ts`/`seedReferenceClips.ts` still share
-   `downloads/` as a directory (left that way on purpose per the 2026-08-23 note, since production
-   has full separation); and the "clip not in the band" cross-check that closed `#39` was only
-   run against a clip that turned out to already be excluded from the band on other grounds, so it
-   never really exercised the guard's actual failure mode end to end.
-
-**Not done, and why:** the "3 uncommitted files (`--allow-ambiguous-laterality` opt-in)" item from
-Travis's list isn't on this machine - `git log --all -S` finds no trace of it anywhere in history,
-confirmed this is local, uncommitted work on Travis's machine. Nothing for me to commit here;
-flagging so it doesn't fall through a crack thinking it's done.
-
-**Gates run:** `npm test --workspace {pipeline,app,coach,api,workers,skill-registry,reference-bands}`
-all green (256/165/58/52/20/39/14) before this push; `npm run check-state --workspace scripts`
-passing.
-
-**What this means for you:** if you re-run `ingest-references-ios` for golf, expect the
-`mixedViewWarning` to fire again (it's advisory, won't block) - that's the `#40` finding, not a
-new regression. If you pull an older local checkout of `ingestReferencesIOS.ts`/
-`ingestReferences.ts` and re-ingest a clip you'd already ingested before this fix landed, you'll
-get a genuinely new `video_clips` row for it (correct, new behavior) rather than the old
-same-day-only dedup - that's expected, not a bug.
-
-## 2026-09-11 — Opus (agent): a phase can no longer collapse onto its own anchor
-
-**What changed:** `pipeline/src/strategies.ts`. Both anchor-relative walks —
-`nearestLocalMaxBackward` (basketball's `setup`, from `dip`) and
-`nearestLocalExtremumForward` (golf's `top`, `impact`, `finish`) — used to stop at the first
-step where the smoothed signal stopped improving. Because `bestIdx` is seeded to the anchor,
-a single bad comparison returned the anchor unchanged, and the phase was reported at exactly
-the frame it was located from. On the results card that is two phases sharing one still, which
-reads as "the setup phase wasn't detected". Seen in production that morning on clip
-`e93f1e53-6103-4083-8fb4-64b1270f8587`: `{"dip":102,"setup":102,...}`. The bug predates the
-per-phase-coaching work; it was just visible for the first time once the card drew a still per
-phase.
-
-Both walks now tolerate `REVERSAL_TOLERANCE_FRAMES = 1` consecutive non-improving steps before
-they accept a reversal. `bestIdx` still only moves on an improving step, so the walk steps
-*over* a one-frame wobble but can never come to rest on it — the answer is always a frame the
-signal actually climbed to. The full reasoning, both failure modes and the k sweep are in the
-comments on `REVERSAL_TOLERANCE_FRAMES` and `nearestLocalMaxBackward`, not in a document.
-`docs/handoffs/2026-09-11-phase-anchor-collapse.md` is marked resolved and kept as the record
-of how the bug was found.
-
-Three things the handoff left open, settled with measurements:
-
-- **`k = 1`.** Swept k in 0..5 over all eleven real clips. k=1 changes no phase index anywhere;
-  k=2 moves free-throw-right's setup 78 → 65; k=3 moves back's dip and setup and woman-left's
-  setup; k=4 also moves woman-left2, woman-top-right and golf-slowmo's finish. 1 is the largest
-  tolerance that is provably free, and the artifact it exists to defeat is one frame wide by
-  construction — only the anchor carries the full one-sided window bias.
-- **Both walks.** The mirror was not hypothetical. The time-reversed production series collapses
-  through the forward walk too (new test), and golf resolves three of its four phases there.
-- **Truncated smoothing is still load-bearing.** The obvious question was whether tolerance makes
-  the truncation unnecessary. It does not: full-series smoothing *with* the tolerance still fails
-  all three sharp-V guards. A symmetric window doesn't nudge a sharp extremum, it flattens it
-  across the window's half-width, so that inversion runs several frames and one frame of
-  tolerance can't cross it. The two mechanisms need two different defences.
-
-**Verification:** `npm test --workspace pipeline` → **256 passed** (was 252; four new
-"anchor collapse" cases). The two plateau cases failed first, as
-`AssertionError: expected 19 not to be 19` and `expected 6 not to be 6`; the two sharp-V cases
-pass under today's truncation and exist to stop the rejected full-series patch coming back.
-`keyEventsSmoothingBoundary.test.ts` both cases still pass. `npm run check-state --workspace
-scripts` → `checkState: ok`. Downstream: coach 58 · app 165 · api 52 · workers 20 ·
-supabase-client 35 · reference-bands 14, all passing.
-
-**The fixtures said nothing moved. The real reference clips say otherwise — read this part.**
-Phase indices for all eleven clips in `pipeline/test/fixtures/` are byte-identical before and
-after. That was my first answer and it was wrong as a statement about reference data, because
-**the fixtures are not the reference extractions.** They came from a different extraction path;
-the reference clips in `pose_extractions` are on-device iOS landmarks, which are noisier and trip
-the boundary artifact far more often. Recomputing all sixteen reference clips from their stored
-landmarks under the old walk and the new one, the fix moves **7 of 16**:
-
-```
-clip                          old (stop on first)   new (tolerate one)
-free-throw-20260803-cfa35e    dip 90, setup 90      dip 90, setup 72    collapse resolved
-free-throw-woman-left         dip 79, setup 79      dip 79, setup 75    collapse resolved
-free-throw-woman-left3        dip 101, setup 101    dip  74, setup 55   collapse resolved
-free-throw-right              setup 75              setup 65
-free-throw-right3             setup 26              setup 22
-free-throw-woman-top-right    dip 44, setup 43      dip  26, setup 26
-iron-swing-20260827-5511e2    finish 306            finish 308
-```
-
-`woman-left3` is the one worth looking at: `release` is 102, and the old code put **both** `dip`
-and `setup` at 101. Two phases pinned one frame off the release, on a clip that is calibrating
-everybody's tolerance band. That is the production defect, in the reference set, live.
-
-Two honest caveats. `woman-top-right` moves 44/43 → 26/26, i.e. it *starts* sharing a frame —
-though 26/26 is exactly what that clip's fixture has always produced, and
-`realClipCoverage.test.ts` already documents it as anomalous, possibly not free-throw footage at
-all. And the golf `finish` shift of 2 frames on one clip is small but real.
-
-**What this means for you:**
-
-1. **Only ONE band-contributing extraction is affected by this fix.** Bands are built from clips
-   with `source = 'synthetic'` only (ADR 0011 — the eight clips seeded from `scripts/downloads/`
-   carry `source = null` and cannot define correct form), so basketball's band comes from 3
-   extractions and golf's from 5. Of those 8, this fix moves exactly one: `cfa35e`, whose `setup`
-   goes 90 → 72 — the collapse being repaired. `elbowAngle` and `stanceWidthRatio` are measured at
-   `setup`, so those two metrics change for one of basketball's three contributing clips. **Golf's
-   band is untouched**: the only golf clip that moves is `5511e2`'s `finish`, and no golf metric
-   is measured at `finish` (they sit at `address`, `impact`, `top`). Most of the clips whose
-   numbers move — `right`, `right2`, `woman-left*`, `woman-top-right` — are not in any band at all.
-2. **Applied, on Travis's go-ahead — this is now done, not pending.** Two new scripts:
-   - `npm run verify-reference-phases --workspace scripts` — **read-only**. Recomputes every
-     reference clip's phases from stored landmarks and reports what moved. Run it before and
-     after any phase-detection change; the fixture suite cannot answer this, as this session
-     proved.
-   - `npm run reanalyze-references --workspace scripts` — **dry run by default**, `--apply` to
-     write. Re-derives phases and metrics from stored landmarks and writes them back, then tells
-     you which bands to rebuild. It writes through a new
-     `SupabaseStore.updatePoseExtractionAnalysis`, which never touches `landmarks` — there are
-     tests for exactly that, since landmarks are the one column that cannot be recomputed.
-     Attempts are deliberately never re-analysed: an old attempt keeps the numbers the athlete
-     was actually shown. `--apply` backs up every row it is about to overwrite FIRST, because an
-     UPDATE is not versioned and the previous derived numbers cannot be recomputed once the code
-     that produced them has moved on.
-
-   **What the run did, 2026-09-11:** 10 rows rewritten, landmarks untouched, backup at
-   `scripts/output/reanalyze-backup-2026-09-12T03-29-37-007Z.json` (10 rows, no `landmarks` key —
-   checked). `verify-reference-phases` now reports **0/16 drift**, down from 10/16: every
-   reference extraction reproduces from its own landmarks. Then both bands rebuilt.
-
-   **Golf's band came out byte-identical**, exactly as predicted — the only golf clip that moved
-   was `5511e2`'s `finish`, and no golf metric is measured there.
-
-   **Basketball's band did not, and the reason is not the one you would guess.** It now builds
-   from **2 clips instead of 3**, and every metric dropped from `confidence=ok` to
-   `confidence=low`:
-
-   ```
-   metric                  before (n=3, ok)          after (n=2, low)
-   elbowAngle              [101.031, 126.948]        [ 97.045, 117.045]
-   kneeBend                [118.375, 167.270]        [156.788, 176.788]
-   elbowFlare              [ 44.646,  54.646]        [ 46.340,  56.340]
-   stanceWidthRatio        [  0.545,   0.845]        [  0.562,   0.862]
-   releaseElbowExtension   [143.406, 159.406]        [143.466, 161.437]
-   followThroughHold       [  0.350,   1.050]        [  0.532,   1.232]
-   ```
-
-   The drop from 3 clips to 2 is `free-throw-20260803-cfa35e` being excluded on ambiguous
-   laterality, and **the re-analysis did not cause it**: `reference-bands/src/rebuildBand.ts:131`
-   derives that exclusion from `e.landmarks` alone, which nothing here touched, so any rebuild
-   would have dropped the clip. The old band row simply predates a rebuild. I did not run
-   `rebuild-band` before re-analysing, so this is a code-reading attribution rather than a
-   measured one — the line is unambiguous, but it is the one control I skipped.
-
-   **The thing actually worth acting on, now filed as #45:** basketball's band is built from 2
-   clips against ADR 0011's floor of 5, and `rebuildBand` calls that "a smoke-test artifact, NOT a
-   reference". That was already true at 3. Two of the clips it does have (`woman-right` at 0.2%
-   margin, `cfa35e` at 1.1%) are laterality coin flips — issue #9.
-
-   **Travis's call: keep the 2 clips for the MVP.** Worth recording why, because "use more clips"
-   looks obviously right and is not. Three things decided it:
-   - At `n < 3`, `pipeline/src/diff.ts:53` (`clamp(scaledSpread, tolerance, ceiling)`) falls back
-     to the hand-authored per-metric `tolerance` in the skill file. So the 2-clip widths are
-     deliberate numbers, not noise — only the means come from the two clips.
-   - Pooling the 8 `source = null` clips (which would give 9, not the 5 that came up in
-     conversation — 5 is golf's count) makes the band WIDER, and a wider band under-flags. It
-     would tell a user with poor form that their form is good, which is the worst failure a
-     coaching demo can have. They are uncurated footage across mixed camera angles, and
-     `rebuildBand` already warns that view-sensitive metrics read camera angle as form variation.
-   - Adding `cfa35e` back to reach 3 would flip `confidence` to `ok`, but **nothing reads
-     `confidence`** — it appears nowhere in `app/`, `coach/`, `api/` or `workers/`. It would buy
-     a label for the price of a clip whose shooting arm the code cannot identify.
-3. **The 10-of-16 drift between stored and recomputed is almost entirely pre-existing, and now
-   explained.** Running the check under the OLD walk gives the same 10 — so this fix did not
-   create it. Two causes, both boring once seen:
-   - **Nine clips: the stored rows predate the phase-strategy work.** The basketball rows were
-     written 2026-08-01 and 08-03; `e4930fe` (strategies extracted), `1f7f704` (skill-declared
-     phases) and `c9e69da` (declarable smoothing window, default 9) all landed 2026-08-23/25.
-     Only `dip` and `setup` move on these — exactly the two anchor-relative phases. Expected
-     staleness, not a lurking bug.
-   - **`woman-right` is a laterality coin flip, not a phase problem.** Its stored
-     `shooting_side` is `right`; today's code resolves `left`, which is why all four phases move
-     including `release` (a global extremum — nothing to do with the walk). The margin is
-     `marginRatio 0.0021`, i.e. 0.2%, and `lateralityConfident` is **false**, so it is already
-     excluded from the band. `laterality-ground-truth.json` says `right`, and the fixture copy of
-     this clip still resolves `right` — the stored extraction's landmarks are from a different,
-     earlier run. This is issue #9 territory (ambiguous laterality), worth its own look, and
-     `cfa35e` sits in the same boat at 1.1% margin — except `cfa35e` **is** in the band despite
-     being unconfident, which is worth a second look on its own.
-4. `back`, `woman-left2` and `woman-top-right` still report `setup == dip` on the fixtures, and
-   that is correct, not residue of this bug. Their first comparison fails by 0.43-0.81 units of a
-   genuinely rising knee angle — the docs/PIPELINE.md §6.4 "no distinct static dip" case. The
-   production defect failed by a fraction of a degree. I measured the difference rather than
-   assuming they were the same fault.
 

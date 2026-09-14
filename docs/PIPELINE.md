@@ -989,14 +989,29 @@ per-skill under issue #11.
    BEFORE phase detection.** Rejects degenerate input (empty clip, no person,
    person only intermittently detected, no motion of the shape the skill
    expects) with an actionable, user-safe message instead of letting
-   `detectPhases` / `computePhaseMetrics` return confident nonsense. For the
-   free throw the motion check is wrist travel, measured as a fraction of the
-   athlete's own image-space body height (shoulder→ankle), so it's
-   scale/framing-invariant — near and far athletes produce comparable numbers.
-   **That normalization is the part that generalizes**: express any motion
-   threshold as a fraction of the athlete's own body, never in pixels. Thresholds
-   are deliberately loose: the goal is to reject clearly-not-this-skill input,
-   NOT to judge quality (that's the metrics' job). A follow-up check,
+   `detectPhases` / `computePhaseMetrics` return confident nonsense. Before
+   any skill-specific motion check, two fully generic sub-checks reject a
+   clip whose ORIENTATION is wrong, independent of which skill it is: one
+   rejects a tracked body (shoulders/hips/ankles/wrists) that is wider than
+   tall by more than a wide margin (sideways footage - a real, confirmed
+   failure mode where a clip's rotation is baked into the pixels with no
+   container metadata to correct it; `app/modules/pose-extractor`'s
+   `FrameRotator` already handles the metadata case, reachable from a
+   library-picked video re-encoded outside the app, not just a live
+   capture); the other rejects a clip whose shoulders sit BELOW its hips
+   below its ankles on a majority of frames (upside down - same bounding-box
+   aspect ratio as upright, invisible to the first check). Both thresholds
+   are set from real data across all three shipped skills, not guessed -
+   see `pipeline/src/validity.ts`'s `MIN_BODY_ASPECT_RATIO` and
+   `isUprightFrame` doc comments for the exact numbers. For the free throw
+   the SKILL-SPECIFIC motion check is
+   wrist travel, measured as a fraction of the athlete's own image-space
+   body height (shoulder→ankle), so it's scale/framing-invariant — near and
+   far athletes produce comparable numbers. **That normalization is the part
+   that generalizes**: express any motion threshold as a fraction of the
+   athlete's own body, never in pixels. Thresholds are deliberately loose:
+   the goal is to reject clearly-not-this-skill input, NOT to judge quality
+   (that's the metrics' job). A follow-up check,
    `checkReleaseIsRaise(features, setup, release)`, runs AFTER phase detection to
    confirm the detected anchor is actually higher than setup (catches wrist
    travel that came from bending down rather than shooting up) — the generic

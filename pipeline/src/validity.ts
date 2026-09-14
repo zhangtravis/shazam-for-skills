@@ -5,6 +5,8 @@ export type ValidityFailure =
   | 'no_frames'
   | 'no_contiguous_segment'
   | 'no_person'
+  | 'clip_appears_rotated'
+  | 'clip_appears_upside_down'
   | 'insufficient_wrist_travel'
   | 'no_arm_raise'
   | 'ambiguous_laterality';
@@ -45,6 +47,92 @@ const MIN_WRIST_TRAVEL_BODY_FRACTIONS = 0.25;
 // loose on purpose, same philosophy as the thresholds above.
 const MAX_GAP_FRAMES = 5;
 const MIN_SEGMENT_DETECTED_FRAMES = 8;
+
+/**
+ * Below this, the tracked body's own bounding box (shoulders/hips/ankles/
+ * wrists) is wider than it is tall by enough to flag the clip as filmed or
+ * encoded sideways, rather than trust the pose model's coordinates.
+ *
+ * Not a metadata check: `app/modules/pose-extractor`'s `FrameRotator`
+ * already corrects a clip whose rotation is carried as display-matrix
+ * metadata (see `scripts/verifyRotationHandling.ts`) before MediaPipe ever
+ * sees it. This catches the OTHER case - a clip whose rotation is baked
+ * into the pixels with no metadata to read at all, confirmed real on
+ * `real-clip-free-throw-woman-left.json` (`pipeline/test/realClipCoverage.
+ * test.ts`'s own doc comment: "ffprobe reports NO rotation side-data/tag on
+ * the container - there is nothing for a rotation-metadata fix to read").
+ * The app accepts a library-picked video as well as a live camera capture
+ * (`app/app/index.tsx`'s `ImagePicker` usage) - a clip re-encoded or edited
+ * outside the app before being picked can carry exactly this defect, so
+ * this is a real path a live attempt can take, not just a curation-pipeline
+ * concern.
+ *
+ * Threshold chosen from real data, not guessed: median body-bbox height/
+ * width across every real clip's longest tracked segment -
+ *
+ *   confirmed rotated: real-clip-free-throw-woman-left          0.50
+ *   every other real clip checked (28 total, basketball/golf/tennis,
+ *   9 basketball fixtures + 12 golf harvest-inbox clips + 7 tennis
+ *   reference/back-view clips):                            1.03 - 6.24
+ *
+ * 0.65 sits with comfortable margin on both sides of that gap (30% above
+ * the one confirmed failure, 37% below the lowest legitimate clip seen) -
+ * deliberately not tight against either, matching this file's other
+ * thresholds' philosophy: reject the clear failure, don't risk the
+ * legitimate case on a single confirmed example.
+ */
+const MIN_BODY_ASPECT_RATIO = 0.65;
+
+/** Generic on purpose - shoulders, hips, ankles and wrists exist and are
+ * meaningful for every skill this pipeline has (or is likely to add), unlike
+ * a skill-specific signal. A standing or crouching human's bounding box over
+ * these points is taller than it is wide by a wide margin in every real
+ * clip checked (see `MIN_BODY_ASPECT_RATIO`'s doc comment) - this check runs
+ * BEFORE any skill-specific feature extraction, so it cannot depend on one. */
+const BODY_BBOX_LANDMARKS = [
+  L.LEFT_SHOULDER, L.RIGHT_SHOULDER, L.LEFT_HIP, L.RIGHT_HIP,
+  L.LEFT_ANKLE, L.RIGHT_ANKLE, L.LEFT_WRIST, L.RIGHT_WRIST,
+];
+
+/** Height/width of the bounding box over `BODY_BBOX_LANDMARKS`'s confidently-
+ * tracked points, or `null` when fewer than 4 of them are (too little of the
+ * body visible to say anything about orientation either way - not this
+ * check's job to flag, `no_person`/`no_contiguous_segment` already own
+ * "not enough of the body is visible"). */
+function bodyAspectRatio(frame: FrameLandmarks): number | null {
+  if (!frame.detected || !frame.image) return null;
+  const points = BODY_BBOX_LANDMARKS.map((i) => frame.image![i]).filter((p) => p[3] >= 0.5);
+  if (points.length < 4) return null;
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  const width = Math.max(...xs) - Math.min(...xs);
+  const height = Math.max(...ys) - Math.min(...ys);
+  return width === 0 ? null : height / width;
+}
+
+/**
+ * Whether a frame's torso is right-side up: shoulders above hips above
+ * ankles, in image-y (smaller y is higher on screen). Unlike
+ * `MIN_BODY_ASPECT_RATIO`, this is not an empirically-tuned threshold - it's
+ * a definitional fact about a standing or crouching human that a 180-degree
+ * upside-down clip (same aspect ratio as upright, so invisible to the
+ * aspect-ratio check above) violates and nothing else does. Deliberately
+ * excludes the nose/head: measured 1/150 frames on a real clip (IMG_9727,
+ * `scripts/harvest-inbox/golf/`) momentarily violate head-above-shoulders
+ * during a real swing (the head tilts and dips - genuine motion, not
+ * upside-down footage), while shoulder/hip/ankle ordering held on every
+ * frame of every real clip checked (12 golf clips, 7 tennis clips, ~1500
+ * frames, 0 violations) - the head is the wrong joint to anchor this on. */
+function isUprightFrame(frame: FrameLandmarks): boolean | null {
+  if (!frame.detected || !frame.image) return null;
+  const image = frame.image;
+  const idxs = [L.LEFT_SHOULDER, L.RIGHT_SHOULDER, L.LEFT_HIP, L.RIGHT_HIP, L.LEFT_ANKLE, L.RIGHT_ANKLE];
+  if (idxs.some((i) => image[i][3] < 0.5)) return null;
+  const shoulderY = (image[L.LEFT_SHOULDER][1] + image[L.RIGHT_SHOULDER][1]) / 2;
+  const hipY = (image[L.LEFT_HIP][1] + image[L.RIGHT_HIP][1]) / 2;
+  const ankleY = (image[L.LEFT_ANKLE][1] + image[L.RIGHT_ANKLE][1]) / 2;
+  return shoulderY < hipY && hipY < ankleY;
+}
 
 /** The longest run of `detected` frames, tolerating gaps of up to
  * `maxGapFrames` (default `MAX_GAP_FRAMES`) between real detections. Returns
@@ -139,6 +227,44 @@ export function checkAttemptValidity(frames: FrameLandmarks[], side: Side): Vali
       detectionRate,
       message: "We could only see you for a moment at a time in that clip. Make sure your whole shot - from setup through follow-through - happens while you're clearly in frame, then re-record.",
     });
+  }
+
+  // Independent of `side` and runs before any side-specific check: an
+  // orientation problem affects the whole clip, not one arm, and a clearer,
+  // more specific message here beats a confusing "no shooting motion"
+  // failure from the wrist-travel check below, which a sideways clip would
+  // also likely fail (a lying-down body's wrist barely moves in image-y).
+  const aspectRatios = segment.map(bodyAspectRatio).filter((r): r is number => r !== null);
+  if (aspectRatios.length > 0) {
+    aspectRatios.sort((a, b) => a - b);
+    const medianAspectRatio = aspectRatios[Math.floor(aspectRatios.length / 2)]!;
+    if (medianAspectRatio < MIN_BODY_ASPECT_RATIO) {
+      return base({
+        failure: 'clip_appears_rotated',
+        detectionRate,
+        message: "This clip looks like it might be sideways. Hold your phone upright (portrait) and make sure the video plays right-side up before you upload it, then try again.",
+      });
+    }
+  }
+
+  // Catches the case the aspect-ratio check above structurally cannot: a
+  // 180-degree upside-down clip has the SAME bounding-box aspect ratio as an
+  // upright one (rotating 180 degrees doesn't change width vs height), so it
+  // sails through that check. Majority vote across the segment, not "any
+  // frame violates" - a single frame's head-down bend or a brief tracking
+  // glitch must not trip this (see `isUprightFrame`'s doc comment for the
+  // real measurement backing that choice); only a clip that is upside down
+  // for most of its length should.
+  const uprightVotes = segment.map(isUprightFrame).filter((v): v is boolean => v !== null);
+  if (uprightVotes.length > 0) {
+    const uprightCount = uprightVotes.filter(Boolean).length;
+    if (uprightCount / uprightVotes.length < 0.5) {
+      return base({
+        failure: 'clip_appears_upside_down',
+        detectionRate,
+        message: "This clip looks like it might be upside down. Hold your phone right-side up and make sure the video plays the right way before you upload it, then try again.",
+      });
+    }
   }
 
   const wristIdx = side === 'right' ? L.RIGHT_WRIST : L.LEFT_WRIST;
