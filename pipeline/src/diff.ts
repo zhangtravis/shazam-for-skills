@@ -70,11 +70,15 @@ export function buildToleranceProfile(
   clipsMetrics: ContractMetrics[],
   tolerances: MetricToleranceProfile,
 ): ToleranceProfile {
-  const names = Object.keys(clipsMetrics[0]) as MetricName[];
+  // Union across clips, not the first clip's keys: a metric with
+  // `measurableWhen` (skill.ts) can be absent from a clip filmed from an
+  // angle that can't see it, and that clip must simply not vote on it.
+  const names = [...new Set(clipsMetrics.flatMap((m) => Object.keys(m)))] as MetricName[];
   const profile = {} as ToleranceProfile;
   for (const name of names) {
-    const phase = clipsMetrics[0][name].phase;
-    const values = clipsMetrics.map((m) => m[name].value);
+    const present = clipsMetrics.filter((m) => m[name] !== undefined);
+    const phase = present[0]![name].phase;
+    const values = present.map((m) => m[name].value);
     profile[name] = aggregateToleranceBand(phase, values, tolerances[name]);
   }
   return profile;

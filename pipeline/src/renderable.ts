@@ -1,7 +1,7 @@
 import type { FrameLandmarks, FrameFeatures, Side, Phases } from './types';
 import type { SkillDefinition } from './skill';
 import { canonicalizeFrames } from './canonicalize';
-import { resolveLaterality, type LateralityConfig, type LateralityMargin } from './laterality';
+import { resolveLaterality, marginOf, type LateralityConfig, type LateralityMargin } from './laterality';
 import { extractFeatureSeries } from './features';
 import { detectPhases } from './keyEvents';
 import { longestLateralitySegment } from './validity';
@@ -102,8 +102,6 @@ export function deriveRenderableClip(
     features,
     canonicalYawDegrees: yawDegrees,
     lateralityConfident: laterality.confident,
-    lateralityMargin: laterality.basis === 'both_limbs'
-      ? { basis: 'both_limbs', marginRatio: laterality.marginRatio }
-      : { basis: laterality.basis },
+    lateralityMargin: marginOf(laterality),
   };
 }

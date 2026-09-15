@@ -129,6 +129,15 @@ export function validateSkill(skill: SkillDefinition): SkillDefinition {
           `metric whose unit is not "s" and has no baselinePhase.`,
       );
     }
+    if (metric.measurableWhen !== undefined) {
+      const gate = metric.measurableWhen;
+      if (!declaredPhases.has(gate.phase) || !declaredSignals.has(gate.signal) || typeof gate.min !== 'number') {
+        throw new Error(
+          `${label}: metric "${metric.name}" measurableWhen must name a declared phase and frame signal and a numeric min, ` +
+            `got ${JSON.stringify(gate)}`,
+        );
+      }
+    }
     if (metric.tolerance.ceiling < metric.tolerance.tolerance) {
       throw new Error(
         `${label}: metric "${metric.name}" tolerance ceiling (${metric.tolerance.ceiling}) is ` +

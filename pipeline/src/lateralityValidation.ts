@@ -1,6 +1,6 @@
 import type { FrameLandmarks, Side } from './types';
 import type { LateralityConfig, LateralityMargin, LateralitySignal, LimbSet, PositionLandmark } from './laterality';
-import { resolveLaterality } from './laterality';
+import { resolveLaterality, marginOf } from './laterality';
 import { mirrorFrames } from './mirror';
 
 /** Every declared `LateralitySignal`, scored in this fixed order everywhere
@@ -105,7 +105,7 @@ export function scoreSkillSignals(
         // Math.min - and a no-evidence clip could never be scored correct.
         if (resolved.basis === 'both_limbs') worstMarginRatio = Math.min(worstMarginRatio, resolved.marginRatio);
       } else {
-        misses.push({ clipLabel: clip.label, expectedSide: clip.knownSide, gotSide: resolved.side, margin: resolved.basis === 'both_limbs' ? { basis: 'both_limbs', marginRatio: resolved.marginRatio } : { basis: resolved.basis } });
+        misses.push({ clipLabel: clip.label, expectedSide: clip.knownSide, gotSide: resolved.side, margin: marginOf(resolved) });
       }
     }
     result[signal] = { signal, correctCount, totalCount: clips.length, worstMarginRatio: correctCount === 0 ? 0 : worstMarginRatio, misses };

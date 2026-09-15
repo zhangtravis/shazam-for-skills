@@ -4,7 +4,7 @@
   "estimator": "body",
   "referenceView": "sagittal",
   "laterality": {
-    "model": "bilateral_symmetric",
+    "model": "stance_handedness",
     "limbSet": "arms",
     "signal": "excursion",
     "landmark": "wrist"
@@ -15,28 +15,30 @@
     { "name": "hipX", "fn": "hipCenterXImage" },
     { "name": "noseX", "fn": "noseXImage" },
     { "name": "torsoLength", "fn": "torsoLengthImage" },
-    { "name": "torsoVisibility", "fn": "torsoVisibility" }
+    { "name": "torsoVisibility", "fn": "torsoVisibility" },
+    { "name": "handX", "fn": "wristCenterXImage" }
   ],
   "phases": [
-    { "name": "address", "strategy": "initial_plateau", "params": { "signal": "handHeight", "tolerance": 0.06, "window": 25, "minLengthFrames": 20, "lagFrames": 15, "maxFallbackFraction": 0.4 } },
-    { "name": "top", "strategy": "global_extremum_after", "params": { "signal": "handHeight", "from": "address", "extremum": "max", "window": 25, "maxFrameFraction": 0.4 } },
-    { "name": "impact", "strategy": "nearest_local_extremum_forward", "params": { "signal": "handHeight", "from": "top", "extremum": "min", "window": 25 } },
-    { "name": "finish", "strategy": "nearest_local_extremum_forward", "params": { "signal": "handHeight", "from": "impact", "extremum": "max", "window": 25 } }
+    { "name": "address", "strategy": "swing_address", "params": { "signal": "handHeight", "x": "handX", "scale": "torsoLength" } },
+    { "name": "top", "strategy": "swing_top", "params": { "signal": "handHeight", "x": "handX", "scale": "torsoLength" } },
+    { "name": "impact", "strategy": "swing_impact", "params": { "signal": "handHeight", "x": "handX", "scale": "torsoLength" } },
+    { "name": "finish", "strategy": "swing_finish", "params": { "signal": "handHeight", "x": "handX", "scale": "torsoLength" } }
   ],
   "phaseOrder": ["address", "top", "impact", "finish"],
   "metrics": [
-    { "name": "spineTilt", "label": "Spine tilt at address", "unit": "deg", "whyItMatters": "Spine tilt at address sets the plane the whole swing turns on. Standing too upright leaves no room to rotate under the ball; bending too far forces the hands to lift rather than turn.", "phase": "address", "signal": "spineTilt", "visibility": "torsoVisibility", "tolerance": { "tolerance": 4, "ceiling": 10, "min": 0, "max": 90 } },
-    { "name": "spineTiltAtImpact", "label": "Spine tilt at impact", "unit": "deg", "whyItMatters": "Matching the address tilt at impact is what lets the club return to the ball on the path it left on. Standing up through the strike shortens that path and is the usual cause of thin contact.", "phase": "impact", "signal": "spineTilt", "visibility": "torsoVisibility", "tolerance": { "tolerance": 6, "ceiling": 14, "min": 0, "max": 90 } },
-    { "name": "earlyExtension", "label": "Hip thrust toward the ball", "unit": "ratio", "whyItMatters": "Hips moving toward the ball through impact crowd the hands, so the arms have to straighten early and the spine has to rise to make room. That is what turns a good backswing into a thin or blocked strike.", "phase": "impact", "signal": "hipX", "baselinePhase": "address", "normalizeBy": "torsoLength", "tolerance": { "tolerance": 0.05, "ceiling": 0.12, "min": -1 } },
-    { "name": "headSway", "label": "Head sway", "unit": "ratio", "whyItMatters": "The head is the swing's fixed reference. Sliding it toward the target moves the low point of the arc with it, so the club bottoms out past the ball and catches it thin.", "phase": "impact", "signal": "noseX", "baselinePhase": "address", "normalizeBy": "torsoLength", "tolerance": { "tolerance": 0.06, "ceiling": 0.15, "min": -1 } },
+    { "name": "spineTilt", "label": "Spine tilt at address", "unit": "deg", "whyItMatters": "Spine tilt at address sets the plane the whole swing turns on. Standing too upright leaves no room to rotate under the ball; bending too far forces the hands to lift rather than turn.", "phase": "address", "signal": "spineTilt", "visibility": "torsoVisibility", "measurableWhen": { "phase": "address", "signal": "spineTilt", "min": 10 }, "tolerance": { "tolerance": 4, "ceiling": 10, "min": 0, "max": 90 } },
+    { "name": "spineTiltAtImpact", "label": "Spine tilt at impact", "unit": "deg", "whyItMatters": "Matching the address tilt at impact is what lets the club return to the ball on the path it left on. Standing up through the strike shortens that path and is the usual cause of thin contact.", "phase": "impact", "signal": "spineTilt", "visibility": "torsoVisibility", "measurableWhen": { "phase": "address", "signal": "spineTilt", "min": 10 }, "tolerance": { "tolerance": 6, "ceiling": 14, "min": 0, "max": 90 } },
+    { "name": "earlyExtension", "label": "Hip thrust toward the ball", "unit": "ratio", "whyItMatters": "Hips moving toward the ball through impact crowd the hands, so the arms have to straighten early and the spine has to rise to make room. That is what turns a good backswing into a thin or blocked strike.", "phase": "impact", "signal": "hipX", "baselinePhase": "address", "normalizeBy": "torsoLength", "measurableWhen": { "phase": "address", "signal": "spineTilt", "min": 10 }, "tolerance": { "tolerance": 0.05, "ceiling": 0.12, "min": -1 } },
+    { "name": "headSway", "label": "Head sway", "unit": "ratio", "whyItMatters": "The head is the swing's fixed reference. Sliding it toward the target moves the low point of the arc with it, so the club bottoms out past the ball and catches it thin.", "phase": "impact", "signal": "noseX", "baselinePhase": "address", "normalizeBy": "torsoLength", "measurableWhen": { "phase": "address", "signal": "spineTilt", "min": 10 }, "tolerance": { "tolerance": 0.06, "ceiling": 0.15, "min": -1 } },
     { "name": "handHeightAtTop", "label": "Hand height at the top", "unit": "ratio", "whyItMatters": "Hand height at the top is how much swing there is to deliver. Too low and there is no arc left to build speed in; too high and the arms have lifted away from the body's turn rather than travelled with it.", "phase": "top", "signal": "handHeight", "baselinePhase": "address", "normalizeBy": "torsoLength", "tolerance": { "tolerance": 0.25, "ceiling": 0.6, "min": 0 } }
   ],
   "alignmentSignal": ["handHeight", "spineTilt", "hipX"],
+  "validity": { "orderedPhases": ["address", "top", "impact", "finish"] },
   "instructions": [
     "Film from down the line: stand directly behind the golfer, along the target line, camera at about hip height.",
     "Keep the whole swing in frame from address through a held finish.",
-    "One swing per clip. Start the clip with the golfer already addressing the ball and still.",
-    "Right-handed golfers only for v1 - the displacement metrics use raw image x with no facing resolution, so a left-handed or mirrored clip inverts their sign."
+    "One swing per clip. Start recording while the golfer is set up over the ball and still, and keep recording until the finish.",
+    "Right- and left-handed golfers both work. Use the phone's back camera - a selfie-camera recording is mirrored and reads as the opposite hand."
   ],
   "drillCatalog": [
     {

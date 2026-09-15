@@ -13,9 +13,18 @@ describe('golf-iron-swing on real down-the-line clips', () => {
   // Ground truth read off the smoothed hand-height trace by hand, 2026-08-25.
   // Tolerances are +/-12 frames: phase detection is allowed to disagree with a
   // human eye by ~0.4s on a 4s swing, but not to land on a different event.
+  //
+  // slow motion's address and finish were re-read 2026-09-14 when golf moved to
+  // the swing.ts detector, because the trace reading was wrong there and no
+  // source video exists for this fixture. Rendering the skeleton alone at the
+  // candidate frames: 60, 69 and 84 are the same still address pose (84 was
+  // "where the trace starts to rise", not a different pose), so 72 sits in the
+  // middle of it; 446 is mid follow-through - hands at head height, torso still
+  // turning - while 495-516 is the upright, hands-overhead finish. The trace's
+  // first plateau at 446 is a pause as the arms fold, not the finish.
   const cases = [
     { name: 'rory (real time)', fixture: rory,   address: 24,  top: 70,  impact: 102, finish: 143 },
-    { name: 'slow motion',      fixture: slowmo, address: 84,  top: 263, impact: 391, finish: 446 },
+    { name: 'slow motion',      fixture: slowmo, address: 72,  top: 263, impact: 391, finish: 498 },
   ];
 
   for (const c of cases) {
@@ -44,10 +53,13 @@ describe('golf-iron-swing on real down-the-line clips', () => {
     });
   }
 
-  it('resolves laterality as not applicable, never guessing a dominant limb', () => {
-    const a = analyzeReferenceClip(frames(rory), golf.laterality as LateralityConfig, golf);
-    expect(a.lateralityConfident).toBe(true);
-    expect(a.lateralityMargin.basis).toBe('not_applicable');
+  it('resolves both tour swings as right-handed from the swing\'s own rotation', () => {
+    for (const fixture of [rory, slowmo]) {
+      const a = analyzeReferenceClip(frames(fixture), golf.laterality as LateralityConfig, golf);
+      expect(a.side).toBe('right');
+      expect(a.lateralityConfident).toBe(true);
+      expect(a.lateralityMargin.basis).toBe('swing_rotation');
+    }
   });
 
   // #40: computeCameraOrientation averages the shoulder vector over EVERY

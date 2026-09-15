@@ -95,9 +95,16 @@ describe('resolveLaterality - dominant_limb / angular_velocity', () => {
 });
 
 describe('resolveLaterality - undeclared models', () => {
-  it('throws a clear, pointed error for stance_handedness', () => {
-    const config: LateralityConfig = { model: 'stance_handedness', limbSet: 'legs', signal: 'peak_height', landmark: 'ankle' };
-    expect(() => resolveLaterality([frame(0, {})], config)).toThrow(/not yet implemented/);
+  it('throws a clear, pointed error for a model that does not exist', () => {
+    const config = { model: 'ambidextrous', limbSet: 'legs', signal: 'peak_height', landmark: 'ankle' } as unknown as LateralityConfig;
+    expect(() => resolveLaterality([frame(0, {})], config)).toThrow(/unknown model "ambidextrous"/);
+  });
+
+  it('stance_handedness reports no evidence, rather than guessing, when there is no swing to read', () => {
+    const config: LateralityConfig = { model: 'stance_handedness', limbSet: 'arms', signal: 'excursion', landmark: 'wrist' };
+    const r = resolveLaterality([], config);
+    expect(r.confident).toBe(false);
+    expect(r.basis).toBe('no_evidence');
   });
 });
 
@@ -125,9 +132,7 @@ describe('bilateral_symmetric', () => {
     expect(describeMargin({ basis: 'not_applicable' })).toMatch(/not applicable|no dominant limb/i);
   });
 
-  it('still refuses stance_handedness, which remains unimplemented', () => {
-    expect(() => resolveLaterality([], { ...config, model: 'stance_handedness' } as any)).toThrow(/stance_handedness/);
-  });
+
 });
 
 describe('resolveLaterality on real captured data (regression anchor)', () => {

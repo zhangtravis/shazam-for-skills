@@ -1,12 +1,12 @@
 import type { FrameLandmarks, Side, WorldLandmark } from './types';
 import { elbowAngle, kneeAngle } from './angles';
 import * as L from './landmarks';
+import { detectSwing, swingRotation, swingSamplesFromFrames } from './swing';
 
-/** See docs/decisions/0003-laterality-model.md. Only `dominant_limb` has a
- * downstream consumer today (basketball is the only skill) - the other two
- * are declared so a skill config can name them, but `resolveLaterality`
- * throws on them rather than guessing at an implementation nothing exercises
- * yet. */
+/** See docs/decisions/0003-laterality-model.md. `dominant_limb` serves the
+ * one-arm skills (basketball, tennis); `stance_handedness` serves golf, where
+ * both arms work together and the real question is which way the golfer
+ * stands; `bilateral_symmetric` is for a skill with no side at all. */
 export type LateralityModel = 'dominant_limb' | 'bilateral_symmetric' | 'stance_handedness';
 export type LimbSet = 'arms' | 'legs';
 export type LateralitySignal = 'peak_height' | 'excursion' | 'angular_velocity';
@@ -57,7 +57,11 @@ export type LateralityMargin =
    * landmark, so there is no dominant limb to resolve and no margin to
    * report. Distinct from `no_evidence`, which means the question was asked
    * and the frames could not answer it. */
-  | { basis: 'not_applicable' };
+  | { basis: 'not_applicable' }
+  /** `stance_handedness`: the swing's own rotation from the top of the
+   * backswing to the follow-through, in radians - positive right-handed,
+   * negative left-handed. Its magnitude is the confidence. */
+  | { basis: 'swing_rotation'; rotationRadians: number };
 
 interface LateralityResultBase {
   side: Side;
@@ -90,6 +94,7 @@ export function describeMargin(margin: LateralityMargin): string {
     case 'single_limb': return 'only one limb tracked, no margin to compare';
     case 'no_evidence': return 'neither limb tracked';
     case 'not_applicable': return 'not applicable - skill declares no dominant limb';
+    case 'swing_rotation': return `swing rotated ${margin.rotationRadians.toFixed(2)} rad top-to-follow-through`;
   }
 }
 
@@ -281,6 +286,29 @@ function isConfident(margin: LateralityMargin): boolean {
     // which hardcodes confident: true directly). Handled here only so the
     // switch stays exhaustive over LateralityMargin['basis'].
     case 'not_applicable': return true;
+    case 'swing_rotation': return Math.abs(margin.rotationRadians) >= MIN_STANCE_ROTATION_RADIANS;
+  }
+}
+
+/**
+ * Below this much rotation (about 57 degrees) the swing's direction is not
+ * trusted. Top-to-follow-through rotation on real clips, 2026-09-14:
+ * right-handed +2.65 to +5.52 (the 5 organic right-handed clips and both
+ * curated tour fixtures), left-handed -4.51 to -6.01 (the 7 organic left-
+ * handed clips) - so 1.0 leaves more than 2.5x headroom under the weakest
+ * real swing while still refusing a clip whose "swing" barely turned
+ * (a half-swing, a practice waggle mistaken for the swing).
+ */
+export const MIN_STANCE_ROTATION_RADIANS = 1.0;
+
+/** The margin half of a LateralityResult, as its own object - every variant
+ * keeps its own fields, so a caller can't drop `marginRatio` or
+ * `rotationRadians` by rebuilding it by hand. */
+export function marginOf(result: LateralityResult): LateralityMargin {
+  switch (result.basis) {
+    case 'both_limbs': return { basis: 'both_limbs', marginRatio: result.marginRatio };
+    case 'swing_rotation': return { basis: 'swing_rotation', rotationRadians: result.rotationRadians };
+    default: return { basis: result.basis };
   }
 }
 
@@ -316,10 +344,11 @@ export function resolveLaterality(frames: FrameLandmarks[], config: LateralityCo
     // this function, which spreads `...margin` rather than nesting it).
     return { side: 'right', confident: true, leftSignal: null, rightSignal: null, basis: 'not_applicable' };
   }
+  if (config.model === 'stance_handedness') {
+    return resolveStanceHandedness(frames);
+  }
   if (config.model !== 'dominant_limb') {
-    throw new Error(
-      `resolveLaterality: model "${config.model}" is declared in docs/decisions/0003-laterality-model.md but not yet implemented - no skill uses it today, so there is nothing to validate an implementation against. Only "dominant_limb" and "bilateral_symmetric" are supported.`,
-    );
+    throw new Error(`resolveLaterality: unknown model "${config.model}" (docs/decisions/0003-laterality-model.md)`);
   }
   const leftSignal = computeSignal(frames, config, 'left');
   const rightSignal = computeSignal(frames, config, 'right');
@@ -331,6 +360,42 @@ export function resolveLaterality(frames: FrameLandmarks[], config: LateralityCo
     side: rightSignal >= leftSignal ? 'right' : 'left',
     leftSignal: Number.isFinite(leftSignal) ? leftSignal : null,
     rightSignal: Number.isFinite(rightSignal) ? rightSignal : null,
+    confident: isConfident(margin),
+    ...margin,
+  };
+}
+
+/**
+ * `stance_handedness` (golf): right-handed or left-handed, from which way
+ * the swing turns. `side` is 'right' for a right-handed golfer, 'left' for
+ * a left-handed one - measurements.ts mirrors the direction-sensitive
+ * signals for 'left'.
+ *
+ * Two approaches that look reasonable and are wrong, both measured on the
+ * 12 organic clips before this was written:
+ *   - Where the hands are relative to the right shoulder at the top of the
+ *     backswing: 6/12 wrong. It trusts MediaPipe's left/right labels, which
+ *     are unreliable on a golfer seen from behind, and "the top" is itself
+ *     easy to confuse with the finish, which is on the other side.
+ *   - Which way the hands move across the screen in the downswing: 5/12
+ *     wrong - that depends on where the camera stood, not on the golfer.
+ * What works (12/12, and both curated fixtures, and every mirrored copy
+ * flips): the rotation of the hands around the body's vertical axis in
+ * WORLD space from the top of the backswing to the follow-through - see
+ * `swingRotation` in swing.ts for why it is immune to both failures above.
+ */
+function resolveStanceHandedness(frames: FrameLandmarks[]): LateralityResult {
+  const { samples, frameIdxs } = swingSamplesFromFrames(frames);
+  if (samples.height.length < 3) {
+    return { side: 'right', confident: false, leftSignal: null, rightSignal: null, basis: 'no_evidence' };
+  }
+  const events = detectSwing(samples);
+  const rotationRadians = swingRotation(frames, frameIdxs[events.top]!, frameIdxs[events.followThroughPeak]!);
+  const margin: LateralityMargin = { basis: 'swing_rotation', rotationRadians };
+  return {
+    side: rotationRadians >= 0 ? 'right' : 'left',
+    leftSignal: null,
+    rightSignal: null,
     confident: isConfident(margin),
     ...margin,
   };

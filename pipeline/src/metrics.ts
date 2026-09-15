@@ -147,6 +147,11 @@ export function computePhaseMetrics(
   const result: Metrics = {};
 
   for (const m of skill.metrics) {
+    if (m.measurableWhen) {
+      const gateFrame = phases[m.measurableWhen.phase];
+      const gateValue = gateFrame === undefined ? undefined : features[gateFrame]?.values[m.measurableWhen.signal];
+      if (gateValue === undefined || gateValue < m.measurableWhen.min) continue;
+    }
     if (m.unit === 's') {
       if (!m.holdFrom) {
         throw new Error(`computePhaseMetrics: metric "${m.name}" has unit "s" but no "holdFrom" phase declared`);

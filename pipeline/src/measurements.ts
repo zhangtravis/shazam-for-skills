@@ -40,6 +40,10 @@ function legIdxs(side: Side): [number, number, number] {
 // fixed MediaPipe Pose index, same provenance as every other index in L.
 const NOSE = 0;
 
+function mirrorXFor(side: Side, x: number): number {
+  return side === 'left' ? 1 - x : x;
+}
+
 function centerOf(image: Landmark[], a: number, b: number): [number, number] {
   return [(image[a]![0] + image[b]![0]) / 2, (image[a]![1] + image[b]![1]) / 2];
 }
@@ -81,8 +85,19 @@ export const MEASUREMENTS: Record<string, MeasurementFn> = {
     const [sx, sy] = centerOf(image, L.LEFT_SHOULDER, L.RIGHT_SHOULDER);
     return (Math.atan2(Math.abs(sx - hx), Math.abs(hy - sy)) * 180) / Math.PI;
   },
-  hipCenterXImage: ({ image }) => centerOf(image, L.LEFT_HIP, L.RIGHT_HIP)[0],
-  noseXImage: ({ image }) => image[NOSE]![0],
+  // Both are read as displacements from address (earlyExtension, headSway),
+  // whose sign means "toward the ball". Filmed down the line, a right-
+  // handed golfer's ball sits screen-right and a left-handed golfer's
+  // screen-left - verified on all 12 organic clips (5 right, 7 left) - so a
+  // left-handed stance (laterality.ts's `stance_handedness` resolves
+  // side: 'left') is mirrored to 1 - x. Every skill's reference band is
+  // then comparable across handedness, and a lefty's early extension no
+  // longer reads as its opposite (#50).
+  hipCenterXImage: ({ image, side }) => mirrorXFor(side, centerOf(image, L.LEFT_HIP, L.RIGHT_HIP)[0]),
+  noseXImage: ({ image, side }) => mirrorXFor(side, image[NOSE]![0]),
+  // Not mirrored: only ever differenced into a speed (swing.ts), where the
+  // direction is irrelevant.
+  wristCenterXImage: ({ image }) => centerOf(image, L.LEFT_WRIST, L.RIGHT_WRIST)[0],
   // Up-positive on purpose: image y grows downward, and a "height" that
   // shrinks as the hands rise is a trap for coaching copy. Phase detection
   // swaps min/max to match.

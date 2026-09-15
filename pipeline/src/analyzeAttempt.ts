@@ -1,7 +1,7 @@
 import type { FrameLandmarks, ContractMetrics, Side, Phases, FrameFeatures, DiffResult, ToleranceProfile } from './types';
 import { canonicalizeFrames } from './canonicalize';
 import { resolveLaterality, type LateralityConfig } from './laterality';
-import { checkAttemptValidity, checkReleaseIsRaise, checkLateralityConfidence, longestLateralitySegment, type ValidityResult } from './validity';
+import { checkAttemptValidity, checkReleaseIsRaise, checkLateralityConfidence, checkPhaseOrder, longestLateralitySegment, type ValidityResult } from './validity';
 import { extractFeatureSeries } from './features';
 import { detectPhases } from './keyEvents';
 import { computePhaseMetrics } from './metrics';
@@ -100,6 +100,12 @@ export function analyzeAttempt(
   //     release" is basketball semantics; golf has no release phase to
   //     apply it to, and a skill that doesn't declare the signal must not
   //     be forced through a check it has no frame signal to satisfy.
+  const orderedPhases = skill?.validity?.orderedPhases;
+  if (orderedPhases !== undefined) {
+    const orderCheck = checkPhaseOrder(phases, orderedPhases);
+    if (!orderCheck.valid) return { valid: false, validity: orderCheck };
+  }
+
   const armRaiseSignal = skill === undefined ? 'wristYImage' : skill.validity?.armRaiseSignal;
   if (armRaiseSignal !== undefined) {
     const releaseCheck = checkReleaseIsRaise(features, phases.setup, phases.release, armRaiseSignal);

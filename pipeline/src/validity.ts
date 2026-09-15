@@ -9,6 +9,7 @@ export type ValidityFailure =
   | 'clip_appears_upside_down'
   | 'insufficient_wrist_travel'
   | 'no_arm_raise'
+  | 'incomplete_motion'
   | 'ambiguous_laterality';
 
 export interface ValidityResult {
@@ -350,6 +351,43 @@ export function checkReleaseIsRaise(
 }
 
 /**
+ * Every phase the skill lists in `validity.orderedPhases` must land on a
+ * strictly later frame than the one before it. A collapse - two phases on
+ * one frame, or out of order - means the clip does not contain the whole
+ * motion, and the stills and metrics built on those frames would be
+ * fabricated. Measured on real phone recordings: two of twelve organic golf
+ * clips (IMG_9724, IMG_9731) begin with the club already at the top of the
+ * backswing, and detection honestly finds no address before it, putting
+ * `address` and `top` on the same first frame.
+ *
+ * Opt-in per skill rather than applied to every phase list, because some
+ * skills legitimately let two phases coincide - basketball's `setup` and
+ * `dip` do on shooters with no distinct dip (docs/PIPELINE.md §6.4).
+ */
+export function checkPhaseOrder(phases: Record<string, number>, orderedPhases: string[]): ValidityResult {
+  for (let k = 1; k < orderedPhases.length; k++) {
+    const earlier = phases[orderedPhases[k - 1]!];
+    const later = phases[orderedPhases[k]!];
+    if (earlier === undefined || later === undefined) {
+      throw new Error(
+        `checkPhaseOrder: validity.orderedPhases names "${earlier === undefined ? orderedPhases[k - 1] : orderedPhases[k]}", ` +
+          'which phase detection did not produce - check the skill declaration.',
+      );
+    }
+    if (later <= earlier) {
+      return {
+        valid: false,
+        failure: 'incomplete_motion',
+        message: "We couldn't find the whole motion in that clip. Start recording while you're set up and still, before you begin, and keep recording until you've finished.",
+        detectionRate: 1,
+        wristTravelBodyFractions: 0,
+      };
+    }
+  }
+  return { valid: true, failure: null, message: null, detectionRate: 1, wristTravelBodyFractions: 0 };
+}
+
+/**
  * Gate on `resolveLaterality`'s own confidence. Runs in `analyzeAttempt`
  * AFTER `checkAttemptValidity`'s gross degenerate-input checks (no_frames /
  * no_person / no_contiguous_segment don't need a correct `side` to fire, and
@@ -361,12 +399,16 @@ export function checkReleaseIsRaise(
  * isn't trusted, and docs/PIPELINE.md §4.2 for the real clip that motivated
  * it - a naive signal would have confidently picked the wrong arm there.
  */
-export function checkLateralityConfidence(laterality: { confident: boolean }): ValidityResult {
+export function checkLateralityConfidence(laterality: { confident: boolean; basis?: string }): ValidityResult {
   if (!laterality.confident) {
     return {
       valid: false,
       failure: 'ambiguous_laterality',
-      message: "Couldn't confidently tell which arm is your shooting arm from this clip - the two sides looked too similar to call. Try filming more from the side, with the shooting arm clearly unobstructed.",
+      // stance_handedness is only unconfident when the swing barely turned -
+      // "which arm is your shooting arm" is basketball's question, not golf's.
+      message: laterality.basis === 'swing_rotation'
+        ? "We couldn't see a full swing in that clip. Record one complete swing, from a still setup through your finish."
+        : "Couldn't confidently tell which arm is your shooting arm from this clip - the two sides looked too similar to call. Try filming more from the side, with the shooting arm clearly unobstructed.",
       detectionRate: 1,
       wristTravelBodyFractions: 0,
     };

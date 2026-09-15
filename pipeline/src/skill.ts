@@ -47,6 +47,15 @@ export interface MetricDecl {
   // A metric that sets this must NOT also set `visibility` (see that field's
   // comment above).
   baselinePhase?: string;
+  // When set, the metric is OMITTED (not scored, not coached) unless
+  // `signal` read at `phase` is at least `min` - for a measurement only the
+  // right camera angle can see. Golf's posture metrics are image-plane
+  // readings that need a side-on view: filmed from behind, a golfer's
+  // forward bend is in depth and reads 0-4 degrees at address (IMG_9729/
+  // 9730/9735, 2026-09-14) against 18-28 from the side - and MediaPipe's own
+  // 3D estimate reads the same 2-3 degrees from behind, so no measurement
+  // recovers it. A wrong number coached as a fault is worse than no number.
+  measurableWhen?: { phase: string; signal: string; min: number };
   // A frame-signal name, read at `baselinePhase`, that the difference is
   // divided by - golf uses torsoLengthImage so displacements are in torso
   // lengths and stay comparable across camera distances. Only meaningful
@@ -84,5 +93,9 @@ export interface SkillDefinition {
   // declares it; a skill that omits it does not get that gate at all -
   // "we didn't see your shooting arm rise into a release" is basketball
   // semantics, and golf has no release phase to apply it to.
-  validity?: { armRaiseSignal?: string };
+  // `orderedPhases`, when set, rejects an attempt whose listed phases don't
+  // land on strictly increasing frames (checkPhaseOrder, validity.ts) - golf
+  // needs it for clips that start mid-swing; basketball must not have it,
+  // its setup and dip may coincide.
+  validity?: { armRaiseSignal?: string; orderedPhases?: string[] };
 }

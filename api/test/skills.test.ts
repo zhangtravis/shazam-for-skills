@@ -73,13 +73,15 @@ describe('GET /v1/skills/:id/content - the on-device analysis definition', () =>
   // the third: it has no release phase, so "we didn't see your shooting arm
   // rise" is not a thing that can be true or false about a swing. Dropping
   // `validity` from this payload would put golf in the second-worst case.
-  it("passes basketball's arm-raise gate through, and leaves golf without one", async () => {
+  it("passes basketball's arm-raise gate through, and gives golf its phase-order gate instead of it", async () => {
     const app = buildServer(store, queue);
     const basketball = (await app.inject({ method: 'GET', url: '/v1/skills/basketball-free-throw/content' })).json();
     const golf = (await app.inject({ method: 'GET', url: '/v1/skills/golf-iron-swing/content' })).json();
 
     expect(basketball.definition.validity).toEqual({ armRaiseSignal: 'wristY' });
-    expect(golf.definition.validity).toBeUndefined();
+    // No arm-raise gate for golf, but the on-device analysis needs
+    // orderedPhases to reject a clip that starts mid-swing (checkPhaseOrder).
+    expect(golf.definition.validity).toEqual({ orderedPhases: ['address', 'top', 'impact', 'finish'] });
   });
 
   it("serves golf's own signals and phases, sharing nothing with basketball's", async () => {

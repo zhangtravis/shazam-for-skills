@@ -54,6 +54,7 @@ describe('phase strategies', () => {
     expect(Object.keys(STRATEGIES).sort()).toEqual([
       'fixed_offset_after', 'global_extremum', 'global_extremum_after', 'initial_plateau',
       'nearest_local_extremum_back', 'nearest_local_extremum_forward',
+      'swing_address', 'swing_finish', 'swing_impact', 'swing_top',
     ]);
   });
 

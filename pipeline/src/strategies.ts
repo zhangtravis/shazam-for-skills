@@ -12,6 +12,7 @@
  * (rather than importing it out of keyEvents.ts) exists to avoid.
  */
 import type { FrameFeatures } from './types';
+import { detectSwing, type SwingEvents } from './swing';
 
 /**
  * Width of the moving average applied before any reversal search, in frames
@@ -518,7 +519,51 @@ export const STRATEGIES: Record<string, StrategyFn> = {
       idxs[idxs.length - 1]!,
     );
   },
+
+  /**
+   * The four key events of one club/bat swing - see swing.ts for how and why.
+   * Each needs three declared frame signals: `signal` (hand height, up-
+   * positive), `x` (hand x) and `scale` (torso length). The four share one
+   * `detectSwing` pass per feature series, so they agree with each other by
+   * construction and need no `from` - declaration order doesn't matter.
+   */
+  swing_address: (args) => swingEventFrame('swing_address', 'address', args),
+  swing_top: (args) => swingEventFrame('swing_top', 'top', args),
+  swing_impact: (args) => swingEventFrame('swing_impact', 'impact', args),
+  swing_finish: (args) => swingEventFrame('swing_finish', 'finish', args),
 };
+
+const swingCache = new WeakMap<(FrameFeatures | null)[], Map<string, SwingEvents>>();
+
+function swingEventFrame(strategy: string, event: 'address' | 'top' | 'impact' | 'finish', args: StrategyArgs): number {
+  const { features, idxs, params } = args;
+  const names = ['signal', 'x', 'scale'].map((key) => {
+    const v = params[key];
+    if (typeof v !== 'string') {
+      throw new Error(`phase strategy "${strategy}": "${key}" must name a declared frame signal, got ${JSON.stringify(v)}`);
+    }
+    return v;
+  });
+  const key = names.join('|');
+  let perSeries = swingCache.get(features);
+  if (!perSeries) {
+    perSeries = new Map();
+    swingCache.set(features, perSeries);
+  }
+  let events = perSeries.get(key);
+  if (!events) {
+    const read = (name: string) => idxs.map((i) => {
+      const value = features[i]?.values[name];
+      if (value === undefined) {
+        throw new Error(`phase strategy "${strategy}": frame signal "${name}" is not on the feature series - declare it in frameSignals[]`);
+      }
+      return value;
+    });
+    events = detectSwing({ height: read(names[0]!), x: read(names[1]!), scale: read(names[2]!) });
+    perSeries.set(key, events);
+  }
+  return idxs[events[event]]!;
+}
 
 /**
  * Walk FORWARD from an already-located anchor to the nearest local extremum
