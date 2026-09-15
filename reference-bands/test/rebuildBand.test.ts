@@ -63,6 +63,8 @@ interface FakeClip {
   id: string;
   source: string | null;
   value: number;
+  /** No metrics stored - a clip re-analysis found nothing measurable on. */
+  empty?: boolean;
   landmarks?: FrameLandmarks[];
   /** Stands in for the extraction's stored `canonical_yaw_degrees`. Defaults
    * to 0 (coronal) when OMITTED (undefined) - see `fakeStore` below. Pass
@@ -85,7 +87,7 @@ function fakeStore(clips: FakeClip[]) {
       return clips.map((c) => ({
         id: `extraction-${c.id}`,
         clip_id: c.id,
-        features: metricsAt(c.value),
+        features: c.empty ? {} : metricsAt(c.value),
         landmarks: c.landmarks ?? CONFIDENT_LANDMARKS,
         // undefined (omitted) -> defaults to 0 (coronal); explicit null
         // passes through as null, matching the real nullable DB column.
@@ -120,6 +122,19 @@ describe('rebuildReferenceBand', () => {
     expect(store.upserts[0].metrics.elbowAngle.range[0]).toBeCloseTo(75.86, 2);
     expect(store.upserts[0].metrics.elbowAngle.range[1]).toBeCloseTo(104.14, 2);
     expect(store.upserts[0].metrics.elbowAngle.mean).toBe(90);
+  });
+
+  it('excludes a clip with no measurable metrics from the band and its clip count', async () => {
+    const store = fakeStore([
+      { id: 'a', source: 'synthetic', value: 80 },
+      { id: 'b', source: 'synthetic', value: 100 },
+      { id: 'takeback-only', source: 'synthetic', value: 0, empty: true },
+    ]);
+    const result = await rebuildReferenceBand(store as any, 'basketball-free-throw', { tolerances: TOLERANCES, laterality: LATERALITY });
+    expect(result.nClips).toBe(2);
+    expect(result.labels).toEqual(['a', 'b']);
+    expect(result.excludedForNoMetrics).toEqual(['takeback-only']);
+    expect(store.upserts[0].sourceExtractionIds).toEqual(['extraction-a', 'extraction-b']);
   });
 
   it('excludes clips whose source does not match the filter', async () => {

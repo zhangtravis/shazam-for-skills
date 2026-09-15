@@ -78,6 +78,13 @@ async function main() {
     );
   }
 
+  if (result.excludedForNoMetrics.length > 0) {
+    console.warn(
+      `\n!! ${result.excludedForNoMetrics.length} clip(s) matched source but contribute no metrics (no complete ` +
+        `motion, or filmed from an angle the skill rejects): ${result.excludedForNoMetrics.join(', ')}.`,
+    );
+  }
+
   if (result.mixedViewWarning) {
     console.warn(`\n!! ${result.mixedViewWarning}`);
   }

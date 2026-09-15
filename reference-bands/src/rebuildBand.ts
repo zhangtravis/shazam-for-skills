@@ -105,6 +105,11 @@ export interface RebuildResult {
    * trail for a deliberate, human-authorised compromise, and anything
    * reporting a band should surface it. */
   admittedAmbiguousLaterality: string[];
+  /** Clip labels excluded because their stored analysis holds no metrics:
+   * `analyzeReferenceClip` measured nothing on them (no complete motion, or
+   * filmed from an angle the skill rejects). Counting them would make a
+   * band look better sourced than it is. Empty, not absent. */
+  excludedForNoMetrics: string[];
   /** Non-null when contributing clips straddle `classifyCameraView`
    * classifications (`pipeline/src/cameraAngle.ts`), OR (when
    * `options.referenceView` is given) when the clips' majority
@@ -186,11 +191,24 @@ export async function rebuildReferenceBand(
     }
   }
 
+  // After re-analysis a reference clip keeps only the metrics measured at
+  // moments it actually contains (analyzeReferenceClip) - one with none left
+  // contributes nothing and must not count toward the band's clip total.
+  const excludedForNoMetrics: string[] = [];
+  for (let i = contributing.length - 1; i >= 0; i--) {
+    const e = contributing[i]!;
+    if (Object.keys((e.features as ContractMetrics | null) ?? {}).length > 0) continue;
+    excludedForNoMetrics.unshift(e.clip.label ?? e.clip.id);
+    contributing.splice(i, 1);
+  }
+
   if (contributing.length === 0) {
     const qualifier = options.source ? ` with source='${options.source}'` : '';
-    const ambiguousNote = excludedForAmbiguousLaterality.length > 0
+    const ambiguousNote = (excludedForAmbiguousLaterality.length > 0
       ? ` ${excludedForAmbiguousLaterality.length} matched but had an ambiguous laterality pick: ${excludedForAmbiguousLaterality.join(', ')}.`
-      : '';
+      : '') + (excludedForNoMetrics.length > 0
+      ? ` ${excludedForNoMetrics.length} matched but have no measurable metrics: ${excludedForNoMetrics.join(', ')}.`
+      : '');
     throw new Error(
       `rebuildReferenceBand: no pose extractions for skill "${skill}"${qualifier}. ` +
         `Ingest at least one reference clip first (npm run ingest-references ${skill}). ` +
@@ -269,6 +287,7 @@ export async function rebuildReferenceBand(
     sourceExtractionIds,
     excludedForAmbiguousLaterality,
     admittedAmbiguousLaterality,
+    excludedForNoMetrics,
     labels: contributing.map((e) => e.clip.label ?? e.clip.id),
     mixedViewWarning,
   };
