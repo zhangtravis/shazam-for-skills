@@ -68,3 +68,6 @@ dist/
 
 # Local Supabase linkage and generated deployment files
 /supabase/.temp/
+
+# scripts/landmarksCache.ts - immutable pose landmarks, cached per machine
+/scripts/.cache/

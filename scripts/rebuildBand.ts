@@ -21,6 +21,7 @@ import type { LateralityConfig, MetricToleranceProfile } from 'pipeline';
 import { loadSkill } from 'skill-registry';
 import { rebuildReferenceBand } from 'reference-bands';
 import { SupabaseStore, type ClipSource } from 'supabase-client';
+import { diskLandmarksCache } from './landmarksCache';
 
 const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const SKILL_ID = args[0] || 'basketball-free-throw';
@@ -54,7 +55,7 @@ async function main() {
   );
   const laterality: LateralityConfig = skill.laterality as LateralityConfig;
 
-  const store = new SupabaseStore('service');
+  const store = new SupabaseStore('service', { landmarksCache: diskLandmarksCache() });
   const result = await rebuildReferenceBand(store, SKILL_ID, {
     source, minClips: MIN_CLIPS, tolerances, laterality,
     referenceView: skill.referenceView,

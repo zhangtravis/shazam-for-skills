@@ -30,6 +30,7 @@ import 'dotenv/config';
 import { analyzeReferenceClip, type LateralityConfig, type FrameLandmarks } from 'pipeline';
 import { loadSkill, listSkillIds } from 'skill-registry';
 import { SupabaseStore } from 'supabase-client';
+import { diskLandmarksCache } from './landmarksCache';
 
 type Phases = Record<string, number>;
 
@@ -53,7 +54,7 @@ function collapsed(phases: Phases): string[] {
 }
 
 async function main() {
-  const store = new SupabaseStore('service');
+  const store = new SupabaseStore('service', { landmarksCache: diskLandmarksCache() });
   let drifted = 0;
   let total = 0;
 

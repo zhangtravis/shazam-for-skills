@@ -29,6 +29,7 @@ import { extractClipLandmarks } from 'scripts/pythonExtraction.ts';
 import { probeVideo } from 'scripts/probeVideo.ts';
 import { renderKeyFrameStills } from 'scripts/renderKeyFrameStills.ts';
 import { runStages, type StageResult } from './stages';
+import { diskLandmarksCache } from 'scripts/landmarksCache.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(HERE, 'public');
@@ -48,7 +49,7 @@ dotenv.config({ path: path.join(HERE, '..', '..', 'scripts', '.env') });
 const PORT = Number(process.env.REVIEW_PORT) || 4500;
 const SIGNED_URL_TTL_SECONDS = 3600;
 
-const store = new SupabaseStore('service');
+const store = new SupabaseStore('service', { landmarksCache: diskLandmarksCache() });
 
 // Task 7 (#11 R6): migrated off the old content/skills.json single-file read
 // onto skill-registry's loadSkill - same simplification workers/src/
@@ -142,7 +143,7 @@ async function listReferenceClips(skill: SkillId) {
   const clips = await store.getVideoClips(skill, 'reference');
   return Promise.all(
     clips.map(async (clip) => {
-      const extraction = await store.getLatestPoseExtraction(clip.id);
+      const extraction = await store.getLatestPoseExtractionSummary(clip.id);
       const [videoUrl, stillUrls] = await Promise.all([
         trySignedUrl(VIDEO_CLIPS_BUCKET, clip.storage_path),
         extraction ? stillUrlsFor(skill, extraction.id, extraction.key_frames) : Promise.resolve({}),
@@ -187,7 +188,7 @@ async function listAttempts(skill: SkillId) {
 async function getAttemptDetail(skill: SkillId, evaluationId: string) {
   const evaluation = await store.getAttemptEvaluationById(evaluationId);
   if (!evaluation) return null;
-  const extraction = await store.getPoseExtractionById(evaluation.pose_extraction_id);
+  const extraction = await store.getPoseExtractionSummaryById(evaluation.pose_extraction_id);
   if (!extraction) return null;
   const clip = await store.getVideoClipById(extraction.clip_id);
   const [videoUrl, stillUrls, referenceBand] = await Promise.all([

@@ -6,7 +6,7 @@ const job = { clipId: 'clip', extractionId: 'extraction', skill: 'basketball-fre
 function fixtures(readCount = 1) {
   const store = {
     getVideoClipById: vi.fn().mockResolvedValue({ id: 'clip', skill: job.skill, role: 'attempt', user_id: 'owner' }),
-    getPoseExtractionById: vi.fn().mockResolvedValue({ id: 'extraction', clip_id: 'clip' }),
+    getPoseExtractionSummaryById: vi.fn().mockResolvedValue({ id: 'extraction', clip_id: 'clip' }),
     getAttemptEvaluationByExtractionId: vi.fn().mockResolvedValue({ id: 'existing' }),
     updateProcessingStatus: vi.fn().mockResolvedValue(undefined),
   };
@@ -40,7 +40,7 @@ describe('bounded durable worker', () => {
     await expect(f.run()).rejects.toThrow('database unavailable'); expect(f.queue.archive).not.toHaveBeenCalled();
   });
   it('rejects extraction linkage before reading evaluation', async () => {
-    const f = fixtures(); f.store.getAttemptEvaluationByExtractionId.mockResolvedValue(null); f.store.getPoseExtractionById.mockResolvedValue({ id: 'extraction', clip_id: 'another' });
+    const f = fixtures(); f.store.getAttemptEvaluationByExtractionId.mockResolvedValue(null); f.store.getPoseExtractionSummaryById.mockResolvedValue({ id: 'extraction', clip_id: 'another' });
     expect(await f.run()).toBe('failed'); expect(f.store.getAttemptEvaluationByExtractionId).toHaveBeenCalledWith('extraction');
   });
 });

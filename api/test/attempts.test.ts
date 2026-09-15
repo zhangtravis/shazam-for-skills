@@ -64,6 +64,7 @@ function makeStore(overrides: Partial<Record<keyof SupabaseStore, unknown>> = {}
     getVideoClipsByIds: vi.fn().mockResolvedValue(new Map()),
     getLatestPoseExtractionSummariesForClips: vi.fn().mockResolvedValue(new Map()),
     createSignedUrls: vi.fn((_bucket: string, paths: string[]) => Promise.resolve(new Map(paths.map((path) => [path, `https://signed/${path}`])))),
+    getStorageObjectVersions: vi.fn((_bucket: string, paths: string[]) => Promise.resolve(new Map(paths.map((path) => [path, '1757000000000000'])))),
     getAttemptEvaluationByExtractionId: vi.fn().mockResolvedValue(null),
     listAttemptEvaluationsForSkill: vi.fn().mockResolvedValue([]),
     listSkills: vi.fn().mockResolvedValue(['basketball-free-throw']),
@@ -450,6 +451,26 @@ describe('GET /v1/attempts/:id', () => {
     expect(res.statusCode).toBe(200);
     expect(Object.keys(res.json().stillUrls).sort()).toEqual(['address', 'finish', 'impact', 'top']);
   });
+
+  // Signed URLs get a new token on every signing, so without a version the
+  // app's image cache missed on every 2s poll and re-downloaded every still -
+  // most of this project's Storage egress. The fragment is never sent to
+  // Storage; the app builds its cache key from it (app/lib/stillSource.ts).
+  it('tags each still URL with its last write, so the app can cache across re-signings', async () => {
+    const store = makeStore({
+      getVideoClipById: vi.fn().mockResolvedValue(makeClip({ skill: 'golf-iron-swing', processing_status: 'complete' })),
+      getLatestPoseExtractionSummary: vi.fn().mockResolvedValue({ ...extractionFixture('extraction-1', 'clip-1'), key_frames: { address: 0, top: 10 } }),
+      getStorageObjectVersions: vi.fn().mockResolvedValue(new Map([['golf-iron-swing/extraction-1/address.jpg', '42']])),
+    });
+
+    const res = await buildServer(store, makeQueue()).inject({ method: 'GET', url: '/v1/attempts/clip-1' });
+
+    const { stillUrls } = res.json();
+    expect(stillUrls.address).toMatch(/#v=42$/);
+    // No version (object missing, or the migration not applied yet): the URL
+    // is served exactly as before rather than with a made-up version.
+    expect(stillUrls.top).not.toContain('#v=');
+  });
 });
 
 describe('GET /v1/attempts', () => {
@@ -498,6 +519,7 @@ describe('GET /v1/attempts', () => {
       expect(res.json()).toHaveLength(count);
       return {
         signing: vi.mocked(store.createSignedUrls).mock.calls.length,
+        versionLookups: vi.mocked(store.getStorageObjectVersions).mock.calls.length,
         perAttemptClipLookups: vi.mocked(store.getVideoClipById).mock.calls.length,
         perAttemptExtractionLookups: vi.mocked(store.getLatestPoseExtractionSummary).mock.calls.length,
       };

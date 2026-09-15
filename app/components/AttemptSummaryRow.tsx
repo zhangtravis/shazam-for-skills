@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { stillSource } from '../lib/stillSource';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import type { AttemptView } from '../lib/api';
@@ -34,7 +35,7 @@ function SummaryStill({ uri, tag, small }: { uri: string | null; tag: string; sm
   useEffect(() => setFailed(false), [uri]);
   return (
     <View style={[styles.still, small && styles.stillSmall]}>
-      {failed || !uri ? <View style={styles.stillFallback}><Text style={styles.fallbackText}>No frame</Text></View> : <Image source={{ uri }} accessibilityLabel={`${tag} attempt thumbnail`} style={styles.stillImage} contentFit="contain" onError={() => setFailed(true)} />}
+      {failed || !uri ? <View style={styles.stillFallback}><Text style={styles.fallbackText}>No frame</Text></View> : <Image source={stillSource(uri)} accessibilityLabel={`${tag} attempt thumbnail`} style={styles.stillImage} contentFit="contain" onError={() => setFailed(true)} />}
       <View style={styles.tag}><Text style={styles.tagText}>{tag}</Text></View>
     </View>
   );

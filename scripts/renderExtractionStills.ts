@@ -24,13 +24,14 @@ import { SupabaseStore } from 'supabase-client';
 import { probeVideo } from './probeVideo';
 import { formatRunSummary, runExitCode, type RunTally } from './runReport';
 import { renderKeyFrameStills } from './renderKeyFrameStills';
+import { diskLandmarksCache } from './landmarksCache';
 
 const SKILL_ID = process.argv[2] || 'basketball-free-throw';
 const DOWNLOADS_DIR = 'downloads';
 const WORK_DIR = 'output/rendered_frames';
 
 async function main() {
-  const store = new SupabaseStore('service');
+  const store = new SupabaseStore('service', { landmarksCache: diskLandmarksCache() });
 
   const extractions = await store.getLatestPoseExtractionsForSkill(SKILL_ID, 'reference');
   if (extractions.length === 0) throw new Error(`no reference pose_extractions for skill "${SKILL_ID}" - run "npm run extract-references" first`);

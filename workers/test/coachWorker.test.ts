@@ -28,7 +28,7 @@ function makeExtraction() {
 function makeStore(overrides: Partial<Record<keyof SupabaseStore, unknown>> = {}): SupabaseStore {
   return {
     getAttemptEvaluationByExtractionId: vi.fn().mockResolvedValue(null),
-    getPoseExtractionById: vi.fn().mockResolvedValue(makeExtraction()),
+    getPoseExtractionSummaryById: vi.fn().mockResolvedValue(makeExtraction()),
     getReferenceBand: vi.fn().mockResolvedValue({ id: 'band-1', skill: 'basketball-free-throw', metrics: {}, source_extraction_ids: [], updated_at: '' }),
     getLatestAttemptEvaluationForSkill: vi.fn().mockResolvedValue(null),
     createAttemptEvaluation: vi.fn().mockResolvedValue({ id: 'eval-1' }),
@@ -117,7 +117,7 @@ describe('processEvaluateJob', () => {
   });
 
   it('records a terminal error when the extraction is missing', async () => {
-    const store = makeStore({ getPoseExtractionById: vi.fn().mockResolvedValue(null) });
+    const store = makeStore({ getPoseExtractionSummaryById: vi.fn().mockResolvedValue(null) });
 
     await processEvaluateJob(store, job);
 

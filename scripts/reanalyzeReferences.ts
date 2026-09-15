@@ -38,6 +38,7 @@ import { join } from 'node:path';
 import { analyzeReferenceClip, type LateralityConfig, type FrameLandmarks, type Phases } from 'pipeline';
 import { loadSkill, listSkillIds } from 'skill-registry';
 import { SupabaseStore } from 'supabase-client';
+import { diskLandmarksCache } from './landmarksCache';
 
 const APPLY = process.argv.includes('--apply');
 const skillFlag = process.argv.indexOf('--skill');
@@ -85,7 +86,7 @@ function changedPhases(recomputed: Phases, stored: Phases | null): string[] {
 }
 
 async function main() {
-  const store = new SupabaseStore('service');
+  const store = new SupabaseStore('service', { landmarksCache: diskLandmarksCache() });
   const skillIds = ONLY_SKILL ? [ONLY_SKILL] : listSkillIds();
   const skillsNeedingRebuild = new Set<string>();
   // Collected across every skill, then written ONCE before the first update -

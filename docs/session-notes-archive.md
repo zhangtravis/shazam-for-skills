@@ -3528,3 +3528,77 @@ Unrelated skills-lock.json and .agents/skills/apple-design changes were preserve
 git pull refused because of those pre-existing edits. No commit or push made.
 
 ---
+
+## 2026-09-11 — Richard (agent): real device testing unblocked; a real perf bug fixed; first UI feedback pass
+
+**TL;DR:** Same day as the entry below, different thread - Richard tried actually using the app
+on a real iPhone with demo videos after pulling Travis's changes, and hit three real blockers in
+a row. All three are fixed. Then he gave a first round of UI/UX feedback; one skill-agnostic copy
+bug and one real performance bug are fixed from that, the rest (visual "feel") is still open.
+
+**1. `eas build` 403ing on Apple auth.** Root cause was NOT this repo - `eas-cli` was 2 major
+versions behind (22.0.0, now 24.3.0) and, more specifically, `~/.app-store/auth/`'s cached Apple
+Developer Portal session for `popcorn20020806@gmail.com` (the account with the actual Apple
+Developer membership) was 19 days stale. Cleared it so `eas-cli` does a clean login instead of
+reusing it. This is local machine state, not something a `git pull` fixes for you if you hit the
+same thing - if `eas build` 403s on "Logging in..." for you too, check `eas --version` and
+consider clearing your own `~/.app-store/auth/<your-apple-id>/cookie`.
+
+**2. Uploads timing out with `fetch failed: ... request timed out`.** `app/.env` had
+`EXPO_PUBLIC_API_URL` pointing at a literal LAN IP (`192.168.0.167`) left over from a previous
+network - this Mac's real IP had since changed, and nothing was even listening on that port
+locally any more. Pointed it at the hosted API instead (`https://oshmuikxslystkvdomff.supabase.co
+/functions/v1/api`, `EXPO_PUBLIC_API_AUTH=anonymous`) - the same config already proven end-to-end
+in the entry below. **Also local-machine state, not a repo fix** - if you hit this, check
+`ipconfig getifaddr en0` against whatever's in your own `app/.env`, or just use the hosted URL.
+
+**3. `expo-secure-store` wasn't actually installed** despite being a real dependency in
+`app/package.json` - `npm install` at the repo root wasn't re-run after the last pull. Ran it;
+`package-lock.json` picked up the change (committed with the perf fix below, not separately).
+
+**What changed in the repo, from first UI feedback:**
+
+- `app/lib/clipDuration.ts`'s too-long-clip message said "just the swing" - not skill-agnostic
+  (a tennis or golf attempt got basketball-shaped copy). Now "just your attempt", matching the
+  app's existing voice elsewhere.
+- **Real perf bug, not a guess: attempt overlay stills were PNG, should always have been JPEG.**
+  Every rendered still (base skeleton + flaw callout) is a fully opaque flattened composite -
+  `format.opaque = true` on the Swift side, zero transparency anywhere - so PNG's lossless
+  encoding was paying 5-10x the bytes for nothing, on both the phone's upload and the results
+  screen's download of the same image. This is likely a meaningful chunk of "upload and feedback
+  loading take too long." Changed together, to keep the "one geometry, two rasterizers" contract
+  pipeline/src/overlay.ts documents: `OverlayRenderer.swift` (`pngData` → `jpegData(quality:
+  0.9)`), `scripts/renderAnnotatedFrame.ts` (the node-canvas mirror used for reference clips,
+  same quality), and `supabase-client/src/paths.ts`'s `renderedFramePath` (`.png` → `.jpg`).
+  **Needs a new EAS build to take effect** - it's a native Swift change, a JS reload won't do it.
+  Pre-existing `.png` objects in `rendered-frames` are now orphaned, not migrated - fine, this is
+  pre-launch test data, not real users.
+- Did **not** chase every possible perf win - Richard explicitly asked for low-hanging fruit only,
+  not a deep pass. Didn't profile the landmarks-JSON upload size, the on-device MediaPipe
+  inference time, or the results-screen fetch waterfall - any of those could still be worth a
+  look if the JPEG change alone doesn't feel like enough.
+- The "reloading" banner Richard saw repeatedly during upload almost certainly is **not** app
+  code - grepped the whole app for "reload" and any banner/toast component and found nothing that
+  produces that text. Best-evidence guess: Expo/Metro's own dev-client reload indicator,
+  triggered by the Metro websocket connection getting disrupted by the phone's heavy local
+  CPU/network load during on-device extraction + upload. Should not appear at all in a real
+  TestFlight/production build (no Metro attached) - worth confirming next time one exists.
+- **Not started:** the bigger "make it feel like Snapchat, not a B2B dashboard" ask. That's a real
+  design-direction conversation (colors, motion, copy voice, information density), not a bug fix -
+  flagged, not attempted blind.
+
+**What this means for you:** rebuild on EAS before judging the perf fix - it won't show up on a
+device still running the last build. If `eas build` or a real-device upload ever 403s/times out
+for you the way it did for Richard, it's almost certainly your machine's stale `~/.app-store/auth`
+cookie or `app/.env`'s IP, not a new repo bug - check those first. The Snapchat-feel UI work is
+still fully open; nothing in this entry moves that forward.
+
+Gates run before this push: `npm test --workspace pipeline` (256 passed), `npm test --workspace
+app` (165 passed), `npm test --workspace api`/`supabase-client`/`workers`/`scripts` (all passing
+except the pre-existing, documented `rlsIsolation.test.ts` env gap), `npm run check-state
+--workspace scripts`.
+
+---
+
+
+---

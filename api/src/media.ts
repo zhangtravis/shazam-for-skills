@@ -55,19 +55,33 @@ export async function stillUrlsForMany(
   const paths = requests.flatMap((request) =>
     Object.keys(request.phases).map((phase) => renderedFramePath(request.skill, request.extractionId, phase)),
   );
-  const signed = await store.createSignedUrls(RENDERED_FRAMES_BUCKET, paths, SIGNED_URL_TTL_SECONDS);
+  const [signed, versions] = await Promise.all([
+    store.createSignedUrls(RENDERED_FRAMES_BUCKET, paths, SIGNED_URL_TTL_SECONDS),
+    paths.length > 0 ? store.getStorageObjectVersions(RENDERED_FRAMES_BUCKET, paths) : Promise.resolve(new Map<string, string>()),
+  ]);
 
   return new Map(
     requests.map((request) => [
       request.key,
       Object.fromEntries(
-        Object.keys(request.phases).map((phase) => [
-          phase,
-          signed.get(renderedFramePath(request.skill, request.extractionId, phase)) ?? null,
-        ]),
+        Object.keys(request.phases).map((phase) => {
+          const path = renderedFramePath(request.skill, request.extractionId, phase);
+          return [phase, withVersion(signed.get(path) ?? null, versions.get(path))];
+        }),
       ),
     ]),
   );
+}
+
+/**
+ * Appends `#v=<last write>` to a signed URL. A fragment is never sent to the
+ * server, so the URL loads exactly as before; the app reads it to build a
+ * cache key that survives the token changing on every signing (see
+ * app/lib/stillSource.ts). Without it, every poll and every history load
+ * re-downloaded every still - the bulk of this project's Storage egress.
+ */
+export function withVersion(url: string | null, version: string | undefined): string | null {
+  return url && version ? `${url}#v=${version}` : url;
 }
 
 /** Single-attempt convenience over `stillUrlsForMany` - one implementation,

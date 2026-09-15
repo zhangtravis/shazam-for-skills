@@ -31,6 +31,8 @@ Apple/Google sign-in · account recovery/linking · real Realtime push · Androi
 
 ## In flight
 
+- **Supabase egress fix written, tested, NOT deployed.** Quota exceeded; measured cause: stills re-downloaded on every poll/history load (signed-URL tokens defeat the image cache) and ~4,000 full landmark-row reads. Needs, in order: `scripts/hostingMigrations.ts --apply`, redeploy `api` + `coach-worker` from committed code, app reload. SESSION-NOTES.md.
+
 - **finishHold deferred** from golf's metrics (no ground truth for dropMargin); **GPU delegate unresolved** — CPU parity proven, Simulator GPU crashes.
 
 ## Blocked / needs a human

@@ -30,7 +30,7 @@ export function derivePriorFlaws(previous: AttemptEvaluationRow | null): string[
 export async function evaluateJob(store: SupabaseStore, job: EvaluateJob, config: EvaluateConfig = {}, allowNewEvaluation = true): Promise<void> {
   const clip = await store.getVideoClipById(job.clipId);
   if (!clip || clip.role !== 'attempt' || clip.skill !== job.skill) throw new TerminalJobError('Job clip/skill mismatch');
-  const extraction = await store.getPoseExtractionById(job.extractionId);
+  const extraction = await store.getPoseExtractionSummaryById(job.extractionId);
   if (!extraction || extraction.clip_id !== clip.id) throw new TerminalJobError('Job extraction/clip mismatch');
   if (await store.getAttemptEvaluationByExtractionId(extraction.id)) {
     await store.updateProcessingStatus(clip.id, 'complete');

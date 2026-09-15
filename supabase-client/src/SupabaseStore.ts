@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { FrameLandmarks, Phase, Phases, Side, ToleranceProfile, ContractMetrics, DiffResult } from 'pipeline';
+import type { FrameLandmarks, Landmark, Phase, Phases, Side, ToleranceProfile, ContractMetrics, DiffResult } from 'pipeline';
 import type { CoachOutput } from 'coach';
 import type { AttemptEvaluationRow, ClipRole, ClipSource, DtwConfidence, ExtractionSource, GenerationMetadata, PoseExtractionRow, ProcessingStatus, ReferenceBandRow, SkillId, VideoClipRow } from './types';
 import { RENDERED_FRAMES_BUCKET, renderedFramePath } from './paths';
@@ -20,6 +20,7 @@ export interface SupabaseStoreConfig {
    * ships client-side. Lives only in server-side tooling and Supabase's own
    * edge-function environment. */
   serviceKey?: string;
+  landmarksCache?: LandmarksCache;
 }
 
 // Supabase renamed the two API keys: "anon" became "publishable"
@@ -52,6 +53,21 @@ export const POSE_EXTRACTION_SUMMARY_COLUMNS =
  * `PoseExtractionRow`: a caller that needs landmarks must not be handed one
  * of these and discover the field is missing at runtime. */
 export type PoseExtractionSummary = Omit<PoseExtractionRow, 'landmarks'>;
+
+/**
+ * Landmarks are raw instrument output and never change once written (see
+ * `updatePoseExtractionAnalysis`), so an extraction id is a permanent cache
+ * key for them. Injected rather than implemented here because this package
+ * also runs inside Supabase Edge, which has no filesystem - `scripts/` and
+ * `devtools/` supply a disk-backed one. Without a cache, every full-row read
+ * re-downloads ~0.9-3 MB per extraction, and dev tooling that re-reads every
+ * reference clip on each run was a large share of this project's PostgREST
+ * egress.
+ */
+export interface LandmarksCache {
+  get(extractionId: string): FrameLandmarks[] | undefined;
+  set(extractionId: string, landmarks: FrameLandmarks[]): void;
+}
 
 /** An attempt evaluation with the clip it belongs to already resolved. The
  * query behind `listAttemptEvaluationsForSkill` joins through
@@ -142,11 +158,18 @@ export class SupabaseStore {
     return Boolean(data?.length);
   }
 
-  async submitExtractionAndEnqueue(input: Parameters<SupabaseStore['createPoseExtraction']>[0]): Promise<PoseExtractionRow> {
+  /** Returns the summary, not the row: the RPC returns the whole
+   * `pose_extractions` row, and without the projection PostgREST echoed the
+   * landmarks the phone had just uploaded straight back to `api/`. */
+  async submitExtractionAndEnqueue(input: Parameters<SupabaseStore['createPoseExtraction']>[0]): Promise<PoseExtractionSummary> {
     if (!this.userId) throw new Error('submitExtractionAndEnqueue requires a user-scoped store');
-    const { data, error } = await this.client.rpc('submit_extraction_and_enqueue', { owner_id: this.userId, payload: input });
+    const { data, error } = await this.client
+      .rpc('submit_extraction_and_enqueue', { owner_id: this.userId, payload: input })
+      .select(POSE_EXTRACTION_SUMMARY_COLUMNS);
     if (error) throw new Error(`submitExtractionAndEnqueue: ${error.message}`);
-    return data;
+    // A function returning one composite row comes back as an object, not an
+    // array, with or without the projection.
+    return data as unknown as PoseExtractionSummary;
   }
 
   // ---------------------------------------------------------------- video_clips
@@ -268,11 +291,13 @@ export class SupabaseStore {
      * migrated yet) - omit for the deprecated Python paths rather than
      * guessing; null there is honest, not a bug. */
     extractionSource?: ExtractionSource;
-  }): Promise<PoseExtractionRow> {
+  }): Promise<PoseExtractionSummary> {
     if (this.userId) {
       const clip = await this.getVideoClipById(input.clipId);
       if (!clip || clip.user_id !== this.userId) throw new Error('Attempt not found');
     }
+    // The caller already holds the landmarks it is writing; returning them
+    // would download the same megabytes it just uploaded.
     const { data, error } = await this.client
       .from('pose_extractions')
       .insert({
@@ -287,10 +312,11 @@ export class SupabaseStore {
         dtw_confidence: input.dtwConfidence ?? null,
         extraction_source: input.extractionSource ?? null,
       })
-      .select()
+      .select(POSE_EXTRACTION_SUMMARY_COLUMNS)
       .single();
     if (error) throw new Error(`createPoseExtraction: ${error.message}`);
-    return data;
+    this.config.landmarksCache?.set((data as unknown as PoseExtractionSummary).id, input.landmarks);
+    return data as unknown as PoseExtractionSummary;
   }
 
   /** Most recent extraction for one clip, WITHOUT `landmarks` - "current"
@@ -368,16 +394,54 @@ export class SupabaseStore {
    * production-code caller left is devtools/review's synchronous
    * re-derivation. Everything else wants `getLatestPoseExtractionSummary`. */
   async getLatestPoseExtraction(clipId: string): Promise<PoseExtractionRow | null> {
-    if (this.userId && !(await this.getVideoClipById(clipId))) return null;
-    const { data, error } = await this.client
-      .from('pose_extractions')
-      .select('*')
-      .eq('clip_id', clipId)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (error) throw new Error(`getLatestPoseExtraction: ${error.message}`);
-    return data;
+    const summary = await this.getLatestPoseExtractionSummary(clipId);
+    return summary ? (await this.withLandmarks([summary]))[0]! : null;
+  }
+
+  /** Attaches landmarks to summaries, downloading only the ones the injected
+   * `landmarksCache` does not already hold - in ONE query. */
+  private async withLandmarks(summaries: PoseExtractionSummary[]): Promise<PoseExtractionRow[]> {
+    const cache = this.config.landmarksCache;
+    const byId = new Map<string, FrameLandmarks[]>();
+    const missing: string[] = [];
+    for (const { id } of summaries) {
+      const cached = cache?.get(id);
+      if (cached) byId.set(id, cached);
+      else missing.push(id);
+    }
+    if (missing.length > 0) {
+      const { data, error } = await this.client.from('pose_extractions').select('id, landmarks').in('id', missing);
+      if (error) throw new Error(`withLandmarks(${missing.length} extractions): ${error.message}`);
+      for (const row of (data ?? []) as Array<{ id: string; landmarks: FrameLandmarks[] }>) {
+        byId.set(row.id, row.landmarks);
+        cache?.set(row.id, row.landmarks);
+      }
+    }
+    return summaries.map((summary) => {
+      const landmarks = byId.get(summary.id);
+      if (!landmarks) throw new Error(`withLandmarks: extraction ${summary.id} disappeared between reads`);
+      return { ...summary, landmarks };
+    });
+  }
+
+  /** Just the image-space landmarks at specific frames, sliced server-side
+   * with a PostgREST JSON path, keyed by the caller's own label (a phase
+   * name). Measured on basketball's reference extraction: 11 KB for four
+   * key frames versus 721 KB for the full row. A frame with no detection
+   * comes back `null`. */
+  async getImageLandmarksAtFrames(extractionId: string, frames: Record<string, number>): Promise<Record<string, Landmark[] | null>> {
+    const labels = Object.keys(frames);
+    if (labels.length === 0) return {};
+    for (const label of labels) {
+      if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(label) || !Number.isInteger(frames[label]) || frames[label]! < 0) {
+        throw new Error(`getImageLandmarksAtFrames: invalid frame "${label}"=${frames[label]}`);
+      }
+    }
+    const select = labels.map((label) => `${label}:landmarks->${frames[label]}->image`).join(',');
+    const { data, error } = await this.client.from('pose_extractions').select(select).eq('id', extractionId).maybeSingle();
+    if (error) throw new Error(`getImageLandmarksAtFrames(${extractionId}): ${error.message}`);
+    if (!data) throw new Error(`getImageLandmarksAtFrames: no extraction ${extractionId}`);
+    return data as unknown as Record<string, Landmark[] | null>;
   }
 
   /**
@@ -421,10 +485,8 @@ export class SupabaseStore {
   }
 
   async getPoseExtractionById(id: string): Promise<PoseExtractionRow | null> {
-    const { data, error } = await this.client.from('pose_extractions').select('*').eq('id', id).maybeSingle();
-    if (error) throw new Error(`getPoseExtractionById: ${error.message}`);
-    if (data && this.userId && !(await this.getVideoClipById(data.clip_id))) return null;
-    return data;
+    const summary = await this.getPoseExtractionSummaryById(id);
+    return summary ? (await this.withLandmarks([summary]))[0]! : null;
   }
 
   /** The current (most recent) extraction for every clip of a skill/role -
@@ -435,19 +497,23 @@ export class SupabaseStore {
   async getLatestPoseExtractionsForSkill(skill: SkillId, role: ClipRole): Promise<Array<PoseExtractionRow & { clip: VideoClipRow }>> {
     const clips = await this.getVideoClips(skill, role);
     if (clips.length === 0) return [];
+    // Summaries first, landmarks second: the old `select('*')` downloaded
+    // every SUPERSEDED extraction's landmarks too, only to discard them in
+    // the dedupe below.
     const { data, error } = await this.client
       .from('pose_extractions')
-      .select('*')
+      .select(POSE_EXTRACTION_SUMMARY_COLUMNS)
       .in('clip_id', clips.map((c) => c.id))
       .order('created_at', { ascending: false });
     if (error) throw new Error(`getLatestPoseExtractionsForSkill: ${error.message}`);
 
     const clipById = new Map(clips.map((c) => [c.id, c]));
-    const latestByClipId = new Map<string, PoseExtractionRow>();
-    for (const row of data ?? []) {
+    const latestByClipId = new Map<string, PoseExtractionSummary>();
+    for (const row of (data ?? []) as unknown as PoseExtractionSummary[]) {
       if (!latestByClipId.has(row.clip_id)) latestByClipId.set(row.clip_id, row);
     }
-    return [...latestByClipId.values()].map((row) => ({ ...row, clip: clipById.get(row.clip_id)! }));
+    const rows = await this.withLandmarks([...latestByClipId.values()]);
+    return rows.map((row) => ({ ...row, clip: clipById.get(row.clip_id)! }));
   }
 
   // ---------------------------------------------------------------- reference_bands
@@ -675,6 +741,27 @@ export class SupabaseStore {
     const { data, error } = await this.client.storage.from(bucket).createSignedUrls(paths, ttlSeconds);
     if (error) throw new Error(`createSignedUrls(${bucket}, ${paths.length} paths): ${error.message}`);
     return new Map((data ?? []).map((item) => [item.path ?? '', item.error ? null : item.signedUrl]));
+  }
+
+  /**
+   * When each object was last written, keyed by path; a missing object is
+   * simply absent. Signed URLs carry a fresh token on every signing, so
+   * clients cannot cache by URL - this is the stable half of a cache key
+   * (path + last write), and it still changes when an object is rewritten in
+   * place, which the attempt stills are (base skeleton, then flaw callout).
+   *
+   * Reads `storage.objects` through `public.storage_object_versions`
+   * (migration 20260914120000). If that migration is not applied yet this
+   * returns an empty map, which only costs caching, never correctness.
+   */
+  async getStorageObjectVersions(bucket: string, paths: string[]): Promise<Map<string, string>> {
+    if (paths.length === 0) return new Map();
+    const { data, error } = await this.client.rpc('storage_object_versions', { bucket, paths });
+    if (error) {
+      console.warn(`getStorageObjectVersions(${bucket}, ${paths.length} paths): ${error.message} - serving uncacheable URLs`);
+      return new Map();
+    }
+    return new Map(((data ?? []) as Array<{ name: string; version: string }>).map((row) => [row.name, row.version]));
   }
 
   async createSignedUrl(bucket: string, path: string, ttlSeconds: number): Promise<string> {

@@ -7,6 +7,58 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-14 — Richard (agent): Supabase egress quota blown - measured the cause, fixed it (not deployed yet)
+
+**What changed:** Supabase flagged "Egress Exceeded". The dashboard split was **~90% Storage**
+(1.1 GB on Sep 10 alone), the rest PostgREST. Measured against production (read-only SQL:
+`storage.objects` sizes, `pg_stat_statements`) rather than guessed:
+
+- **Stills re-downloaded constantly.** A signed URL has a new token every signing, and
+  expo-image caches by URL, so every 2s results-card poll and every history-screen load
+  re-downloaded every still. Before Sep 13 those were PNGs of 0.8-1.8 MB (some basketball ones
+  7.7 MB); a results card shows 8. `pg_stat_statements` shows ~3,300 Storage object reads, which
+  at ~1 MB each matches the dashboard total. **Fix:** new `public.storage_object_versions` RPC
+  (migration `20260914120000`); `api/src/media.ts` appends `#v=<last write>` to each still URL,
+  and `app/lib/stillSource.ts` turns that into an expo-image `cacheKey` (path + version), so each
+  still downloads once per version. The version still changes when pass 2 overwrites a still
+  with the flaw callout. The fragment never reaches Storage; with no version the app behaves as
+  before.
+- **Full landmark rows (0.9-3 MB each) fetched ~4,000 times.** `evaluateJob` read the whole row
+  for `features`; `submit_extraction_and_enqueue` and `createPoseExtraction` returned the whole
+  row, echoing the landmarks just uploaded; `reference-frames` re-read the full array on every
+  cold edge isolate; `ingestReferencesIOS`' dedup check and devtools/review's listings read full
+  rows for existence/summary fields. All now use summary columns. `reference-frames` slices only
+  the key frames server-side (`getImageLandmarksAtFrames`, a PostgREST JSON path): **11 KB
+  instead of 721 KB**, measured on basketball's reference.
+- **Dev tooling re-downloaded every reference clip's landmarks per run** (reanalyze, verify,
+  band rebuilds, render-frames, devtools/review). Landmarks never change, so
+  `SupabaseStore` now takes an optional `landmarksCache`; `scripts/landmarksCache.ts` stores them
+  on disk in `scripts/.cache/` (gitignored), one download per extraction per machine.
+  `getLatestPoseExtractionsForSkill` also stopped downloading superseded extractions' landmarks.
+
+**What this means for you:** Nothing takes effect until three steps (in order): apply the
+migration (`node --import tsx scripts/hostingMigrations.ts --apply`), redeploy `api` and
+`coach-worker`, reload the app (pure JS, no EAS build). `SupabaseStore.createPoseExtraction` and
+`submitExtractionAndEnqueue` now return `PoseExtractionSummary` (no `landmarks`) - tsc catches
+any caller that used them. **Deploy only from committed code**: at the time of writing another
+session had uncommitted `pipeline/` work in this checkout, and a function deploy bundles the
+working tree. Not done here: ~400 MB of orphaned `.png` stills sit in `rendered-frames` (storage
+size, not egress - cleanup is destructive, so it needs a human yes); stills render at full
+video resolution at JPEG q=0.9 (`OverlayRenderer.swift`), and capping them would cut the
+first download further but needs an EAS build; `session.tsx` and `CalloutRenderer` poll the same
+attempt in parallel.
+
+**Verified:** app 193, api 56 (+1 failure in the skills-content test from the other session's
+uncommitted golf `validity` change, untouched here), workers 20, supabase-client 49, scripts 114
+(excl. `rlsIsolation`), `check-state` ok, tsc clean for supabase-client/api/workers/scripts/
+devtools/review/app apart from pre-existing `drillRationale` test-fixture errors. The migration
+and its privilege assertions (added to `verifyHostingDatabase.mjs`) ran in PGlite, because this
+Mac's Homebrew `postgresql@15` is broken (missing ICU 74) - not yet run under that harness.
+`pipeline` shows 5 failures from the other session's in-progress `pipeline/` edits; nothing here
+touches `pipeline/`. **Not verified:** against hosted Supabase (not deployed), on a device, or
+that PostgREST's `rpc().select()` projection behaves as documented - `hostedAcceptance.ts` after
+deploy covers submit.
+
 ## 2026-09-14 — Richard (agent): fixed `npx expo start` failing with "Unable to resolve ../../App"
 
 **What changed:** Richard hit this the moment he tried to `npx expo start` and open the app:
@@ -745,75 +797,4 @@ window) had uncommitted work of its own in-flight in `app/components/MetricRow.t
 `pipeline/src/overlay.ts` and `pipeline/test/overlay.test.ts` at the same time; only the
 tennis-related files are staged here to avoid bundling someone else's in-progress work into this
 commit under this message.
-
-## 2026-09-11 — Richard (agent): real device testing unblocked; a real perf bug fixed; first UI feedback pass
-
-**TL;DR:** Same day as the entry below, different thread - Richard tried actually using the app
-on a real iPhone with demo videos after pulling Travis's changes, and hit three real blockers in
-a row. All three are fixed. Then he gave a first round of UI/UX feedback; one skill-agnostic copy
-bug and one real performance bug are fixed from that, the rest (visual "feel") is still open.
-
-**1. `eas build` 403ing on Apple auth.** Root cause was NOT this repo - `eas-cli` was 2 major
-versions behind (22.0.0, now 24.3.0) and, more specifically, `~/.app-store/auth/`'s cached Apple
-Developer Portal session for `popcorn20020806@gmail.com` (the account with the actual Apple
-Developer membership) was 19 days stale. Cleared it so `eas-cli` does a clean login instead of
-reusing it. This is local machine state, not something a `git pull` fixes for you if you hit the
-same thing - if `eas build` 403s on "Logging in..." for you too, check `eas --version` and
-consider clearing your own `~/.app-store/auth/<your-apple-id>/cookie`.
-
-**2. Uploads timing out with `fetch failed: ... request timed out`.** `app/.env` had
-`EXPO_PUBLIC_API_URL` pointing at a literal LAN IP (`192.168.0.167`) left over from a previous
-network - this Mac's real IP had since changed, and nothing was even listening on that port
-locally any more. Pointed it at the hosted API instead (`https://oshmuikxslystkvdomff.supabase.co
-/functions/v1/api`, `EXPO_PUBLIC_API_AUTH=anonymous`) - the same config already proven end-to-end
-in the entry below. **Also local-machine state, not a repo fix** - if you hit this, check
-`ipconfig getifaddr en0` against whatever's in your own `app/.env`, or just use the hosted URL.
-
-**3. `expo-secure-store` wasn't actually installed** despite being a real dependency in
-`app/package.json` - `npm install` at the repo root wasn't re-run after the last pull. Ran it;
-`package-lock.json` picked up the change (committed with the perf fix below, not separately).
-
-**What changed in the repo, from first UI feedback:**
-
-- `app/lib/clipDuration.ts`'s too-long-clip message said "just the swing" - not skill-agnostic
-  (a tennis or golf attempt got basketball-shaped copy). Now "just your attempt", matching the
-  app's existing voice elsewhere.
-- **Real perf bug, not a guess: attempt overlay stills were PNG, should always have been JPEG.**
-  Every rendered still (base skeleton + flaw callout) is a fully opaque flattened composite -
-  `format.opaque = true` on the Swift side, zero transparency anywhere - so PNG's lossless
-  encoding was paying 5-10x the bytes for nothing, on both the phone's upload and the results
-  screen's download of the same image. This is likely a meaningful chunk of "upload and feedback
-  loading take too long." Changed together, to keep the "one geometry, two rasterizers" contract
-  pipeline/src/overlay.ts documents: `OverlayRenderer.swift` (`pngData` → `jpegData(quality:
-  0.9)`), `scripts/renderAnnotatedFrame.ts` (the node-canvas mirror used for reference clips,
-  same quality), and `supabase-client/src/paths.ts`'s `renderedFramePath` (`.png` → `.jpg`).
-  **Needs a new EAS build to take effect** - it's a native Swift change, a JS reload won't do it.
-  Pre-existing `.png` objects in `rendered-frames` are now orphaned, not migrated - fine, this is
-  pre-launch test data, not real users.
-- Did **not** chase every possible perf win - Richard explicitly asked for low-hanging fruit only,
-  not a deep pass. Didn't profile the landmarks-JSON upload size, the on-device MediaPipe
-  inference time, or the results-screen fetch waterfall - any of those could still be worth a
-  look if the JPEG change alone doesn't feel like enough.
-- The "reloading" banner Richard saw repeatedly during upload almost certainly is **not** app
-  code - grepped the whole app for "reload" and any banner/toast component and found nothing that
-  produces that text. Best-evidence guess: Expo/Metro's own dev-client reload indicator,
-  triggered by the Metro websocket connection getting disrupted by the phone's heavy local
-  CPU/network load during on-device extraction + upload. Should not appear at all in a real
-  TestFlight/production build (no Metro attached) - worth confirming next time one exists.
-- **Not started:** the bigger "make it feel like Snapchat, not a B2B dashboard" ask. That's a real
-  design-direction conversation (colors, motion, copy voice, information density), not a bug fix -
-  flagged, not attempted blind.
-
-**What this means for you:** rebuild on EAS before judging the perf fix - it won't show up on a
-device still running the last build. If `eas build` or a real-device upload ever 403s/times out
-for you the way it did for Richard, it's almost certainly your machine's stale `~/.app-store/auth`
-cookie or `app/.env`'s IP, not a new repo bug - check those first. The Snapchat-feel UI work is
-still fully open; nothing in this entry moves that forward.
-
-Gates run before this push: `npm test --workspace pipeline` (256 passed), `npm test --workspace
-app` (165 passed), `npm test --workspace api`/`supabase-client`/`workers`/`scripts` (all passing
-except the pre-existing, documented `rlsIsolation.test.ts` env gap), `npm run check-state
---workspace scripts`.
-
----
 

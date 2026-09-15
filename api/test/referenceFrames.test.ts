@@ -26,8 +26,7 @@ function landmark(x: number, y: number): [number, number, number, number] {
   return [x, y, 0, 1];
 }
 
-/** A full pose_extractions row - the expensive 2.73 MB one this route's
- * memo exists to read only once. `landmarks` is indexed by frame index
+/** A full pose_extractions row. `landmarks` is indexed by frame index
  * (see scripts/renderKeyFrameStills.ts's identical `landmarks[frameIdx]`),
  * matching `key_frames`' phase -> frameIndex map below. */
 function makeExtraction(): PoseExtractionRow {
@@ -59,11 +58,18 @@ function makeExtractionSummary(overrides: Partial<PoseExtractionSummary> = {}): 
   return { ...summary, ...overrides };
 }
 
+/** Mimics the PostgREST JSON-path slice (`phase:landmarks->N->image`) the
+ * real store issues: one entry per requested frame, null where there is none. */
+function imageLandmarksFrom(extraction: PoseExtractionRow) {
+  return vi.fn(async (_extractionId: string, frames: Record<string, number>) =>
+    Object.fromEntries(Object.entries(frames).map(([phase, index]) => [phase, extraction.landmarks[index]?.image ?? null])));
+}
+
 function makeStore(overrides: Partial<Record<keyof SupabaseStore, unknown>> = {}): SupabaseStore {
   return {
     getPrimaryReferenceClip: vi.fn(async (skill: string) => (skill === 'golf-iron-swing' ? makeReferenceClip(skill) : null)),
     getLatestPoseExtractionSummary: vi.fn(async () => makeExtractionSummary()),
-    getLatestPoseExtraction: vi.fn(async () => makeExtraction()),
+    getImageLandmarksAtFrames: imageLandmarksFrom(makeExtraction()),
     ...overrides,
   } as unknown as SupabaseStore;
 }
@@ -128,18 +134,26 @@ describe('GET /v1/skills/:id/reference-frames', () => {
     // not chosen defensively - see referenceFrames.ts's guard comment. Pins
     // it as real, load-bearing behaviour rather than an unexercised branch.
     const noSideStore = makeStore({
-      getLatestPoseExtraction: vi.fn(async () => ({ ...makeExtraction(), shooting_side: null })),
+      getLatestPoseExtractionSummary: vi.fn(async () => makeExtractionSummary({ shooting_side: null })),
     });
     const app = buildServer(noSideStore, queue);
     const res = await app.inject({ method: 'GET', url: '/v1/skills/golf-iron-swing/reference-frames' });
     expect(res.statusCode).toBe(404);
   });
 
-  it('reads the 2.73 MB row once and serves later requests from the memo', async () => {
+  it('reads the key-frame landmarks once and serves later requests from the memo', async () => {
     const app = buildServer(store, queue);
     await app.inject({ method: 'GET', url: '/v1/skills/golf-iron-swing/reference-frames' });
     await app.inject({ method: 'GET', url: '/v1/skills/golf-iron-swing/reference-frames' });
-    expect(store.getLatestPoseExtraction).toHaveBeenCalledTimes(1);
+    expect(store.getImageLandmarksAtFrames).toHaveBeenCalledTimes(1);
+  });
+
+  // The full landmarks array is 0.7-3 MB per reference clip and this route
+  // runs on the results card; asking for exactly the key frames is the fix.
+  it('asks only for the key frames it serves, never the whole landmarks array', async () => {
+    const app = buildServer(store, queue);
+    await app.inject({ method: 'GET', url: '/v1/skills/golf-iron-swing/reference-frames' });
+    expect(store.getImageLandmarksAtFrames).toHaveBeenCalledWith('extraction-1', { address: 0, top: 1, impact: 2 });
   });
 
   it('serves the newest extraction\'s landmarks after a re-extract, not the memoised old ones', async () => {
@@ -168,7 +182,7 @@ describe('GET /v1/skills/:id/reference-frames', () => {
       // exactly like the real getLatestPoseExtractionSummary would after a
       // re-extract lands a new row.
       getLatestPoseExtractionSummary: vi.fn(async () => makeExtractionSummary({ id: latestExtraction.id })),
-      getLatestPoseExtraction: vi.fn(async () => latestExtraction),
+      getImageLandmarksAtFrames: vi.fn((id: string, frames: Record<string, number>) => imageLandmarksFrom(latestExtraction)(id, frames)),
     });
     const app = buildServer(store, queue);
 

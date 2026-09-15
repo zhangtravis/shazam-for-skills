@@ -31,6 +31,7 @@ import { rebuildReferenceBand } from 'reference-bands';
 import { SupabaseStore, VIDEO_CLIPS_BUCKET, videoClipPath, type GenerationMetadata } from 'supabase-client';
 import { extractClipLandmarks } from './pythonExtraction';
 import { cacheReferenceStills } from './referenceStills';
+import { diskLandmarksCache } from './landmarksCache';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.join(HERE, '..');
@@ -113,7 +114,7 @@ async function main() {
     skill.metrics.map((m) => [m.name, m.tolerance]),
   );
 
-  const store = new SupabaseStore('service');
+  const store = new SupabaseStore('service', { landmarksCache: diskLandmarksCache() });
   await store.ensureBucket(VIDEO_CLIPS_BUCKET);
   fs.mkdirSync(ARCHIVE, { recursive: true });
 

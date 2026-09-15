@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { stillSource } from '../lib/stillSource';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import type { MetricDiff, PhaseFeedback, SkillContent } from '../lib/api';
@@ -224,7 +225,7 @@ function Still({
         </View>
       ) : (
         <Image
-          source={{ uri }}
+          source={stillSource(uri)}
           accessibilityLabel={`${tag} phase frame`}
           style={styles.stillImage}
           contentFit="contain"

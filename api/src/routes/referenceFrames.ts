@@ -25,8 +25,8 @@ export interface ReferenceFrames {
  *
  * The cheap `getLatestPoseExtractionSummary` read happens on every request
  * (it excludes `landmarks`, ~0.6 KB) so a memo hit/miss can be decided
- * without touching the expensive row; only a miss calls
- * `getLatestPoseExtraction`, which pulls the full 2.73 MB row.
+ * without touching the expensive column; a miss reads only the key frames'
+ * landmarks (`getImageLandmarksAtFrames`), never the whole array.
  *
  * Never evicted on purpose: the map holds one small entry per skill, and a
  * new reference extraction naturally memoises under its own new key -
@@ -38,9 +38,7 @@ export interface ReferenceFrames {
  * per-request `buildServer` calls only as long as the Supabase Edge isolate
  * that holds it does. An isolate recycle (Supabase Edge Functions do this
  * periodically) resets `memo` to empty, and the next request into the fresh
- * isolate pays the full 2.73 MB read again - on the results-card critical
- * path, since this route serves the reference-still callout ring the card
- * renders inline.
+ * isolate pays the key-frame read again (~11 KB).
  */
 const memo = new Map<string, ReferenceFrames>();
 
@@ -58,23 +56,24 @@ export function registerReferenceFrameRoutes(app: FastifyInstance, store: Supaba
     const cached = memo.get(summary.id);
     if (cached) return reply.send(cached);
 
-    // Memo miss - a genuinely new extraction (or process cold start /
-    // isolate recycle). This is the only path that pays for the 2.73 MB row.
-    const extraction = await store.getLatestPoseExtraction(clip.id);
-    if (!extraction) return reply.code(404).send({ error: 'no extraction for this skill reference clip' });
-
     // shooting_side is nullable on the row (side detection can fail) - same
     // gap scripts/renderExtractionStills.ts already guards against. Never
     // defaulted to a guessed side: a wrong side silently mirrors every
     // landmark the client would draw a ring at.
-    if (!extraction.shooting_side) {
-      app.log.warn(`reference-frames: ${skill}'s reference extraction ${extraction.id} has no shooting_side recorded`);
+    if (!summary.shooting_side) {
+      app.log.warn(`reference-frames: ${skill}'s reference extraction ${summary.id} has no shooting_side recorded`);
       return reply.code(404).send({ error: 'reference extraction has no shooting_side recorded' });
     }
 
+    // Memo miss - a genuinely new extraction (or isolate recycle, which on
+    // Supabase Edge is frequent). Only the key frames are read, sliced
+    // server-side: ~11 KB instead of the ~0.7-3 MB full landmarks array.
+    const keyFrames = summary.key_frames as Record<string, number>;
+    const imageByPhase = await store.getImageLandmarksAtFrames(summary.id, keyFrames);
+
     const frames: ReferenceFrames['frames'] = {};
-    for (const [phase, frameIndex] of Object.entries(extraction.key_frames as Record<string, number>)) {
-      const image = extraction.landmarks[frameIndex]?.image;
+    for (const [phase, frameIndex] of Object.entries(keyFrames)) {
+      const image = imageByPhase[phase];
       // A key frame whose landmarks are missing is skipped, not defaulted:
       // a ring drawn at [0,0] would sit in the corner of the reference still
       // looking exactly like a real callout.
@@ -85,8 +84,8 @@ export function registerReferenceFrameRoutes(app: FastifyInstance, store: Supaba
       frames[phase] = image.map(([x, y]) => [x, y] as [number, number]);
     }
 
-    const body: ReferenceFrames = { side: extraction.shooting_side, frames };
-    memo.set(extraction.id, body);
+    const body: ReferenceFrames = { side: summary.shooting_side, frames };
+    memo.set(summary.id, body);
     return reply.send(body);
   });
 }
