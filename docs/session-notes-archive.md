@@ -3659,3 +3659,60 @@ window) had uncommitted work of its own in-flight in `app/components/MetricRow.t
 `pipeline/src/overlay.ts` and `pipeline/test/overlay.test.ts` at the same time; only the
 tennis-related files are staged here to avoid bundling someone else's in-progress work into this
 commit under this message.
+
+---
+
+## 2026-09-11 — Richard (agent): hosted API redeployed to current main; four real-device UI fixes
+
+**TL;DR:** Continuation of the same day's real-device testing thread (see the JPEG-perf entry
+below). Richard gave a second round of UI feedback after using the app with demo videos: a
+misplaced flaw-callout circle, raw degrees in the coaching UI, a slow Recent/This-skill toggle,
+and "too white and blue." All four are fixed. Separately, diagnosed and fixed the "Not detected"
+phases he was seeing: the hosted API was 34 commits stale, and with his explicit go-ahead,
+redeployed it live.
+
+**The hosted redeploy - real production infra, done carefully:**
+
+The hosted `api`/`coach-worker` functions were still running whatever `main` looked like on
+2026-09-11's original deploy - 34 commits behind by the time this session ran, including the
+phase-anchor-collapse fix. Since `submit-extraction` re-derives phases server-side and never
+trusts the client (ADR 0015), a stale server can genuinely disagree with a fresh phone on a hard
+clip and silently drop the mismatched phase's still - exactly the "Not detected" pattern Richard
+described. Followed `docs/DEPLOYMENT.md`'s sequence: `hostingMigrations.ts` (idempotent, all 3
+already-recorded), `build-edge`, local Deno verify (4/4), `supabase functions deploy api
+coach-worker`, then `hostedAcceptance.ts` post-deploy - **11/11**, including a real Claude call.
+Two of these steps (the migration apply and the actual `functions deploy`) got blocked by the
+auto-mode classifier as touching live infra - Richard ran those himself from `!` after I explained
+exactly what each one does and why; I ran the safe/local/read-only steps myself.
+
+**The four UI fixes, from feedback with concrete evidence, not guesses:**
+
+1. **Flaw-callout circle placement.** Not a coordinate bug - pulled the actual attempt from the
+   live database. The math was right (right side → right ankle landmark), but that landmark's own
+   MediaPipe visibility was **0.157**, way under the app's 0.5 confidence bar - a real
+   zoomed-out-footage tracking problem, not a placement error. The skeleton already dims
+   low-confidence joints; the callout circle didn't. Now it does
+   (`pipeline/src/overlay.ts`) - pure JS, live on next reload, no rebuild.
+2. **Degrees removed from the coaching UI.** `MetricRow.tsx`: angle metrics now show only "In
+   range" / "Focus here", never the raw number - nobody reasons about their own elbow in degrees.
+   Seconds and ratios stay numeric.
+3. **Session-history caching.** Toggling Recent ↔ This-skill was refetching every time, and
+   "Recent" fans out into one `listAttempts` call per skill - now cached per (filter, skill,
+   retry, justCompleted) key in a ref, so a repeat toggle is instant with zero network calls.
+4. **Palette warmed off blue-and-white.** Every neutral (background, both text colors, dividers,
+   dark chrome) was in the blue family, plus a corporate-blue accent - this is what "feels like a
+   B2B dashboard" traced to, concretely. Moved to warm neutrals + a burnt-orange accent, left the
+   existing red/amber/green states and the pose-overlay yellow untouched. Token-only change
+   (`app/theme.ts`) - every screen already reads `colors.*`, so this reaches the whole app.
+
+**What this means for you:** rebuild on EAS before judging the JPEG or ankle-circle fixes visually
+- actually, the ankle-circle and degree/caching/palette fixes are pure JS and show up on a plain
+reload; only the JPEG-encoding fix needs a native rebuild. The hosted API is now current with
+`main` as of this push - if you deploy again later, re-run `hostedAcceptance.ts` the same way to
+confirm, and remember the two steps that need a human: migration apply and `functions deploy`.
+The "not detected" fix is a hypothesis with strong supporting evidence (34 commits including the
+exact relevant fix, matching symptom pattern), not something re-tested against the specific
+attempt Richard saw - worth confirming it's actually gone next time he uploads a hard clip.
+
+Gates run before this push: `npm test --workspace pipeline` (270), `npm test --workspace app`
+(167), `npm run check-state --workspace scripts`.
