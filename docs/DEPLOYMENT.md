@@ -100,7 +100,9 @@ gates, the edge build and the Deno runtime check there. It then refuses to
 continue if stored reference phases disagree with the code being deployed
 (`verify-reference-phases --fail-on-drift`): the api re-derives every attempt
 with that code and diffs it against bands built from the stored phases, so the
-order is always `reanalyze-references --apply`, `rebuild-band`, then deploy.
+order is always `reanalyze-references --apply`, `rebuild-band`, `render-frames`,
+then deploy - and a second gate, `verify-reference-stills`, fails if any
+reference still is missing or was rendered from a different frame.
 `--allow-reference-drift <skill,...>` exempts only the named skills - for skills
 knowingly awaiting re-curation - and keeps the gate blocking for the rest. Then it applies hosting migrations, deploys both functions, runs
 `hostedAcceptance.ts` against production, and prints the usage report. Any
@@ -120,6 +122,7 @@ reads, 562 MB of storage no request could reach, and a cron log on course for
 | Images re-downloaded because signed URLs change every response | `app/test/remoteImages.test.ts` requires `stillSource` (cache key = path + version) |
 | Landmarks stored as float noise (~3x the needed size) | `pipeline/src/quantize.ts`, applied in the app, `api/` and the store |
 | Storage no request can reach | `npm run prune-storage --workspace scripts` (dry run by default) |
+| Reference stills left showing old frames after a re-analysis | renders stamp `user_metadata.frame`; `verify-reference-stills` (a deploy gate) and the usage report fail on a mismatch |
 | Unbounded `cron.job_run_details` | hourly `purge-cron-run-details` (migration `20260915120000`) |
 
 Check the budgets after any deploy and before sharing a build widely:

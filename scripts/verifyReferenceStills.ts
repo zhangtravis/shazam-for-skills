@@ -22,6 +22,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listSkillIds } from 'skill-registry';
 import { SupabaseStore, RENDERED_FRAMES_BUCKET, renderedFramePath, type SkillId } from 'supabase-client';
+import { loadStorageInventory, staleReferenceStills } from './storageInventory';
 
 /** Signed URLs are thrown away immediately; any positive TTL works. */
 const THROWAWAY_SIGNED_URL_TTL_SECONDS = 60;
@@ -30,6 +31,9 @@ export interface ReferenceStillsVerdict {
   ok: boolean;
   /** Storage paths the API would try to sign and could not. */
   missing: string[];
+  /** Stills that exist but were rendered from a different frame than the
+   * current key frame (see storageInventory.ts's staleReferenceStills). */
+  stale: string[];
 }
 
 export function referenceStillsVerdict(
@@ -37,15 +41,18 @@ export function referenceStillsVerdict(
   extractionId: string,
   phases: Record<string, number>,
   signed: Map<string, string | null>,
+  stalePaths: Set<string> = new Set(),
 ): ReferenceStillsVerdict {
   const expected = Object.keys(phases).map((phase) => renderedFramePath(skill, extractionId, phase));
   const missing = expected.filter((p) => !signed.get(p));
+  const stale = expected.filter((p) => signed.get(p) && stalePaths.has(p));
   // No key frames means the app has nothing to show either; never pass vacuously.
-  return { ok: expected.length > 0 && missing.length === 0, missing };
+  return { ok: expected.length > 0 && missing.length === 0 && stale.length === 0, missing, stale };
 }
 
 async function main(): Promise<void> {
   const store = new SupabaseStore('service');
+  const stalePaths = new Set(staleReferenceStills(loadStorageInventory()).map((still) => still.name));
   let failures = 0;
 
   for (const skill of listSkillIds()) {
@@ -65,13 +72,14 @@ async function main(): Promise<void> {
     const { phases, renderId } = referencePresentation(extraction.id, extraction.key_frames);
     const paths = Object.keys(phases).map((phase) => renderedFramePath(skill, renderId, phase));
     const signed = await store.createSignedUrls(RENDERED_FRAMES_BUCKET, paths, THROWAWAY_SIGNED_URL_TTL_SECONDS);
-    const verdict = referenceStillsVerdict(skill, renderId, phases, signed);
+    const verdict = referenceStillsVerdict(skill, renderId, phases, signed, stalePaths);
 
     if (verdict.ok) {
       console.log(`OK    ${skill}: ${paths.length}/${paths.length} stills (${clip.label}, extraction ${extraction.id})`);
     } else {
       failures++;
-      const detail = paths.length === 0 ? 'extraction has no key frames' : `missing ${verdict.missing.join(', ')}`;
+      const detail = paths.length === 0 ? 'extraction has no key frames'
+        : [verdict.missing.length > 0 && `missing ${verdict.missing.join(', ')}`, verdict.stale.length > 0 && `not rendered from the current key frame: ${verdict.stale.join(', ')}`].filter(Boolean).join('; ');
       console.log(`FAIL  ${skill}: ${detail} - recover with "npm run render-frames ${skill}"`);
     }
   }

@@ -1,20 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { presentServedStills } from '../pruneStorage';
-import { deadObjects, servedStillPaths, type StorageInventory } from '../storageInventory';
+import { deadObjects, servedStillPaths, staleReferenceStills, type StorageInventory } from '../storageInventory';
 
 // 65b1c2c5... is tennis-forehand's reviewed reference extraction
 // (skill-registry/src/referencePresentation.ts): api/ serves it from a
 // `-review-v1` folder with reviewed phases, not from its own id.
 const REVIEWED = '65b1c2c5-e42d-44e7-b3a0-1c310e77c809';
 const ATTEMPT = '11111111-1111-1111-1111-111111111111';
+const BACKHAND = '6885511b-ce30-4b86-9526-0bec03a3497c';
 
 function inventory(stills: string[], videos: StorageInventory['videos'] = []): StorageInventory {
   return {
-    stills: stills.map((name) => ({ name, bytes: 100_000 })),
+    stills: stills.map((name) => ({ name, bytes: 100_000, frame: null })),
     videos,
     servedExtractions: [
-      { id: REVIEWED, skill: 'tennis-forehand', keyFrames: { ready: 8, backswingTop: 20, contact: 213, finish: 219 } },
-      { id: ATTEMPT, skill: 'golf-iron-swing', keyFrames: { address: 3, top: 40 } },
+      { id: REVIEWED, skill: 'tennis-forehand', role: 'reference', keyFrames: { ready: 8, backswingTop: 20, contact: 213, finish: 219 } },
+      { id: ATTEMPT, skill: 'golf-iron-swing', role: 'attempt', keyFrames: { address: 3, top: 40 } },
+      { id: BACKHAND, skill: 'tennis-backhand-one-handed', role: 'reference', keyFrames: { ready: 4, contact: 25 } },
     ],
   };
 }
@@ -60,6 +62,33 @@ describe('deadObjects', () => {
     ]));
     expect(dead.videos).toEqual([{ name: 'golf-iron-swing/attempt/devtool-live-1.mp4', bytes: 2_000_000 }]);
     expect(dead.bytes).toBe(2_000_000);
+  });
+});
+
+describe('staleReferenceStills', () => {
+  const withFrames = (entries: Array<[string, string | null]>) => ({
+    ...inventory([]), stills: entries.map(([name, frame]) => ({ name, bytes: 1, frame })),
+  });
+
+  // The 2026-09-15 defect: re-analysis moved backhand contact 48 -> 25 and the
+  // still kept showing frame 48.
+  it('flags a reference still rendered from a frame that is no longer the key frame', () => {
+    const stale = staleReferenceStills(withFrames([
+      [`tennis-backhand-one-handed/${BACKHAND}/contact.jpg`, '48'],
+      [`tennis-backhand-one-handed/${BACKHAND}/ready.jpg`, '4'],
+    ]));
+    expect(stale).toEqual([{ name: `tennis-backhand-one-handed/${BACKHAND}/contact.jpg`, renderedFrame: '48', keyFrame: 25 }]);
+  });
+
+  it('flags a reference still with no recorded frame, since nothing proves it is current', () => {
+    expect(staleReferenceStills(withFrames([[`tennis-backhand-one-handed/${BACKHAND}/ready.jpg`, null]]))).toHaveLength(1);
+  });
+
+  it('checks reviewed references against their reviewed frames, and ignores attempts', () => {
+    expect(staleReferenceStills(withFrames([
+      [`tennis-forehand/${REVIEWED}-review-v1/contact.jpg`, '179'],
+      [`golf-iron-swing/${ATTEMPT}/top.jpg`, null],
+    ]))).toEqual([]);
   });
 });
 

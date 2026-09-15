@@ -24,20 +24,22 @@ export function queryLinked<T>(sql: string): T[] {
 }
 
 export interface StorageInventory {
-  stills: Array<{ name: string; bytes: number }>;
+  /** `frame` is the frame index a still was rendered from, when its uploader
+   * recorded one (reference renders do; on-device attempt stills do not). */
+  stills: Array<{ name: string; bytes: number; frame: string | null }>;
   videos: Array<{ name: string; bytes: number; hasClipRow: boolean }>;
   /** The newest extraction of every clip - the only one api/ ever serves. */
-  servedExtractions: Array<{ id: string; skill: string; keyFrames: Phases | null }>;
+  servedExtractions: Array<{ id: string; skill: string; role: string; keyFrames: Phases | null }>;
 }
 
 const INVENTORY_SQL = `
 select json_build_object(
-  'stills', coalesce((select json_agg(json_build_object('name', name, 'bytes', (metadata->>'size')::bigint))
+  'stills', coalesce((select json_agg(json_build_object('name', name, 'bytes', (metadata->>'size')::bigint, 'frame', user_metadata->>'frame'))
     from storage.objects where bucket_id = '${RENDERED_FRAMES_BUCKET}'), '[]'::json),
   'videos', coalesce((select json_agg(json_build_object('name', o.name, 'bytes', (o.metadata->>'size')::bigint,
       'hasClipRow', exists (select 1 from public.video_clips c where c.storage_path = o.name)))
     from storage.objects o where o.bucket_id = '${VIDEO_CLIPS_BUCKET}'), '[]'::json),
-  'servedExtractions', coalesce((select json_agg(json_build_object('id', e.id, 'skill', c.skill, 'keyFrames', e.key_frames))
+  'servedExtractions', coalesce((select json_agg(json_build_object('id', e.id, 'skill', c.skill, 'role', c.role, 'keyFrames', e.key_frames))
     from (select distinct on (clip_id) id, clip_id, key_frames from public.pose_extractions order by clip_id, created_at desc) e
     join public.video_clips c on c.id = e.clip_id), '[]'::json)
 ) as inventory`;
@@ -59,6 +61,27 @@ export function servedStillPaths(servedExtractions: StorageInventory['servedExtr
     for (const phase of Object.keys(phases)) paths.add(renderedFramePath(skill, renderId, phase));
   }
   return paths;
+}
+
+/**
+ * Served reference stills that do not show their current key frame: rendered
+ * before a re-analysis moved the frame, or before renders recorded one. The
+ * app would draw the flaw ring from the new frame's landmarks over the old
+ * frame's image (tennis backhand, 2026-09-15). Attempts are exempt: they are
+ * never re-analysed, and their stills are drawn on-device from the same
+ * analysis they are stored with.
+ */
+export function staleReferenceStills(inventory: StorageInventory): Array<{ name: string; renderedFrame: string | null; keyFrame: number }> {
+  const expected = new Map<string, number>();
+  for (const { id, skill, role, keyFrames } of inventory.servedExtractions) {
+    if (role !== 'reference') continue;
+    const { renderId, phases } = referencePresentation(id, keyFrames ?? {});
+    for (const [phase, frame] of Object.entries(phases)) expected.set(renderedFramePath(skill, renderId, phase), frame);
+  }
+  return inventory.stills.flatMap(({ name, frame }) => {
+    const keyFrame = expected.get(name);
+    return keyFrame !== undefined && frame !== String(keyFrame) ? [{ name, renderedFrame: frame, keyFrame }] : [];
+  });
 }
 
 export interface DeadObjects {

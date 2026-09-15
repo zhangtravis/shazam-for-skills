@@ -684,8 +684,11 @@ export class SupabaseStore {
     if (createError) throw new Error(`ensureBucket: ${createError.message}`);
   }
 
-  async uploadObject(bucket: string, path: string, body: Blob | ArrayBuffer | Buffer, contentType: string): Promise<void> {
-    const { error } = await this.client.storage.from(bucket).upload(path, body, { contentType, upsert: true });
+  /** `metadata` lands in `storage.objects.user_metadata` - a rendered still
+   * records the frame it was drawn from, so a still left behind by a later
+   * re-analysis can be detected (scripts/storageInventory.ts). */
+  async uploadObject(bucket: string, path: string, body: Blob | ArrayBuffer | Buffer, contentType: string, metadata?: Record<string, string>): Promise<void> {
+    const { error } = await this.client.storage.from(bucket).upload(path, body, { contentType, upsert: true, ...(metadata && { metadata }) });
     if (error) throw new Error(`uploadObject(${bucket}/${path}): ${error.message}`);
   }
 

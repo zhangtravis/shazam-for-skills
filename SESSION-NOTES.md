@@ -7,6 +7,38 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-15 — Richard (agent): deploy gates for reference drift and stale stills; tennis backhand stills fixed
+
+**What changed:**
+
+- **Tennis backhand's reference stills were wrong in production.** The re-analysis moved its key
+  frames (contact 48→25 and others) but the stills were rendered on 2026-09-13 at the old frames,
+  so the app showed old images with the flaw ring placed from the new frames' landmarks. Nothing
+  noticed: `verify-reference-stills` only checked the files existed. Renders now stamp the frame
+  they were drawn from into `storage.objects.user_metadata.frame` (`renderKeyFrameStills.ts`);
+  `staleReferenceStills` (`scripts/storageInventory.ts`) compares that to the current key frame
+  (through `referencePresentation`, so reviewed renders are checked against reviewed frames).
+  `verify-reference-stills` fails on a mismatch, the usage report budgets it at 0, and
+  `reanalyze-references` now prints the re-render step. First run found 96 unstamped/stale
+  stills; all 24 reference extractions re-rendered → 0, `verify-reference-stills` OK 4/4.
+- **`deploy-hosted` gates, in order, before production:** tests, build, Deno check,
+  `verify-reference-phases --fail-on-drift` (exempt skills only by name:
+  `--allow-reference-drift tennis-forehand`; a typo is an error), `verify-reference-stills`. The
+  idempotent migration step retries twice - its CLI temp login role failed auth once when two
+  sessions ran the CLI at the same moment.
+
+**What this means for you:** After any phase-detection change the sequence is
+`reanalyze-references --apply` → `rebuild-band` → `download-references` + `render-frames` →
+`deploy-hosted --apply`; the deploy refuses to run if the re-analysis or the re-render was
+skipped. Nothing here changes the api or app at runtime, so no redeploy was needed (production is
+`95572e7`, deployed by the other session). Two sessions wrote reference data within minutes of
+each other today (this one rebuilt basketball/golf at 17:50, the other re-analysed tennis at
+17:52) - results were consistent, but coordinate before running `--apply` scripts.
+
+**Verified:** scripts 148, supabase-client 54, api 60, workers 21, app 203, pipeline 398; `tsc`
+clean; `check-state` ok. Live: usage report stale reference stills 96 → 0 after re-render,
+`verify-reference-stills` OK 4/4, `verify-reference-phases --fail-on-drift` 0/24 at `b99f91f`.
+
 ## 2026-09-15 — Richard (agent): robustness pass on the real clips; band membership decided by the code
 
 **What changed:**
@@ -720,50 +752,3 @@ verification a position signal doesn't, not something to reach for reflexively.
 skill-registry` → 39 passed. `npm run check-state --workspace scripts` → ok. Real production
 ingestion run for both skills (`ingest-references-ios` / `rebuild-band`), real
 `reference_bands` rows, not a local script's approximation.
-
-## 2026-09-12 — Richard (agent): uploads no longer need the screen held open; retry-with-backoff on every network call; wristSpeed vocabulary for backhand
-
-**What changed:** Fixed the "Unable to resolve module ../../App" crash (documented in
-`app/README.md`) - it only reproduces when the dev server is started from the repo root
-instead of `app/`, a workspace-hoisting footgun, not a code bug.
-
-The real ask: why must the screen stay open during upload? Answer was "it doesn't have to,
-nothing actually depends on foreground" - so `app/lib/api.ts` and `app/lib/upload.ts` now
-retry a timeout/5xx/network failure twice (500ms, 1500ms backoff) before giving up, sharing
-one `withRetry` policy via a duck-typed `.retryable` tag (a 4xx never retries - it'll fail the
-same way again). `app/app/index.tsx` checkpoints each expensive step (on-device pose
-extraction, attempt creation, still uploads) in a ref keyed by video URI, so a retry resumes
-instead of re-running analysis from scratch. The Sessions button and skill picker are now
-reachable mid-upload instead of hidden, and copy no longer tells the user to keep the screen
-open. **What this does NOT do:** true OS-level backgrounding (home button, app switch) - that
-still needs `UIBackgroundModes`, native changes, and an EAS rebuild on a real device, none of
-which happened here. This is "don't block the UI thread and survive a network blip," not
-Snapchat's actual background upload.
-
-Also fixed a real bug the auth test surfaced: `getSessionManager`'s `create`/`refresh` were
-independently wrapped in `withRetry` *and* called from inside `requestOnce`, which is itself
-retried by the outer `request()` - a stalled auth backend was retrying up to 3×3=9 times, not
-3, and the fix (drop the inner wrap, rely on the outer one) is in `app/lib/api.ts`.
-
-Separately, left over from tennis-backhand work: `pipeline/src/angles.ts` gained `wristSpeed`
-(world-space wrist velocity, needs the previous DETECTED frame + true elapsed time, not a
-fixed 1/fps) and `pipeline/src/features.ts`'s `extractFeatureSeries` now threads that through
-sequentially instead of `.map`. Added because `armExtension`'s single global max - which
-works for forehand contact - lands on the backhand's *held finish* instead (measured on
-federer-a/b/courtlevel, wawrinka), and wrist speed doesn't have that failure mode. **Not yet
-wired into `content/skills/tennis-backhand-one-handed.json`** - the primitive exists, the
-skill doesn't declare it yet. `pipeline/src/metrics.ts`'s `bestVisibleFrameNear` recovery now
-also runs when the phase frame itself has zero detection, not just poor visibility - it was
-silently skipping that recovery before, for no reason tied to what the function actually does.
-
-**What this means for you:** Nothing here needs a new EAS build - all pure JS, live on next
-reload. If you pick up tennis-backhand: the vocabulary work for a speed-based contact
-detector is done and tested, only Phase 4 (author the skill JSON with `wristSpeed` as a frame
-signal, sweep phase-detection strategies against it) is left.
-
-**Verified:** `npm test --workspace app` → 187 passed (26 files). `npm test --workspace
-pipeline` → 271 passed. `npm run check-state --workspace scripts` → ok. `tsc --noEmit -p
-app/tsconfig.json` → clean. **Not verified:** on a real device or simulator - this is unit-test
-and typecheck only, same standing gap as most of `app/`.
-
----

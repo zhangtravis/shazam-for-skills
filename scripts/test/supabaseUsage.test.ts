@@ -7,7 +7,7 @@ function snapshot(overrides: Partial<UsageSnapshot> = {}): UsageSnapshot {
   return {
     databaseBytes: 92 * MB, poseExtractionsBytes: 72 * MB, storageBytes: 93 * MB,
     storageByBucket: { 'rendered-frames': { objects: 141, bytes: 30 * MB } },
-    unreachableStills: 0, unreachableStillBytes: 0, orphanVideoBytes: 0, attemptVideoBytes: 0, cronRunDetailRows: 8_721, queueArchiveRows: 62,
+    unreachableStills: 0, unreachableStillBytes: 0, orphanVideoBytes: 0, staleReferenceStills: 0, attemptVideoBytes: 0, cronRunDetailRows: 8_721, queueArchiveRows: 62,
     authUsers: 28, authUsersWithoutAttempts: 19, recentAttemptLandmarkBytes: 300 * 1024, recentAttempts: 5,
     ...overrides,
   };
@@ -22,6 +22,7 @@ describe('evaluateUsage', () => {
   it.each([
     ['unreachable stills (289)', { unreachableStills: 289, unreachableStillBytes: 384 * MB }],
     ['videos with no clip row', { orphanVideoBytes: 2 * MB }],
+    ['stale reference stills (render-frames)', { staleReferenceStills: 4 }],
     ['cron run log rows', { cronRunDetailRows: 36_105 }],
     ['attempt videos in storage', { attemptVideoBytes: 178 * MB }],
     ['storage size', { storageBytes: 800 * MB }],

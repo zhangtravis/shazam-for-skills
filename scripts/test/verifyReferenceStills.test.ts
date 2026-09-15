@@ -13,7 +13,15 @@ describe('referenceStillsVerdict', () => {
   it('passes when every key-frame phase has a signable still', () => {
     const paths = Object.keys(PHASES).map((phase) => `basketball-free-throw/${EXTRACTION}/${phase}.jpg`);
     const verdict = referenceStillsVerdict('basketball-free-throw', EXTRACTION, PHASES, signedFor(paths));
-    expect(verdict).toEqual({ ok: true, missing: [] });
+    expect(verdict).toEqual({ ok: true, missing: [], stale: [] });
+  });
+
+  // 2026-09-15: re-analysis moved tennis backhand's key frames; its stills
+  // still showed the old frames, and existence alone looked fine.
+  it('fails a still that exists but was rendered from a different frame', () => {
+    const paths = Object.keys(PHASES).map((phase) => `basketball-free-throw/${EXTRACTION}/${phase}.jpg`);
+    const verdict = referenceStillsVerdict('basketball-free-throw', EXTRACTION, PHASES, signedFor(paths), new Set([paths[1]!]));
+    expect(verdict).toEqual({ ok: false, missing: [], stale: [paths[1]] });
   });
 
   it('reports every phase whose still is missing at the current path convention', () => {
@@ -42,6 +50,6 @@ describe('referenceStillsVerdict', () => {
   it('fails an extraction with no key frames rather than calling it verified', () => {
     // Zero phases would otherwise pass vacuously while the app renders no stills at all.
     const verdict = referenceStillsVerdict('basketball-free-throw', EXTRACTION, {}, new Map());
-    expect(verdict).toEqual({ ok: false, missing: [] });
+    expect(verdict).toEqual({ ok: false, missing: [], stale: [] });
   });
 });

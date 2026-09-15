@@ -3857,3 +3857,52 @@ version 6.2.0 but the installed version is 6.0.0`), which is why builds go throu
 build it stays empty until analysis finishes, and Metro logs
 `no onExtractProgress events - this native build predates them`. If you regenerate
 `mac-reference-harness`, re-run `pod install` as usual; the new file is already in `project.yml`.
+
+---
+
+## 2026-09-12 — Richard (agent): uploads no longer need the screen held open; retry-with-backoff on every network call; wristSpeed vocabulary for backhand
+
+**What changed:** Fixed the "Unable to resolve module ../../App" crash (documented in
+`app/README.md`) - it only reproduces when the dev server is started from the repo root
+instead of `app/`, a workspace-hoisting footgun, not a code bug.
+
+The real ask: why must the screen stay open during upload? Answer was "it doesn't have to,
+nothing actually depends on foreground" - so `app/lib/api.ts` and `app/lib/upload.ts` now
+retry a timeout/5xx/network failure twice (500ms, 1500ms backoff) before giving up, sharing
+one `withRetry` policy via a duck-typed `.retryable` tag (a 4xx never retries - it'll fail the
+same way again). `app/app/index.tsx` checkpoints each expensive step (on-device pose
+extraction, attempt creation, still uploads) in a ref keyed by video URI, so a retry resumes
+instead of re-running analysis from scratch. The Sessions button and skill picker are now
+reachable mid-upload instead of hidden, and copy no longer tells the user to keep the screen
+open. **What this does NOT do:** true OS-level backgrounding (home button, app switch) - that
+still needs `UIBackgroundModes`, native changes, and an EAS rebuild on a real device, none of
+which happened here. This is "don't block the UI thread and survive a network blip," not
+Snapchat's actual background upload.
+
+Also fixed a real bug the auth test surfaced: `getSessionManager`'s `create`/`refresh` were
+independently wrapped in `withRetry` *and* called from inside `requestOnce`, which is itself
+retried by the outer `request()` - a stalled auth backend was retrying up to 3×3=9 times, not
+3, and the fix (drop the inner wrap, rely on the outer one) is in `app/lib/api.ts`.
+
+Separately, left over from tennis-backhand work: `pipeline/src/angles.ts` gained `wristSpeed`
+(world-space wrist velocity, needs the previous DETECTED frame + true elapsed time, not a
+fixed 1/fps) and `pipeline/src/features.ts`'s `extractFeatureSeries` now threads that through
+sequentially instead of `.map`. Added because `armExtension`'s single global max - which
+works for forehand contact - lands on the backhand's *held finish* instead (measured on
+federer-a/b/courtlevel, wawrinka), and wrist speed doesn't have that failure mode. **Not yet
+wired into `content/skills/tennis-backhand-one-handed.json`** - the primitive exists, the
+skill doesn't declare it yet. `pipeline/src/metrics.ts`'s `bestVisibleFrameNear` recovery now
+also runs when the phase frame itself has zero detection, not just poor visibility - it was
+silently skipping that recovery before, for no reason tied to what the function actually does.
+
+**What this means for you:** Nothing here needs a new EAS build - all pure JS, live on next
+reload. If you pick up tennis-backhand: the vocabulary work for a speed-based contact
+detector is done and tested, only Phase 4 (author the skill JSON with `wristSpeed` as a frame
+signal, sweep phase-detection strategies against it) is left.
+
+**Verified:** `npm test --workspace app` → 187 passed (26 files). `npm test --workspace
+pipeline` → 271 passed. `npm run check-state --workspace scripts` → ok. `tsc --noEmit -p
+app/tsconfig.json` → clean. **Not verified:** on a real device or simulator - this is unit-test
+and typecheck only, same standing gap as most of `app/`.
+
+---

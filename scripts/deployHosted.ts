@@ -31,6 +31,8 @@ export interface DeployStep {
   production?: boolean;
   /** Prints its result without stopping the deploy. */
   reportOnly?: boolean;
+  /** Extra attempts, only for steps that are safe to repeat. */
+  retries?: number;
 }
 
 export function deployPlan(options: { sha: string; worktree: string; projectRef: string; allowDriftSkills?: string[] }): DeployStep[] {
@@ -56,7 +58,14 @@ export function deployPlan(options: { sha: string; worktree: string; projectRef:
       args: ['run', 'verify-reference-phases', '--workspace', 'scripts', '--', '--fail-on-drift', ...(allowDriftSkills.length > 0 ? ['--allow-drift', allowDriftSkills.join(',')] : [])],
       where: 'worktree',
     },
-    { label: 'apply hosting migrations', command: 'node', args: ['--import', 'tsx', 'scripts/hostingMigrations.ts', '--apply'], where: 'worktree', production: true },
+    // Every skill's primary reference stills exist and show the current key
+    // frames - a re-analysis without a re-render leaves the app drawing rings
+    // from new frames over old images.
+    { label: 'gate: reference stills exist and match their key frames', command: 'npm', args: ['run', 'verify-reference-stills', '--workspace', 'scripts'], where: 'worktree' },
+    // Idempotent (each migration is skipped once recorded). Retried because the
+    // CLI's per-invocation temp login role can fail auth when another session
+    // runs the CLI at the same moment (seen 2026-09-15).
+    { label: 'apply hosting migrations', command: 'node', args: ['--import', 'tsx', 'scripts/hostingMigrations.ts', '--apply'], where: 'worktree', production: true, retries: 2 },
     { label: 'deploy api and coach-worker', command: 'supabase', args: ['functions', 'deploy', 'api', 'coach-worker', '--project-ref', projectRef, '--use-api'], where: 'worktree', production: true },
     { label: 'end-to-end acceptance against production', command: 'node', args: ['--import', 'tsx', 'scripts/hostedAcceptance.ts'], where: 'worktree', env: { HOSTED_API_URL: apiUrl }, production: true },
     // Report only: a budget can be over for reasons this deploy cannot fix
@@ -65,13 +74,24 @@ export function deployPlan(options: { sha: string; worktree: string; projectRef:
   ];
 }
 
-function run(step: DeployStep, cwd: string, allowFailure = false): void {
+function run(step: DeployStep, cwd: string): void {
   console.log(`\n==> ${step.label}\n    ${[step.command, ...step.args].join(' ')}`);
-  try {
-    execFileSync(step.command, step.args, { cwd, stdio: 'inherit', env: { ...process.env, ...step.env } });
-  } catch (error) {
-    if (!allowFailure) throw Object.assign(new Error(`deploy stopped at "${step.label}"`), { cause: error });
-    console.warn(`    (continuing: ${step.label} reported a problem)`);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      execFileSync(step.command, step.args, { cwd, stdio: 'inherit', env: { ...process.env, ...step.env } });
+      return;
+    } catch (error) {
+      if (attempt < (step.retries ?? 0)) {
+        console.warn(`    retrying "${step.label}" in 10s (attempt ${attempt + 2} of ${(step.retries ?? 0) + 1})`);
+        execFileSync('sleep', ['10']);
+        continue;
+      }
+      if (step.reportOnly) {
+        console.warn(`    (continuing: ${step.label} reported a problem)`);
+        return;
+      }
+      throw Object.assign(new Error(`deploy stopped at "${step.label}"`), { cause: error });
+    }
   }
 }
 
@@ -100,7 +120,7 @@ async function main(): Promise<void> {
     // worktree, and these copies, are removed below.
     fs.cpSync(path.join(checkout, 'supabase/.temp'), path.join(worktree, 'supabase/.temp'), { recursive: true });
     fs.copyFileSync(path.join(checkout, 'scripts/.env'), path.join(worktree, 'scripts/.env'));
-    for (const step of inWorktree) run(step, worktree, step.reportOnly);
+    for (const step of inWorktree) run(step, worktree);
     console.log(`\nDeployed ${sha.slice(0, 7)}.`);
   } finally {
     execFileSync('git', ['worktree', 'remove', '--force', worktree], { cwd: checkout, stdio: 'inherit' });

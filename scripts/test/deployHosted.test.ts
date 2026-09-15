@@ -13,7 +13,7 @@ describe('deployPlan', () => {
 
   it('touches production only after every gate, the build and the Deno check pass', () => {
     const firstProduction = plan.findIndex((step) => step.production);
-    for (const label of ['pipeline tests', 'api tests', 'worker tests', 'supabase-client tests', 'STATE.md', 'build edge', 'verify bundles in Deno']) {
+    for (const label of ['pipeline tests', 'api tests', 'worker tests', 'supabase-client tests', 'STATE.md', 'build edge', 'verify bundles in Deno', 'reference phases match', 'reference stills exist and match']) {
       expect(index(label), label).toBeGreaterThan(0);
       expect(index(label), label).toBeLessThan(firstProduction);
     }
@@ -41,6 +41,10 @@ describe('deployPlan', () => {
     expect(index('apply hosting migrations')).toBeLessThan(index('deploy api and coach-worker'));
     expect(index('end-to-end acceptance')).toBeGreaterThan(index('deploy api and coach-worker'));
     expect(plan[index('end-to-end acceptance')]!.env).toEqual({ HOSTED_API_URL: 'https://projref.supabase.co/functions/v1/api' });
+  });
+
+  it('retries only the migration step, which is idempotent', () => {
+    expect(plan.filter((step) => step.retries).map((step) => step.label)).toEqual(['apply hosting migrations']);
   });
 
   it('deploys to the linked project explicitly', () => {

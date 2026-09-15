@@ -15,7 +15,7 @@
 // is needed - the same access scripts/hostingMigrations.ts uses.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deadObjects, loadStorageInventory, queryLinked } from './storageInventory';
+import { deadObjects, loadStorageInventory, queryLinked, staleReferenceStills } from './storageInventory';
 
 const MB = 1024 * 1024;
 
@@ -28,6 +28,8 @@ export const BUDGETS = {
   unreachableStillBytes: 0,
   /** Videos with no video_clips row pointing at them. */
   orphanVideoBytes: 0,
+  /** Served reference stills not rendered from their current key frame. */
+  staleReferenceStills: 0,
   /** ADR 0015: attempt videos never leave the phone. Anything here came from
    * dev tooling (devtools/review live runs, scripts/analyzeAttempt.ts). */
   attemptVideoBytes: 100 * MB,
@@ -46,6 +48,7 @@ export interface UsageSnapshot {
   unreachableStills: number;
   unreachableStillBytes: number;
   orphanVideoBytes: number;
+  staleReferenceStills: number;
   attemptVideoBytes: number;
   cronRunDetailRows: number;
   queueArchiveRows: number;
@@ -76,6 +79,7 @@ export function evaluateUsage(snapshot: UsageSnapshot, budgets: typeof BUDGETS =
     { check: 'storage size', value: mb(snapshot.storageBytes), budget: mb(budgets.storageBytes), ok: snapshot.storageBytes <= budgets.storageBytes },
     { check: `unreachable stills (${snapshot.unreachableStills})`, value: mb(snapshot.unreachableStillBytes), budget: mb(budgets.unreachableStillBytes), ok: snapshot.unreachableStillBytes <= budgets.unreachableStillBytes },
     { check: 'videos with no clip row', value: mb(snapshot.orphanVideoBytes), budget: mb(budgets.orphanVideoBytes), ok: snapshot.orphanVideoBytes <= budgets.orphanVideoBytes },
+    { check: 'stale reference stills (render-frames)', value: String(snapshot.staleReferenceStills), budget: String(budgets.staleReferenceStills), ok: snapshot.staleReferenceStills <= budgets.staleReferenceStills },
     { check: 'attempt videos in storage', value: mb(snapshot.attemptVideoBytes), budget: mb(budgets.attemptVideoBytes), ok: snapshot.attemptVideoBytes <= budgets.attemptVideoBytes },
     { check: 'cron run log rows', value: String(snapshot.cronRunDetailRows), budget: String(budgets.cronRunDetailRows), ok: snapshot.cronRunDetailRows <= budgets.cronRunDetailRows },
   ];
@@ -109,10 +113,10 @@ select json_build_object(
   'recentAttempts', (select count(*) from recent)
 ) as usage`;
 
-type SqlUsage = Omit<UsageSnapshot, 'storageBytes' | 'unreachableStills' | 'unreachableStillBytes' | 'orphanVideoBytes'>;
+type SqlUsage = Omit<UsageSnapshot, 'storageBytes' | 'unreachableStills' | 'unreachableStillBytes' | 'orphanVideoBytes' | 'staleReferenceStills'>;
 
 /** Combines the SQL counters with the storage inventory's reachability. */
-export function buildSnapshot(sql: SqlUsage, dead: ReturnType<typeof deadObjects>): UsageSnapshot {
+export function buildSnapshot(sql: SqlUsage, dead: ReturnType<typeof deadObjects>, staleReferenceStillCount = 0): UsageSnapshot {
   const numeric = Object.fromEntries(Object.entries(sql).map(([key, value]) => [key, typeof value === 'object' || value === null ? value : Number(value)])) as unknown as SqlUsage;
   return {
     ...numeric,
@@ -120,11 +124,13 @@ export function buildSnapshot(sql: SqlUsage, dead: ReturnType<typeof deadObjects
     unreachableStills: dead.stills.length,
     unreachableStillBytes: dead.stills.reduce((sum, still) => sum + still.bytes, 0),
     orphanVideoBytes: dead.videos.reduce((sum, video) => sum + video.bytes, 0),
+    staleReferenceStills: staleReferenceStillCount,
   };
 }
 
 async function main(): Promise<void> {
-  const snapshot = buildSnapshot(queryLinked<{ usage: SqlUsage }>(USAGE_SQL)[0]!.usage, deadObjects(loadStorageInventory()));
+  const inventory = loadStorageInventory();
+  const snapshot = buildSnapshot(queryLinked<{ usage: SqlUsage }>(USAGE_SQL)[0]!.usage, deadObjects(inventory), staleReferenceStills(inventory).length);
   const findings = evaluateUsage(snapshot);
 
   for (const finding of findings) {

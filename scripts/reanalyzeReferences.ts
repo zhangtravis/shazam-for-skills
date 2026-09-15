@@ -175,6 +175,8 @@ async function main() {
   if (skillsNeedingRebuild.size > 0) {
     console.log('\nNow rebuild the affected bands - the metrics above are stale until you do:');
     for (const id of skillsNeedingRebuild) console.log(`  npm run rebuild-band --workspace scripts -- ${id}`);
+    console.log('\nAnd re-render their reference stills - they still show the old key frames (verify-reference-stills catches this):');
+    for (const id of skillsNeedingRebuild) console.log(`  npm run download-references --workspace scripts -- ${id} && npm run render-frames --workspace scripts -- ${id}`);
   }
 }
 

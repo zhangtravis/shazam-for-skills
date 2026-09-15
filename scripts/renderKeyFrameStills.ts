@@ -110,7 +110,7 @@ export async function renderKeyFrameStills({
         outPath: stillLocal,
       });
       const remotePath = renderedFramePath(skill, extractionId, phase);
-      await store.uploadObject(RENDERED_FRAMES_BUCKET, remotePath, fs.readFileSync(stillLocal), 'image/jpeg');
+      await store.uploadObject(RENDERED_FRAMES_BUCKET, remotePath, fs.readFileSync(stillLocal), 'image/jpeg', { frame: String(frameIdx) });
       console.log(`  uploaded ${remotePath}`);
     }),
   );
