@@ -7,7 +7,7 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
-## 2026-09-14 — Richard (agent): Supabase egress quota blown - measured the cause, fixed it (not deployed yet)
+## 2026-09-14 — Richard (agent): Supabase egress quota blown - measured the cause, fixed it, deployed
 
 **What changed:** Supabase flagged "Egress Exceeded". The dashboard split was **~90% Storage**
 (1.1 GB on Sep 10 alone), the rest PostgREST. Measured against production (read-only SQL:
@@ -36,9 +36,11 @@ Plain language. If you use a term, use the real name of the thing.
   on disk in `scripts/.cache/` (gitignored), one download per extraction per machine.
   `getLatestPoseExtractionsForSkill` also stopped downloading superseded extractions' landmarks.
 
-**What this means for you:** Nothing takes effect until three steps (in order): apply the
-migration (`node --import tsx scripts/hostingMigrations.ts --apply`), redeploy `api` and
-`coach-worker`, reload the app (pure JS, no EAS build). `SupabaseStore.createPoseExtraction` and
+**What this means for you:** Deployed: migration applied, `api` and `coach-worker` redeployed
+from a clean worktree of `1a766e0`; reload the app to pick up the cache keys (pure JS, no EAS
+build). **Hosted coaching is falling back to canned text**, unrelated to this change: the
+Claude call measured 44.7s/44.8s locally against the worker's 45s timeout, and Sep 12's coach
+code timed out at 45.0s too - see STATE.md's Blocked section. `SupabaseStore.createPoseExtraction` and
 `submitExtractionAndEnqueue` now return `PoseExtractionSummary` (no `landmarks`) - tsc catches
 any caller that used them. **Deploy only from committed code**: at the time of writing another
 session had uncommitted `pipeline/` work in this checkout, and a function deploy bundles the
@@ -55,9 +57,13 @@ devtools/review/app apart from pre-existing `drillRationale` test-fixture errors
 and its privilege assertions (added to `verifyHostingDatabase.mjs`) ran in PGlite, because this
 Mac's Homebrew `postgresql@15` is broken (missing ICU 74) - not yet run under that harness.
 `pipeline` shows 5 failures from the other session's in-progress `pipeline/` edits; nothing here
-touches `pipeline/`. **Not verified:** against hosted Supabase (not deployed), on a device, or
-that PostgREST's `rpc().select()` projection behaves as documented - `hostedAcceptance.ts` after
-deploy covers submit.
+touches `pipeline/`; the same commit in a clean worktree passed pipeline 295, api 57, workers 20,
+supabase-client 49, app 193, plus the Deno bundle check. Deployed, then
+`HOSTED_API_URL=... node --import tsx scripts/hostedAcceptance.ts` → **15/16**: submit and
+repeat submit (the projected RPC) pass; two new checks pass - still versions identical across two
+re-signings, reference-frames 5,415 bytes. Fails only `coaching came from the real provider`
+(timeout above). **Not verified:** on a device, and the egress drop itself - check the dashboard
+over the next few days.
 
 ## 2026-09-14 — Richard (agent): fixed `npx expo start` failing with "Unable to resolve ../../App"
 

@@ -244,6 +244,30 @@ async function run(baseUrl: string, checks: Check[]): Promise<void> {
     `owner ${ownerIds.length} attempts, second session ${intruderIds.length}`,
   ));
 
+  // Egress (2026-09-14): a signed URL's token changes on every signing, so
+  // the app can only cache a still by path + version. Two reads of the same
+  // unchanged attempt must agree on every still's version.
+  const [firstRead, secondRead] = [
+    await callApi(baseUrl, `/v1/attempts/${attemptId}`, { token: owner.access_token }),
+    await callApi(baseUrl, `/v1/attempts/${attemptId}`, { token: owner.access_token }),
+  ];
+  const versionsOf = (body: unknown) => Object.entries((body as { stillUrls?: Record<string, string | null> }).stillUrls ?? {})
+    .map(([phase, url]) => `${phase}=${url?.match(/#v=(\d+)$/)?.[1] ?? 'none'}`).sort().join(' ');
+  const firstVersions = versionsOf(firstRead.body);
+  checks.push(check(
+    'still URLs carry a version that is stable across re-signing',
+    firstRead.status === 200 && firstVersions.length > 0 && !firstVersions.includes('=none') && firstVersions === versionsOf(secondRead.body),
+    firstVersions || 'no stills',
+  ));
+
+  const referenceFrames = await callApi(baseUrl, `/v1/skills/${ACCEPTANCE_SKILL}/reference-frames`, { token: owner.access_token });
+  const referenceBytes = JSON.stringify(referenceFrames.body).length;
+  checks.push(check(
+    'reference frames are served without the full landmarks array',
+    referenceFrames.status === 200 && Object.keys((referenceFrames.body as { frames?: object }).frames ?? {}).length > 0 && referenceBytes < 50_000,
+    `${referenceFrames.status}, ${referenceBytes} bytes`,
+  ));
+
   // Delete-my-data (docs/PRIVACY.md), run last and against the owner
   // session's real attempt above - the strongest available proof it deletes
   // for real, not just that the route returns 200. The intruder session

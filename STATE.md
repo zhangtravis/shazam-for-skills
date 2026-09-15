@@ -24,6 +24,7 @@ Full detail: `SESSION-NOTES.md`'s newest entry.
 - **Golf's `address`/`top` phase detection fixed for real organic phone footage** (`initial_plateau`'s `minLengthFrames`/`lagFrames`/`maxFallbackFraction`, `global_extremum_after`'s `maxFrameFraction` - all in `pipeline/src/strategies.ts`, zero regression on curated fixtures). `maxFallbackFraction` added after a follow-up **multi-skill visual quality audit (14 real clips across all 4 skills, `scripts/quality-audit/`, gitignored)** caught the fallback still picking a smoothing artifact deep in 3 of 12 golf clips instead of the true early address. Same audit **confirmed basketball's dip/setup mid-dribble collapse is already-documented real-motion variance, not a bug** (`docs/PIPELINE.md` §6.4) and **found tennis-backhand-one-handed's `ready` phase can collapse onto a walking frame** (`#51` - no scoring impact, no metric reads `ready`, not yet fixed - too few real clips to tune against safely). **`impact`/`finish` still collapse on most real golf clips** - harder, unsolved (fast downswing vs. slow backswing need different windows). **Left-handed golfers still unsupported** (`#50`).
 
 - **Removed stray root-level `app.json`/`eas.json`** (accidentally committed in `f7f4229`, 2026-08-30) that broke `npx expo start` when run from the repo root: root has no `main` override, so Expo fell back to the generic non-router `AppEntry.js`, which imports a root `App.js` that never existed - `Unable to resolve "../../App"`. Real config (`app/app.config.js`, `app/eas.json`, same EAS projectId) untouched. **Always run `expo start`/`eas build` from `app/`, never the repo root.**
+- **Supabase egress fix deployed 2026-09-14** (`1a766e0`: migration applied, `api`/`coach-worker` redeployed from a clean worktree). Stills now cache by path + version instead of re-downloading on every poll/history load; no read returns full landmark rows it doesn't use. `hostedAcceptance.ts` → 15/16, incl. new checks: still versions stable across re-signing, reference-frames 5,415 bytes. App side needs only a JS reload. SESSION-NOTES.md.
 
 ## Not built yet
 
@@ -31,12 +32,11 @@ Apple/Google sign-in · account recovery/linking · real Realtime push · Androi
 
 ## In flight
 
-- **Supabase egress fix written, tested, NOT deployed.** Quota exceeded; measured cause: stills re-downloaded on every poll/history load (signed-URL tokens defeat the image cache) and ~4,000 full landmark-row reads. Needs, in order: `scripts/hostingMigrations.ts --apply`, redeploy `api` + `coach-worker` from committed code, app reload. SESSION-NOTES.md.
-
 - **finishHold deferred** from golf's metrics (no ground truth for dropMargin); **GPU delegate unresolved** — CPU parity proven, Simulator GPU crashes.
 
 ## Blocked / needs a human
 
+- **Hosted coaching falls back: the Claude call takes ~45s, the worker's timeout is 45s** (`workers/src/evaluateJob.ts` `timeoutMs: 45_000`). Measured locally 2026-09-14: 44.7s and 44.8s at `1a766e0`, and a timeout at 45.0s with Sep 12's coach code, so it's provider/thinking latency, not a code regression. `hostedAcceptance.ts` fails `coaching came from the real provider`. Fix needs a decision: raise the timeout inside `EVALUATE_DEADLINE_MS` (90s) or cap thinking.
 - **Three device checks remain (#8):** camera path, SecureStore cold start, overlay appearance - proven run was a library pick. Rebuild on EAS, never locally; builds **committed** code. EAS Apple auth was 403ing on a stale cached login - cleared, `eas-cli` → 24.3.0, unblocked. `app/.env`'s `EXPO_PUBLIC_API_URL`: use the hosted URL, not a laptop LAN IP (goes stale).
 - **`expo start --web` cannot reach the hosted API**: `API_ALLOWED_ORIGINS` is empty, so the browser gets no `access-control-allow-origin`. Phones unaffected; RN doesn't enforce CORS.
 - **Hosted load is unmeasured** (`hostedAcceptance.ts` proves correctness, not load; `supabase functions logs` doesn't exist in CLI 2.111.0, use the dashboard). **Before sharing a TestFlight link widely:** set an Anthropic spend limit + check Supabase's anonymous sign-in rate limit (`docs/PRIVACY.md`).
