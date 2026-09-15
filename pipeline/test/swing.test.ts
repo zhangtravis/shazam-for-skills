@@ -61,6 +61,25 @@ describe('detectSwing', () => {
     expect(e.address).toBeGreaterThanOrEqual(e.top);
   });
 
+  it('ignores an editing cut - a clip that opens on a previous finish, then cuts to the setup', () => {
+    // The shape of a real user upload (attempt fe760770): 10 frames of the
+    // hands held high after an earlier swing, then in ONE frame the hands are
+    // back at address. That instant drop is far faster than any downswing,
+    // and used to be taken as the downswing itself.
+    const { samples, truth } = swing(4);
+    const head = 10;
+    const edited: SwingSamples = {
+      height: [...Array(head).fill(0.8), ...samples.height],
+      x: [...Array(head).fill(0.3), ...samples.x],
+      scale: [...Array(head).fill(0.3), ...samples.scale],
+    };
+    const e = detectSwing(edited);
+    expect(Math.abs(e.top - (truth.top! + head))).toBeLessThanOrEqual(3 * 4);
+    expect(Math.abs(e.impact - (truth.impact! + head))).toBeLessThanOrEqual(2 * 4);
+    expect(e.addressFound).toBe(true);
+    expect(e.address).toBeGreaterThan(head);
+  });
+
   it('ignores a slower gesture before the swing - the downswing is the fastest drop in the clip', () => {
     const { samples, truth } = swing(1);
     // prepend a 30-frame slow raise-and-lower of the hands (a practice motion)

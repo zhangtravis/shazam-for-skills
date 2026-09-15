@@ -140,9 +140,60 @@ function percentile(values: number[], q: number): number {
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))]!;
 }
 
+/** A frame-to-frame hand jump this large (torso lengths)... */
+const CUT_MIN_JUMP = 1.0;
+/** ...that is also this many times the hand motion in the frames either
+ * side of it is an edit, not motion. Hands cannot cover a torso length in
+ * one frame and then stop dead; a downswing is fast for several frames in
+ * a row. Measured, 2026-09-14: the fastest single-frame hand move in any
+ * real golf swing available (12 organic, 5 reference) is 0.78; a real user
+ * upload (attempt fe760770) that opens on the finish of a previous swing
+ * and hard-cuts to the next setup jumps 1.58, against 0.007 and 0.19 either
+ * side. Left in, that cut was the "fastest drop in the clip" and every key
+ * event - and the golfer's handedness - came out wrong. */
+const CUT_ISOLATION_RATIO = 4;
+
+/** Finds editing cuts and returns the longest run of samples between them,
+ * as [start, end] inclusive. */
+function longestUncutRun(samples: SwingSamples): [number, number] {
+  const n = samples.height.length;
+  const step = (a: number, b: number) =>
+    Math.hypot(samples.x[b]! - samples.x[a]!, samples.height[b]! - samples.height[a]!) /
+    (((samples.scale[a]! + samples.scale[b]!) / 2) || 1);
+  const runStarts = [0];
+  for (let p = 1; p < n; p++) {
+    const jump = step(p - 1, p);
+    const around = Math.max(p >= 2 ? step(p - 2, p - 1) : 0, p + 1 < n ? step(p, p + 1) : 0);
+    if (jump >= CUT_MIN_JUMP && jump >= CUT_ISOLATION_RATIO * around) runStarts.push(p);
+  }
+  let best: [number, number] = [0, n - 1];
+  let bestLength = -1;
+  runStarts.forEach((runStart, k) => {
+    const runEnd = (runStarts[k + 1] ?? n) - 1;
+    if (runEnd - runStart > bestLength) {
+      best = [runStart, runEnd];
+      bestLength = runEnd - runStart;
+    }
+  });
+  return best;
+}
+
 export function detectSwing(samples: SwingSamples): SwingEvents {
   const n = samples.height.length;
   if (n < 3) throw new Error(`detectSwing: need at least 3 detected frames, got ${n}`);
+  const [start, end] = longestUncutRun(samples);
+  if (start === 0 && end === n - 1) return detectSwingInRun(samples);
+  const slice = (v: number[]) => v.slice(start, end + 1);
+  const e = detectSwingInRun({ height: slice(samples.height), x: slice(samples.x), scale: slice(samples.scale) });
+  return {
+    address: e.address + start, top: e.top + start, impact: e.impact + start, finish: e.finish + start,
+    followThroughPeak: e.followThroughPeak + start, addressFound: e.addressFound,
+  };
+}
+
+function detectSwingInRun(samples: SwingSamples): SwingEvents {
+  const n = samples.height.length;
+  if (n < 3) throw new Error(`detectSwing: need at least 3 frames between cuts, got ${n}`);
   const s = smooth3(samples.height);
   const range = percentile(s, 0.95) - percentile(s, 0.05);
   const tolerance = PROMINENCE * range;
