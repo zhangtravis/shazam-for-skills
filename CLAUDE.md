@@ -71,6 +71,13 @@ Never duplicate content between these. Link instead. The previous repo's handoff
 - **Adding a real-clip test assertion beats adding a synthetic one.** Synthetic tests cannot
   catch a change that is only wrong on real, noisy data. See `docs/ARCHITECTURE.md` § Testing.
 - **Do not edit an issue assigned to the other human**, or their in-flight `STATE.md` rows.
+- **Deploy the hosted backend only with `npm run deploy-hosted --workspace scripts`.** It builds
+  from a clean worktree of `origin/main`; a deploy from this checkout can ship the other
+  session's uncommitted work. Check `npm run usage-report --workspace scripts` after, and
+  `docs/DEPLOYMENT.md` § Cost and growth before adding anything that reads landmarks, serves
+  images or writes Storage.
+- **Never delete production data with hand-written SQL rules.** Use `npm run prune-storage
+  --workspace scripts`; an ad hoc rule deleted live reference stills on 2026-09-15.
 - **Never commit a conflict marker.** If you see `<<<<<<<` in a tracked file, resolve it. This
   happened four times in the previous repo. `scripts/checkState.ts` catches them, but with CI
   off nothing runs it for you: `npm run check-state --workspace scripts` before you push.

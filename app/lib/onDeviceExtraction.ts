@@ -14,7 +14,7 @@
 // same kind of drift-prone assertion the 2026-08-24 SESSION-NOTES entry
 // describes going stale once already. Nothing enforces the app and server
 // staying in sync beyond that test passing.
-import { analyzeAttempt, type AttemptAnalysis, type FrameLandmarks, type InvalidAttempt, type LateralityConfig, type Phase, type Phases, type SkillDefinition } from 'pipeline';
+import { analyzeAttempt, quantizeLandmarks, type AttemptAnalysis, type FrameLandmarks, type InvalidAttempt, type LateralityConfig, type Phase, type Phases, type SkillDefinition } from 'pipeline';
 import PoseExtractor from '../modules/pose-extractor/src/PoseExtractorModule';
 import type { ReferenceBand } from './api';
 
@@ -58,9 +58,12 @@ export async function analyzeOnDevice(
   }
   const fps = await PoseExtractor.probeFps(videoUri);
   const json = await extractWithProgress(videoUri, modelPath, fps, onProgress);
-  const parsed = JSON.parse(json) as { results: FrameLandmarks[] };
-  const analysis = analyzeAttempt(parsed.results, referenceBand.metrics, laterality, skill);
-  return { frames: parsed.results, analysis };
+  // Quantized before anything reads it, so this analysis, the upload and the
+  // server's re-derivation all see the same numbers - and the submit body is
+  // about half the size (pipeline/src/quantize.ts).
+  const frames = quantizeLandmarks((JSON.parse(json) as { results: FrameLandmarks[] }).results);
+  const analysis = analyzeAttempt(frames, referenceBand.metrics, laterality, skill);
+  return { frames, analysis };
 }
 
 /** `PoseExtractor.extract`, with its `onExtractProgress` events forwarded to

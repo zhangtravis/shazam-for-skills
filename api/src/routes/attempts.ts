@@ -1,7 +1,7 @@
 import { referencePresentation } from 'skill-registry';
 import type { FastifyInstance } from 'fastify';
 import { SupabaseStore, QueueStore, RENDERED_FRAMES_BUCKET, videoClipPath, renderedFramePath, type AttemptEvaluationRow, type PoseExtractionSummary, type VideoClipRow } from 'supabase-client';
-import { analyzeAttempt, type FrameLandmarks, type LateralityConfig, type Phase, type Phases } from 'pipeline';
+import { analyzeAttempt, quantizeLandmarks, type FrameLandmarks, type LateralityConfig, type Phase, type Phases } from 'pipeline';
 import { loadSkill, listSkillIds } from 'skill-registry';
 import { stillUrlsFor, stillUrlsForMany } from '../media.js';
 
@@ -215,8 +215,11 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
       if (options.hosted && ['analyzing', 'complete'].includes(clip.processing_status ?? '')) {
         return sendStoredSubmission();
       }
-      const { skill, landmarks } = req.body;
-      if (!skill || !Array.isArray(landmarks)) return reply.code(400).send({ error: 'missing skill or landmarks' });
+      const { skill } = req.body;
+      if (!skill || !Array.isArray(req.body.landmarks)) return reply.code(400).send({ error: 'missing skill or landmarks' });
+      // Analyze exactly what gets stored, and what the app analyzed on-device
+      // (app/lib/onDeviceExtraction.ts quantizes too).
+      const landmarks = quantizeLandmarks(req.body.landmarks);
       if (skill !== clip.skill) return reply.code(400).send({ error: 'skill does not match attempt' });
       if (!listSkillIds().includes(skill)) return reply.code(400).send({ error: 'unknown skill' });
 

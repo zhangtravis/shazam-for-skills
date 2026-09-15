@@ -1,0 +1,78 @@
+// What is in Supabase Storage, and which of it any request can still reach.
+// Shared by the usage report (supabaseUsage.ts) and the pruner
+// (pruneStorage.ts), so the two can never disagree about what is dead.
+//
+// Reachability is derived from the same functions api/ signs with -
+// `renderedFramePath` and `referencePresentation` - never re-described in
+// SQL. A hand-written SQL rule once treated the reviewed tennis-forehand
+// stills (`<extractionId>-review-v1/`) as orphans and deleted them from
+// production (2026-09-15).
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Phases } from 'pipeline';
+import { referencePresentation } from 'skill-registry';
+import { RENDERED_FRAMES_BUCKET, VIDEO_CLIPS_BUCKET, renderedFramePath } from 'supabase-client';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** Read-only SQL through the Management API (`supabase db query --linked`),
+ * the access scripts/hostingMigrations.ts already uses. */
+export function queryLinked<T>(sql: string): T[] {
+  const output = execFileSync('supabase', ['db', 'query', '--linked', '--output-format', 'json', sql], { cwd: ROOT, encoding: 'utf8' });
+  return (JSON.parse(output) as { rows: T[] }).rows;
+}
+
+export interface StorageInventory {
+  stills: Array<{ name: string; bytes: number }>;
+  videos: Array<{ name: string; bytes: number; hasClipRow: boolean }>;
+  /** The newest extraction of every clip - the only one api/ ever serves. */
+  servedExtractions: Array<{ id: string; skill: string; keyFrames: Phases | null }>;
+}
+
+const INVENTORY_SQL = `
+select json_build_object(
+  'stills', coalesce((select json_agg(json_build_object('name', name, 'bytes', (metadata->>'size')::bigint))
+    from storage.objects where bucket_id = '${RENDERED_FRAMES_BUCKET}'), '[]'::json),
+  'videos', coalesce((select json_agg(json_build_object('name', o.name, 'bytes', (o.metadata->>'size')::bigint,
+      'hasClipRow', exists (select 1 from public.video_clips c where c.storage_path = o.name)))
+    from storage.objects o where o.bucket_id = '${VIDEO_CLIPS_BUCKET}'), '[]'::json),
+  'servedExtractions', coalesce((select json_agg(json_build_object('id', e.id, 'skill', c.skill, 'keyFrames', e.key_frames))
+    from (select distinct on (clip_id) id, clip_id, key_frames from public.pose_extractions order by clip_id, created_at desc) e
+    join public.video_clips c on c.id = e.clip_id), '[]'::json)
+) as inventory`;
+
+export function loadStorageInventory(): StorageInventory {
+  const inventory = queryLinked<{ inventory: StorageInventory }>(INVENTORY_SQL)[0]!.inventory;
+  return {
+    ...inventory,
+    stills: inventory.stills.map((still) => ({ ...still, bytes: Number(still.bytes) })),
+    videos: inventory.videos.map((video) => ({ ...video, bytes: Number(video.bytes) })),
+  };
+}
+
+/** Every still path api/ can sign, built exactly as api/src/routes/attempts.ts builds them. */
+export function servedStillPaths(servedExtractions: StorageInventory['servedExtractions']): Set<string> {
+  const paths = new Set<string>();
+  for (const { id, skill, keyFrames } of servedExtractions) {
+    const { renderId, phases } = referencePresentation(id, keyFrames ?? {});
+    for (const phase of Object.keys(phases)) paths.add(renderedFramePath(skill, renderId, phase));
+  }
+  return paths;
+}
+
+export interface DeadObjects {
+  /** Stills at a path api/ will never sign: a superseded extraction, a
+   * replaced review render, a retired format, a deleted row. */
+  stills: Array<{ name: string; bytes: number }>;
+  /** Videos no video_clips row points at. */
+  videos: Array<{ name: string; bytes: number }>;
+  bytes: number;
+}
+
+export function deadObjects(inventory: StorageInventory): DeadObjects {
+  const served = servedStillPaths(inventory.servedExtractions);
+  const stills = inventory.stills.filter((still) => !served.has(still.name));
+  const videos = inventory.videos.filter((video) => !video.hasClipRow).map(({ name, bytes }) => ({ name, bytes }));
+  return { stills, videos, bytes: [...stills, ...videos].reduce((sum, object) => sum + object.bytes, 0) };
+}

@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { FrameLandmarks, Landmark, Phase, Phases, Side, ToleranceProfile, ContractMetrics, DiffResult } from 'pipeline';
+import { quantizeLandmarks, type FrameLandmarks, type Landmark, type Phase, type Phases, type Side, type ToleranceProfile, type ContractMetrics, type DiffResult } from 'pipeline';
 import type { CoachOutput } from 'coach';
 import type { AttemptEvaluationRow, ClipRole, ClipSource, DtwConfidence, ExtractionSource, GenerationMetadata, PoseExtractionRow, ProcessingStatus, ReferenceBandRow, SkillId, VideoClipRow } from './types';
 import { RENDERED_FRAMES_BUCKET, renderedFramePath } from './paths';
@@ -164,7 +164,7 @@ export class SupabaseStore {
   async submitExtractionAndEnqueue(input: Parameters<SupabaseStore['createPoseExtraction']>[0]): Promise<PoseExtractionSummary> {
     if (!this.userId) throw new Error('submitExtractionAndEnqueue requires a user-scoped store');
     const { data, error } = await this.client
-      .rpc('submit_extraction_and_enqueue', { owner_id: this.userId, payload: input })
+      .rpc('submit_extraction_and_enqueue', { owner_id: this.userId, payload: { ...input, landmarks: quantizeLandmarks(input.landmarks) } })
       .select(POSE_EXTRACTION_SUMMARY_COLUMNS);
     if (error) throw new Error(`submitExtractionAndEnqueue: ${error.message}`);
     // A function returning one composite row comes back as an object, not an
@@ -296,8 +296,11 @@ export class SupabaseStore {
       const clip = await this.getVideoClipById(input.clipId);
       if (!clip || clip.user_id !== this.userId) throw new Error('Attempt not found');
     }
-    // The caller already holds the landmarks it is writing; returning them
+    // Quantized here as well as at every entry point: whatever a caller
+    // passes, no row stores float noise (see pipeline/src/quantize.ts). And
+    // the caller already holds the landmarks it is writing; returning them
     // would download the same megabytes it just uploaded.
+    const landmarks = quantizeLandmarks(input.landmarks);
     const { data, error } = await this.client
       .from('pose_extractions')
       .insert({
@@ -308,14 +311,14 @@ export class SupabaseStore {
         side_corrected: input.sideCorrected ?? false,
         key_frames: input.keyFrames,
         features: input.features,
-        landmarks: input.landmarks,
+        landmarks,
         dtw_confidence: input.dtwConfidence ?? null,
         extraction_source: input.extractionSource ?? null,
       })
       .select(POSE_EXTRACTION_SUMMARY_COLUMNS)
       .single();
     if (error) throw new Error(`createPoseExtraction: ${error.message}`);
-    this.config.landmarksCache?.set((data as unknown as PoseExtractionSummary).id, input.landmarks);
+    this.config.landmarksCache?.set((data as unknown as PoseExtractionSummary).id, landmarks);
     return data as unknown as PoseExtractionSummary;
   }
 
@@ -467,7 +470,7 @@ export class SupabaseStore {
   async updatePoseExtractionAnalysis(
     id: string,
     analysis: { keyFrames: Phases; features: ContractMetrics; shootingSide: Side; fps: number; canonicalYawDegrees: number },
-  ): Promise<PoseExtractionRow> {
+  ): Promise<PoseExtractionSummary> {
     const { data, error } = await this.client
       .from('pose_extractions')
       .update({
@@ -478,10 +481,10 @@ export class SupabaseStore {
         canonical_yaw_degrees: analysis.canonicalYawDegrees,
       })
       .eq('id', id)
-      .select()
+      .select(POSE_EXTRACTION_SUMMARY_COLUMNS)
       .single();
     if (error) throw new Error(`updatePoseExtractionAnalysis(${id}): ${error.message}`);
-    return data;
+    return data as unknown as PoseExtractionSummary;
   }
 
   async getPoseExtractionById(id: string): Promise<PoseExtractionRow | null> {
@@ -721,6 +724,19 @@ export class SupabaseStore {
   async deleteObject(bucket: string, path: string): Promise<void> {
     const { error } = await this.client.storage.from(bucket).remove([path]);
     if (error) throw new Error(`deleteObject(${bucket}/${path}): ${error.message}`);
+  }
+
+  /** Removes many objects, 100 per Storage request. Returns how many Storage
+   * reported removed. Deciding WHAT is safe to remove is the caller's job -
+   * see scripts/storageInventory.ts. */
+  async deleteObjects(bucket: string, paths: string[]): Promise<number> {
+    let removed = 0;
+    for (let i = 0; i < paths.length; i += 100) {
+      const { data, error } = await this.client.storage.from(bucket).remove(paths.slice(i, i + 100));
+      if (error) throw new Error(`deleteObjects(${bucket}, ${paths.length} paths): ${error.message}`);
+      removed += data?.length ?? 0;
+    }
+    return removed;
   }
 
   /**

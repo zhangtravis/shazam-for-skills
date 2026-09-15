@@ -4,7 +4,7 @@
 // doc comment). Used by both scripts/pythonExtraction.ts and
 // scripts/iosExtraction.ts so the two production entrypoints can't drift on
 // how they read it.
-import type { FrameLandmarks } from 'pipeline';
+import { quantizeLandmarks, type FrameLandmarks } from 'pipeline';
 
 export interface ParsedExtractionOutput {
   frames: FrameLandmarks[];
@@ -42,5 +42,7 @@ export function parseExtractionOutputJson(json: string): ParsedExtractionOutput 
     world: r.world as FrameLandmarks['world'],
   }));
 
-  return { frames, width: raw.width, height: raw.height, fps: raw.fps, frameCount: raw.frameCount };
+  // Quantized at the read, like the app does after on-device extraction, so a
+  // reference clip is analyzed on exactly the landmarks that get stored.
+  return { frames: quantizeLandmarks(frames), width: raw.width, height: raw.height, fps: raw.fps, frameCount: raw.frameCount };
 }

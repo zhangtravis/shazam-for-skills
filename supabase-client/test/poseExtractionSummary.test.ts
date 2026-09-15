@@ -114,14 +114,36 @@ describe('summary reads', () => {
 
   it('submitExtractionAndEnqueue projects the RPC result, so the upload is not echoed back', async () => {
     const selects: string[] = [];
-    const client = { rpc: vi.fn(() => ({ select: vi.fn(async (columns: string) => { selects.push(columns); return { data: { id: 'extraction-1' }, error: null }; }) })) };
+    const client = { rpc: vi.fn((_name: string, _args: unknown) => ({ select: vi.fn(async (columns: string) => { selects.push(columns); return { data: { id: 'extraction-1' }, error: null }; }) })) };
     const store = storeWith(client, undefined, '00000000-0000-0000-0000-000000000001');
 
-    await store.submitExtractionAndEnqueue({ clipId: 'c', fps: 30, canonicalYawDegrees: 0, shootingSide: 'right', keyFrames: {}, features: {} as never, landmarks: [] });
+    await store.submitExtractionAndEnqueue({ clipId: 'c', fps: 30, canonicalYawDegrees: 0, shootingSide: 'right', keyFrames: {}, features: {} as never, landmarks: [NOISY_FRAME] });
 
     expect(selects).toEqual([POSE_EXTRACTION_SUMMARY_COLUMNS]);
+    expect((client.rpc.mock.calls[0]![1] as { payload: { landmarks: unknown } }).payload.landmarks).toEqual([QUANTIZED_FRAME]);
+  });
+
+  // The store is the last line: no caller can put float noise into a row.
+  it('createPoseExtraction stores quantized landmarks and caches the same', async () => {
+    const inserted: Array<{ landmarks: unknown }> = [];
+    const builder = {
+      insert: vi.fn((row: { landmarks: unknown }) => { inserted.push(row); return builder; }),
+      select: vi.fn(() => builder),
+      single: vi.fn(async () => ({ data: { id: 'extraction-1' }, error: null })),
+    };
+    const cache = memoryCache();
+
+    await storeWith({ from: vi.fn(() => builder) }, cache).createPoseExtraction({
+      clipId: 'c', fps: 30, canonicalYawDegrees: 0, shootingSide: 'right', keyFrames: {}, features: {} as never, landmarks: [NOISY_FRAME],
+    });
+
+    expect(inserted[0]!.landmarks).toEqual([QUANTIZED_FRAME]);
+    expect(cache.get('extraction-1')).toEqual([QUANTIZED_FRAME]);
   });
 });
+
+const NOISY_FRAME = { frameIdx: 0, timestampMs: 0, detected: true, image: [[0.4761158525943756, 0.31249, 0, 1]], world: [[0.123456789, 0, 0]] } as never;
+const QUANTIZED_FRAME = { frameIdx: 0, timestampMs: 0, detected: true, image: [[0.4761, 0.3125, 0, 1]], world: [[0.1235, 0, 0]] };
 
 function memoryCache() {
   const map = new Map<string, unknown>();

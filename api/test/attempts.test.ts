@@ -229,6 +229,28 @@ describe('POST /v1/attempts/:id/submit-extraction', () => {
     expect(queue.send).toHaveBeenCalledWith('evaluate_jobs', { extractionId: 'extraction-1', clipId: 'clip-1', skill: 'basketball-free-throw' });
   });
 
+  // Whatever precision a client sends, the server analyzes and stores the
+  // same 4-decimal landmarks the app analyzed (pipeline/src/quantize.ts).
+  it('analyzes and persists quantized landmarks, never the float noise a client sent', async () => {
+    vi.mocked(analyzeAttempt).mockReturnValue({
+      valid: true, side: 'right', fps: 30, phases: { setup: 0 }, features: [], metrics: {} as never, canonicalYawDegrees: 0, diffs: {} as never,
+    });
+    const store = makeStore({
+      getVideoClipById: vi.fn().mockResolvedValue(makeClip()),
+      getReferenceBand: vi.fn().mockResolvedValue({ id: 'band-1', skill: 'basketball-free-throw', metrics: {}, source_extraction_ids: [], updated_at: '' }),
+    });
+
+    const res = await buildServer(store, makeQueue()).inject({
+      method: 'POST', url: '/v1/attempts/clip-1/submit-extraction', payload: { skill: 'basketball-free-throw', landmarks: [realisticFrame(0)] },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const analyzed = vi.mocked(analyzeAttempt).mock.calls.at(-1)![0];
+    expect(analyzed[0]!.image![0]).toEqual([0.5321, 0.4188, -0.2935, 0.9877]);
+    expect(analyzed[0]!.world![0]).toEqual([0.1235, -0.3457, 0.2346]);
+    expect(vi.mocked(store.createPoseExtraction).mock.calls[0]![0].landmarks).toEqual(analyzed);
+  });
+
   it('mints a signed upload URL for each of the 4 phases so the app can PUT its on-device stills', async () => {
     vi.mocked(analyzeAttempt).mockReturnValue({
       valid: true, side: 'right', fps: 24, phases: { setup: 0, dip: 1, release: 2, followThrough: 3 },

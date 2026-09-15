@@ -84,6 +84,54 @@ live verification. The existing `rlsIsolation.test.ts` performs live mutations;
 run it separately only against the intended project. Repository-wide scripts
 checking currently also encounters pre-existing errors in `verifyRotationHandling.ts`.
 
+## Routine deploys
+
+Once the project is set up (§ Deployment sequence), every later deploy is one
+command, run after pushing:
+
+```sh
+npm run deploy-hosted --workspace scripts             # prints the plan
+npm run deploy-hosted --workspace scripts -- --apply  # runs it
+```
+
+It deploys `origin/main` from a fresh git worktree - never this checkout, whose
+working tree can hold another session's uncommitted edits - after running the
+gates, the edge build and the Deno runtime check there. Then it applies hosting
+migrations, deploys both functions, runs `hostedAcceptance.ts` against
+production, and prints the usage report. Any failing step stops it.
+
+## Cost and growth
+
+The 2026-09 "Egress Exceeded" notice came from leaks that had been visible in the
+database for weeks: stills re-downloaded on every poll, ~4,000 full landmark-row
+reads, 562 MB of storage no request could reach, and a cron log on course for
+~550 MB a year. What now keeps each from coming back:
+
+| Leak | Guard |
+|---|---|
+| Full `pose_extractions` rows (landmarks) returned to a caller | `supabase-client/test/egressGuards.test.ts` fails on any unprojected read |
+| Supabase queried outside the store, where those guards do not reach | `scripts/test/supabaseAccessBoundary.test.ts` |
+| Images re-downloaded because signed URLs change every response | `app/test/remoteImages.test.ts` requires `stillSource` (cache key = path + version) |
+| Landmarks stored as float noise (~3x the needed size) | `pipeline/src/quantize.ts`, applied in the app, `api/` and the store |
+| Storage no request can reach | `npm run prune-storage --workspace scripts` (dry run by default) |
+| Unbounded `cron.job_run_details` | hourly `purge-cron-run-details` (migration `20260915120000`) |
+
+Check the budgets after any deploy and before sharing a build widely:
+
+```sh
+npm run usage-report --workspace scripts
+```
+
+It is read-only, uses the linked project, and exits 1 when a budget (set at 70%
+of the free-plan quotas, plus zero unreachable storage) is exceeded. Egress is
+not visible from SQL: read Organization -> Usage in the dashboard.
+
+**Pruning.** Never delete Storage objects with hand-written SQL rules. On
+2026-09-15 one compared still folder names to extraction ids, did not know about
+`referencePresentation`'s `-review-v1` folders, and deleted tennis-forehand's
+reviewed reference stills. `prune-storage` derives reachability from the same
+functions `api/` signs with, and re-checks every served still after deleting.
+
 ## Deployment sequence
 
 1. Confirm the account and project, then link:

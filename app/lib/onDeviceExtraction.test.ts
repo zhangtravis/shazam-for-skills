@@ -63,6 +63,20 @@ describe('analyzeOnDevice', () => {
     );
   });
 
+  // The server re-derives from what it receives and stores it; analyzing the
+  // same quantized numbers here keeps phone and server in agreement.
+  it('quantizes the landmarks before analyzing and returning them', async () => {
+    vi.mocked(PoseExtractor.extract).mockResolvedValue(JSON.stringify({
+      results: [{ frameIdx: 0, timestampMs: 0, detected: true, image: [[0.4761158525943756, 0.3124930262565613, -0.24232466518878937, 0.9994003772735596]], world: [[0.123456789, -0.987654321, 0.5]] }],
+    }));
+    const quantized = [{ frameIdx: 0, timestampMs: 0, detected: true, image: [[0.4761, 0.3125, -0.2423, 0.9994]], world: [[0.1235, -0.9877, 0.5]] }];
+
+    const result = await analyzeOnDevice('file:///swing.mov', BAND, LATERALITY, GOLF_DEFINITION);
+
+    expect(result.frames).toEqual(quantized);
+    expect(vi.mocked(analyzeAttempt).mock.calls[0]![0]).toEqual(quantized);
+  });
+
   // Belt and braces on top of the required parameter: the type stops a call
   // site omitting it, this stops a SERVER that doesn't serve `definition`
   // from putting golf back on basketball's defaults without anyone noticing.
