@@ -4,6 +4,9 @@
 //   npm run deploy-hosted --workspace scripts             # show the plan
 //   npm run deploy-hosted --workspace scripts -- --apply  # run it
 //
+// Add `--allow-reference-drift` only to deploy on purpose while stored
+// reference phases disagree with the code (see the reference-phase gate).
+//
 // `supabase functions deploy` bundles whatever files are on disk. Two agent
 // sessions share this checkout, so a deploy from it can ship someone's
 // uncommitted work - on 2026-09-14 the working tree held another session's
@@ -26,10 +29,12 @@ export interface DeployStep {
   env?: Record<string, string>;
   /** Touches production. */
   production?: boolean;
+  /** Prints its result without stopping the deploy. */
+  reportOnly?: boolean;
 }
 
-export function deployPlan(options: { sha: string; worktree: string; projectRef: string }): DeployStep[] {
-  const { sha, worktree, projectRef } = options;
+export function deployPlan(options: { sha: string; worktree: string; projectRef: string; allowReferenceDrift?: boolean }): DeployStep[] {
+  const { sha, worktree, projectRef, allowReferenceDrift = false } = options;
   const apiUrl = `https://${projectRef}.supabase.co/functions/v1/api`;
   return [
     { label: 'create a clean worktree of the pushed commit', command: 'git', args: ['worktree', 'add', '--detach', worktree, sha], where: 'checkout' },
@@ -41,12 +46,21 @@ export function deployPlan(options: { sha: string; worktree: string; projectRef:
     { label: 'gate: STATE.md checks', command: 'npm', args: ['run', 'check-state', '--workspace', 'scripts'], where: 'worktree' },
     { label: 'build edge bundles', command: 'npm', args: ['run', 'build-edge', '--workspace', 'scripts'], where: 'worktree' },
     { label: 'verify bundles in Deno', command: 'npx', args: ['--yes', 'deno', 'run', '--no-config', '--allow-env', '--allow-read', 'scripts/edge/verifyRuntime.ts'], where: 'worktree' },
+    // The api re-derives every attempt's phases with the code being deployed
+    // and diffs them against bands built from STORED reference phases. If
+    // this code moves those phases, deploying it before re-analysis scores
+    // live attempts against the wrong instrument - which happened 2026-09-15.
+    {
+      label: allowReferenceDrift ? 'reference phases vs this code (report only: --allow-reference-drift)' : 'gate: stored reference phases match this code',
+      command: 'npm', args: ['run', 'verify-reference-phases', '--workspace', 'scripts', '--', '--fail-on-drift'], where: 'worktree',
+      reportOnly: allowReferenceDrift,
+    },
     { label: 'apply hosting migrations', command: 'node', args: ['--import', 'tsx', 'scripts/hostingMigrations.ts', '--apply'], where: 'worktree', production: true },
     { label: 'deploy api and coach-worker', command: 'supabase', args: ['functions', 'deploy', 'api', 'coach-worker', '--project-ref', projectRef, '--use-api'], where: 'worktree', production: true },
     { label: 'end-to-end acceptance against production', command: 'node', args: ['--import', 'tsx', 'scripts/hostedAcceptance.ts'], where: 'worktree', env: { HOSTED_API_URL: apiUrl }, production: true },
     // Report only: a budget can be over for reasons this deploy cannot fix
     // (rows written before a fix), so it informs rather than fails.
-    { label: 'usage budgets (report only)', command: 'node', args: ['--import', 'tsx', 'scripts/supabaseUsage.ts'], where: 'worktree' },
+    { label: 'usage budgets (report only)', command: 'node', args: ['--import', 'tsx', 'scripts/supabaseUsage.ts'], where: 'worktree', reportOnly: true },
   ];
 }
 
@@ -66,7 +80,7 @@ async function main(): Promise<void> {
   execFileSync('git', ['fetch', 'origin', 'main'], { cwd: checkout, stdio: 'inherit' });
   const sha = execFileSync('git', ['rev-parse', 'origin/main'], { cwd: checkout, encoding: 'utf8' }).trim();
   const worktree = path.join(os.tmpdir(), `shazam-deploy-${sha.slice(0, 7)}`);
-  const plan = deployPlan({ sha, worktree, projectRef });
+  const plan = deployPlan({ sha, worktree, projectRef, allowReferenceDrift: process.argv.includes('--allow-reference-drift') });
 
   console.log(`Deploying origin/main ${sha.slice(0, 7)} to project ${projectRef}:`);
   plan.forEach((step, i) => console.log(`  ${String(i + 1).padStart(2)}. ${step.production ? '[production] ' : ''}${step.label}`));
@@ -78,10 +92,12 @@ async function main(): Promise<void> {
   const [createWorktree, ...inWorktree] = plan;
   run(createWorktree!, checkout);
   try {
-    // The Supabase link lives in the gitignored supabase/.temp; the migration
-    // runner and usage report need it inside the worktree.
+    // Both are gitignored: the Supabase link (migrations, usage report) and
+    // scripts/.env (the reference-phase gate reads stored landmarks). The
+    // worktree, and these copies, are removed below.
     fs.cpSync(path.join(checkout, 'supabase/.temp'), path.join(worktree, 'supabase/.temp'), { recursive: true });
-    for (const step of inWorktree) run(step, worktree, step.label.startsWith('usage budgets'));
+    fs.copyFileSync(path.join(checkout, 'scripts/.env'), path.join(worktree, 'scripts/.env'));
+    for (const step of inWorktree) run(step, worktree, step.reportOnly);
     console.log(`\nDeployed ${sha.slice(0, 7)}.`);
   } finally {
     execFileSync('git', ['worktree', 'remove', '--force', worktree], { cwd: checkout, stdio: 'inherit' });

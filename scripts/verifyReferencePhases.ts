@@ -93,7 +93,15 @@ async function main() {
   }
 
   console.log(`\n${drifted}/${total} reference extraction(s) recompute to different phases than are stored.`);
-  console.log('Drift is a report, not an error - this script exits 0 either way. See the header comment.');
+  // `--fail-on-drift` is the deploy gate (scripts/deployHosted.ts): shipping
+  // phase-detection code whose reference bands were built from different
+  // phases scores every live attempt against the wrong instrument.
+  if (process.argv.includes('--fail-on-drift') && drifted > 0) {
+    console.error('Drift found: run `reanalyze-references --apply` and `rebuild-band` per skill before deploying this code.');
+    return 1;
+  }
+  console.log('Drift is a report, not an error - exits 0 unless --fail-on-drift. See the header comment.');
+  return 0;
 }
 
-main().then(() => process.exit(0)).catch((e) => { console.error(e); process.exit(1); });
+main().then((code) => process.exit(code)).catch((e) => { console.error(e); process.exit(1); });

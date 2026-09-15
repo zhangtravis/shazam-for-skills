@@ -7,6 +7,62 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-15 — Richard (agent): Supabase guardrails - leaks now fail tests; landmarks stored 3x smaller; one-command deploys
+
+**What changed:**
+
+- **Landmarks are quantized to 4 decimals everywhere they enter** (`pipeline/src/quantize.ts`):
+  the app right after on-device extraction, `api/` before it re-derives, `SupabaseStore` before
+  any write, and `scripts/extractionOutputJson.ts` for reference ingest. MediaPipe produces 32-bit
+  floats that were stored as 17-digit doubles. Measured on all 29 real-clip fixtures: JSON -54%,
+  stored JSONB -68%, zero changes to phases, side, validity or 73 real in-band verdicts (max metric
+  change 0.037); 3 decimals moved phase frames on 4 clips, so 4 is the floor. `pose_extractions`
+  was 72 of the 92 MB database, about 550 attempts from the free quota. **Proven in production:**
+  a raw 686 KB submit stored as 302 KB JSON / 118 KB on disk, 4 decimals max. Existing rows are
+  not rewritten (landmarks are immutable by design; the disk landmark cache relies on that).
+- **Guards that fail the test suite instead of the bill:** `supabase-client/test/egressGuards.test.ts`
+  (every `pose_extractions` query must project explicitly - it caught a live one:
+  `updatePoseExtractionAnalysis` returned full landmarks on every reanalysis write, fixed),
+  `scripts/test/supabaseAccessBoundary.test.ts` (Supabase clients only inside `supabase-client`,
+  RLS audit tools allowlisted), `app/test/remoteImages.test.ts` (remote stills must use
+  `stillSource`). Each was checked by reintroducing the bug and watching it fail.
+- **`npm run usage-report --workspace scripts`**: read-only budgets (database, storage, unreachable
+  stills, orphan videos, attempt videos, cron log, landmark bytes of the newest attempts), exits 1
+  when over. **`npm run prune-storage`**: dry run by default, reachability computed with the same
+  `renderedFramePath` + `referencePresentation` the API signs with, re-checks served stills after
+  deleting. **`npm run deploy-hosted -- --apply`**: deploys `origin/main` from a fresh worktree,
+  gates first, then migrations, functions, acceptance, usage report. All three in
+  `docs/DEPLOYMENT.md` § Routine deploys / § Cost and growth; two short rules added to `CLAUDE.md`.
+
+**What this means for you (Travis especially):** **I deleted your 4 `-review-v1` tennis-forehand
+reference stills from production during the earlier cleanup and have restored them.** My
+hand-written orphan rule compared still folders to extraction ids and did not know about
+`referencePresentation`'s suffixed folders. Restored with `download-references` + `render-frames
+tennis-forehand`; `verify-reference-stills` → OK 4/4 for all four skills. That incident is why
+`prune-storage` exists and why `CLAUDE.md` now forbids ad hoc deletion rules. The pre-review
+forehand stills (4, 0.4 MB) are pruned. Deploy with `deploy-hosted` from now on. If you add a
+render-id scheme like `-review-v1`, `servedStillPaths` picks it up automatically as long as it
+goes through `referencePresentation`. **⚠ My deploys shipped the key-event detectors to production before re-analysis.**
+`deploy-hosted` (and this morning's `7e17d79` deploy) deploy all of `origin/main`, which includes
+the detector commits the entry below says were "not re-analysed or deployed yet". Dry run against
+the deployed code: 24/24 reference extractions re-derive to different phases, so live attempts are
+measured with new phases against bands built from old ones. Not fixed here - which clips stay in
+each band is a curation decision (see the entry below); STATE.md § Blocked has the numbers. To stop
+it recurring, `deploy-hosted` now runs `verify-reference-phases --fail-on-drift` before touching
+production (verified: exits 1 on today's 24/24 drift) - **so the next deploy is blocked until the
+references are re-analysed and bands rebuilt**, unless `--allow-reference-drift` is passed.
+**Open risk, not fixed:** anonymous sign-ins are made by
+the edge function, so Supabase Auth's per-IP anonymous rate limit (30/hour by default) likely
+sees one shared IP for every install - it could 429 new installs on a busy launch day. Not tested
+(testing it means creating 30+ production users); check the Auth rate limits in the dashboard
+before sharing TestFlight widely.
+
+**Verified:** pipeline 363, app 203, scripts 137, supabase-client 54, api 60, workers 21, coach 68,
+skill-registry 42, reference-bands 18; `tsc` clean in every package; `check-state` ok.
+`deploy-hosted --apply` of `8a2b618`: all gates in the worktree, migrations, functions,
+`hostedAcceptance.ts` **16/16** (real Claude coaching), usage report all OK except landmarks per
+attempt (665 KB: the newest 5 rows predate quantization; clears as new attempts land).
+
 ## 2026-09-15 — Richard (agent): key events that match the video for golf, tennis and basketball
 
 **What changed:** Every enabled skill's key events were rendered onto the real video frames
@@ -734,49 +790,3 @@ needing a human, rather than either fixing everything blindly or writing the who
 **What this means for you:** if you're the one sharing the TestFlight link next, do the two
 dashboard checks above first (spend limit, rate limit) - those are the one item on this list that
 is a real, live risk right now and nothing in this session's work protects against it.
-
-## 2026-09-12 — Travis (agent): analyzing progress bar is one real bar, not a loop
-
-**TL;DR:** The "Analyzing your form" bar on the record screen used to loop: a 180px chunk slid
-right and snapped back every 1.5s, forever. Travis asked for a single bar. It is now one
-determinate bar that fills once from 0 to 100%, driven by real progress from the Swift extractor.
-Travis picked real Swift progress over a JavaScript-only estimated fill. Ran alongside the
-reference-stills session below in the same checkout; the two touch no common code.
-
-**What changed:**
-
-- `app/modules/pose-extractor/ios/ExtractionProgress.swift` (new, Foundation-only): turns frames
-  decoded into a whole percent, one report per percent, capped at 99% until decoding really ends.
-  The denominator is the container's duration x nominal frame rate - an estimate, which is why the
-  cap exists (an underestimate would otherwise show 100% while still decoding).
-- `PoseExtractionHarness.extract` takes an optional `onProgress`, calls it from the decode loop and
-  with exactly 1 at the end. Optional, so `mac-reference-harness` calls it unchanged.
-- `PoseExtractorModule.swift` registers and sends `onExtractProgress { videoPath, fraction }`.
-- `app/lib/onDeviceExtraction.ts`: `analyzeOnDevice` takes an optional `onProgress`, listens only
-  for its own `videoPath`, always removes the listener (including on failure), and
-  `console.warn`s if a build sent zero events.
-- `app/app/index.tsx`: one `progressbar` for both stages; the label shows the percent
-  ("Analyzing your form… 42%"). The looping `Animated` code is gone.
-- `mac-reference-harness/project.yml` lists the new shared file.
-
-**Verified:**
-
-- `npm test --workspace app` → 177 passed (new: progress forwarding, listener cleanup, stale-build
-  warning, single bar fills to 42%, a retry starts back at 0%, and the Swift tests via `swiftc`).
-- `swiftc` standalone run of `tests/extraction-progress/main.swift` → "all passed" (7 checks).
-- `mac-reference-harness`: `xcodegen generate && pod install`, then `xcodebuild ... -sdk
-  iphonesimulator build` → `BUILD SUCCEEDED`, so the shared harness change compiles.
-- `npx tsc --noEmit -p app/tsconfig.json` clean; `npm test --workspace pipeline` 270 passed;
-  `check-state` ok.
-
-**NOT verified:** `PoseExtractorModule.swift` itself was not compiled. A local
-`expo prebuild` + `xcodebuild` fails before reaching it (`package 'apple' is using Swift tools
-version 6.2.0 but the installed version is 6.0.0`), which is why builds go through EAS. The
-`Events`/`sendEvent` calls were checked against `expo-modules-core/ios` source
-(`Module.sendEvent(_:_:)`, `Events(_ names: String...)`) and match expo-file-system's
-`[weak self]` pattern. The first EAS build is the real compile check. Not seen on a phone yet.
-
-**What this means for you:** The bar only fills after a **new EAS development build**. On an older
-build it stays empty until analysis finishes, and Metro logs
-`no onExtractProgress events - this native build predates them`. If you regenerate
-`mac-reference-harness`, re-run `pod install` as usual; the new file is already in `project.yml`.

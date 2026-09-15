@@ -19,6 +19,22 @@ describe('deployPlan', () => {
     }
   });
 
+  // Shipping phase-detection code before re-analysing references scores live
+  // attempts against bands built from different phases (2026-09-15).
+  it('refuses to reach production while stored reference phases disagree with the code', () => {
+    const gate = plan[index('stored reference phases match this code')]!;
+    expect(gate.args).toEqual(['run', 'verify-reference-phases', '--workspace', 'scripts', '--', '--fail-on-drift']);
+    expect(gate.reportOnly).toBe(false);
+    expect(index('stored reference phases match this code')).toBeLessThan(plan.findIndex((step) => step.production));
+  });
+
+  it('only reports drift when a deploy explicitly allows it', () => {
+    const allowed = deployPlan({ sha: 'abc1234', worktree: '/tmp/w', projectRef: 'projref', allowReferenceDrift: true });
+    const gate = allowed.find((step) => step.args.includes('verify-reference-phases'))!;
+    expect(gate.reportOnly).toBe(true);
+    expect(gate.label).toContain('--allow-reference-drift');
+  });
+
   it('migrates before deploying functions, and verifies after', () => {
     expect(index('apply hosting migrations')).toBeLessThan(index('deploy api and coach-worker'));
     expect(index('end-to-end acceptance')).toBeGreaterThan(index('deploy api and coach-worker'));

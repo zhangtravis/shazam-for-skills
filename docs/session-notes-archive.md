@@ -3746,3 +3746,51 @@ attempt Richard saw - worth confirming it's actually gone next time he uploads a
 
 Gates run before this push: `npm test --workspace pipeline` (270), `npm test --workspace app`
 (167), `npm run check-state --workspace scripts`.
+
+---
+
+## 2026-09-12 — Travis (agent): analyzing progress bar is one real bar, not a loop
+
+**TL;DR:** The "Analyzing your form" bar on the record screen used to loop: a 180px chunk slid
+right and snapped back every 1.5s, forever. Travis asked for a single bar. It is now one
+determinate bar that fills once from 0 to 100%, driven by real progress from the Swift extractor.
+Travis picked real Swift progress over a JavaScript-only estimated fill. Ran alongside the
+reference-stills session below in the same checkout; the two touch no common code.
+
+**What changed:**
+
+- `app/modules/pose-extractor/ios/ExtractionProgress.swift` (new, Foundation-only): turns frames
+  decoded into a whole percent, one report per percent, capped at 99% until decoding really ends.
+  The denominator is the container's duration x nominal frame rate - an estimate, which is why the
+  cap exists (an underestimate would otherwise show 100% while still decoding).
+- `PoseExtractionHarness.extract` takes an optional `onProgress`, calls it from the decode loop and
+  with exactly 1 at the end. Optional, so `mac-reference-harness` calls it unchanged.
+- `PoseExtractorModule.swift` registers and sends `onExtractProgress { videoPath, fraction }`.
+- `app/lib/onDeviceExtraction.ts`: `analyzeOnDevice` takes an optional `onProgress`, listens only
+  for its own `videoPath`, always removes the listener (including on failure), and
+  `console.warn`s if a build sent zero events.
+- `app/app/index.tsx`: one `progressbar` for both stages; the label shows the percent
+  ("Analyzing your form… 42%"). The looping `Animated` code is gone.
+- `mac-reference-harness/project.yml` lists the new shared file.
+
+**Verified:**
+
+- `npm test --workspace app` → 177 passed (new: progress forwarding, listener cleanup, stale-build
+  warning, single bar fills to 42%, a retry starts back at 0%, and the Swift tests via `swiftc`).
+- `swiftc` standalone run of `tests/extraction-progress/main.swift` → "all passed" (7 checks).
+- `mac-reference-harness`: `xcodegen generate && pod install`, then `xcodebuild ... -sdk
+  iphonesimulator build` → `BUILD SUCCEEDED`, so the shared harness change compiles.
+- `npx tsc --noEmit -p app/tsconfig.json` clean; `npm test --workspace pipeline` 270 passed;
+  `check-state` ok.
+
+**NOT verified:** `PoseExtractorModule.swift` itself was not compiled. A local
+`expo prebuild` + `xcodebuild` fails before reaching it (`package 'apple' is using Swift tools
+version 6.2.0 but the installed version is 6.0.0`), which is why builds go through EAS. The
+`Events`/`sendEvent` calls were checked against `expo-modules-core/ios` source
+(`Module.sendEvent(_:_:)`, `Events(_ names: String...)`) and match expo-file-system's
+`[weak self]` pattern. The first EAS build is the real compile check. Not seen on a phone yet.
+
+**What this means for you:** The bar only fills after a **new EAS development build**. On an older
+build it stays empty until analysis finishes, and Metro logs
+`no onExtractProgress events - this native build predates them`. If you regenerate
+`mac-reference-harness`, re-run `pod install` as usual; the new file is already in `project.yml`.
