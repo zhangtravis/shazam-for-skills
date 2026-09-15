@@ -4,8 +4,8 @@
 //   npm run deploy-hosted --workspace scripts             # show the plan
 //   npm run deploy-hosted --workspace scripts -- --apply  # run it
 //
-// Add `--allow-reference-drift` only to deploy on purpose while stored
-// reference phases disagree with the code (see the reference-phase gate).
+// `--allow-reference-drift <skill,...>` exempts only the named skills from the
+// reference-phase gate, for skills knowingly awaiting re-curation.
 //
 // `supabase functions deploy` bundles whatever files are on disk. Two agent
 // sessions share this checkout, so a deploy from it can ship someone's
@@ -33,8 +33,8 @@ export interface DeployStep {
   reportOnly?: boolean;
 }
 
-export function deployPlan(options: { sha: string; worktree: string; projectRef: string; allowReferenceDrift?: boolean }): DeployStep[] {
-  const { sha, worktree, projectRef, allowReferenceDrift = false } = options;
+export function deployPlan(options: { sha: string; worktree: string; projectRef: string; allowDriftSkills?: string[] }): DeployStep[] {
+  const { sha, worktree, projectRef, allowDriftSkills = [] } = options;
   const apiUrl = `https://${projectRef}.supabase.co/functions/v1/api`;
   return [
     { label: 'create a clean worktree of the pushed commit', command: 'git', args: ['worktree', 'add', '--detach', worktree, sha], where: 'checkout' },
@@ -51,9 +51,10 @@ export function deployPlan(options: { sha: string; worktree: string; projectRef:
     // this code moves those phases, deploying it before re-analysis scores
     // live attempts against the wrong instrument - which happened 2026-09-15.
     {
-      label: allowReferenceDrift ? 'reference phases vs this code (report only: --allow-reference-drift)' : 'gate: stored reference phases match this code',
-      command: 'npm', args: ['run', 'verify-reference-phases', '--workspace', 'scripts', '--', '--fail-on-drift'], where: 'worktree',
-      reportOnly: allowReferenceDrift,
+      label: `gate: stored reference phases match this code${allowDriftSkills.length > 0 ? ` (drift allowed only for ${allowDriftSkills.join(', ')})` : ''}`,
+      command: 'npm',
+      args: ['run', 'verify-reference-phases', '--workspace', 'scripts', '--', '--fail-on-drift', ...(allowDriftSkills.length > 0 ? ['--allow-drift', allowDriftSkills.join(',')] : [])],
+      where: 'worktree',
     },
     { label: 'apply hosting migrations', command: 'node', args: ['--import', 'tsx', 'scripts/hostingMigrations.ts', '--apply'], where: 'worktree', production: true },
     { label: 'deploy api and coach-worker', command: 'supabase', args: ['functions', 'deploy', 'api', 'coach-worker', '--project-ref', projectRef, '--use-api'], where: 'worktree', production: true },
@@ -80,7 +81,9 @@ async function main(): Promise<void> {
   execFileSync('git', ['fetch', 'origin', 'main'], { cwd: checkout, stdio: 'inherit' });
   const sha = execFileSync('git', ['rev-parse', 'origin/main'], { cwd: checkout, encoding: 'utf8' }).trim();
   const worktree = path.join(os.tmpdir(), `shazam-deploy-${sha.slice(0, 7)}`);
-  const plan = deployPlan({ sha, worktree, projectRef, allowReferenceDrift: process.argv.includes('--allow-reference-drift') });
+  const driftFlag = process.argv.indexOf('--allow-reference-drift');
+  const allowDriftSkills = driftFlag === -1 ? [] : (process.argv[driftFlag + 1] ?? '').split(',').filter(Boolean);
+  const plan = deployPlan({ sha, worktree, projectRef, allowDriftSkills });
 
   console.log(`Deploying origin/main ${sha.slice(0, 7)} to project ${projectRef}:`);
   plan.forEach((step, i) => console.log(`  ${String(i + 1).padStart(2)}. ${step.production ? '[production] ' : ''}${step.label}`));

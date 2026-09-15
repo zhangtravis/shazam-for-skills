@@ -101,8 +101,8 @@ continue if stored reference phases disagree with the code being deployed
 (`verify-reference-phases --fail-on-drift`): the api re-derives every attempt
 with that code and diffs it against bands built from the stored phases, so the
 order is always `reanalyze-references --apply`, `rebuild-band`, then deploy.
-`--allow-reference-drift` turns that gate into a report for a deliberate
-exception. Then it applies hosting migrations, deploys both functions, runs
+`--allow-reference-drift <skill,...>` exempts only the named skills - for skills
+knowingly awaiting re-curation - and keeps the gate blocking for the rest. Then it applies hosting migrations, deploys both functions, runs
 `hostedAcceptance.ts` against production, and prints the usage report. Any
 failing step stops it.
 

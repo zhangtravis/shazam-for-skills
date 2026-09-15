@@ -53,9 +53,23 @@ function collapsed(phases: Phases): string[] {
   return [...byFrame.entries()].filter(([, names]) => names.length > 1).map(([f, n]) => `${n.join('==')}@${f}`);
 }
 
+/** `--allow-drift a,b` exempts named skills from `--fail-on-drift`, for a skill
+ * whose references are knowingly awaiting re-curation. Every other skill still
+ * fails. An unknown id is an error, so a typo cannot silently exempt nothing. */
+export function allowedDriftSkills(argv: string[], knownSkills: string[]): Set<string> {
+  const index = argv.indexOf('--allow-drift');
+  if (index === -1) return new Set();
+  const skills = (argv[index + 1] ?? '').split(',').map((skill) => skill.trim()).filter(Boolean);
+  const unknown = skills.filter((skill) => !knownSkills.includes(skill));
+  if (skills.length === 0 || unknown.length > 0) throw new Error(`--allow-drift needs known skill ids; unknown: ${unknown.join(', ') || '(none given)'}`);
+  return new Set(skills);
+}
+
 async function main() {
   const store = new SupabaseStore('service', { landmarksCache: diskLandmarksCache() });
+  const allowDrift = allowedDriftSkills(process.argv, listSkillIds());
   let drifted = 0;
+  let blockingDrift = 0;
   let total = 0;
 
   for (const skillId of listSkillIds()) {
@@ -83,7 +97,10 @@ async function main() {
 
       const moved = movedPhases(phases, r.key_frames);
       const collapses = collapsed(phases);
-      if (moved.length > 0) drifted++;
+      if (moved.length > 0) {
+        drifted++;
+        if (!allowDrift.has(skillId)) blockingDrift++;
+      }
       console.log(
         `  ${String(label).padEnd(32)} ${JSON.stringify(phases)}` +
           (moved.length > 0 ? `\n      drift vs stored: ${moved.join(', ')}` : '') +
@@ -96,7 +113,8 @@ async function main() {
   // `--fail-on-drift` is the deploy gate (scripts/deployHosted.ts): shipping
   // phase-detection code whose reference bands were built from different
   // phases scores every live attempt against the wrong instrument.
-  if (process.argv.includes('--fail-on-drift') && drifted > 0) {
+  if (allowDrift.size > 0) console.log(`Drift allowed for: ${[...allowDrift].join(', ')}; ${blockingDrift} drifted extraction(s) elsewhere.`);
+  if (process.argv.includes('--fail-on-drift') && blockingDrift > 0) {
     console.error('Drift found: run `reanalyze-references --apply` and `rebuild-band` per skill before deploying this code.');
     return 1;
   }
@@ -104,4 +122,6 @@ async function main() {
   return 0;
 }
 
-main().then((code) => process.exit(code)).catch((e) => { console.error(e); process.exit(1); });
+if (process.argv[1] && /verifyReferencePhases\.ts$/.test(process.argv[1])) {
+  main().then((code) => process.exit(code)).catch((e) => { console.error(e); process.exit(1); });
+}

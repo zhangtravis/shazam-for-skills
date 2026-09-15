@@ -24,15 +24,17 @@ describe('deployPlan', () => {
   it('refuses to reach production while stored reference phases disagree with the code', () => {
     const gate = plan[index('stored reference phases match this code')]!;
     expect(gate.args).toEqual(['run', 'verify-reference-phases', '--workspace', 'scripts', '--', '--fail-on-drift']);
-    expect(gate.reportOnly).toBe(false);
+    expect(gate.reportOnly).toBeUndefined();
     expect(index('stored reference phases match this code')).toBeLessThan(plan.findIndex((step) => step.production));
   });
 
-  it('only reports drift when a deploy explicitly allows it', () => {
-    const allowed = deployPlan({ sha: 'abc1234', worktree: '/tmp/w', projectRef: 'projref', allowReferenceDrift: true });
+  // An all-or-nothing override would also wave through new drift in skills
+  // nobody meant to exempt.
+  it('exempts only the named skills, and keeps the gate blocking', () => {
+    const allowed = deployPlan({ sha: 'abc1234', worktree: '/tmp/w', projectRef: 'projref', allowDriftSkills: ['tennis-forehand', 'tennis-backhand-one-handed'] });
     const gate = allowed.find((step) => step.args.includes('verify-reference-phases'))!;
-    expect(gate.reportOnly).toBe(true);
-    expect(gate.label).toContain('--allow-reference-drift');
+    expect(gate.args.slice(-2)).toEqual(['--allow-drift', 'tennis-forehand,tennis-backhand-one-handed']);
+    expect(gate.reportOnly).toBeUndefined();
   });
 
   it('migrates before deploying functions, and verifies after', () => {
