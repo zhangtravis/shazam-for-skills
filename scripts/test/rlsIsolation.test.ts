@@ -97,6 +97,7 @@ const coachOutput: CoachOutput = {
   perPhaseFeedback: { release: { severity: 'good', headline: 'stub', observation: 'stub', whyItMatters: null, correction: null, priorityJoint: null } },
   overallFeedback: 'stub',
   drillNames: [],
+  drillRationale: null,
   progressNote: null,
 };
 

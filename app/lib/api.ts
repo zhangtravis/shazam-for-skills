@@ -278,7 +278,6 @@ export interface StillUrls {
 }
 
 export interface ReferenceMedia {
-  videoUrl: string | null;
   stillUrls: StillUrls | null;
 }
 
@@ -288,7 +287,6 @@ export interface AttemptView {
   status: ProcessingStatus | null;
   error: unknown | null;
   createdAt: string;
-  videoUrl: string | null;
   extraction: ExtractionSummary | null;
   diffs: Record<string, MetricDiff> | null;
   coachOutput: CoachOutput | null;

@@ -71,3 +71,9 @@ dist/
 
 # scripts/landmarksCache.ts - immutable pose landmarks, cached per machine
 /scripts/.cache/
+
+# Expo writes this whenever `expo start` runs from the repo root (it should run from app/)
+/.expo/
+
+# Gradle caches from Android builds of the native modules
+.gradle/

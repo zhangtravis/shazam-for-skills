@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { SupabaseStore, QueueStore, RENDERED_FRAMES_BUCKET, videoClipPath, renderedFramePath, type AttemptEvaluationRow, type PoseExtractionSummary, type VideoClipRow } from 'supabase-client';
 import { analyzeAttempt, type FrameLandmarks, type LateralityConfig, type Phase, type Phases } from 'pipeline';
 import { loadSkill, listSkillIds } from 'skill-registry';
-import { stillUrlsFor, stillUrlsForMany, videoUrlFor, videoUrlsFor } from '../media.js';
+import { stillUrlsFor, stillUrlsForMany } from '../media.js';
 
 const EVALUATE_JOBS_QUEUE = 'evaluate_jobs';
 
@@ -65,7 +65,6 @@ interface AttemptView {
   status: string | null;
   error: unknown | null;
   createdAt: string;
-  videoUrl: string | null;
   extraction: {
     id: string;
     fps: number | null;
@@ -78,7 +77,6 @@ interface AttemptView {
   coachOutput: unknown | null;
   stillUrls: Partial<Record<Phase, string | null>> | null;
   reference: {
-    videoUrl: string | null;
     stillUrls: Partial<Record<Phase, string | null>> | null;
   } | null;
 }
@@ -86,18 +84,19 @@ interface AttemptView {
 /** Computed once per skill, reused across every attempt in a list response -
  * every attempt for a skill shows the same reference clip (see
  * SupabaseStore.getPrimaryReferenceClip's own doc comment for why there
- * isn't a per-attempt "matched" one anymore), so there is no reason to
- * re-mint the same two signed URLs once per row. */
+ * isn't a per-attempt "matched" one anymore).
+ *
+ * No video URLs, for the reference or the attempt: the app renders stills
+ * only, and an attempt's video never leaves the phone (ADR 0015). Signing
+ * them anyway cost a Storage request per poll, for an attempt one that
+ * always failed. */
 async function loadReferenceMedia(store: SupabaseStore, skill: string): Promise<AttemptView['reference']> {
   const clip = await store.getPrimaryReferenceClip(skill);
   if (!clip) return null;
   const extraction = await store.getLatestPoseExtractionSummary(clip.id);
   const presentation = extraction ? referencePresentation(extraction.id, extraction.key_frames) : null;
-  const [videoUrl, stillUrls] = await Promise.all([
-    videoUrlFor(store, clip.storage_path),
-    presentation ? stillUrlsFor(store, skill, presentation.renderId, presentation.phases) : Promise.resolve(null),
-  ]);
-  return { videoUrl, stillUrls };
+  const stillUrls = presentation ? await stillUrlsFor(store, skill, presentation.renderId, presentation.phases) : null;
+  return { stillUrls };
 }
 
 /**
@@ -116,17 +115,14 @@ async function buildAttemptView(
   knownEvaluation?: AttemptEvaluationRow | null,
 ): Promise<AttemptView> {
   const extraction = await store.getLatestPoseExtractionSummary(clip.id);
-  const [videoUrl, stillUrls] = await Promise.all([
-    videoUrlFor(store, clip.storage_path),
-    extraction ? stillUrlsFor(store, clip.skill, extraction.id, extraction.key_frames) : Promise.resolve(null),
-  ]);
+  const stillUrls = extraction ? await stillUrlsFor(store, clip.skill, extraction.id, extraction.key_frames) : null;
 
   let evaluation: AttemptEvaluationRow | null = null;
   if (extraction) {
     evaluation = knownEvaluation !== undefined ? knownEvaluation : await store.getAttemptEvaluationByExtractionId(extraction.id);
   }
 
-  return assembleAttemptView({ clip, extraction, videoUrl, stillUrls, evaluation, reference });
+  return assembleAttemptView({ clip, extraction, stillUrls, evaluation, reference });
 }
 
 /**
@@ -137,11 +133,10 @@ async function buildAttemptView(
  * endpoints growing two subtly different notions of an attempt.
  */
 function assembleAttemptView({
-  clip, extraction, videoUrl, stillUrls, evaluation, reference,
+  clip, extraction, stillUrls, evaluation, reference,
 }: {
   clip: VideoClipRow;
   extraction: PoseExtractionSummary | null;
-  videoUrl: string | null;
   stillUrls: Partial<Record<Phase, string | null>> | null;
   evaluation: AttemptEvaluationRow | null;
   reference: AttemptView['reference'];
@@ -155,7 +150,6 @@ function assembleAttemptView({
     status: clip.processing_status,
     error: clip.processing_error,
     createdAt: clip.created_at,
-    videoUrl,
     extraction: extraction && {
       id: extraction.id,
       fps: extraction.fps,
@@ -324,22 +318,18 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
       .map((evaluation) => ({ evaluation, clip: clipsById.get(evaluation.clipId) }))
       .filter((row): row is { evaluation: (typeof evaluations)[number]; clip: VideoClipRow } => !!row.clip);
 
-    const [videoUrls, stillUrlsByClip] = await Promise.all([
-      videoUrlsFor(store, rows.map(({ clip }) => clip.storage_path)),
-      stillUrlsForMany(
-        store,
-        rows.flatMap(({ clip }) => {
-          const extraction = extractionsByClip.get(clip.id);
-          return extraction ? [{ key: clip.id, skill: clip.skill, extractionId: extraction.id, phases: extraction.key_frames }] : [];
-        }),
-      ),
-    ]);
+    const stillUrlsByClip = await stillUrlsForMany(
+      store,
+      rows.flatMap(({ clip }) => {
+        const extraction = extractionsByClip.get(clip.id);
+        return extraction ? [{ key: clip.id, skill: clip.skill, extractionId: extraction.id, phases: extraction.key_frames }] : [];
+      }),
+    );
 
     const views = rows.map(({ clip, evaluation }) =>
       assembleAttemptView({
         clip,
         extraction: extractionsByClip.get(clip.id) ?? null,
-        videoUrl: videoUrls.get(clip.storage_path) ?? null,
         stillUrls: stillUrlsByClip.get(clip.id) ?? null,
         evaluation,
         reference,

@@ -33,7 +33,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { extractClipLandmarksIOS } from './iosExtraction.ts';
+import { extractClipLandmarksIOS } from './iosExtraction';
 
 const DEFAULT_SOURCE = 'reference-archive/basketball-free-throw/flow-2026-08-02-right.mp4';
 // Decode/rounding noise between two encodes of the same footage. Measured
@@ -134,48 +134,56 @@ function summarise(label: string, frames: Frame[]): { detected: number; img: num
   return { detected: detected.length, img: mid.image };
 }
 
-const source = process.argv[2] ?? DEFAULT_SOURCE;
-const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rotation-check-'));
+async function main(): Promise<void> {
+  const source = process.argv[2] ?? DEFAULT_SOURCE;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rotation-check-'));
 
-try {
-  console.log(`source: ${source}`);
-  const baselineFrames = (await extractClipLandmarksIOS(source, { fps: 30 })).frames as Frame[];
-  const baseline = summarise('upright (truth)', baselineFrames);
+  try {
+    console.log(`source: ${source}`);
+    const baselineFrames = (await extractClipLandmarksIOS(source)).frames as Frame[];
+    const baseline = summarise('upright (truth)', baselineFrames);
 
-  // The transpose and the display matrix must CANCEL, or the fixture itself is
-  // 180 degrees out and the clip genuinely displays upside down - which an
-  // earlier version of this script got wrong in both cases, and then passed a
-  // broken fix. Verify a new pairing by eye before trusting it:
-  //   ffmpeg -i fixture.mp4 -frames:v 1 -update 1 frame.png
-  const cases: Array<[string, '1' | '2', '90' | '-90']> = [
-    ['stored cw', '1', '90'],
-    ['stored ccw', '2', '-90'],
-  ];
+    // The transpose and the display matrix must CANCEL, or the fixture itself is
+    // 180 degrees out and the clip genuinely displays upside down - which an
+    // earlier version of this script got wrong in both cases, and then passed a
+    // broken fix. Verify a new pairing by eye before trusting it:
+    //   ffmpeg -i fixture.mp4 -frames:v 1 -update 1 frame.png
+    const cases: Array<[string, '1' | '2', '90' | '-90']> = [
+      ['stored cw', '1', '90'],
+      ['stored ccw', '2', '-90'],
+    ];
 
-  let failures = 0;
-  for (const [label, transpose, rotation] of cases) {
-    const clip = makeRotatedClip(source, path.join(tmpDir, `${label.replace(/\s/g, '_')}.mp4`), transpose, rotation);
-    const candidateFrames = (await extractClipLandmarksIOS(clip, { fps: 30 })).frames as Frame[];
-    const result = summarise(label, candidateFrames);
-    const delta = medianFrameDelta(baselineFrames, candidateFrames);
-    // Detection rate is its own signal: the broken MPImage(orientation:) fix
-    // shrank the subject inside a wrongly-sized canvas, and the first symptom
-    // was frames dropping out (102 -> 77 on a real clip) before anything about
-    // the coordinates looked wrong.
-    const rateOk = result.detected >= baseline.detected * 0.8;
-    const ok = delta < MAX_JOINT_DELTA && rateOk;
-    console.log(
-      `  ${label.padEnd(16)} median frame delta vs truth: ${delta.toFixed(4)}  ` +
-        `detection ${result.detected}/${baseline.detected} of baseline  ${ok ? 'PASS' : 'FAIL'}`,
-    );
-    if (!ok) failures += 1;
+    let failures = 0;
+    for (const [label, transpose, rotation] of cases) {
+      const clip = makeRotatedClip(source, path.join(tmpDir, `${label.replace(/\s/g, '_')}.mp4`), transpose, rotation);
+      const candidateFrames = (await extractClipLandmarksIOS(clip)).frames as Frame[];
+      const result = summarise(label, candidateFrames);
+      const delta = medianFrameDelta(baselineFrames, candidateFrames);
+      // Detection rate is its own signal: the broken MPImage(orientation:) fix
+      // shrank the subject inside a wrongly-sized canvas, and the first symptom
+      // was frames dropping out (102 -> 77 on a real clip) before anything about
+      // the coordinates looked wrong.
+      const rateOk = result.detected >= baseline.detected * 0.8;
+      const ok = delta < MAX_JOINT_DELTA && rateOk;
+      console.log(
+        `  ${label.padEnd(16)} median frame delta vs truth: ${delta.toFixed(4)}  ` +
+          `detection ${result.detected}/${baseline.detected} of baseline  ${ok ? 'PASS' : 'FAIL'}`,
+      );
+      if (!ok) failures += 1;
+    }
+
+    if (failures > 0) {
+      console.error(`\n${failures} rotation case(s) FAILED - landmarks do not agree with the upright encode.`);
+      process.exitCode = 1;
+      return;
+    }
+    console.log('\nAll rotation cases pass.');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-
-  if (failures > 0) {
-    console.error(`\n${failures} rotation case(s) FAILED - landmarks do not agree with the upright encode.`);
-    process.exit(1);
-  }
-  console.log('\nAll rotation cases pass.');
-} finally {
-  fs.rmSync(tmpDir, { recursive: true, force: true });
 }
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

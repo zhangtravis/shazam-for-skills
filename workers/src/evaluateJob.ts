@@ -4,6 +4,11 @@ import { generateFeedback, type GenerateFeedbackOptions } from 'coach';
 import type { SupabaseStore, QueueStore, AttemptEvaluationRow } from 'supabase-client';
 
 export const EVALUATE_DEADLINE_MS = 90_000;
+/** Measured 2026-09-14/15 on the acceptance fixture: 12.8-14.9s typically, but
+ * 44.7s and 44.8s during a slow provider window, when the old 45s cap turned
+ * hosted coaching into canned fallback text. 70s still leaves the database
+ * reads and the completion write inside EVALUATE_DEADLINE_MS. */
+const COACH_TIMEOUT_MS = 70_000;
 export const EVALUATE_LEASE_SECONDS = 120;
 const MAX_DELIVERIES = 3;
 export interface EvaluateJob { extractionId: string; clipId: string; skill: string }
@@ -42,7 +47,7 @@ export async function evaluateJob(store: SupabaseStore, job: EvaluateJob, config
   const skill = toCoachSkillConfig(loadSkill(job.skill));
   const diffs = alignAndDiff(extraction.features, band.metrics);
   const previous = await store.getLatestAttemptEvaluationForSkill(job.skill, clip.user_id);
-  const feedback = await generateFeedback({ ...config, timeoutMs: 45_000, diff: diffs, skill, priorFlaws: derivePriorFlaws(previous) });
+  const feedback = await generateFeedback({ ...config, timeoutMs: COACH_TIMEOUT_MS, diff: diffs, skill, priorFlaws: derivePriorFlaws(previous) });
   config.signal?.throwIfAborted();
   const complete = config.durable ? store.completeAttemptEvaluation.bind(store) : store.createAttemptEvaluation.bind(store);
   await complete({ poseExtractionId: extraction.id, referenceBandId: band.id, previousEvaluationId: previous?.id ?? null, diffs, coachOutput: feedback, feedbackText: feedback.overallFeedback });

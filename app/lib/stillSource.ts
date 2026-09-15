@@ -8,8 +8,8 @@
  * that version is stable for as long as the image is unchanged, and changes
  * when a still is rewritten in place (base skeleton, then the flaw callout).
  *
- * No version means an older server: no cacheKey, so behaviour is exactly what
- * it was rather than risking a stale callout.
+ * No version (the object vanished between signing and lookup): no cacheKey,
+ * so a stale image can never be pinned under a guessed one.
  */
 export function stillSource(uri: string): { uri: string; cacheKey?: string } {
   const version = /#v=([^#&]+)$/.exec(uri)?.[1];

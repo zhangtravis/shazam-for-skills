@@ -751,16 +751,12 @@ export class SupabaseStore {
    * place, which the attempt stills are (base skeleton, then flaw callout).
    *
    * Reads `storage.objects` through `public.storage_object_versions`
-   * (migration 20260914120000). If that migration is not applied yet this
-   * returns an empty map, which only costs caching, never correctness.
+   * (migration 20260914120000).
    */
   async getStorageObjectVersions(bucket: string, paths: string[]): Promise<Map<string, string>> {
     if (paths.length === 0) return new Map();
     const { data, error } = await this.client.rpc('storage_object_versions', { bucket, paths });
-    if (error) {
-      console.warn(`getStorageObjectVersions(${bucket}, ${paths.length} paths): ${error.message} - serving uncacheable URLs`);
-      return new Map();
-    }
+    if (error) throw new Error(`getStorageObjectVersions(${bucket}, ${paths.length} paths): ${error.message}`);
     return new Map(((data ?? []) as Array<{ name: string; version: string }>).map((row) => [row.name, row.version]));
   }
 

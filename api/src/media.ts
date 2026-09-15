@@ -17,7 +17,7 @@ const SIGNED_URL_TTL_SECONDS = 3600;
 
 /** A still 404s for an undetected key frame or a pre-rendering extraction -
  * expected and common, not a server error. */
-export async function trySignedUrl(store: SupabaseStore, bucket: string, objectPath: string): Promise<string | null> {
+async function trySignedUrl(store: SupabaseStore, bucket: string, objectPath: string): Promise<string | null> {
   try {
     return await store.createSignedUrl(bucket, objectPath, SIGNED_URL_TTL_SECONDS);
   } catch {
@@ -57,7 +57,7 @@ export async function stillUrlsForMany(
   );
   const [signed, versions] = await Promise.all([
     store.createSignedUrls(RENDERED_FRAMES_BUCKET, paths, SIGNED_URL_TTL_SECONDS),
-    paths.length > 0 ? store.getStorageObjectVersions(RENDERED_FRAMES_BUCKET, paths) : Promise.resolve(new Map<string, string>()),
+    store.getStorageObjectVersions(RENDERED_FRAMES_BUCKET, paths),
   ]);
 
   return new Map(
@@ -80,7 +80,7 @@ export async function stillUrlsForMany(
  * app/lib/stillSource.ts). Without it, every poll and every history load
  * re-downloaded every still - the bulk of this project's Storage egress.
  */
-export function withVersion(url: string | null, version: string | undefined): string | null {
+function withVersion(url: string | null, version: string | undefined): string | null {
   return url && version ? `${url}#v=${version}` : url;
 }
 
@@ -89,11 +89,6 @@ export function withVersion(url: string | null, version: string | undefined): st
 export async function stillUrlsFor(store: SupabaseStore, skill: SkillId, extractionId: string, phases: Phases): Promise<Partial<Record<Phase, string | null>>> {
   const urls = await stillUrlsForMany(store, [{ key: 'only', skill, extractionId, phases }]);
   return urls.get('only') ?? {};
-}
-
-/** Signs many clips' videos in one request, keyed by storage path. */
-export async function videoUrlsFor(store: SupabaseStore, storagePaths: string[]): Promise<Map<string, string | null>> {
-  return store.createSignedUrls(VIDEO_CLIPS_BUCKET, storagePaths, SIGNED_URL_TTL_SECONDS);
 }
 
 export async function videoUrlFor(store: SupabaseStore, storagePath: string): Promise<string | null> {

@@ -15,12 +15,12 @@ afterEach(cleanup);
 const content = { ...golf, definition: golf } as unknown as SkillContent;
 const attempt: AttemptView = {
   attemptId: 'test-attempt', skill: golf.id, status: 'complete', error: null,
-  createdAt: '2026-09-01T12:00:00Z', videoUrl: null,
+  createdAt: '2026-09-01T12:00:00Z',
   extraction: { id: 'test-extraction', fps: 30, side: 'right', phases: { top: 70, address: 25, impact: 102, finish: 143 }, metrics: {}, canonicalYawDegrees: null },
   diffs: { spineTilt: { phase: 'address', userValue: 32, referenceMean: 35, referenceRange: [31, 39], deltaFromMean: -3, inBand: true } },
   coachOutput: { source: 'claude', perPhaseFeedback: {}, overallFeedback: 'Keep your head centered.', drillNames: [], progressNote: 'Your posture is more consistent.' },
   stillUrls: { address: '/address.jpg', top: '/top.jpg' } as unknown as AttemptView['stillUrls'],
-  reference: { videoUrl: null, stillUrls: { address: '/reference.jpg' } as unknown as AttemptView['stillUrls'] },
+  reference: { stillUrls: { address: '/reference.jpg' } as unknown as AttemptView['stillUrls'] },
 };
 
 describe('attempt presentation', () => {

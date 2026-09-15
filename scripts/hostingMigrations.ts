@@ -9,6 +9,7 @@ export const HOSTING_MIGRATIONS = [
   '20260911010602_coach_worker_recovery.sql',
   '20260911034212_queue_access_via_public_schema.sql',
   '20260914120000_storage_object_versions.sql',
+  '20260915120000_purge_cron_run_details.sql',
 ] as const;
 
 export function migrationTransaction(filename: string, sql: string): string {

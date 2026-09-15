@@ -26,7 +26,7 @@ describe('stillSource', () => {
     expect(stillSource(`${base}?token=a#v=1`).uri).toBe(`${base}?token=a#v=1`);
   });
 
-  it('sets no cache key for an unversioned URL from an older server', () => {
+  it('sets no cache key for an unversioned URL', () => {
     expect(stillSource(`${base}?token=a`)).toEqual({ uri: `${base}?token=a` });
   });
 });

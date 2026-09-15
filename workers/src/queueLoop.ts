@@ -1,6 +1,10 @@
 import type { QueueStore } from 'supabase-client';
 
 const EMPTY_QUEUE_SLEEP_MS = 2000;
+/** An idle queue backs off to this multiple of the base sleep: every empty
+ * read is a billed PostgREST round trip, and a 2s loop left running on a
+ * laptop made 306,589 of them (pg_stat_statements, 2026-09-14). */
+const MAX_IDLE_BACKOFF = 8;
 
 /**
  * Shared poll loop for both workers - pgmq is poll-based by design (no
@@ -33,19 +37,25 @@ export async function runQueueLoop<T>(
   emptyQueueSleepMs: number = EMPTY_QUEUE_SLEEP_MS,
 ): Promise<never> {
   console.log(`[${queueName}] polling...`);
+  let idleSleepMs = emptyQueueSleepMs;
+  const sleepIdle = async () => {
+    await new Promise((resolve) => setTimeout(resolve, idleSleepMs));
+    idleSleepMs = Math.min(idleSleepMs * 2, emptyQueueSleepMs * MAX_IDLE_BACKOFF);
+  };
   for (;;) {
     let message;
     try {
       message = await queue.read<T>(queueName, visibilityTimeoutSeconds);
     } catch (err) {
       console.error(`[${queueName}] read failed, retrying:`, err);
-      await new Promise((resolve) => setTimeout(resolve, emptyQueueSleepMs));
+      await sleepIdle();
       continue;
     }
     if (!message) {
-      await new Promise((resolve) => setTimeout(resolve, emptyQueueSleepMs));
+      await sleepIdle();
       continue;
     }
+    idleSleepMs = emptyQueueSleepMs;
     console.log(`[${queueName}] msg ${message.msgId} (read #${message.readCount}):`, message.message);
     try {
       await handler(message.message);

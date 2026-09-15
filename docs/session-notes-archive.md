@@ -3487,9 +3487,6 @@ of this is unit-verified only, same standing blocker as everything else in
 
 ---
 
----
-
-
 ## 2026-09-10 — Travis (agent): Supabase backend implementation; rollout pending
 
 **What changed:** Added Supabase API and private coach-worker function entry points,
@@ -3599,10 +3596,6 @@ except the pre-existing, documented `rlsIsolation.test.ts` env gap), `npm run ch
 --workspace scripts`.
 
 ---
-
-
----
-
 
 ## 2026-09-11 — Richard (agent): tennis-forehand real and proven end to end; tennis-backhand's contact phase still unsolved
 

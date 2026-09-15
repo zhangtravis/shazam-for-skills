@@ -50,7 +50,7 @@ const job = { extractionId: 'extraction-1', clipId: 'clip-1', skill: 'basketball
 describe('processEvaluateJob', () => {
   it('marks the attempt complete on success', async () => {
     vi.mocked(generateFeedback).mockResolvedValue({
-      source: 'claude', perPhaseFeedback: {}, overallFeedback: 'good', drillNames: [], progressNote: null,
+      source: 'claude', perPhaseFeedback: {}, overallFeedback: 'good', drillNames: [], drillRationale: null, progressNote: null,
     });
     const store = makeStore();
 
@@ -65,7 +65,7 @@ describe('processEvaluateJob', () => {
   // writes Storage at all any more.
   it('never touches Storage - the phone owns rendering now', async () => {
     vi.mocked(generateFeedback).mockResolvedValue({
-      source: 'claude', perPhaseFeedback: {}, overallFeedback: 'good', drillNames: [], progressNote: null,
+      source: 'claude', perPhaseFeedback: {}, overallFeedback: 'good', drillNames: [], drillRationale: null, progressNote: null,
     });
     const store = makeStore();
 
@@ -78,7 +78,7 @@ describe('processEvaluateJob', () => {
 
   it('still marks the attempt complete', async () => {
     vi.mocked(generateFeedback).mockResolvedValue({
-      source: 'claude', perPhaseFeedback: {}, overallFeedback: 'good', drillNames: [], progressNote: null,
+      source: 'claude', perPhaseFeedback: {}, overallFeedback: 'good', drillNames: [], drillRationale: null, progressNote: null,
     });
     const store = makeStore();
 
