@@ -10,6 +10,7 @@ export type ValidityFailure =
   | 'insufficient_wrist_travel'
   | 'no_arm_raise'
   | 'incomplete_motion'
+  | 'filmed_from_behind'
   | 'ambiguous_laterality';
 
 export interface ValidityResult {
@@ -385,6 +386,49 @@ export function checkPhaseOrder(phases: Record<string, number>, orderedPhases: s
     }
   }
   return { valid: true, failure: null, message: null, detectionRate: 1, wristTravelBodyFractions: 0 };
+}
+
+/** Median, over detected frames, of the right shoulder's image x minus the
+ * left's, in torso lengths. The pose model labels a player seen from behind
+ * correctly - the right shoulder on the right of the image - so this is
+ * negative facing the camera and positive from behind. Clip medians on the
+ * 31 tennis clips (2026-09-14): -0.10..-0.003 for the 23 facing the camera,
+ * +0.05..+0.13 for the 8 filmed from behind. A mirrored (selfie-camera)
+ * recording of a player facing the camera reads as from behind too. */
+export function shoulderOrderImage(frames: FrameLandmarks[]): number {
+  const values: number[] = [];
+  for (const f of frames) {
+    if (!f.detected || !f.image) continue;
+    const im = f.image;
+    const torso = Math.hypot(
+      (im[L.LEFT_SHOULDER][0] + im[L.RIGHT_SHOULDER][0]) / 2 - (im[L.LEFT_HIP][0] + im[L.RIGHT_HIP][0]) / 2,
+      (im[L.LEFT_SHOULDER][1] + im[L.RIGHT_SHOULDER][1]) / 2 - (im[L.LEFT_HIP][1] + im[L.RIGHT_HIP][1]) / 2,
+    );
+    values.push((im[L.RIGHT_SHOULDER][0] - im[L.LEFT_SHOULDER][0]) / (torso || 1e-6));
+  }
+  values.sort((a, b) => a - b);
+  return values[Math.floor(values.length / 2)] ?? 0;
+}
+
+/**
+ * Rejects a clip filmed from behind the player, for skills that declare
+ * `validity.facingCamera`. Tennis does: from behind, the racket arm is hidden
+ * by the body through contact, and on the clips available the stroke's key
+ * moments came out as much as 37 frames wrong (backview-a's contact) - a
+ * wrong answer presented confidently, which is worse than asking for a
+ * re-record.
+ */
+export function checkFacingCamera(frames: FrameLandmarks[]): ValidityResult {
+  if (shoulderOrderImage(frames) <= 0) {
+    return { valid: true, failure: null, message: null, detectionRate: 1, wristTravelBodyFractions: 0 };
+  }
+  return {
+    valid: false,
+    failure: 'filmed_from_behind',
+    message: "It looks like this was filmed from behind the player (or with a mirrored front camera). Film from in front of the player with your phone's rear camera, so the racket arm stays in view through contact.",
+    detectionRate: 1,
+    wristTravelBodyFractions: 0,
+  };
 }
 
 /**

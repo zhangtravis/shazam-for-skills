@@ -15,6 +15,9 @@ export interface MeasurementArgs {
    * every other measurement ignores it, same as `params` for one that
    * takes no parameters. */
   prevWorld: WorldLandmark[] | null;
+  /** The same previous detected frame's image landmarks (null alongside
+   * `prevWorld`). Optional so hand-built args in tests need not carry it. */
+  prevImage?: Landmark[] | null;
   /** Elapsed time, in seconds, since `prevWorld` was captured - the TRUE
    * gap since the last detected frame, not a fixed 1/fps, so a dropped-
    * detection frame widens this instead of understating it. 0 when
@@ -39,6 +42,16 @@ function legIdxs(side: Side): [number, number, number] {
 // landmarks.ts has no NOSE constant (basketball never needed it) - 0 is the
 // fixed MediaPipe Pose index, same provenance as every other index in L.
 const NOSE = 0;
+
+function mirrorLandmark(j: number): number {
+  // MediaPipe pairs left/right landmarks as (odd, even) from 1 to 32; 0 is the nose.
+  return j === 0 ? 0 : j % 2 === 1 ? j + 1 : j - 1;
+}
+
+const BODY_JUMP_LANDMARKS = [
+  NOSE, L.LEFT_SHOULDER, L.RIGHT_SHOULDER, L.LEFT_ELBOW, L.RIGHT_ELBOW, L.LEFT_WRIST, L.RIGHT_WRIST,
+  L.LEFT_HIP, L.RIGHT_HIP, L.LEFT_KNEE, L.RIGHT_KNEE, L.LEFT_ANKLE, L.RIGHT_ANKLE,
+];
 
 function mirrorXFor(side: Side, x: number): number {
   return side === 'left' ? 1 - x : x;
@@ -107,6 +120,59 @@ export const MEASUREMENTS: Record<string, MeasurementFn> = {
     const [sx, sy] = centerOf(image, L.LEFT_SHOULDER, L.RIGHT_SHOULDER);
     return Math.hypot(sx - hx, sy - hy);
   },
+  // Tennis (stroke.ts). The racket wrist's height above the hip centre and
+  // its x offset from it, in torso lengths - body-relative, so a player
+  // moving across the frame or filmed from further away reads the same.
+  // x is not mirrored for a left-hander: it is only differenced into a speed.
+  wristHeightAboveHipsTorso: ({ image, side }) => {
+    const [hx, hy] = centerOf(image, L.LEFT_HIP, L.RIGHT_HIP);
+    const [sx, sy] = centerOf(image, L.LEFT_SHOULDER, L.RIGHT_SHOULDER);
+    const wrist = image[armIdxs(side)[2]]!;
+    return (hy - wrist[1]) / (Math.hypot(sx - hx, sy - hy) || 1e-6);
+  },
+  wristXFromHipsTorso: ({ image, side }) => {
+    const [hx, hy] = centerOf(image, L.LEFT_HIP, L.RIGHT_HIP);
+    const [sx, sy] = centerOf(image, L.LEFT_SHOULDER, L.RIGHT_SHOULDER);
+    return (image[armIdxs(side)[2]]![0] - hx) / (Math.hypot(sx - hx, sy - hy) || 1e-6);
+  },
+  // Where the racket wrist is along the line through both shoulders, in
+  // shoulder widths from their midpoint, positive toward the racket-arm
+  // shoulder. WORLD space, horizontal plane only: it follows the torso's own
+  // turn (a forehand carries the wrist from ~+1 at the backswing to below 0
+  // at the finish; a one-handed backhand the other way), which no image-
+  // plane measure can do for a player who faces the camera part-way through.
+  wristAlongShoulders: ({ world, side }) => {
+    const [s, , w] = armIdxs(side);
+    const o = side === 'right' ? L.LEFT_SHOULDER : L.RIGHT_SHOULDER;
+    const ax = world[s]![0] - world[o]![0];
+    const az = world[s]![2] - world[o]![2];
+    const widthSquared = ax * ax + az * az || 1e-6;
+    const mx = (world[s]![0] + world[o]![0]) / 2;
+    const mz = (world[s]![2] + world[o]![2]) / 2;
+    return ((world[w]![0] - mx) * ax + (world[w]![2] - mz) * az) / widthSquared;
+  },
+  // How far the body jumped in the image since the previous detected frame:
+  // the median displacement of 13 body landmarks, in torso lengths. A real
+  // body in motion stays under ~0.05 per frame (the fastest tennis clip
+  // measured, 0.04); an editing cut to another shot or player jumps 0.2-0.5
+  // (stroke.ts). The median ignores a fast racket arm. 0 on the first frame.
+  bodyJumpImage: ({ image, prevImage }) => {
+    if (!prevImage) return 0;
+    const [hx, hy] = centerOf(image, L.LEFT_HIP, L.RIGHT_HIP);
+    const [sx, sy] = centerOf(image, L.LEFT_SHOULDER, L.RIGHT_SHOULDER);
+    const torso = Math.hypot(sx - hx, sy - hy) || 1e-6;
+    const medianMove = (pairedWith: (j: number) => number) => {
+      const moves = BODY_JUMP_LANDMARKS
+        .map((j) => Math.hypot(image[j]![0] - prevImage[pairedWith(j)]![0], image[j]![1] - prevImage[pairedWith(j)]![1]) / torso)
+        .sort((a, b) => a - b);
+      return moves[Math.floor(moves.length / 2)]!;
+    };
+    // A pose model that swaps left and right between two frames (common on
+    // a player seen from behind) moves every paired landmark at once; that
+    // is a tracking flip, not a cut, so take the smaller reading.
+    return Math.min(medianMove((j) => j), medianMove(mirrorLandmark));
+  },
+  wristVisibility: ({ image, side }) => image[armIdxs(side)[2]]![3],
   // A real tracking-quality signal for MetricDecl.visibility, in the 0..1
   // range bestVisibleFrameNear's MIN_VISIBILITY threshold expects - see this
   // file's module doc and task-5-brief.md for why torsoLengthImage cannot

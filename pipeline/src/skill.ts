@@ -96,6 +96,8 @@ export interface SkillDefinition {
   // `orderedPhases`, when set, rejects an attempt whose listed phases don't
   // land on strictly increasing frames (checkPhaseOrder, validity.ts) - golf
   // needs it for clips that start mid-swing; basketball must not have it,
-  // its setup and dip may coincide.
-  validity?: { armRaiseSignal?: string; orderedPhases?: string[] };
+  // its setup and dip may coincide. `facingCamera: true` rejects a clip
+  // filmed from behind the player (checkFacingCamera) - tennis, where the
+  // racket arm is hidden by the body at contact from that side.
+  validity?: { armRaiseSignal?: string; orderedPhases?: string[]; facingCamera?: boolean };
 }

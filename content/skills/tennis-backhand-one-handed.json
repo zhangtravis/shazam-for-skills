@@ -7,16 +7,17 @@
     "model": "dominant_limb",
     "limbSet": "arms",
     "signal": "excursion",
-    "landmark": "wrist"
+    "landmark": "wrist",
+    "signals": [
+      "excursion",
+      "wrist_bend"
+    ],
+    "minMarginRatio": 0.1
   },
   "frameSignals": [
     {
       "name": "wristHeight",
       "fn": "wristYImage"
-    },
-    {
-      "name": "wristSpeed",
-      "fn": "wristSpeed"
     },
     {
       "name": "elbowAngle",
@@ -45,43 +46,83 @@
     {
       "name": "stanceVisibility",
       "fn": "stanceVisibility"
+    },
+    {
+      "name": "strokeWristHeight",
+      "fn": "wristHeightAboveHipsTorso"
+    },
+    {
+      "name": "strokeWristX",
+      "fn": "wristXFromHipsTorso"
+    },
+    {
+      "name": "strokeWristAlong",
+      "fn": "wristAlongShoulders"
+    },
+    {
+      "name": "bodyJump",
+      "fn": "bodyJumpImage"
+    },
+    {
+      "name": "wristVisibility",
+      "fn": "wristVisibility"
     }
   ],
   "phases": [
     {
       "name": "ready",
-      "strategy": "initial_plateau",
+      "strategy": "stroke_ready",
       "params": {
-        "signal": "wristHeight",
-        "tolerance": 0.06,
-        "window": 13
+        "height": "strokeWristHeight",
+        "x": "strokeWristX",
+        "along": "strokeWristAlong",
+        "bodyJump": "bodyJump",
+        "visibility": "wristVisibility",
+        "direction": "toward_racket_side",
+        "contactSignal": "along",
+        "contactAt": 1.0
       }
     },
     {
       "name": "backswingTop",
-      "strategy": "nearest_local_extremum_forward",
+      "strategy": "stroke_backswing_top",
       "params": {
-        "signal": "wristHeight",
-        "from": "ready",
-        "extremum": "min",
-        "window": 13
+        "height": "strokeWristHeight",
+        "x": "strokeWristX",
+        "along": "strokeWristAlong",
+        "bodyJump": "bodyJump",
+        "visibility": "wristVisibility",
+        "direction": "toward_racket_side",
+        "contactSignal": "along",
+        "contactAt": 1.0
       }
     },
     {
       "name": "contact",
-      "strategy": "global_extremum_after",
+      "strategy": "stroke_contact",
       "params": {
-        "signal": "wristSpeed",
-        "extremum": "max",
-        "from": "backswingTop"
+        "height": "strokeWristHeight",
+        "x": "strokeWristX",
+        "along": "strokeWristAlong",
+        "bodyJump": "bodyJump",
+        "visibility": "wristVisibility",
+        "direction": "toward_racket_side",
+        "contactSignal": "along",
+        "contactAt": 1.0
       }
     },
     {
       "name": "finish",
-      "strategy": "fixed_offset_after",
+      "strategy": "stroke_finish",
       "params": {
-        "from": "contact",
-        "seconds": 0.2
+        "height": "strokeWristHeight",
+        "x": "strokeWristX",
+        "along": "strokeWristAlong",
+        "bodyJump": "bodyJump",
+        "visibility": "wristVisibility",
+        "direction": "toward_racket_side",
+        "contactSignal": "along",
+        "contactAt": 1.0
       }
     }
   ],
@@ -114,10 +155,19 @@
   ],
   "instructions": [
     "One-handed backhand only - a two-handed backhand is a different motion (a second hand sharing the grip changes the arm/racket relationship this skill measures) and is not supported here.",
-    "Film from behind or in front of the player, roughly along the court's length (the way a broadcast tennis camera shoots from behind the baseline) - NOT side-on. This skill's reference clips are all filmed this way (confirmed against their measured camera angle - see SESSION-NOTES.md); a side-on attempt would be compared against a band built from a different camera angle, which reads as form error that isn't real (see issue tracking this class of risk). Camera at about chest height, far enough back that the whole body and a fully extended racket stay in frame throughout the swing.",
-    "One backhand per clip. Start the clip with the player already in a still ready position, racket in front of the body, before any backswing begins.",
+    "Film from in front of the player, roughly along the court's length (from across the net, or standing in front of them) - NOT side-on, and NOT from behind: from behind, the body hides the racket arm at contact, so those clips are rejected. This skill's reference clips are all filmed this way (confirmed against their measured camera angle - see SESSION-NOTES.md); a side-on attempt would be compared against a band built from a different camera angle, which reads as form error that isn't real (see issue tracking this class of risk). Camera at about chest height, far enough back that the whole body and a fully extended racket stay in frame throughout the swing.",
+    "One backhand per clip. Start the clip with the player already in a still ready position, racket in front of the body, before any backswing begins. Keep recording until the follow-through has finished.",
     "Keep the player roughly in one place in the frame - a groundstroke hit while running across the court will trip the pipeline's degenerate-motion checks, which assume the athlete stays put.",
     "Right-handed and left-handed players are both supported - the working arm is resolved per clip, not assumed."
   ],
-  "drillCatalog": []
+  "drillCatalog": [],
+  "validity": {
+    "facingCamera": true,
+    "orderedPhases": [
+      "ready",
+      "backswingTop",
+      "contact",
+      "finish"
+    ]
+  }
 }

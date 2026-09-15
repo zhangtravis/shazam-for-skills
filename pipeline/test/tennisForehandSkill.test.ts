@@ -1,77 +1,110 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { analyzeReferenceClip } from '../src/analyzeReferenceClip';
+import { analyzeAttempt } from '../src/analyzeAttempt';
+import { buildToleranceProfile } from '../src/diff';
+import { mirrorFrames } from '../src/mirror';
 import type { FrameLandmarks, LateralityConfig } from '../src/types';
+import type { SkillDefinition } from '../src/skill';
 import dimitrovRep1 from './fixtures/real-clip-tennis-forehand-dimitrov-rep1.json';
 import dimitrovRep2 from './fixtures/real-clip-tennis-forehand-dimitrov-rep2.json';
+import nadal from './fixtures/real-clip-tennis-forehand-nadal.json';
+import dimitrovSlowmo from './fixtures/real-clip-tennis-forehand-dimitrov-slowmo.json';
+import backview from './fixtures/real-clip-tennis-forehand-backview.json';
 
-const forehand = JSON.parse(readFileSync(new URL('../../content/skills/tennis-forehand.json', import.meta.url), 'utf8'));
-const frames = (f: any) => f.results as unknown as FrameLandmarks[];
+const forehand = JSON.parse(readFileSync(new URL('../../content/skills/tennis-forehand.json', import.meta.url), 'utf8')) as SkillDefinition;
+const lateralityConfig = forehand.laterality as LateralityConfig;
+const results = (f: unknown) => (f as { results: FrameLandmarks[] }).results;
+const framesOf = (f: unknown) => (f as { frames: FrameLandmarks[] }).frames;
 
-describe('tennis-forehand on real clips', () => {
-  // Ground truth read off the smoothed wristHeight/armExtension traces by hand
-  // and confirmed against real overlaid frames (contact on dimitrov-rep2
-  // lands on a frame with the ball visibly on the strings), 2026-09-11.
-  // Tolerances are +/-10 frames: phase detection is allowed to disagree with
-  // a human eye by a fraction of a second, but not land on a different event.
-  const cases = [
-    // Ordinary case: a clean, complete rep with a real still ready position
-    // before the backswing - all four phases resolve distinctly.
-    { name: 'dimitrov, full rep', fixture: dimitrovRep1, ready: 20, backswingTop: 114, contact: 186, finish: 192 },
-    // Adversarial case: this clip is the SECOND forehand of a continuous
-    // rally exchange (docs §6.4's "real form variance" case) - it opens with
-    // the player still finishing recovery from the PRIOR shot, so there is
-    // no still ready moment for `initial_plateau` to find before the next
-    // backswing begins. `ready` and `backswingTop` collapse onto the same
-    // frame on every smoothing window tested (9-41) - this is the clip
-    // genuinely lacking the event, not a stalled walk (confirmed by
-    // overlaying the clip's own opening frames: the racket is already at the
-    // top of a backswing at frame 0). `contact` is unaffected - it is found
-    // by a global search independent of `ready`/`backswingTop` - and lands
-    // on the one frame in this fixture where the ball is visibly on the
-    // strings.
-    { name: 'dimitrov, mid-rally (no ready pause)', fixture: dimitrovRep2, ready: 10, backswingTop: 10, contact: 75, finish: 81 },
-  ];
+function attempt(frames: FrameLandmarks[]) {
+  const reference = analyzeReferenceClip(frames, lateralityConfig, forehand);
+  const tolerances = Object.fromEntries(forehand.metrics.map((m) => [m.name, m.tolerance]));
+  return analyzeAttempt(frames, buildToleranceProfile([reference.metrics], tolerances as never), lateralityConfig, forehand);
+}
 
-  for (const c of cases) {
-    it(`resolves ready -> backswingTop -> contact -> finish on ${c.name}`, () => {
-      const a = analyzeReferenceClip(frames(c.fixture), forehand.laterality as LateralityConfig, forehand);
-      expect(Math.abs(a.phases.ready - c.ready)).toBeLessThanOrEqual(10);
-      expect(Math.abs(a.phases.backswingTop - c.backswingTop)).toBeLessThanOrEqual(10);
-      expect(Math.abs(a.phases.contact - c.contact)).toBeLessThanOrEqual(10);
-      expect(Math.abs(a.phases.finish - c.finish)).toBeLessThanOrEqual(10);
-      // Adjacent phases may coincide (docs/PIPELINE.md §6.5) but never invert.
-      expect(a.phases.ready).toBeLessThanOrEqual(a.phases.backswingTop);
-      expect(a.phases.backswingTop).toBeLessThanOrEqual(a.phases.contact);
-      expect(a.phases.contact).toBeLessThan(a.phases.finish);
-    });
+// Every expected frame below was read off the source video with the
+// skeleton drawn on it (2026-09-14), not off a signal trace: contact is the
+// frame with the ball on the strings, backswing top the racket furthest back,
+// finish the wrap over the far shoulder, ready the still stance before the
+// takeback. See stroke.ts for how each is found.
+describe('tennis-forehand key events on real clips', () => {
+  it('nadal (left-handed, 30fps, complete stroke): all four events, attempt accepted', () => {
+    const a = analyzeReferenceClip(framesOf(nadal), lateralityConfig, forehand);
+    expect(a.side).toBe('left');
+    // Racket held up in front, feet square, frames 0-50; the turn starts ~60.
+    expect(a.phases.ready).toBeLessThanOrEqual(50);
+    // Racket furthest back and dropping into the loop, ~110-150.
+    expect(a.phases.backswingTop).toBeGreaterThanOrEqual(105);
+    expect(a.phases.backswingTop).toBeLessThanOrEqual(150);
+    // Ball meets the strings at frame 183-184.
+    expect(Math.abs(a.phases.contact - 184)).toBeLessThanOrEqual(6);
+    expect(Math.abs(a.phases.finish - 238)).toBeLessThanOrEqual(6);
+    expect(attempt(framesOf(nadal)).valid).toBe(true);
+  });
 
-    it(`produces physically sane metrics on ${c.name}`, () => {
-      const a = analyzeReferenceClip(frames(c.fixture), forehand.laterality as LateralityConfig, forehand);
-      // Ranges measured across five real forehand clips (four different
-      // players, two camera angles); these bounds are deliberately much
-      // wider than that spread, so they catch a broken measurement rather
-      // than policing swing style.
-      expect(a.metrics.elbowAngleAtContact.value).toBeGreaterThan(100);
-      expect(a.metrics.elbowAngleAtContact.value).toBeLessThanOrEqual(180);
-      expect(a.metrics.stanceWidthAtReady.value).toBeGreaterThan(0.5);
-      expect(a.metrics.stanceWidthAtReady.value).toBeLessThan(4);
-    });
+  it('dimitrov slow motion (~4x, complete stroke): contact within 3 frames of the ball', () => {
+    const a = analyzeReferenceClip(framesOf(dimitrovSlowmo), lateralityConfig, forehand);
+    expect(a.side).toBe('right');
+    // Ready stance, racket in front, frames 0-100; takeback reaches the top ~245.
+    expect(a.phases.ready).toBeLessThanOrEqual(100);
+    expect(Math.abs(a.phases.backswingTop - 245)).toBeLessThanOrEqual(15);
+    expect(Math.abs(a.phases.contact - 333)).toBeLessThanOrEqual(3);
+    expect(Math.abs(a.phases.finish - 366)).toBeLessThanOrEqual(6);
+    expect(attempt(framesOf(dimitrovSlowmo)).valid).toBe(true);
+  });
 
-    it(`resolves a confident dominant limb on ${c.name}, never guessing`, () => {
-      const a = analyzeReferenceClip(frames(c.fixture), forehand.laterality as LateralityConfig, forehand);
+  it('dimitrov mid-rally clip that opens at the top of the backswing: contact and finish found, attempt rejected as incomplete', () => {
+    // The ball is on the strings at frame 63-64. The earlier armExtension
+    // chain put contact at 75, where the racket is already past the ball.
+    const a = analyzeReferenceClip(results(dimitrovRep2), lateralityConfig, forehand);
+    expect(Math.abs(a.phases.contact - 63)).toBeLessThanOrEqual(3);
+    expect(Math.abs(a.phases.finish - 96)).toBeLessThanOrEqual(6);
+    const result = attempt(results(dimitrovRep2));
+    expect(result.valid).toBe(false);
+    if (!result.valid) expect(result.validity.failure).toBe('incomplete_motion');
+  });
+
+  it('dimitrov-rep1 holds only a takeback - no forward swing - so it is rejected, not scored', () => {
+    // Frames 0-224: ready, unit turn, racket back; the clip ends before the
+    // forward swing. The old chain reported "contact" at 186 anyway.
+    const a = analyzeReferenceClip(results(dimitrovRep1), lateralityConfig, forehand);
+    expect(a.phases.contact).toBe(a.phases.ready);
+    const result = attempt(results(dimitrovRep1));
+    expect(result.valid).toBe(false);
+    if (!result.valid) expect(result.validity.failure).toBe('incomplete_motion');
+  });
+
+  it('a clip filmed from behind the player is rejected (backview, which also opens on an edit)', () => {
+    // From behind, the racket arm is hidden at contact: the ball reaches the
+    // strings at ~180 and the height cue fires at ~143. Ask for a re-record.
+    const result = attempt(framesOf(backview));
+    expect(result.valid).toBe(false);
+    if (!result.valid) expect(result.validity.failure).toBe('filmed_from_behind');
+  });
+
+  it('a mirrored copy of nadal reads right-handed with the same key events', () => {
+    const original = analyzeReferenceClip(framesOf(nadal), lateralityConfig, forehand);
+    const mirrored = analyzeReferenceClip(mirrorFrames(framesOf(nadal)), lateralityConfig, forehand);
+    expect(mirrored.side).toBe('right');
+    expect(Math.abs(mirrored.phases.contact - original.phases.contact)).toBeLessThanOrEqual(2);
+    expect(Math.abs(mirrored.phases.finish - original.phases.finish)).toBeLessThanOrEqual(2);
+  });
+
+  it('produces physically sane metrics on the complete strokes', () => {
+    for (const clip of [nadal, dimitrovSlowmo]) {
+      const a = analyzeReferenceClip(framesOf(clip), lateralityConfig, forehand);
+      expect(a.metrics.elbowAngleAtContact!.value).toBeGreaterThan(100);
+      expect(a.metrics.elbowAngleAtContact!.value).toBeLessThanOrEqual(180);
+      expect(a.metrics.stanceWidthAtReady!.value).toBeGreaterThan(0.5);
+      expect(a.metrics.stanceWidthAtReady!.value).toBeLessThan(4);
+    }
+  });
+
+  it('resolves a confident racket arm on every clip, never guessing', () => {
+    for (const frames of [results(dimitrovRep1), results(dimitrovRep2), framesOf(nadal), framesOf(dimitrovSlowmo)]) {
+      const a = analyzeReferenceClip(frames, lateralityConfig, forehand);
       expect(a.lateralityConfident).toBe(true);
-      expect(a.lateralityMargin.basis).toBe('both_limbs');
-    });
-  }
-
-  it('contact lands on the frame with the ball visibly on the strings (dimitrov-rep2)', () => {
-    // The strongest ground-truth check available: overlaying frame 75 of
-    // this fixture onto the source video shows the tennis ball touching the
-    // racket strings. `armExtension`'s global max is not a proxy for
-    // contact here - it IS contact, confirmed by the one signal neither
-    // wristYImage nor elbowAngle can fake: the ball itself.
-    const a = analyzeReferenceClip(frames(dimitrovRep2), forehand.laterality as LateralityConfig, forehand);
-    expect(a.phases.contact).toBe(75);
+    }
   });
 });

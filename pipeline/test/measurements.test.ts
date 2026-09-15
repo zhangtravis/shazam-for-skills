@@ -176,3 +176,46 @@ describe('golf measurements', () => {
     expect(call('noseXImage', figure({ 0: [0.42, 0.3] }))).toBeCloseTo(0.42, 5);
   });
 });
+
+describe('tennis stroke measurements (stroke.ts)', () => {
+  // Torso 0.2 tall: shoulders at y 0.4, hips at y 0.6.
+  function body(overrides: Partial<Record<number, [number, number]>> = {}) {
+    const pts: [number, number][] = Array.from({ length: 33 }, () => [0.5, 0.5]);
+    pts[11] = [0.45, 0.4]; pts[12] = [0.55, 0.4];
+    pts[23] = [0.45, 0.6]; pts[24] = [0.55, 0.6];
+    pts[13] = [0.4, 0.5]; pts[14] = [0.6, 0.5];
+    pts[15] = [0.4, 0.6]; pts[16] = [0.6, 0.6];
+    pts[25] = [0.45, 0.8]; pts[26] = [0.55, 0.8]; pts[27] = [0.45, 1]; pts[28] = [0.55, 1];
+    pts[0] = [0.5, 0.3];
+    for (const [k, v] of Object.entries(overrides)) pts[Number(k)] = v as [number, number];
+    return pts.map(([x, y]) => [x, y, 0, 1] as [number, number, number, number]);
+  }
+
+  it('wristHeightAboveHipsTorso is in torso lengths above the hip centre, per racket side', () => {
+    const image = body({ 16: [0.6, 0.5], 15: [0.4, 0.7] });
+    expect(resolveMeasurement('wristHeightAboveHipsTorso')({ world: [], image, side: 'right', params: {} })).toBeCloseTo(0.5, 5);
+    expect(resolveMeasurement('wristHeightAboveHipsTorso')({ world: [], image, side: 'left', params: {} })).toBeCloseTo(-0.5, 5);
+  });
+
+  it('wristAlongShoulders is +1 at one shoulder width out on the racket side, -1 on the other', () => {
+    const world = Array.from({ length: 33 }, () => [0, 0, 0] as [number, number, number]);
+    world[L.LEFT_SHOULDER] = [-0.2, -0.5, 0];
+    world[L.RIGHT_SHOULDER] = [0.2, -0.5, 0];
+    world[L.RIGHT_WRIST] = [0.4, 0, 0.3];
+    world[L.LEFT_WRIST] = [0.4, 0, 0.3];
+    const along = (side: 'left' | 'right') => resolveMeasurement('wristAlongShoulders')({ world, image: [], side, params: {} });
+    expect(along('right')).toBeCloseTo(1, 5);
+    expect(along('left')).toBeCloseTo(-1, 5);
+  });
+
+  it('bodyJumpImage reads a cut as a jump but a left/right label swap as no motion', () => {
+    const before = body();
+    const measure = (image: ReturnType<typeof body>, prevImage: ReturnType<typeof body> | null) =>
+      resolveMeasurement('bodyJumpImage')({ world: [], image, prevImage, side: 'right', params: {}, prevWorld: null, dtSeconds: 0 });
+    expect(measure(before, null)).toBe(0);
+    const shifted = body().map(([x, y, z, v]) => [x + 0.1, y, z, v] as [number, number, number, number]);
+    expect(measure(shifted, before)).toBeCloseTo(0.5, 5);
+    const swapped = before.map((_, j) => before[j === 0 ? 0 : j % 2 === 1 ? j + 1 : j - 1] ?? before[j]!);
+    expect(measure(swapped, before)).toBeCloseTo(0, 5);
+  });
+});

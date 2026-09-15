@@ -13,6 +13,7 @@
  */
 import type { FrameFeatures } from './types';
 import { detectSwing, type SwingEvents } from './swing';
+import { detectStroke, type StrokeContact, type StrokeDirection, type StrokeEvents } from './stroke';
 
 /**
  * Width of the moving average applied before any reversal search, in frames
@@ -531,6 +532,19 @@ export const STRATEGIES: Record<string, StrategyFn> = {
   swing_top: (args) => swingEventFrame('swing_top', 'top', args),
   swing_impact: (args) => swingEventFrame('swing_impact', 'impact', args),
   swing_finish: (args) => swingEventFrame('swing_finish', 'finish', args),
+
+  /**
+   * The four key events of one racket stroke - see stroke.ts for how and
+   * why. Each needs five declared frame signals (`height`, `x`, `along`,
+   * `bodyJump`, `visibility`) and a `direction`
+   * ("toward_racket_side" for a one-handed backhand, "across_body" for a
+   * forehand), and the contact posture: `contactSignal` ("height" or
+   * "along") and `contactAt`. Like the swing_* strategies, all four share one pass.
+   */
+  stroke_ready: (args) => strokeEventFrame('stroke_ready', 'ready', args),
+  stroke_backswing_top: (args) => strokeEventFrame('stroke_backswing_top', 'backswingTop', args),
+  stroke_contact: (args) => strokeEventFrame('stroke_contact', 'contact', args),
+  stroke_finish: (args) => strokeEventFrame('stroke_finish', 'finish', args),
 };
 
 const swingCache = new WeakMap<(FrameFeatures | null)[], Map<string, SwingEvents>>();
@@ -560,6 +574,49 @@ function swingEventFrame(strategy: string, event: 'address' | 'top' | 'impact' |
       return value;
     });
     events = detectSwing({ height: read(names[0]!), x: read(names[1]!), scale: read(names[2]!) });
+    perSeries.set(key, events);
+  }
+  return idxs[events[event]]!;
+}
+
+const STROKE_SIGNALS = ['height', 'x', 'along', 'bodyJump', 'visibility'] as const;
+const strokeCache = new WeakMap<(FrameFeatures | null)[], Map<string, StrokeEvents>>();
+
+function strokeEventFrame(strategy: string, event: 'ready' | 'backswingTop' | 'contact' | 'finish', args: StrategyArgs): number {
+  const { features, idxs, params } = args;
+  const direction = params.direction;
+  if (direction !== 'toward_racket_side' && direction !== 'across_body') {
+    throw new Error(`phase strategy "${strategy}": "direction" must be "toward_racket_side" or "across_body", got ${JSON.stringify(direction)}`);
+  }
+  const contactSignal = params.contactSignal;
+  const contactAt = params.contactAt;
+  if ((contactSignal !== 'height' && contactSignal !== 'along') || typeof contactAt !== 'number') {
+    throw new Error(`phase strategy "${strategy}": needs "contactSignal" ("height" or "along") and a numeric "contactAt", got ${JSON.stringify(contactSignal)} / ${JSON.stringify(contactAt)}`);
+  }
+  const names = STROKE_SIGNALS.map((key) => {
+    const v = params[key];
+    if (typeof v !== 'string') {
+      throw new Error(`phase strategy "${strategy}": "${key}" must name a declared frame signal, got ${JSON.stringify(v)}`);
+    }
+    return v;
+  });
+  const key = `${names.join('|')}|${direction}|${contactSignal}|${contactAt}`;
+  let perSeries = strokeCache.get(features);
+  if (!perSeries) {
+    perSeries = new Map();
+    strokeCache.set(features, perSeries);
+  }
+  let events = perSeries.get(key);
+  if (!events) {
+    const read = (name: string) => idxs.map((i) => {
+      const value = features[i]?.values[name];
+      if (value === undefined) {
+        throw new Error(`phase strategy "${strategy}": frame signal "${name}" is not on the feature series - declare it in frameSignals[]`);
+      }
+      return value;
+    });
+    const [height, x, along, bodyJump, visibility] = names.map(read) as [number[], number[], number[], number[], number[]];
+    events = detectStroke({ height, x, along, bodyJump, visibility }, direction as StrokeDirection, { signal: contactSignal, at: contactAt } as StrokeContact);
     perSeries.set(key, events);
   }
   return idxs[events[event]]!;

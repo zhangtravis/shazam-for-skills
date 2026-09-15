@@ -68,7 +68,7 @@ export function extractFeatureSeries(
   // an undetected frame leaves it unchanged, so the NEXT detection compares
   // against the last real one and dtSeconds widens accordingly, rather than
   // comparing against a null/missing neighbour or understating the gap.
-  let prev: { world: WorldLandmark[]; timestampMs: number } | null = null;
+  let prev: { world: WorldLandmark[]; image: Landmark[]; timestampMs: number } | null = null;
   const out: (FrameFeatures | null)[] = [];
   for (const fl of frames) {
     if (!fl.detected || !fl.world || !fl.image) {
@@ -86,11 +86,12 @@ export function extractFeatureSeries(
         side,
         params: decl.params ?? {},
         prevWorld: prev ? prev.world : null,
+        prevImage: prev ? prev.image : null,
         dtSeconds,
       });
     }
 
-    prev = { world: fl.world, timestampMs: fl.timestampMs };
+    prev = { world: fl.world, image: fl.image, timestampMs: fl.timestampMs };
     out.push({ frameIdx: fl.frameIdx, timestampMs: fl.timestampMs, values });
   }
   return out;

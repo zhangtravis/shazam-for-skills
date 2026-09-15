@@ -1,7 +1,7 @@
 import type { FrameLandmarks, ContractMetrics, Side, Phases, FrameFeatures, DiffResult, ToleranceProfile } from './types';
 import { canonicalizeFrames } from './canonicalize';
 import { resolveLaterality, type LateralityConfig } from './laterality';
-import { checkAttemptValidity, checkReleaseIsRaise, checkLateralityConfidence, checkPhaseOrder, longestLateralitySegment, type ValidityResult } from './validity';
+import { checkAttemptValidity, checkReleaseIsRaise, checkLateralityConfidence, checkPhaseOrder, checkFacingCamera, longestLateralitySegment, type ValidityResult } from './validity';
 import { extractFeatureSeries } from './features';
 import { detectPhases } from './keyEvents';
 import { computePhaseMetrics } from './metrics';
@@ -80,6 +80,11 @@ export function analyzeAttempt(
 
   const lateralityCheck = checkLateralityConfidence(laterality);
   if (!lateralityCheck.valid) return { valid: false, validity: lateralityCheck };
+
+  if (skill?.validity?.facingCamera) {
+    const facingCheck = checkFacingCamera(canonicalFrames);
+    if (!facingCheck.valid) return { valid: false, validity: facingCheck };
+  }
 
   const fps = inferFpsFromFrames(canonicalFrames);
   const features = extractFeatureSeries(canonicalFrames, side, skill);

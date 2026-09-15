@@ -6,7 +6,7 @@ import { mirrorFrames } from './mirror';
 /** Every declared `LateralitySignal`, scored in this fixed order everywhere
  * a report is printed or asserted against, so output is stable to read and
  * diff. See GitHub issue #37. */
-export const ALL_SIGNALS: LateralitySignal[] = ['peak_height', 'excursion', 'angular_velocity'];
+export const ALL_SIGNALS: LateralitySignal[] = ['peak_height', 'excursion', 'angular_velocity', 'wrist_bend'];
 
 /**
  * Below this margin, a validating clip's pick is treated as noise rather

@@ -200,5 +200,9 @@ export function validateSkill(skill: SkillDefinition): SkillDefinition {
     );
   }
 
+  if (skill.validity?.facingCamera !== undefined && typeof skill.validity.facingCamera !== 'boolean') {
+    throw new Error(`${label}: validity.facingCamera must be a boolean, got ${JSON.stringify(skill.validity.facingCamera)}`);
+  }
+
   return skill;
 }

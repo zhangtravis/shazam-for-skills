@@ -9,7 +9,7 @@ import { detectSwing, swingRotation, swingSamplesFromFrames } from './swing';
  * stands; `bilateral_symmetric` is for a skill with no side at all. */
 export type LateralityModel = 'dominant_limb' | 'bilateral_symmetric' | 'stance_handedness';
 export type LimbSet = 'arms' | 'legs';
-export type LateralitySignal = 'peak_height' | 'excursion' | 'angular_velocity';
+export type LateralitySignal = 'peak_height' | 'excursion' | 'angular_velocity' | 'wrist_bend';
 export type PositionLandmark = 'wrist' | 'ankle';
 
 export interface LateralityConfig {
@@ -22,6 +22,13 @@ export interface LateralityConfig {
   signal: LateralitySignal;
   /** Which position landmark the `peak_height`/`excursion` signals track. */
   landmark: PositionLandmark;
+  /** `dominant_limb` only. When set, the side is decided by SUMMING each
+   * listed signal's signed margin ((right - left) / max) instead of reading
+   * `signal` alone, and the result is confident only when the summed margin
+   * reaches `minMarginRatio`. For skills where no single signal is reliable
+   * across camera angles - see `wrist_bend`'s doc comment for tennis. */
+  signals?: LateralitySignal[];
+  minMarginRatio?: number;
 }
 
 /**
@@ -235,8 +242,60 @@ function angularVelocitySignal(frames: FrameLandmarks[], limbSet: LimbSet, side:
   return confident.length < 2 ? -Infinity : peak;
 }
 
+/** Hand landmark each arm's `wrist_bend` is measured to - MediaPipe's index
+ * finger base, the most stable of its three hand points. */
+const INDEX_LANDMARK: Record<Side, number> = { left: 19, right: 20 };
+const ELBOW_LANDMARK: Record<Side, number> = { left: L.LEFT_ELBOW, right: L.RIGHT_ELBOW };
+
+/** Fewer confidently-tracked frames than this (arm and index finger all
+ * visible) and a median bend is noise - one back-view tennis clip had 41
+ * such frames of 576 and its bend pointed at the wrong arm. */
+const MIN_WRIST_BEND_FRAMES = 100;
+
+/**
+ * Median angle (degrees) between the forearm (elbow -> wrist) and the hand
+ * (wrist -> index), in world space, over frames where BOTH arms and both
+ * index fingers are confidently tracked.
+ *
+ * Why it exists: in tennis the racket hand grips a handle, so its wrist sits
+ * laid back against the racket, while the free hand is open and straight.
+ * Measured 2026-09-14 on 24 real tennis clips whose racket hand was read off
+ * the video (11 forehands, 13 one-handed backhands, front, side and back
+ * views): the racket hand bends more on 22/24. On its own it is not enough
+ * (Wawrinka's backhand holds a straighter wrist), and neither is `excursion`
+ * (20/24 - in a front-on forehand the free arm reaches wide toward the ball
+ * while the racket goes back into depth, where 2D and MediaPipe's noisy z
+ * both undercount it; it picked Dimitrov's free arm with 6% margin, and
+ * Federer's on a backhand with 8%). Their failures are on different clips:
+ * summed (`signals: ['excursion', 'wrist_bend']`), both strokes are 24/24.
+ */
+function wristBendSignal(frames: FrameLandmarks[], limbSet: LimbSet, side: Side): number {
+  if (limbSet !== 'arms') throw new Error('laterality signal "wrist_bend" only applies to limbSet "arms"');
+  const bends: number[] = [];
+  for (const f of frames) {
+    // BOTH arms tracked, on the same frames: gating each side on its own
+    // visibility compares the two arms at different moments of the stroke,
+    // and on a real back-view clip that bias alone picked the free arm.
+    const other: Side = side === 'right' ? 'left' : 'right';
+    if (!isConfidentlyTracked(f, limbSet, side) || !isConfidentlyTracked(f, limbSet, other)) continue;
+    if (f.image![INDEX_LANDMARK.left]![3] < MIN_VISIBILITY || f.image![INDEX_LANDMARK.right]![3] < MIN_VISIBILITY) continue;
+    const w = f.world!;
+    const elbow = w[ELBOW_LANDMARK[side]]!, wrist = w[POSITION_LANDMARK_INDEX.wrist[side]]!, index = w[INDEX_LANDMARK[side]]!;
+    const forearm = [wrist[0] - elbow[0], wrist[1] - elbow[1], wrist[2] - elbow[2]];
+    const hand = [index[0] - wrist[0], index[1] - wrist[1], index[2] - wrist[2]];
+    const norms = Math.hypot(forearm[0]!, forearm[1]!, forearm[2]!) * Math.hypot(hand[0]!, hand[1]!, hand[2]!);
+    if (norms === 0) continue;
+    const cos = (forearm[0]! * hand[0]! + forearm[1]! * hand[1]! + forearm[2]! * hand[2]!) / norms;
+    bends.push((Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI);
+  }
+  if (bends.length < MIN_WRIST_BEND_FRAMES) return -Infinity;
+  bends.sort((a, b) => a - b);
+  return bends[Math.floor(bends.length / 2)]!;
+}
+
 function computeSignal(frames: FrameLandmarks[], config: LateralityConfig, side: Side): number {
   if (config.signal === 'angular_velocity') return angularVelocitySignal(frames, config.limbSet, side);
+  if (config.signal === 'wrist_bend') return wristBendSignal(frames, config.limbSet, side);
   const idx = POSITION_LANDMARK_INDEX[config.landmark][side];
   return config.signal === 'peak_height'
     ? peakHeightSignal(frames, config.limbSet, side, idx)
@@ -351,6 +410,7 @@ export function resolveLaterality(frames: FrameLandmarks[], config: LateralityCo
   if (config.model !== 'dominant_limb') {
     throw new Error(`resolveLaterality: unknown model "${config.model}" (docs/decisions/0003-laterality-model.md)`);
   }
+  if (config.signals && config.signals.length > 0) return resolveCombined(frames, config, config.signals);
   const leftSignal = computeSignal(frames, config, 'left');
   const rightSignal = computeSignal(frames, config, 'right');
   const margin = classifyMargin(leftSignal, rightSignal);
@@ -400,6 +460,40 @@ function resolveStanceHandedness(frames: FrameLandmarks[]): LateralityResult {
     leftSignal: null,
     rightSignal: null,
     confident: isConfident(margin),
+    ...margin,
+  };
+}
+
+/**
+ * `dominant_limb` with `signals`: each signal votes with its signed margin
+ * (right - left) / max(|right|, |left|), and the votes are summed. A signal
+ * that could not be measured on both sides (too few tracked frames) casts no
+ * vote rather than a biased one. The sum's magnitude is the confidence.
+ * `leftSignal`/`rightSignal` report the first listed signal, for display.
+ */
+function resolveCombined(frames: FrameLandmarks[], config: LateralityConfig, signals: LateralitySignal[]): LateralityResult {
+  let vote = 0;
+  let voters = 0;
+  let first: { left: number; right: number } | null = null;
+  for (const signal of signals) {
+    const one = { ...config, signal, signals: undefined };
+    const left = computeSignal(frames, one, 'left');
+    const right = computeSignal(frames, one, 'right');
+    if (first === null) first = { left, right };
+    if (!Number.isFinite(left) || !Number.isFinite(right)) continue;
+    const denom = Math.max(Math.abs(left), Math.abs(right));
+    vote += denom === 0 ? 0 : (right - left) / denom;
+    voters++;
+  }
+  const margin: LateralityMargin = voters === 0
+    ? { basis: 'no_evidence' }
+    : { basis: 'both_limbs', marginRatio: Math.abs(vote) };
+  const floor = config.minMarginRatio ?? CONFIDENCE_MARGIN_RATIO;
+  return {
+    side: vote >= 0 ? 'right' : 'left',
+    leftSignal: first && Number.isFinite(first.left) ? first.left : null,
+    rightSignal: first && Number.isFinite(first.right) ? first.right : null,
+    confident: margin.basis === 'both_limbs' && margin.marginRatio >= floor,
     ...margin,
   };
 }
