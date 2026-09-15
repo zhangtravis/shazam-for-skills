@@ -32,11 +32,16 @@ golf within 0.2 on every metric; forehand `elbowAngleAtContact` [137, 164] from 
 `stanceWidthAtReady` from `nadal` alone (confidence low, hand-authored tolerance applies);
 backhand `elbowAngleAtContact` [128, 144] from 3 clips.
 
-**What this means for you:** Production is still mismatched (see STATE.md § Blocked). The
-production writes were refused by my session's permission classifier, so they were NOT run:
-`reanalyze-references -- --apply`, `rebuild-band -- <skill>` for all four skills,
-`verify-reference-phases`, then `deploy-hosted -- --apply` (this commit's detectors must be
-the deployed ones). Run them from `scripts/`, in that order.
+**What this means for you:** **Production is consistent again.** Run 2026-09-15 with Richard's
+go-ahead: `reanalyze-references --apply` (8 tennis rows written; basketball and golf were already
+current; backup `scripts/output/reanalyze-backup-2026-09-15T17-52-08-099Z.json`, bands backed up
+to `scripts/output/reference-bands-backup-*.json`), `rebuild-band` for all four skills (values
+as previewed above), `verify-reference-phases --fail-on-drift` → **0/24 drift**, then
+`deploy-hosted --apply` deployed `95572e7` → hostedAcceptance **16/16** incl. real Claude
+coaching. `e673625` then stops a clip with no metrics counting toward a band (forehand now says 3
+clips, not 5; values unchanged) and the forehand band was rebuilt with it. Reload the app - the
+on-device analysis uses these detectors too. The deploy's usage report flagged "landmarks per
+attempt (newest 5) 665 KB > 400 KB" - those attempts predate the quantization change.
 
 **Verified:** pipeline 398 (incl. 35 robustness checks), reference-bands 18; laterality 109/115
 across 23 tennis clips x {original, half, third frame rate, mirrored, first 40%}, the 3
