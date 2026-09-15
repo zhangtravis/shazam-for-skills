@@ -642,3 +642,19 @@ it('atomically persists hosted submissions and signs the persisted phases return
   expect(queue.send).not.toHaveBeenCalled();
   expect(store.createPoseExtraction).not.toHaveBeenCalled();
 });
+
+it('signs reviewed forehand stills from the same versioned presentation as its landmarks', async () => {
+  const extractionId = '65b1c2c5-e42d-44e7-b3a0-1c310e77c809';
+  const store = makeStore({
+    getVideoClipById: vi.fn().mockResolvedValue(makeClip({ skill: 'tennis-forehand' })),
+    getPrimaryReferenceClip: vi.fn().mockResolvedValue(makeClip({ id: 'reference', role: 'reference', skill: 'tennis-forehand' })),
+    getLatestPoseExtractionSummary: vi.fn().mockImplementation(async id => id === 'reference' ? { id: extractionId, key_frames: { ready: 8, backswingTop: 20, contact: 213, finish: 219 } } : null),
+  });
+  const app = buildServer(store, makeQueue());
+  const response = await app.inject({ method: 'GET', url: '/v1/attempts/clip-1' });
+  expect(response.statusCode).toBe(200);
+  for (const phase of ['ready', 'backswingTop', 'contact', 'finish']) {
+    expect(response.json().reference.stillUrls[phase]).toContain(`${extractionId}-review-v1/${phase}.jpg`);
+  }
+  await app.close();
+});

@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PhaseFeedback, SkillContent } from '../lib/api';
 import PhaseBlock from './PhaseBlock';
+import * as referenceRing from '../lib/referenceRing';
 import golf from '../../content/skills/golf-iron-swing.json';
 
-vi.mock('expo-image', () => ({ Image: ({ source, accessibilityLabel }: { source: { uri: string }; accessibilityLabel: string }) => <img src={source.uri} alt={accessibilityLabel} /> }));
+vi.mock('expo-image', () => ({ Image: ({ source, accessibilityLabel, onLoad, onError }: any) => <img src={source.uri} alt={accessibilityLabel} onError={onError} onLoad={() => onLoad({ source: { width: 1280, height: 720 } })} /> }));
 // PhaseBlock pulls in `skillLabel` from `./SkillPicker`, which does a real
 // (value, not type-only) import of `../lib/api` for `listSkills` - without
 // this mock that module's own `expo-constants` import drags in
@@ -70,6 +71,7 @@ describe('PhaseBlock', () => {
       { severity: 'major', headline: 'h', observation: 'o', whyItMatters: 'w', correction: 'c', priorityJoint: 'hip' },
       { referenceLandmarks: Array.from({ length: 33 }, () => [0.5, 0.5] as [number, number]) },
     );
+    fireEvent.load(screen.getByAltText('COACH phase frame'));
     expect(screen.queryByTestId('reference-ring')).not.toBeNull();
   });
 
@@ -98,3 +100,17 @@ describe('PhaseBlock', () => {
     expect(screen.getByText('Circled: your right hip')).toBeTruthy();
   });
 });
+
+ it('projects the reference using its own loaded aspect and hides the ring on load failure', () => {
+    const project = vi.spyOn(referenceRing, 'referenceRingPosition');
+    renderPhase(
+      { severity: 'major', headline: 'h', observation: 'o', whyItMatters: 'w', correction: 'c', priorityJoint: 'hip' },
+      { referenceLandmarks: Array.from({ length: 33 }, () => [0.5, 0.7] as [number, number]) },
+    );
+    expect(screen.queryByTestId('reference-ring')).toBeNull();
+    fireEvent.load(screen.getByAltText('COACH phase frame'));
+    expect(project.mock.calls.at(-1)?.[4]).toBe(1280 / 720);
+    fireEvent.error(screen.getByAltText('COACH phase frame'));
+    expect(screen.queryByTestId('reference-ring')).toBeNull();
+    project.mockRestore();
+ });

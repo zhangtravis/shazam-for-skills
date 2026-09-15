@@ -26,6 +26,7 @@ function bundledSkills(root: string, names: string[]): Plugin {
       loader: 'ts', resolveDir: root,
       contents: [
         `import { createBundledRegistry } from './skill-registry/src/bundled.ts';`,
+        `export { referencePresentation } from './skill-registry/src/referencePresentation.ts';`,
         `export { toCoachSkillConfig } from './skill-registry/src/coachConfig.ts';`,
         ...names.map((name, i) => `import skill${i} from './content/skills/${name}';`),
         `export const { loadSkill, listSkillIds } = createBundledRegistry([${names.map((_, i) => `skill${i}`).join(',')}]);`,

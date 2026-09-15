@@ -1,3 +1,4 @@
+import { referencePresentation } from 'skill-registry';
 // Caches skeleton-overlay stills for each reference clip's current pose
 // extraction into the `rendered-frames` bucket, so a later attempt-review
 // UI can pull them for side-by-side comparison WITHOUT re-running browser
@@ -55,13 +56,14 @@ async function main() {
     console.log(`\n[${label}] extraction ${extraction.id}`);
     const probe = await probeVideo(clipPath);
 
+    const presentation = referencePresentation(extraction.id, extraction.key_frames);
     await renderKeyFrameStills({
       store,
       skill: SKILL_ID,
-      extractionId: extraction.id,
+      extractionId: presentation.renderId,
       source: { kind: 'fromVideo', videoPath: clipPath, fps: probe.fps },
       landmarks: extraction.landmarks,
-      phases: extraction.key_frames,
+      phases: presentation.phases,
       side: extraction.shooting_side,
       workDir: WORK_DIR,
     });

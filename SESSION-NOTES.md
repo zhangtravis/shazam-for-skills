@@ -7,6 +7,37 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-14 — Travis (agent): tennis reference phases and circle (#52)
+
+**What changed:** Reproduced from latest tennis attempt (Sep 14, 8:39 AM) and
+downloaded primary reference forehand-df27cf8357. Its first half-second contains
+a different player; automatic contact 213 is follow-through. Visually reviewed
+frames 20/50/179/219 show one stroke, including ball on strings at 179.
+
+Added a display-only selection keyed to the exact extraction in
+`skill-registry/src/referencePresentation.ts`. Rendering, API signing, and
+landmark reads use that selection. Stills live under a separate `-review-v1`
+render ID so old servers cannot mix corrected stills with old coordinates.
+Both reference rendering entrypoints and the still verifier respect the review.
+Reference rings now use their image's loaded aspect and disappear on image
+failure or while a replacement image loads.
+
+**What this means for you:** Four reviewed images uploaded. API deployment
+pending at this commit; reload the app after deployment for the JavaScript ring
+fix. No native rebuild. Scoring, stored extraction analysis and reference bands
+are untouched: this fixes the displayed example, not the automatic detector.
+The existing compilation clip is unsuitable as an uncurated scoring reference;
+replacing/curating the pooled source data remains follow-up work. When revising
+this display review, increment its render version, render/inspect images first,
+then deploy API. A new extraction ID requires a fresh review.
+
+**Verified:** pipeline 328, app 194 (Swift compiler caches redirected to /tmp),
+API 59, registry 42, scripts 115 excluding live row-level security (RLS) tests.
+App/API type checks and Edge bundles pass. Scripts type check still has the
+pre-existing drillRationale fixture and verifyRotationHandling errors.
+`npm run check-state --workspace scripts` → ok. Images manually inspected.
+
+
 ## 2026-09-14 — Richard (agent): Supabase egress quota blown - measured the cause, fixed it, deployed
 
 **What changed:** Supabase flagged "Egress Exceeded". The dashboard split was **~90% Storage**
@@ -740,67 +771,3 @@ attempt Richard saw - worth confirming it's actually gone next time he uploads a
 
 Gates run before this push: `npm test --workspace pipeline` (270), `npm test --workspace app`
 (167), `npm run check-state --workspace scripts`.
-
-## 2026-09-11 — Richard (agent): tennis-forehand real and proven end to end; tennis-backhand's contact phase still unsolved
-
-**What changed:** Went through `.claude/skills/adding-a-movement`'s full process for tennis
-(issue #22) - screening real harvested clips, hand-verifying phase detection against real frames,
-authoring `content/skills/tennis-forehand.json` and `content/skills/tennis-backhand-one-handed.json`,
-ingesting via the real production path, and proving one real coaching output end to end.
-
-**Forehand works. Read this part if you're touching it next.** Its `contact` phase (the hardest
-part) is `global_extremum_after` on a new measurement, `armExtension` - world-space wrist-to-shoulder
-distance. Neither `wristYImage` nor `elbowAngle` alone could find contact on real clips (see the
-doc comments on both in `pipeline/src/angles.ts`/`strategies.ts` for the specific real-clip
-evidence, not restated here so this note doesn't drift from it). Ingested for real:
-`npm run ingest-references-ios tennis-forehand` did a real Xcode build and real iOS Simulator
-extraction on 5 real clips - `reference_bands` built from 3 (2 excluded on ambiguous laterality,
-ADR 0011's usual honest gap, same shape as basketball's). Then `devtools/review`'s live-run went
-all the way through on one of those clips: real Claude coaching, 4/4 stills, `ok=true` - and a
-basketball clip through the same path afterward as the regression check, unchanged, 6/6 in band.
-**Not proven:** the app, the real `api`→`workers` queue, or a real never-before-seen attempt (the
-live-run test used one of the training clips itself) - same caveat golf's ADR 0016 already logs
-for its own live-run proof.
-
-**Backhand does not work - do not treat the skill file as done because it loads.**
-`tennis-backhand-one-handed.json` exists and validates, but its `contact` phase is unreliable: a
-one-handed backhand's finish reaches further from the shoulder than contact does (backward from
-forehand's wrap-around finish), so `armExtension`'s global max lands on the held finish on 2 of 4
-real clips, confirmed by overlaying the actual frame (arm at full overhead extension, well past
-contact). A local search from `backswingTop` was tried too and never stabilized across a full
-window sweep (9 through 61) on any of the four clips. No metrics, no fixtures, no test file exist
-for backhand - don't build coaching content on top of it. Next session should try a genuinely
-different signal (something that doesn't get fooled by "further from the shoulder = later in the
-swing"), not another variation on the same one.
-
-**Two real bugs fixed in the shared ingest tooling, not tennis workarounds - these would have hit
-basketball or golf's next re-ingest too:**
-- `scripts/iosExtraction.ts` picked the Simulator OS version by regex-parsing the runtime
-  identifier (`...iOS-18-3` → `"18.3"`). The actual installed runtime is `18.3.1`, so
-  `xcodebuild -destination OS=18.3` found no matching device and every clip failed with "no
-  available devices matched the request," even though a device named correctly clearly existed.
-  Now reads the runtime's own `version` field.
-- `scripts/ingestReferencesIOS.ts`'s "already ingested, skip" check only tested for a
-  `video_clips` row, not a `pose_extractions` row. A clip that uploaded fine and then failed
-  extraction (exactly what the bug above caused, for real, mid-session) looked identical to a
-  fully-ingested clip on retry - it got silently archived having never been extracted at all.
-  Now requires both rows before skipping.
-
-**What this means for you:** if `npm run ingest-references-ios` ever reports "already ingested"
-for a clip you know just failed, that used to be this bug; it's fixed, but check your own
-`reference-archive/` for clips that got archived under the OLD code without ever getting a
-`pose_extractions` row (the fix does not retroactively repair those - `getVideoClipByLabel` will
-now correctly say "resuming extraction" for them, but only if you move the file back into
-`reference-inbox/` yourself first; that's why `tennis-forehand`'s inbox needed clips moved back
-from its archive mid-session, see `reference-archive/tennis-forehand/` if you want the history).
-Two new shared-vocabulary primitives now exist for any future skill: `armExtension`
-(`pipeline/src/measurements.ts`) and the `global_extremum_after` phase strategy
-(`pipeline/src/strategies.ts`) - both real, generalizable additions, not tennis-specific hacks.
-
-**Verification:** `npm test --workspace pipeline` → **270 passed**. `npm run check-state
---workspace scripts` → ok. Nothing committed yet - a concurrent session (same machine, different
-window) had uncommitted work of its own in-flight in `app/components/MetricRow.tsx`,
-`pipeline/src/overlay.ts` and `pipeline/test/overlay.test.ts` at the same time; only the
-tennis-related files are staged here to avoid bundling someone else's in-progress work into this
-commit under this message.
-

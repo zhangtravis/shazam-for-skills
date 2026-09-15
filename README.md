@@ -37,6 +37,22 @@ widths. Design: `docs/superpowers/specs/2026-09-10-per-phase-coaching-design.md`
 This shipped on branch `per-phase-coaching`; see `STATE.md` for what is and
 isn't verified, and whether it has reached the hosted backend yet.
 
+### Reviewed reference frames
+
+The tennis forehand example uses visually reviewed frames from one continuous
+stroke. Display frame selections are bound to the exact extraction in
+[referencePresentation.ts](skill-registry/src/referencePresentation.ts); rendering,
+image signing and joint landmark reads share that selection. Reviewed stills use
+versioned paths, keeping older servers and cached images consistent. Scoring and
+the pooled reference band retain their measured data; this display correction does
+not validate the automatic forehand detector or the band's source curation.
+
+The reference circle uses the reference image's loaded dimensions, including its
+letterboxing inside a portrait comparison. Reload the development client for this
+JavaScript change. After changing a reviewed frame selection, increment its render
+version, run the reference renderer, verify the images, then deploy the API. A new
+extraction needs a new visual review. See STATE.md for deployment status.
+
 ## Hosting the backend
 
 **The backend is deployed and live** on Supabase project `oshmuikxslystkvdomff` as

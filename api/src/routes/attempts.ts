@@ -1,3 +1,4 @@
+import { referencePresentation } from 'skill-registry';
 import type { FastifyInstance } from 'fastify';
 import { SupabaseStore, QueueStore, RENDERED_FRAMES_BUCKET, videoClipPath, renderedFramePath, type AttemptEvaluationRow, type PoseExtractionSummary, type VideoClipRow } from 'supabase-client';
 import { analyzeAttempt, type FrameLandmarks, type LateralityConfig, type Phase, type Phases } from 'pipeline';
@@ -91,9 +92,10 @@ async function loadReferenceMedia(store: SupabaseStore, skill: string): Promise<
   const clip = await store.getPrimaryReferenceClip(skill);
   if (!clip) return null;
   const extraction = await store.getLatestPoseExtractionSummary(clip.id);
+  const presentation = extraction ? referencePresentation(extraction.id, extraction.key_frames) : null;
   const [videoUrl, stillUrls] = await Promise.all([
     videoUrlFor(store, clip.storage_path),
-    extraction ? stillUrlsFor(store, skill, extraction.id, extraction.key_frames) : Promise.resolve(null),
+    presentation ? stillUrlsFor(store, skill, presentation.renderId, presentation.phases) : Promise.resolve(null),
   ]);
   return { videoUrl, stillUrls };
 }

@@ -212,11 +212,16 @@ function Still({
   referenceSide?: string | null;
 }) {
   const [failed, setFailed] = useState(false);
+  const [loadedImage, setLoadedImage] = useState<{ uri: string; aspect: number } | null>(null);
   const [container, setContainer] = useState({ width: 0, height: 0 });
   useEffect(() => setFailed(false), [uri]);
   const showFallback = failed || !uri;
   // Only render the ring on the reference (COACH) still, not on the YOU still
-  const ring = tag === 'COACH' ? referenceRingPosition(referenceLandmarks ?? null, joint ?? null, referenceSide ?? null, container, aspect) : null;
+  // The pair shares a layout aspect, but each contained image paints a
+  // different rectangle. Project onto this image, never the athlete's box.
+  const imageAspect = loadedImage?.uri === uri ? loadedImage.aspect : null;
+  const ring = tag === 'COACH' && !showFallback && imageAspect !== null
+    ? referenceRingPosition(referenceLandmarks ?? null, joint ?? null, referenceSide ?? null, container, imageAspect) : null;
   return (
     <View style={[styles.still, size === 'featured' && styles.stillFeatured, { aspectRatio: aspect }]} onLayout={(e) => setContainer(e.nativeEvent.layout)}>
       {showFallback ? (
@@ -232,7 +237,10 @@ function Still({
           onError={() => setFailed(true)}
           onLoad={({ source }) => {
             const measured = stillAspect(source?.width, source?.height);
-            if (measured !== null) onAspect?.(measured);
+            if (measured !== null) {
+              setLoadedImage({ uri, aspect: measured });
+              onAspect?.(measured);
+            }
           }}
         />
       )}

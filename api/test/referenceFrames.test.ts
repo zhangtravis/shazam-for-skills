@@ -196,3 +196,21 @@ describe('GET /v1/skills/:id/reference-frames', () => {
     expect(second.json().frames.address[0]).toEqual([0.9, 0.9]);
   });
 });
+
+it('serves reviewed forehand landmarks at the same frames as the rendered presentation', async () => {
+  clearReferenceFrameMemo();
+  const slice = vi.fn(async (_id, phases) => Object.fromEntries(Object.entries(phases).map(([phase, index]) => [phase, [landmark(Number(index) / 225, 0.5)]])));
+  const store = makeStore({
+    getPrimaryReferenceClip: vi.fn(async () => makeReferenceClip('tennis-forehand')),
+    getLatestPoseExtractionSummary: vi.fn(async () => makeExtractionSummary({
+      id: '65b1c2c5-e42d-44e7-b3a0-1c310e77c809', key_frames: { ready: 8, backswingTop: 20, contact: 213, finish: 219 },
+    })),
+    getImageLandmarksAtFrames: slice,
+  });
+  const app = buildServer(store, queue);
+  const response = await app.inject({ method: 'GET', url: '/v1/skills/tennis-forehand/reference-frames' });
+  expect(response.statusCode).toBe(200);
+  expect(slice).toHaveBeenCalledWith('65b1c2c5-e42d-44e7-b3a0-1c310e77c809', { ready: 20, backswingTop: 50, contact: 179, finish: 219 });
+  expect(response.json().frames.contact[0]).toEqual([179 / 225, 0.5]);
+  await app.close();
+});

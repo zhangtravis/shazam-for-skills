@@ -1,3 +1,4 @@
+import { referencePresentation } from 'skill-registry';
 import type { FastifyInstance } from 'fastify';
 import type { SupabaseStore } from 'supabase-client';
 import { listSkillIds } from 'skill-registry';
@@ -53,7 +54,9 @@ export function registerReferenceFrameRoutes(app: FastifyInstance, store: Supaba
     const summary = await store.getLatestPoseExtractionSummary(clip.id);
     if (!summary) return reply.code(404).send({ error: 'no extraction for this skill reference clip' });
 
-    const cached = memo.get(summary.id);
+    const presentation = referencePresentation(summary.id, summary.key_frames);
+    const memoKey = JSON.stringify([presentation.renderId, presentation.phases]);
+    const cached = memo.get(memoKey);
     if (cached) return reply.send(cached);
 
     // shooting_side is nullable on the row (side detection can fail) - same
@@ -68,7 +71,7 @@ export function registerReferenceFrameRoutes(app: FastifyInstance, store: Supaba
     // Memo miss - a genuinely new extraction (or isolate recycle, which on
     // Supabase Edge is frequent). Only the key frames are read, sliced
     // server-side: ~11 KB instead of the ~0.7-3 MB full landmarks array.
-    const keyFrames = summary.key_frames as Record<string, number>;
+    const keyFrames = presentation.phases;
     const imageByPhase = await store.getImageLandmarksAtFrames(summary.id, keyFrames);
 
     const frames: ReferenceFrames['frames'] = {};
@@ -85,7 +88,7 @@ export function registerReferenceFrameRoutes(app: FastifyInstance, store: Supaba
     }
 
     const body: ReferenceFrames = { side: summary.shooting_side, frames };
-    memo.set(summary.id, body);
+    memo.set(memoKey, body);
     return reply.send(body);
   });
 }

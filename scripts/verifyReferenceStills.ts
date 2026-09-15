@@ -1,3 +1,4 @@
+import { referencePresentation } from 'skill-registry';
 // Checks that every skill's primary reference clip has a signable skeleton
 // still for each of its key-frame phases, at the path the API reads today.
 // READ-ONLY: it signs URLs and writes nothing.
@@ -61,10 +62,10 @@ async function main(): Promise<void> {
       failures++;
       continue;
     }
-    const phases = extraction.key_frames as Record<string, number>;
-    const paths = Object.keys(phases).map((phase) => renderedFramePath(skill, extraction.id, phase));
+    const { phases, renderId } = referencePresentation(extraction.id, extraction.key_frames);
+    const paths = Object.keys(phases).map((phase) => renderedFramePath(skill, renderId, phase));
     const signed = await store.createSignedUrls(RENDERED_FRAMES_BUCKET, paths, THROWAWAY_SIGNED_URL_TTL_SECONDS);
-    const verdict = referenceStillsVerdict(skill, extraction.id, phases, signed);
+    const verdict = referenceStillsVerdict(skill, renderId, phases, signed);
 
     if (verdict.ok) {
       console.log(`OK    ${skill}: ${paths.length}/${paths.length} stills (${clip.label}, extraction ${extraction.id})`);

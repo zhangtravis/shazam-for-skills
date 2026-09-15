@@ -69,3 +69,11 @@ describe('cacheReferenceStills', () => {
     warn.mockRestore();
   });
 });
+
+it('renders reviewed reference phases into their versioned paths', async () => {
+  await cacheReferenceStills({ ...input(), skill: 'tennis-forehand', extractionId: '65b1c2c5-e42d-44e7-b3a0-1c310e77c809' });
+  expect(renderKeyFrameStills).toHaveBeenLastCalledWith(expect.objectContaining({
+    extractionId: '65b1c2c5-e42d-44e7-b3a0-1c310e77c809-review-v1',
+    phases: { ready: 20, backswingTop: 50, contact: 179, finish: 219 },
+  }));
+});

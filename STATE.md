@@ -5,6 +5,8 @@ Full detail: `SESSION-NOTES.md`'s newest entry.
 
 ## Works today
 
+- **Tennis forehand reference display corrected (#52), local verification; API deployment pending.** Reviewed frames 20/50/179/219 from one continuous shot replace mixed-player 8/20/213/219. New `-review-v1` stills uploaded; renderer, API signing, and landmark reads share `referencePresentation`. App ring uses the reference image aspect, not the athlete aspect. `npm test --workspace pipeline` → 328; app → 194; API → 59; registry → 42; scripts (excluding live RLS) → 115. Scoring/band unchanged; automatic forehand detection and source curation remain separate limitations. Phone reload required for ring fix.
+
 - **Reference (COACH) stills render again for basketball and golf.** The `.png` → `.jpg` switch in `renderedFramePath` orphaned every pre-existing reference still; re-rendered with `render-frames`. `npm run verify-reference-stills --workspace scripts` → OK 4/4 for basketball, golf, tennis-forehand (backhand SKIP, no clip). **NOT verified:** on a phone/results card - check was the same sign-the-path call `api/src/media.ts` makes.
 - **basketball's `referenceView` was backwards** (fixed coronal→sagittal, live data confirms); golf's band is genuinely mixed-view instead (`#40` re-scoped). `labelFor()` no longer embeds the ingestion day (#47 — was silently double-counting re-ingested clips). Detail: SESSION-NOTES.md.
 - **A phase can no longer collapse onto its own anchor** (`REVERSAL_TOLERANCE_FRAMES = 1`) - moved 7 of 16 real reference clips, resolving 3 live collapses. Why 1: `docs/PIPELINE.md` §6.2.

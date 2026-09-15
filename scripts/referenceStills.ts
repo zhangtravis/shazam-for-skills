@@ -1,3 +1,4 @@
+import { referencePresentation } from 'skill-registry';
 // Caching a freshly-ingested reference clip's skeleton stills, as part of
 // ingestion rather than as a separate step someone has to remember.
 //
@@ -55,13 +56,14 @@ export async function cacheReferenceStills({
   store, skill, extractionId, videoPath, fps, landmarks, phases, side,
 }: CacheReferenceStillsInput): Promise<void> {
   try {
+    const presentation = referencePresentation(extractionId, phases);
     await renderKeyFrameStills({
       store,
       skill,
-      extractionId,
+      extractionId: presentation.renderId,
       source: { kind: 'fromVideo', videoPath, fps },
       landmarks,
-      phases,
+      phases: presentation.phases,
       side,
       // Omitted on purpose: a reference clip is the gold standard, so there
       // is no flaw to circle (see renderKeyFrameStills.ts).
