@@ -3666,4 +3666,3 @@ window) had uncommitted work of its own in-flight in `app/components/MetricRow.t
 `pipeline/src/overlay.ts` and `pipeline/test/overlay.test.ts` at the same time; only the
 tennis-related files are staged here to avoid bundling someone else's in-progress work into this
 commit under this message.
-

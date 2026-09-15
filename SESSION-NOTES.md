@@ -22,9 +22,8 @@ Both reference rendering entrypoints and the still verifier respect the review.
 Reference rings now use their image's loaded aspect and disappear on image
 failure or while a replacement image loads.
 
-**What this means for you:** Four reviewed images uploaded. API deployment
-pending at this commit; reload the app after deployment for the JavaScript ring
-fix. No native rebuild. Scoring, stored extraction analysis and reference bands
+**What this means for you:** Four reviewed images uploaded; API deployed from
+commit 4028d3c. Reload the app for the JavaScript ring fix. No native rebuild. Scoring, stored extraction analysis and reference bands
 are untouched: this fixes the displayed example, not the automatic detector.
 The existing compilation clip is unsuitable as an uncurated scoring reference;
 replacing/curating the pooled source data remains follow-up work. When revising
@@ -35,7 +34,12 @@ then deploy API. A new extraction ID requires a fresh review.
 API 59, registry 42, scripts 115 excluding live row-level security (RLS) tests.
 App/API type checks and Edge bundles pass. Scripts type check still has the
 pre-existing drillRationale fixture and verifyRotationHandling errors.
-`npm run check-state --workspace scripts` → ok. Images manually inspected.
+`npm run check-state --workspace scripts` → ok. Images manually inspected. Authenticated hosted check passed 4/4:
+landmarks exactly match the reviewed frame indices and downloaded storage images
+are byte-identical to reviewed renders. Latest Sep 14 session opened at 390px in
+local Expo web; reference elbow circle visually centered. The preview had a stale
+localhost:8798 API address, redirected to the local verification API only inside
+the test browser. Physical phone not tested.
 
 
 ## 2026-09-14 — Richard (agent): Supabase egress quota blown - measured the cause, fixed it, deployed
