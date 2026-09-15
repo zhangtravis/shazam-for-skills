@@ -7,6 +7,34 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-14 — Richard (agent): fixed `npx expo start` failing with "Unable to resolve ../../App"
+
+**What changed:** Richard hit this the moment he tried to `npx expo start` and open the app:
+
+```
+Unable to resolve "../../App" from "node_modules/expo/AppEntry.js"
+```
+
+Root cause: `app.json` and `eas.json` at the **repo root** - not `app/`, the real project - which
+turned out to have been sitting there, committed, since `f7f4229` on 2026-08-30 (Travis's own
+"update" commit, presumably `eas`/`expo` run from the wrong directory that day, the exact same
+mistake an earlier session already hit once and cleaned up locally without ever checking whether
+a copy had already been committed). Root's own `package.json` has no `main` override, so once
+Expo CLI sees a root `app.json` and treats root as a project, it falls back to the stock
+non-router `AppEntry.js`, which hardcodes an import of a root-level `App.js` - which has never
+existed here, since this project is 100% Expo Router. Deleted both stray files via `git rm`;
+`app/app.config.js` and `app/eas.json` (the real config, same EAS projectId) are untouched.
+Confirmed no stale Metro/watchman process or cache was also in play - nothing was running, and
+no `metro-cache`/`haste-map-*` existed in `$TMPDIR` - this was purely the stray root config.
+
+**What this means for you:** if `expo start` or `eas build` ever look like they're running against
+the wrong project again, check `pwd` first - **always run them from `app/`, never the repo root**.
+There is no root-level `npm run start`-style passthrough today; `cd app` is required. If a stray
+root `app.json`/`eas.json` reappears, it's this same mistake happening a third time, not a new bug.
+
+Gates run before this push: `npm test --workspace pipeline` (295), `npm run check-state
+--workspace scripts`.
+
 ## 2026-09-14 — Richard (agent): a live attempt filmed sideways or upside down is now caught before scoring; re-investigated #41, didn't force a fix
 
 **What changed:** Richard asked to keep pushing on robustness toward a bar
