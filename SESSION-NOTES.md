@@ -7,6 +7,51 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-15 — Richard (agent): key events that match the video for golf, tennis and basketball
+
+**What changed:** Every enabled skill's key events were rendered onto the real video frames
+(skeleton drawn on) for all the real clips we have - 19 golf, 31 tennis, 21 basketball, plus
+every user attempt in the database - and fixed until they matched what the video shows.
+
+- **Golf (`pipeline/src/swing.ts`, committed 2026-09-14):** address/top/impact/finish from one
+  pass anchored on the downswing; editing cuts split out; left-handed golfers supported via
+  `stance_handedness` (hand orbit direction, 19/19 real clips; about half are left-handed).
+  Rear-view posture metrics are omitted, not scored (`measurableWhen`). A clip that starts
+  mid-swing is rejected as `incomplete_motion` (`validity.orderedPhases`). Closes #50.
+- **Tennis (`pipeline/src/stroke.ts`, pushed as `6cf26f5`):** the old chain put `ready` on
+  `backswingTop` on 13/31 clips and `contact` in the follow-through on most. Contact is now a
+  posture checked against frames with the ball on the strings (forehand: wrist rising through
+  0.4 torso lengths above the hips; one-handed backhand: 1.0 shoulder widths out along the
+  shoulder line) - within 3 frames of the ball on 6 of 7 verified clips. Racket arm from
+  `excursion` + new `wrist_bend` (24/24, 0 confidently wrong; the old config picked the wrong arm
+  on band clips `dimitrov-rep1` and `federer-b`). Tennis attempts filmed from behind are rejected
+  (`filmed_from_behind`, new `validity.facingCamera`); instructions now say film from in front.
+- **Basketball (`pipeline/src/shot.ts`, this commit):** `setup`/`dip` were landing mid-dribble
+  (ball on the floor) on every shooter who bounces first. `dip` is now the deepest knee bend
+  inside the shot's own rise, `setup` the last straight-legged frame before it. `release` and
+  `followThrough` unchanged. Closes #41. `golden-basketball.json` regenerated (only setup/dip
+  and the metrics read there changed); `PROTECTED_TEST_DEFAULT_PHASES` deliberately keeps the old
+  chain - `strategies.test.ts` now pins exactly that difference. `docs/PIPELINE.md` §6.4 (the
+  "ball on the floor is not a bug" advice) is superseded, §6.6 added.
+
+**What this means for you:** Travis - your #52 display review of `forehand-df27cf8357` still
+stands and agrees with this work (ball on strings at ~179-180). That clip is filmed from behind;
+the detector now gets its contact wrong (143) and a live attempt like it would be rejected, so it
+should not stay in the scoring band. **Nothing is re-analysed or deployed yet** - all four skills'
+stored reference phases/metrics are stale against this code (dry runs:
+`reanalyze-references` changes 5/5 forehand, 3/3 backhand, and the golf set) and the hosted api
+still runs the old detectors. Of the 5 forehand band clips, only `nadal` is a complete stroke
+from in front: `dimitrov-rep1` is a takeback with no contact, `dimitrov-rep2` and
+`federer-front` start mid-backswing, `df27cf8357` is from behind. Richard to decide re-analyse +
+band rebuild + redeploy. Known residual limits: a tiny distant player (`wawrinka_15-35`) still
+mislocates; two-handed backhands are rejected; basketball clips that were recorded rotated
+(attempts `30871b51`, `9ac63f30`) pass validity with unusable poses.
+
+**Verified:** pipeline 330 (new `tennisForehandSkill`/`tennisBackhandSkill` real-clip suites on
+4 new fixtures, `basketballShot.test.ts`, `golfOrganic.test.ts`), skill-registry 42, api 59, app
+200, workers 21, coach 68, reference-bands 18. Every expected frame in those tests was read off
+the rendered video, not a signal trace.
+
 ## 2026-09-15 — Richard (agent): closed the remaining Supabase bill leaks; coaching timeout fixed
 
 **What changed:** Follow-up to yesterday's egress entry, below. Measured production first
@@ -735,33 +780,3 @@ version 6.2.0 but the installed version is 6.0.0`), which is why builds go throu
 build it stays empty until analysis finishes, and Metro logs
 `no onExtractProgress events - this native build predates them`. If you regenerate
 `mac-reference-harness`, re-run `pod install` as usual; the new file is already in `project.yml`.
-
-## 2026-09-12 — Travis (agent): basketball and golf reference stills showed "Not detected"
-
-**Symptom:** the REFERENCE (COACH) side of every basketball free-throw phase read "Not detected".
-
-**Root cause:** yesterday's JPEG perf commit (`e014041`) changed `renderedFramePath` from `.png`
-to `.jpg`. Readers moved; the reference stills already in `rendered-frames` did not. The commit
-called the old `.png` objects "orphaned, no real user data", but reference stills are not user
-data, and nothing re-rendered them. `api/src/media.ts` signs `<skill>/<extractionId>/<phase>.jpg`,
-gets null, and the app renders null as "Not detected". Golf had the same problem. Tennis-forehand
-was fine only because it was ingested after the change. Confirmed by listing storage: basketball's
-primary extraction `c0ffb60f…` held `dip.png`, `setup.png`, `release.png`, `followThrough.png`, no `.jpg`.
-
-**Fix (production storage, additive only):** `npm run download-references` then
-`npm run render-frames` for `basketball-free-throw` (11 extractions) and `golf-iron-swing` (5).
-New `.jpg` objects uploaded next to the old `.png` ones. Nothing deleted, no DB rows touched.
-Viewed one re-rendered still (basketball `release`): correct frame, skeleton drawn.
-
-**New guard:** `npm run verify-reference-stills --workspace scripts` (read-only). For every skill,
-it signs the primary reference clip's latest-extraction still paths exactly the way the API does and
-exits 1 on any missing one. `hostedAcceptance.ts` never caught this because it only checks the
-athlete's own stills. Unit tests: `scripts/test/verifyReferenceStills.test.ts`.
-
-**What this means for you:** no rebuild or redeploy needed. The API reads storage live, so the next
-results-card load should show reference stills. Not yet checked on a phone. If you change
-`renderedFramePath` again, re-run `render-frames` for every skill and then `verify-reference-stills`.
-The orphaned `.png` objects are harmless and still there.
-
-Gates: `npm test --workspace pipeline` (270), `npm test --workspace scripts` (122),
-`npm run check-state --workspace scripts`.

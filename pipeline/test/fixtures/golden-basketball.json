@@ -2,23 +2,23 @@
   "real-clip-free-throw-back.json": {
     "side": "right",
     "phases": {
-      "setup": 76,
-      "dip": 76,
       "release": 101,
+      "dip": 80,
+      "setup": 80,
       "followThrough": 110
     },
     "metrics": {
       "elbowAngle": {
         "phase": "setup",
-        "value": 122.04712513448915
+        "value": 161.02047744376623
       },
       "stanceWidthRatio": {
         "phase": "setup",
-        "value": 1.2109391925883528
+        "value": 1.362690691778369
       },
       "kneeBend": {
         "phase": "dip",
-        "value": 170.51221889663
+        "value": 172.15325854486292
       },
       "elbowFlare": {
         "phase": "release",
@@ -37,23 +37,23 @@
   "real-clip-free-throw-right.json": {
     "side": "right",
     "phases": {
-      "setup": 78,
-      "dip": 93,
       "release": 115,
+      "dip": 107,
+      "setup": 84,
       "followThrough": 124
     },
     "metrics": {
       "elbowAngle": {
         "phase": "setup",
-        "value": 95.97067991547797
+        "value": 99.65968102966899
       },
       "stanceWidthRatio": {
         "phase": "setup",
-        "value": 0.8820975506167521
+        "value": 0.7966877540315174
       },
       "kneeBend": {
         "phase": "dip",
-        "value": 154.02041791572765
+        "value": 127.67217363245544
       },
       "elbowFlare": {
         "phase": "release",
@@ -72,23 +72,23 @@
   "real-clip-free-throw-right2.json": {
     "side": "right",
     "phases": {
-      "setup": 15,
-      "dip": 24,
       "release": 53,
+      "dip": 43,
+      "setup": 33,
       "followThrough": 62
     },
     "metrics": {
       "elbowAngle": {
         "phase": "setup",
-        "value": 118.81867144050534
+        "value": 113.37264797636055
       },
       "stanceWidthRatio": {
         "phase": "setup",
-        "value": 0.5799817003109692
+        "value": 0.7939185448839341
       },
       "kneeBend": {
         "phase": "dip",
-        "value": 165.97994426219788
+        "value": 120.20942775025637
       },
       "elbowFlare": {
         "phase": "release",
@@ -107,23 +107,23 @@
   "real-clip-free-throw-right3.json": {
     "side": "right",
     "phases": {
-      "setup": 21,
-      "dip": 29,
       "release": 85,
+      "dip": 64,
+      "setup": 44,
       "followThrough": 94
     },
     "metrics": {
       "elbowAngle": {
         "phase": "setup",
-        "value": 110.04731703102071
+        "value": 111.29428610153842
       },
       "stanceWidthRatio": {
         "phase": "setup",
-        "value": 0.7073460390558094
+        "value": 0.864949992545542
       },
       "kneeBend": {
         "phase": "dip",
-        "value": 165.9648767501494
+        "value": 123.75329756568982
       },
       "elbowFlare": {
         "phase": "release",
@@ -142,23 +142,23 @@
   "real-clip-free-throw-woman-left.json": {
     "side": "left",
     "phases": {
-      "setup": 79,
-      "dip": 79,
       "release": 90,
+      "dip": 74,
+      "setup": 48,
       "followThrough": 99
     },
     "metrics": {
       "elbowAngle": {
         "phase": "setup",
-        "value": 86.75438446796957
+        "value": 98.99932498925409
       },
       "stanceWidthRatio": {
         "phase": "setup",
-        "value": 1.67602619092438
+        "value": 1.7384694124850775
       },
       "kneeBend": {
         "phase": "dip",
-        "value": 108.78915536125986
+        "value": 100.16653752063259
       },
       "elbowFlare": {
         "phase": "release",
@@ -177,23 +177,23 @@
   "real-clip-free-throw-woman-left2.json": {
     "side": "right",
     "phases": {
-      "setup": 50,
-      "dip": 50,
       "release": 79,
+      "dip": 69,
+      "setup": 58,
       "followThrough": 88
     },
     "metrics": {
       "elbowAngle": {
         "phase": "setup",
-        "value": 102.5803749196546
+        "value": 89.95784487736705
       },
       "stanceWidthRatio": {
         "phase": "setup",
-        "value": 1.1899000954201706
+        "value": 1.099848154344498
       },
       "kneeBend": {
         "phase": "dip",
-        "value": 168.74801969036153
+        "value": 116.22259483275975
       },
       "elbowFlare": {
         "phase": "release",
@@ -212,23 +212,23 @@
   "real-clip-free-throw-woman-left3.json": {
     "side": "left",
     "phases": {
-      "setup": 56,
-      "dip": 75,
       "release": 95,
+      "dip": 83,
+      "setup": 65,
       "followThrough": 104
     },
     "metrics": {
       "elbowAngle": {
         "phase": "setup",
-        "value": 100.08161400859865
+        "value": 93.13725322964162
       },
       "stanceWidthRatio": {
         "phase": "setup",
-        "value": 0.5785015612070712
+        "value": 0.608670858015214
       },
       "kneeBend": {
         "phase": "dip",
-        "value": 112.38442547322786
+        "value": 86.8700877903606
       },
       "elbowFlare": {
         "phase": "release",
@@ -247,23 +247,23 @@
   "real-clip-free-throw-woman-right.json": {
     "side": "right",
     "phases": {
-      "setup": 60,
-      "dip": 69,
       "release": 87,
+      "dip": 76,
+      "setup": 65,
       "followThrough": 96
     },
     "metrics": {
       "elbowAngle": {
         "phase": "setup",
-        "value": 98.14447894076893
+        "value": 112.0005526289914
       },
       "stanceWidthRatio": {
         "phase": "setup",
-        "value": 1.112468604458169
+        "value": 0.947813589943066
       },
       "kneeBend": {
         "phase": "dip",
-        "value": 135.64068017355677
+        "value": 105.96671099088657
       },
       "elbowFlare": {
         "phase": "release",
@@ -282,23 +282,23 @@
   "real-clip-free-throw-woman-top-right.json": {
     "side": "right",
     "phases": {
-      "setup": 26,
-      "dip": 26,
       "release": 83,
+      "dip": 60,
+      "setup": 32,
       "followThrough": 92
     },
     "metrics": {
       "elbowAngle": {
         "phase": "setup",
-        "value": 147.21583160614713
+        "value": 130.27620218223393
       },
       "stanceWidthRatio": {
         "phase": "setup",
-        "value": 1.0523259435142585
+        "value": 1.640958271480627
       },
       "kneeBend": {
         "phase": "dip",
-        "value": 154.7219838683848
+        "value": 73.07415608082962
       },
       "elbowFlare": {
         "phase": "release",

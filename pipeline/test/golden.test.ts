@@ -19,9 +19,14 @@ const skill = JSON.parse(fs.readFileSync(
   'utf8',
 )) as SkillDefinition;
 
-// The regression oracle for the whole registry refactor. Every number here was
-// produced by the pre-refactor pipeline on real clips. Any drift is a bug in the
-// refactor, not a reason to regenerate this file. Driving all three entrypoints
+// The regression oracle for basketball read as data. Every number here was
+// first produced by the pre-refactor pipeline on real clips, and any drift was
+// a bug in the refactor. Regenerated ONCE since, deliberately, 2026-09-15:
+// setup and dip moved to shot.ts (shot_setup / shot_dip) after rendering them
+// against the video showed the old chain placing both mid-dribble on four of
+// these nine clips - see shot.ts. release, followThrough and every metric read
+// at them are unchanged. Any other drift is still a bug, not a reason to
+// regenerate this file. Driving all three entrypoints
 // from the real skill file (rather than their pre-Task-5 legacy defaults) is
 // the actual proof this task exists to produce: byte-identical output when
 // basketball is read as data, not hardcoded.

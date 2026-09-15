@@ -54,6 +54,7 @@ describe('phase strategies', () => {
     expect(Object.keys(STRATEGIES).sort()).toEqual([
       'fixed_offset_after', 'global_extremum', 'global_extremum_after', 'initial_plateau',
       'nearest_local_extremum_back', 'nearest_local_extremum_forward',
+      'shot_dip', 'shot_setup',
       'stroke_backswing_top', 'stroke_contact', 'stroke_finish', 'stroke_ready',
       'swing_address', 'swing_finish', 'swing_impact', 'swing_top',
     ]);
@@ -84,16 +85,27 @@ describe('phase strategies', () => {
   // doc comment) - that's a by-design display-name difference, not drift, so
   // a raw string comparison would fail for the wrong reason. Everything
   // else (strategy, extremum, seconds, from) is compared verbatim.
-  it('keyEvents.ts PROTECTED_TEST_DEFAULT_PHASES is structurally identical to the skill file phases[]', () => {
+  // Since 2026-09-15 the skill file locates setup and dip with shot.ts
+  // (shot_setup / shot_dip) - the old chain put both mid-dribble on real
+  // clips. The protected defaults keep the old chain on purpose: the tests
+  // they exist for build raw FrameFeatures with no `values` bag and pin its
+  // behaviour. So the two must agree on release and followThrough, and must
+  // differ on exactly setup and dip.
+  it('keyEvents.ts PROTECTED_TEST_DEFAULT_PHASES matches the skill file except the shot.ts setup/dip', () => {
     const fnOf = (frameSignals: FrameSignalDecl[], name: unknown): unknown =>
       typeof name === 'string' ? (frameSignals.find((d) => d.name === name)?.fn ?? name) : name;
     const normalize = (phases: PhaseDecl[], frameSignals: FrameSignalDecl[]) =>
-      phases.map((p) => ({
-        ...p,
-        params: p.params ? { ...p.params, signal: fnOf(frameSignals, p.params.signal) } : p.params,
-      }));
+      phases
+        .filter((p) => p.name === 'release' || p.name === 'followThrough')
+        .map((p) => ({
+          ...p,
+          params: p.params ? { ...p.params, signal: fnOf(frameSignals, p.params.signal) } : p.params,
+        }));
     expect(normalize(PROTECTED_TEST_DEFAULT_PHASES, PROTECTED_TEST_DEFAULT_FRAME_SIGNALS))
       .toEqual(normalize(skill.phases, skill.frameSignals));
+    expect(skill.phases.map((p) => p.name)).toEqual(PROTECTED_TEST_DEFAULT_PHASES.map((p) => p.name));
+    expect(skill.phases.find((p) => p.name === 'setup')?.strategy).toBe('shot_setup');
+    expect(skill.phases.find((p) => p.name === 'dip')?.strategy).toBe('shot_dip');
   });
 });
 
@@ -187,7 +199,9 @@ describe('reproduces detectPhases exactly on real clips', () => {
 
     expect(fromDeclaration).toEqual({ ...fromDetectPhases });
     // Pinned so the equality above cannot pass by both sides degenerating.
-    expect(fromDetectPhases).toEqual({ setup: 78, dip: 93, release: 115, followThrough: 122 });
+    // setup 84: ball held at the waist, legs straight; dip 107: knees at their
+    // deepest, ball rising to the set point - both read off the video.
+    expect(fromDetectPhases).toEqual({ setup: 84, dip: 107, release: 115, followThrough: 122 });
   });
 
   // The clip whose release sits on a sharp V-shaped minimum - the case the

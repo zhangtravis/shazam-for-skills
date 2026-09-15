@@ -31,7 +31,7 @@ repeat.
 | `phaseOrder[]` | **Display** order, read by `coach` and `app`. Same set as `phases[]`. |
 | `metrics[]` | See below. |
 | `alignmentSignal[]` | Frame-signal names used for DTW alignment. |
-| `instructions[]` | Filming instructions shown to the user. State any restriction the metrics assume (golf: right-handed only). |
+| `instructions[]` | Filming instructions shown to the user. State any restriction the metrics assume (tennis: film from in front - a back view is rejected). |
 | `drillCatalog[]` | `{ name, why, how, fixes: string[] }`. Every `fixes` entry must name a declared `metrics[].name` - see § The drill catalog. `[]` loads and still gets real Claude coaching, but ships no practice plan; adding drills later is a pure JSON edit. |
 | `validity.armRaiseSignal?` | Opt-in gate. Names the frame signal carrying wrist height for `checkReleaseIsRaise`. A skill that omits it does not get the gate, which is correct - "we didn't see your shooting arm rise into a release" is basketball semantics. |
 
@@ -86,6 +86,13 @@ both render nothing. Golf shipped `[]` from authoring until 2026-09-10 for this 
 | `nearest_local_extremum_forward` | `from`, `extremum`, `window?` | Walk forward. Golf chains three of these off `address`. |
 | `initial_plateau` | `tolerance?` (fraction of the smoothed signal's range, 0<t<1, default 0.06), `window?` | The clip opens with the athlete still. Found by shape and position, never magnitude. Takes no `from`. |
 | `fixed_offset_after` | `from`, `seconds` | A fixed time after an anchor. The only time-based strategy, so the only one sensitive to playback rate. |
+| `swing_address` / `swing_top` / `swing_impact` / `swing_finish` | `signal` (hand height, up-positive), `x`, `scale` (torso length) | A two-handed club/bat swing (golf). One shared pass over the whole clip - `swing.ts`. |
+| `stroke_ready` / `stroke_backswing_top` / `stroke_contact` / `stroke_finish` | `height`, `x`, `along`, `bodyJump`, `visibility`, `direction`, `contactSignal`, `contactAt` | A one-arm racket stroke (tennis). One shared pass - `stroke.ts`. |
+| `shot_setup` / `shot_dip` | `from` (release), `knee`, `wristY` | A free throw's load before an already-located release - `shot.ts`. |
+
+The whole-motion strategies exist because chained per-phase walks failed on real footage for
+golf and tennis (`docs/PIPELINE.md` §6.6). Pair them with `validity.orderedPhases`, so a clip
+that doesn't contain the whole motion is rejected instead of scored.
 
 `window` is the smoothing window, **default 9**. That default is basketball's number (a ~1.7s
 free throw at 24fps). Golf declares 25. Sweep it - see SKILL.md Phase 2.
@@ -98,8 +105,11 @@ both wrong. Do not rewrite that.
 
 Angle/ratio: `elbowAngle`, `kneeAngle`, `elbowFlare`, `stanceWidthRatio`, `spineTiltFromVertical`.
 Position: `wristYImage` (image y, **down-positive**), `wristCenterHeightImage`
-(**up-positive** on purpose), `hipCenterXImage`, `noseXImage`, `torsoLengthImage`.
-Visibility: `armVisibility`, `legVisibility`, `stanceVisibility`, `torsoVisibility`.
+(**up-positive** on purpose), `hipCenterXImage`, `noseXImage`, `torsoLengthImage`,
+`wristCenterXImage`, `wristHeightAboveHipsTorso`, `wristXFromHipsTorso` (torso lengths),
+`wristAlongShoulders` (world, shoulder widths toward the working-arm shoulder).
+Motion: `wristSpeed`, `bodyJumpImage` (median body jump since the previous frame - editing cuts).
+Visibility: `armVisibility`, `legVisibility`, `stanceVisibility`, `torsoVisibility`, `wristVisibility`.
 
 Two things that are easy to get wrong:
 

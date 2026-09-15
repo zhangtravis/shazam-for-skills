@@ -17,6 +17,7 @@ export * from './keyEvents';
 export * from './strategies';
 export * from './swing';
 export * from './stroke';
+export * from './shot';
 export * from './metrics';
 export * from './diff';
 export * from './cameraAngle';

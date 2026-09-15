@@ -127,7 +127,7 @@ describe('analyzeAttempt - regression anchors on real captured data', () => {
     expect(result.validity.failure).toBe('ambiguous_laterality');
   });
 
-  it('passing the real basketball skill does not throw and produces the same metrics as the no-skill path (armRaiseSignal "wristY" matches the real frameSignals, not the pre-Task-5 default "wristYImage")', () => {
+  it('passing the real basketball skill does not throw and produces the same release metrics as the no-skill path (armRaiseSignal "wristY" matches the real frameSignals, not the pre-Task-5 default "wristYImage")', () => {
     const skill = loadSkillForTest('basketball-free-throw');
     const profile = buildToleranceProfile([referenceMetrics(rightFrames)], TEST_TOLERANCES);
     const withoutSkill = analyzeAttempt(rightFrames, profile, BASKETBALL_LATERALITY_CONFIG);
@@ -135,7 +135,11 @@ describe('analyzeAttempt - regression anchors on real captured data', () => {
     expect(withoutSkill.valid).toBe(true);
     expect(withSkill.valid).toBe(true);
     if (!withoutSkill.valid || !withSkill.valid) return;
-    expect(withSkill.metrics).toEqual(withoutSkill.metrics);
+    // setup/dip legitimately differ (shot.ts in the skill, the old chain in
+    // the protected defaults); everything read at release must not.
+    for (const name of ['elbowFlare', 'releaseElbowExtension', 'followThroughHold']) {
+      expect(withSkill.metrics[name]).toEqual(withoutSkill.metrics[name]);
+    }
   });
 
   it('a skill with no validity.armRaiseSignal declared skips the arm-raise gate entirely, rather than throwing or hardcoding basketball\'s name', () => {

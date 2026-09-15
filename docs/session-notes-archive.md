@@ -6,6 +6,36 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-12 — Travis (agent): basketball and golf reference stills showed "Not detected"
+
+**Symptom:** the REFERENCE (COACH) side of every basketball free-throw phase read "Not detected".
+
+**Root cause:** yesterday's JPEG perf commit (`e014041`) changed `renderedFramePath` from `.png`
+to `.jpg`. Readers moved; the reference stills already in `rendered-frames` did not. The commit
+called the old `.png` objects "orphaned, no real user data", but reference stills are not user
+data, and nothing re-rendered them. `api/src/media.ts` signs `<skill>/<extractionId>/<phase>.jpg`,
+gets null, and the app renders null as "Not detected". Golf had the same problem. Tennis-forehand
+was fine only because it was ingested after the change. Confirmed by listing storage: basketball's
+primary extraction `c0ffb60f…` held `dip.png`, `setup.png`, `release.png`, `followThrough.png`, no `.jpg`.
+
+**Fix (production storage, additive only):** `npm run download-references` then
+`npm run render-frames` for `basketball-free-throw` (11 extractions) and `golf-iron-swing` (5).
+New `.jpg` objects uploaded next to the old `.png` ones. Nothing deleted, no DB rows touched.
+Viewed one re-rendered still (basketball `release`): correct frame, skeleton drawn.
+
+**New guard:** `npm run verify-reference-stills --workspace scripts` (read-only). For every skill,
+it signs the primary reference clip's latest-extraction still paths exactly the way the API does and
+exits 1 on any missing one. `hostedAcceptance.ts` never caught this because it only checks the
+athlete's own stills. Unit tests: `scripts/test/verifyReferenceStills.test.ts`.
+
+**What this means for you:** no rebuild or redeploy needed. The API reads storage live, so the next
+results-card load should show reference stills. Not yet checked on a phone. If you change
+`renderedFramePath` again, re-run `render-frames` for every skill and then `verify-reference-stills`.
+The orphaned `.png` objects are harmless and still there.
+
+Gates: `npm test --workspace pipeline` (270), `npm test --workspace scripts` (122),
+`npm run check-state --workspace scripts`.
+
 ## 2026-09-11 — Opus (agent): a phase can no longer collapse onto its own anchor
 
 **What changed:** `pipeline/src/strategies.ts`. Both anchor-relative walks —

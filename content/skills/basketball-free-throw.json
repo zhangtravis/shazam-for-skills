@@ -23,8 +23,8 @@
   ],
   "phases": [
     { "name": "release",       "strategy": "global_extremum",             "params": { "signal": "wristY",    "extremum": "min" } },
-    { "name": "dip",           "strategy": "nearest_local_extremum_back", "params": { "signal": "wristY",    "from": "release", "extremum": "max" } },
-    { "name": "setup",         "strategy": "nearest_local_extremum_back", "params": { "signal": "kneeAngle", "from": "dip",     "extremum": "max" } },
+    { "name": "dip",           "strategy": "shot_dip",                    "params": { "knee": "kneeAngle", "wristY": "wristY", "from": "release" } },
+    { "name": "setup",         "strategy": "shot_setup",                  "params": { "knee": "kneeAngle", "wristY": "wristY", "from": "release" } },
     { "name": "followThrough", "strategy": "fixed_offset_after",          "params": { "from": "release", "seconds": 0.3 } }
   ],
   "phaseOrder": ["setup", "dip", "release", "followThrough"],

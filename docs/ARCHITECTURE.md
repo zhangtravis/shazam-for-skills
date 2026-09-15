@@ -143,9 +143,10 @@ uncovered and fixed) in `docs/PIPELINE.md` §4; short version:
 - **Laterality** (`resolveLaterality`) picks the working limb from a
   declared per-skill config (`model`/`limbSet`/`signal`/`landmark`) instead
   of wrist visibility, so it generalizes past "shooting arm" and works from
-  any camera azimuth without needing to know it. Only `model: 'dominant_limb'`
-  is implemented; `bilateral_symmetric`/`stance_handedness` are declared
-  types with no consumer yet and throw if requested.
+  any camera azimuth without needing to know it. `dominant_limb` (optionally
+  combining several `signals`, as tennis does) and `stance_handedness` (golf)
+  are implemented; `bilateral_symmetric` is a declared type with no consumer
+  yet and throws if requested.
 
 **Camera angle does not gate which reference data an attempt is compared
 against.** Earlier iterations of this pipeline grouped reference clips by

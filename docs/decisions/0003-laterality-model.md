@@ -54,6 +54,8 @@ laterality:
 - **`bilateral_symmetric`** — do not pick a limb. Compute both sides and expose the delta as a
   first-class metric.
 - **`stance_handedness`** — derive from body orientation relative to motion direction.
+  *Implemented 2026-09-14 for golf* as the direction the hands orbit the body through the swing
+  (`swingRotation`, `pipeline/src/swing.ts`) - see `docs/PIPELINE.md` §4.2.
 
 `pose_extractions.side_corrected` (currently a boolean, always `false`) generalizes to a nullable
 `laterality_override`.

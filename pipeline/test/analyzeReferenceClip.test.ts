@@ -83,11 +83,16 @@ describe('analyzeReferenceClip - regression anchor on real captured data', () =>
     const skill = loadSkillForTest('basketball-free-throw');
     const withSkill = analyzeReferenceClip(realRight as unknown as FrameLandmarks[], BASKETBALL_LATERALITY_CONFIG, skill);
     const withoutSkill = analyzeReferenceClip(realRight as unknown as FrameLandmarks[], BASKETBALL_LATERALITY_CONFIG);
-    // The basketball skill file and the built-in defaults describe the same
-    // skill, so passing it explicitly must be a no-op. If the parameter were
-    // silently dropped this would still pass - the second assertion below is
-    // what actually proves it is read.
-    expect(withSkill.metrics).toEqual(withoutSkill.metrics);
+    // The skill file and the built-in defaults agree on release and
+    // followThrough, and differ on setup/dip (the skill uses shot.ts, the
+    // defaults keep the old chain for the protected tests). So release-phase
+    // metrics must match, and setup/dip must not - which also proves the
+    // skill is read rather than dropped.
+    for (const name of ['elbowFlare', 'releaseElbowExtension', 'followThroughHold']) {
+      expect(withSkill.metrics[name]).toEqual(withoutSkill.metrics[name]);
+    }
+    expect(withSkill.phases.release).toBe(withoutSkill.phases.release);
+    expect(withSkill.phases.dip).not.toBe(withoutSkill.phases.dip);
 
     const oneMetricOnly = { ...skill, metrics: skill.metrics.slice(0, 1) };
     const trimmed = analyzeReferenceClip(realRight as unknown as FrameLandmarks[], BASKETBALL_LATERALITY_CONFIG, oneMetricOnly);

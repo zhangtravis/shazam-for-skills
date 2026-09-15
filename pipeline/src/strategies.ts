@@ -14,6 +14,7 @@
 import type { FrameFeatures } from './types';
 import { detectSwing, type SwingEvents } from './swing';
 import { detectStroke, type StrokeContact, type StrokeDirection, type StrokeEvents } from './stroke';
+import { detectShotLoad, type ShotLoad } from './shot';
 
 /**
  * Width of the moving average applied before any reversal search, in frames
@@ -545,6 +546,14 @@ export const STRATEGIES: Record<string, StrategyFn> = {
   stroke_backswing_top: (args) => strokeEventFrame('stroke_backswing_top', 'backswingTop', args),
   stroke_contact: (args) => strokeEventFrame('stroke_contact', 'contact', args),
   stroke_finish: (args) => strokeEventFrame('stroke_finish', 'finish', args),
+
+  /**
+   * A free throw's `setup` and `dip`, located backward from the phase named
+   * by `from` (release) - see shot.ts. Needs `knee` (knee angle) and
+   * `wristY` (image y, down-positive) frame signals.
+   */
+  shot_setup: (args) => shotLoadFrame('shot_setup', 'setup', args),
+  shot_dip: (args) => shotLoadFrame('shot_dip', 'dip', args),
 };
 
 const swingCache = new WeakMap<(FrameFeatures | null)[], Map<string, SwingEvents>>();
@@ -577,6 +586,39 @@ function swingEventFrame(strategy: string, event: 'address' | 'top' | 'impact' |
     perSeries.set(key, events);
   }
   return idxs[events[event]]!;
+}
+
+const shotCache = new WeakMap<(FrameFeatures | null)[], Map<string, ShotLoad>>();
+
+function shotLoadFrame(strategy: string, event: 'setup' | 'dip', args: StrategyArgs): number {
+  const { features, idxs, params } = args;
+  const release = anchorFrame(strategy, args);
+  const names = ['knee', 'wristY'].map((key) => {
+    const v = params[key];
+    if (typeof v !== 'string') {
+      throw new Error(`phase strategy "${strategy}": "${key}" must name a declared frame signal, got ${JSON.stringify(v)}`);
+    }
+    return v;
+  });
+  const key = `${names.join('|')}|${release}`;
+  let perSeries = shotCache.get(features);
+  if (!perSeries) {
+    perSeries = new Map();
+    shotCache.set(features, perSeries);
+  }
+  let load = perSeries.get(key);
+  if (!load) {
+    const read = (name: string) => idxs.map((i) => {
+      const value = features[i]?.values[name];
+      if (value === undefined) {
+        throw new Error(`phase strategy "${strategy}": frame signal "${name}" is not on the feature series - declare it in frameSignals[]`);
+      }
+      return value;
+    });
+    load = detectShotLoad({ knee: read(names[0]!), wristHeight: read(names[1]!).map((y) => -y) }, idxs.indexOf(release));
+    perSeries.set(key, load);
+  }
+  return idxs[load[event]]!;
 }
 
 const STROKE_SIGNALS = ['height', 'x', 'along', 'bodyJump', 'visibility'] as const;

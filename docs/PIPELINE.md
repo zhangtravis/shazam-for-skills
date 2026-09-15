@@ -404,6 +404,28 @@ lower-confidence than on a side-view clip on principle, but check
 some back-view clips still clear the bar (see `laterality.ts` test fixtures
 for measured examples of both).
 
+**Two more laterality declarations exist since 2026-09-14, both measured on
+real clips rather than chosen:**
+
+- **Golf declares `model: 'stance_handedness'`** (`resolveStanceHandedness`).
+  Both hands hold the club, so "which arm moved more" has no answer. It reads
+  the direction the hands orbit the body between the top of the backswing and
+  the follow-through (`swingRotation` in `swing.ts`: swept area over mean
+  squared radius, in the horizontal world plane) - label-free, so a pose model
+  swapping left and right on a golfer seen from behind cannot flip it; only a
+  mirrored (selfie) video can. Correct on all 19 real golf clips (12 organic,
+  about half left-handed). The first version summed per-frame angle changes
+  and read a right-handed tour swing as left, because the hands pass within
+  1-2 cm of the vertical axis mid-downswing.
+- **Both tennis skills declare `signals: ["excursion", "wrist_bend"]` with
+  `minMarginRatio: 0.1`.** `excursion` alone picked the wrong arm on two band
+  clips. `wrist_bend` is the median angle between forearm and hand - a hand
+  gripping a racket is bent back at the wrist, a free hand is not - counted
+  only on frames where BOTH arms are confidently tracked (gating each side on
+  its own frames biased a back-view clip into a confident wrong answer). The
+  signed margins are summed; 24/24 correct on the tennis clips, 23 confident,
+  0 confidently wrong.
+
 - Whatever side is resolved for a clip must be used consistently everywhere
   that clip's data is touched later in the pipeline (feature extraction,
   metric computation, and — importantly — choosing which landmark to
@@ -637,12 +659,16 @@ bent" pause. When this happens:
     extremum there. A stalled walk has an obvious one that smoothing should
     have erased — plus a metric read at the collapsed frame that is wildly out
     of family with the other clips, which is the symptom you will notice first.
-- The resolved `dip` frame may show the ball near floor height (mid-dribble)
-  rather than at hip/chest height. This is also not a bug in the detector —
-  it is an accurate report of where the wrist's lowest point actually
-  occurred for that shooter's real motion.
-- **Do not** try to further tune the heuristic to force a hip-height dip to
-  appear where the shooter's real motion doesn't have one.
+- **Superseded 2026-09-15:** this section used to say a `dip` frame showing the
+  ball on the floor mid-dribble was "an accurate report" and not to tune it.
+  That held only for what the old declaration measured (the wrist's lowest
+  point). Rendered against the video on 21 clips, it put `dip` - and `setup` -
+  on the dribble for every shooter who bounces the ball first, where
+  `kneeBend`, the metric read at `dip`, was measuring standing legs. The skill
+  now declares `shot_dip`/`shot_setup` (§6.6): the deepest knee bend inside
+  the shot's own rise, and the last straight-legged frame before it. The lesson
+  that survives: a phase is defined by what its metrics need to measure, not by
+  which signal extremum happened to be convenient.
 
 **The generic version:** when two adjacent phases collapse onto one frame across
 several clips, the skill's declared phase set is describing a motion that
@@ -663,6 +689,48 @@ in the shared detector.
   fundamental issue (bad landmark tracking, wrong laterality resolved) rather
   than the phase logic itself, since this specific phase is otherwise very
   robust. That robustness is exactly why everything else is anchored to it.
+
+---
+
+### 6.6 Whole-motion detectors: `swing.ts`, `stroke.ts`, `shot.ts`
+
+Per-phase strategies chained through `from` anchors held up on curated
+fixtures and failed on real footage for three of the four skills, in the same
+ways: each link walked from the previous one with a frame-count window, so
+one wrong link moved every later phase, and no window serves both a 7-frame
+phone swing and a 130-frame slow-motion one. Each of these files finds a
+skill's key events together, from the motion that defines it, with walks that
+stop on VALUE (degrees, torso lengths, shoulder widths or a fraction of the
+clip's own range) so real time and slow motion share every constant. Every
+constant's doc comment names the clips it was measured on. All three were
+checked by rendering the skeleton on the video frame at each event - see
+each file's header for the numbers.
+
+- **Golf, `swing_*` (`swing.ts`):** anchors on the downswing (the fastest drop
+  of the hands in the clip); address is the last still, hands-low moment
+  before the top; finish is where the pose settles with hands high. Editing
+  cuts are split out first. 12 organic phone clips plus the curated fixtures.
+- **Tennis, `stroke_*` (`stroke.ts`):** contact is a posture the racket wrist
+  passes at the ball, declared per skill (`contactSignal`/`contactAt`):
+  forehand, rising through 0.4 torso lengths above the hips; one-handed
+  backhand, 1.0 shoulder widths out along the shoulder line. The forward swing
+  is the rise through that posture; backswing top and ready are the furthest
+  back and furthest forward along the shoulder line (world space, so it follows
+  the torso's turn). Every stroke in every uncut stretch is scored and the
+  strongest one that includes a ready is chosen. 31 tennis clips.
+- **Basketball, `shot_setup`/`shot_dip` (`shot.ts`):** anchored on `release`
+  (unchanged); see §6.4.
+
+**A clip that doesn't contain the whole motion is rejected, not guessed.**
+`validity.orderedPhases` (golf, both tennis skills) rejects an attempt whose
+declared phases don't land on strictly increasing frames as
+`incomplete_motion` - each detector collapses a phase it cannot find onto its
+neighbour precisely so this gate catches it. Tennis also declares
+`validity.facingCamera`: a player filmed from behind is rejected as
+`filmed_from_behind` (image shoulder order; the body hides the racket arm at
+contact, and a real back-view forehand came out 37 frames early). Golf's
+posture metrics declare `measurableWhen` (a phase signal minimum) and are
+omitted, not scored, on a rear-view clip where forward bend is invisible.
 
 ---
 
