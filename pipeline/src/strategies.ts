@@ -582,7 +582,7 @@ function swingEventFrame(strategy: string, event: 'address' | 'top' | 'impact' |
       }
       return value;
     });
-    events = detectSwing({ height: read(names[0]!), x: read(names[1]!), scale: read(names[2]!) });
+    events = detectSwing({ height: read(names[0]!), x: read(names[1]!), scale: read(names[2]!), frame: idxs });
     perSeries.set(key, events);
   }
   return idxs[events[event]]!;
@@ -658,7 +658,10 @@ function strokeEventFrame(strategy: string, event: 'ready' | 'backswingTop' | 'c
       return value;
     });
     const [height, x, along, bodyJump, visibility] = names.map(read) as [number[], number[], number[], number[], number[]];
-    events = detectStroke({ height, x, along, bodyJump, visibility }, direction as StrokeDirection, { signal: contactSignal, at: contactAt } as StrokeContact);
+    // bodyJump is measured against the previous DETECTED frame; per frame, so
+    // a jump across missed detections is not read as an edit.
+    const perFrameJump = bodyJump.map((jump, k) => (k === 0 ? jump : jump / Math.max(1, idxs[k]! - idxs[k - 1]!)));
+    events = detectStroke({ height, x, along, bodyJump: perFrameJump, visibility }, direction as StrokeDirection, { signal: contactSignal, at: contactAt } as StrokeContact);
     perSeries.set(key, events);
   }
   return idxs[events[event]]!;

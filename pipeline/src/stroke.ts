@@ -78,6 +78,10 @@ const MIN_ACROSS_BODY = 0.5;
  * come forward this far (shoulder widths) from the furthest-back point. */
 const BACKSWING_TOLERANCE = 0.3;
 
+/** The ready stance lasts while the wrist stays within this many shoulder
+ * widths of its furthest-forward point. */
+const READY_STANCE_TOLERANCE = 0.1;
+
 /** A takeback carries the wrist at least this far back (shoulder widths). */
 const MIN_TAKEBACK = 0.4;
 
@@ -242,9 +246,16 @@ function strokesInRun(samples: StrokeSamples, direction: StrokeDirection, contac
     // Median-filtered over the stroke's own tempo: the racket crossing the
     // face mid-takeback makes the wrist flicker by more than the tolerance.
     const slowAlong = medianFilter(along, 2 * lag);
-    const ready = walkToExtremum(slowAlong, backswingTop, -1, true, BACKSWING_TOLERANCE);
-    const readyFound = slowAlong[ready]! - slowAlong[backswingTop]! >= MIN_TAKEBACK &&
-      (ready > 0 || tempoSpeed[0]! <= STILL_FRACTION * peak);
+    const forwardMost = walkToExtremum(slowAlong, backswingTop, -1, true, BACKSWING_TOLERANCE);
+    // The end of the ready stance, not an arbitrary frame inside it: the
+    // furthest-forward point of a still stance is wherever noise peaks
+    // (federer-b's moved 5-20 frames at a different frame rate or with a few
+    // detections missing), while the moment the takeback leaves it is one
+    // transition.
+    let ready = forwardMost;
+    while (ready + 1 < backswingTop && slowAlong[ready + 1]! >= slowAlong[forwardMost]! - READY_STANCE_TOLERANCE) ready++;
+    const readyFound = slowAlong[forwardMost]! - slowAlong[backswingTop]! >= MIN_TAKEBACK &&
+      (forwardMost > 0 || tempoSpeed[0]! <= STILL_FRACTION * peak);
     return {
       ready: kept[readyFound ? ready : backswingTop]!,
       backswingTop: kept[backswingTop]!,

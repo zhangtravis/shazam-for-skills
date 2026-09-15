@@ -44,6 +44,10 @@ import * as L from './landmarks';
  * finish by 16 frames. */
 const PROMINENCE = 0.2;
 
+/** A descent must fall at least this fraction of the clip's hand-height
+ * range to be the downswing - waggles and setting the club down do not. */
+const DOWNSWING_MIN_DROP_FRACTION = 0.5;
+
 /** Impact is the centre of the run of frames within this fraction of the
  * range of the lowest hand point - a slow-motion swing has a flat bottom
  * spanning ~25 frames, and its lowest raw sample is noise. */
@@ -88,6 +92,11 @@ export interface SwingSamples {
   x: number[];
   /** Torso length in image space - the scale speed is measured in. */
   scale: number[];
+  /** Frame index of each sample, when known. Missed detections leave gaps
+   * between consecutive samples; cut detection divides a jump by the frames
+   * it spans, so a fast downswing across two undetected, motion-blurred
+   * frames is not mistaken for an edit. */
+  frame?: number[];
 }
 
 /** Positions into the SwingSamples arrays, not frame indices. */
@@ -159,7 +168,8 @@ function longestUncutRun(samples: SwingSamples): [number, number] {
   const n = samples.height.length;
   const step = (a: number, b: number) =>
     Math.hypot(samples.x[b]! - samples.x[a]!, samples.height[b]! - samples.height[a]!) /
-    (((samples.scale[a]! + samples.scale[b]!) / 2) || 1);
+    (((samples.scale[a]! + samples.scale[b]!) / 2) || 1) /
+    Math.max(1, samples.frame ? samples.frame[b]! - samples.frame[a]! : 1);
   const runStarts = [0];
   for (let p = 1; p < n; p++) {
     const jump = step(p - 1, p);
@@ -184,7 +194,7 @@ export function detectSwing(samples: SwingSamples): SwingEvents {
   const [start, end] = longestUncutRun(samples);
   if (start === 0 && end === n - 1) return detectSwingInRun(samples);
   const slice = (v: number[]) => v.slice(start, end + 1);
-  const e = detectSwingInRun({ height: slice(samples.height), x: slice(samples.x), scale: slice(samples.scale) });
+  const e = detectSwingInRun({ height: slice(samples.height), x: slice(samples.x), scale: slice(samples.scale), frame: samples.frame && slice(samples.frame) });
   return {
     address: e.address + start, top: e.top + start, impact: e.impact + start, finish: e.finish + start,
     followThroughPeak: e.followThroughPeak + start, addressFound: e.addressFound,
@@ -198,8 +208,34 @@ function detectSwingInRun(samples: SwingSamples): SwingEvents {
   const range = percentile(s, 0.95) - percentile(s, 0.05);
   const tolerance = PROMINENCE * range;
 
+  // The downswing: of every descent from a peak to the bottom it walks to,
+  // the fastest on average (drop per sample) among those spanning at least
+  // half the clip's range. Average speed over the whole descent, not the
+  // single steepest step: a one-frame spike is as steep as a downswing at
+  // phone frame rates but not over the descent, and at high frame rates (or
+  // with `smooth3` covering only a fraction of a real frame) the steepest
+  // single step landed after impact on 3 of 12 organic clips re-timed at 3x.
+  // Every candidate scales by the same factor with frame rate, so the choice
+  // does not depend on it.
   let steepest = 1;
-  for (let p = 2; p < n; p++) if (s[p]! - s[p - 1]! < s[steepest]! - s[steepest - 1]!) steepest = p;
+  let bestSpeed = -Infinity;
+  for (let p = 0; p < n - 1; p++) {
+    // p = 0 included: a clip that opens at the top of the backswing
+    // (IMG_9731) starts its downswing on the first sample.
+    if (!((p === 0 || s[p]! >= s[p - 1]!) && s[p]! > s[p + 1]!)) continue;
+    const bottom = walkToExtremum(s, p, 1, false, tolerance);
+    const peak = walkToExtremum(s, bottom, -1, true, tolerance);
+    const drop = s[peak]! - s[bottom]!;
+    if (bottom <= peak || drop < DOWNSWING_MIN_DROP_FRACTION * range) continue;
+    const speed = drop / (bottom - peak);
+    if (speed <= bestSpeed) continue;
+    bestSpeed = speed;
+    steepest = peak + 1;
+    for (let q = peak + 2; q <= bottom; q++) if (s[q]! - s[q - 1]! < s[steepest]! - s[steepest - 1]!) steepest = q;
+  }
+  if (bestSpeed === -Infinity) {
+    for (let p = 2; p < n; p++) if (s[p]! - s[p - 1]! < s[steepest]! - s[steepest - 1]!) steepest = p;
+  }
 
   const lowest = walkToExtremum(s, steepest, 1, false, tolerance);
   let flatStart = lowest;
@@ -265,7 +301,7 @@ function detectSwingInRun(samples: SwingSamples): SwingEvents {
  * any skill's frame signals exist (laterality). Returns the frame index of
  * each sample alongside. */
 export function swingSamplesFromFrames(frames: FrameLandmarks[]): { samples: SwingSamples; frameIdxs: number[] } {
-  const samples: SwingSamples = { height: [], x: [], scale: [] };
+  const samples: SwingSamples = { height: [], x: [], scale: [], frame: [] };
   const frameIdxs: number[] = [];
   frames.forEach((f, i) => {
     if (!f.detected || !f.image) return;
@@ -277,6 +313,7 @@ export function swingSamplesFromFrames(frames: FrameLandmarks[]): { samples: Swi
     samples.height.push(1 - (im[L.LEFT_WRIST][1] + im[L.RIGHT_WRIST][1]) / 2);
     samples.x.push((im[L.LEFT_WRIST][0] + im[L.RIGHT_WRIST][0]) / 2);
     samples.scale.push(Math.hypot(sx - hx, sy - hy));
+    samples.frame!.push(f.frameIdx);
     frameIdxs.push(i);
   });
   return { samples, frameIdxs };

@@ -247,10 +247,15 @@ function angularVelocitySignal(frames: FrameLandmarks[], limbSet: LimbSet, side:
 const INDEX_LANDMARK: Record<Side, number> = { left: 19, right: 20 };
 const ELBOW_LANDMARK: Record<Side, number> = { left: L.LEFT_ELBOW, right: L.RIGHT_ELBOW };
 
-/** Fewer confidently-tracked frames than this (arm and index finger all
- * visible) and a median bend is noise - one back-view tennis clip had 41
- * such frames of 576 and its bend pointed at the wrong arm. */
-const MIN_WRIST_BEND_FRAMES = 100;
+/** Fewer frames with both arms and both index fingers tracked than this and
+ * the median bend is not used. Was 100, set when each arm was gated on its
+ * own frames and a back-view clip with 41 such frames pointed at the wrong
+ * arm; pairing both arms on the same frames removed that bias. Re-measured
+ * 2026-09-15 on 23 tennis clips, each also at half and a third of its frame
+ * rate (a 3s phone clip at 30fps, or less): 100 dropped the signal on the
+ * decimated copies and left federer-b confidently wrong on excursion alone;
+ * 60 still did at a third; 30 and 15 get every whole stroke right. */
+const MIN_WRIST_BEND_FRAMES = 30;
 
 /**
  * Median angle (degrees) between the forearm (elbow -> wrist) and the hand

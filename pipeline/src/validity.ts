@@ -1,4 +1,5 @@
 import type { FrameLandmarks, FrameFeatures, Side } from './types';
+import type { LateralityConfig } from './laterality';
 import * as L from './landmarks';
 
 export type ValidityFailure =
@@ -49,6 +50,7 @@ const MIN_WRIST_TRAVEL_BODY_FRACTIONS = 0.25;
 // loose on purpose, same philosophy as the thresholds above.
 const MAX_GAP_FRAMES = 5;
 const MIN_SEGMENT_DETECTED_FRAMES = 8;
+const MIN_TRUSTED_RUN_FRAMES = 3;
 
 /**
  * Below this, the tracked body's own bounding box (shoulders/hips/ankles/
@@ -179,8 +181,40 @@ export function longestDetectedSegment(frames: FrameLandmarks[], maxGapFrames = 
  * harshly as a real hallucinated tail.
  */
 export function longestLateralitySegment(frames: FrameLandmarks[]): FrameLandmarks[] {
-  const strict = longestDetectedSegment(frames, 0);
-  return strict.length >= MIN_SEGMENT_DETECTED_FRAMES ? strict : longestDetectedSegment(frames);
+  // Bridge real, scattered dropouts (occlusion, motion blur), then trim
+  // detection blips hanging off either end of the run. A hallucinated tail
+  // is detections of a few frames at a time after a gap; interior short runs
+  // between dropouts are real motion. Measured 2026-09-15 by knocking bursts
+  // of 1-4 frames out of real tennis and golf clips: the zero-gap run this
+  // replaced then covered a fraction of the stroke and picked the wrong arm
+  // (stEhSvoou4g, IMG_9726).
+  const segment = trimEndBlips(longestDetectedSegment(frames), MIN_TRUSTED_RUN_FRAMES);
+  return segment.length >= MIN_SEGMENT_DETECTED_FRAMES ? segment : longestDetectedSegment(frames);
+}
+
+/** The frames `resolveLaterality` should read for a given declaration.
+ * `stance_handedness` reads the whole clip: it finds the swing itself
+ * (swing.ts, with its own edit detection) and only measures from the top of
+ * the backswing to the follow-through, so a tracking tail cannot inflate it
+ * the way it inflates an excursion - while trimming to one detected run cut
+ * real golf swings in half when motion blur dropped a few frames of the
+ * downswing (IMG_9727, IMG_9735 with 1-4 frame dropouts knocked out). */
+export function lateralitySegmentFor(frames: FrameLandmarks[], config: Pick<LateralityConfig, 'model'>): FrameLandmarks[] {
+  return config.model === 'stance_handedness' ? frames : longestLateralitySegment(frames);
+}
+
+/** Drops runs of consecutive frame indices shorter than `minRun` from the
+ * start and end of a segment (gap frames are already excluded from it). */
+function trimEndBlips(segment: FrameLandmarks[], minRun: number): FrameLandmarks[] {
+  const runs: FrameLandmarks[][] = [];
+  for (const f of segment) {
+    const last = runs[runs.length - 1];
+    if (last && f.frameIdx === last[last.length - 1]!.frameIdx + 1) last.push(f);
+    else runs.push([f]);
+  }
+  while (runs.length > 1 && runs[runs.length - 1]!.length < minRun) runs.pop();
+  while (runs.length > 1 && runs[0]!.length < minRun) runs.shift();
+  return runs.flat();
 }
 
 /**

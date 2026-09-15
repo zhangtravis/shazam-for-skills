@@ -4,7 +4,7 @@ import { canonicalizeFrames } from './canonicalize';
 import { resolveLaterality, marginOf, type LateralityConfig, type LateralityMargin } from './laterality';
 import { extractFeatureSeries } from './features';
 import { detectPhases } from './keyEvents';
-import { longestLateralitySegment } from './validity';
+import { lateralitySegmentFor } from './validity';
 
 /**
  * Infers fps from consecutive frames' own `timestampMs` (always present
@@ -92,7 +92,7 @@ export function deriveRenderableClip(
   // `longestLateralitySegment`'s doc comment (validity.ts) and
   // ondevice-parity-findings.md's "Case 1". features/phases below still use
   // the full `canonicalFrames` - only the side decision is scoped down.
-  const laterality = resolveLaterality(longestLateralitySegment(canonicalFrames), lateralityConfig);
+  const laterality = resolveLaterality(lateralitySegmentFor(canonicalFrames, lateralityConfig), lateralityConfig);
   const features = extractFeatureSeries(canonicalFrames, laterality.side, skill);
   const phases = detectPhases(features, fps, skill);
   return {

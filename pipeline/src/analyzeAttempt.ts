@@ -1,7 +1,7 @@
 import type { FrameLandmarks, ContractMetrics, Side, Phases, FrameFeatures, DiffResult, ToleranceProfile } from './types';
 import { canonicalizeFrames } from './canonicalize';
 import { resolveLaterality, type LateralityConfig } from './laterality';
-import { checkAttemptValidity, checkReleaseIsRaise, checkLateralityConfidence, checkPhaseOrder, checkFacingCamera, longestLateralitySegment, type ValidityResult } from './validity';
+import { checkAttemptValidity, checkReleaseIsRaise, checkLateralityConfidence, checkPhaseOrder, checkFacingCamera, lateralitySegmentFor, type ValidityResult } from './validity';
 import { extractFeatureSeries } from './features';
 import { detectPhases } from './keyEvents';
 import { computePhaseMetrics } from './metrics';
@@ -72,7 +72,7 @@ export function analyzeAttempt(
   skill?: Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics' | 'validity'>,
 ): AttemptAnalysis | InvalidAttempt {
   const { frames: canonicalFrames, yawDegrees } = canonicalizeFrames(frames);
-  const laterality = resolveLaterality(longestLateralitySegment(canonicalFrames), lateralityConfig);
+  const laterality = resolveLaterality(lateralitySegmentFor(canonicalFrames, lateralityConfig), lateralityConfig);
   const { side } = laterality;
 
   const validity = checkAttemptValidity(canonicalFrames, side);

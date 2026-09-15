@@ -1,4 +1,4 @@
-import { buildToleranceProfile, classifyCameraView, resolveLaterality, longestLateralitySegment, type ContractMetrics, type LateralityConfig, type MetricToleranceProfile } from 'pipeline';
+import { buildToleranceProfile, classifyCameraView, resolveLaterality, lateralitySegmentFor, type ContractMetrics, type LateralityConfig, type MetricToleranceProfile } from 'pipeline';
 import type { ClipSource, SkillId, SupabaseStore } from 'supabase-client';
 
 export interface RebuildOptions {
@@ -172,7 +172,7 @@ export async function rebuildReferenceBand(
     // comment (pipeline's validity.ts) and ondevice-parity-findings.md's
     // "Case 1": a hallucinated tail on the raw landmarks can otherwise
     // inflate the excursion signal enough to flip which limb looks dominant.
-    const { confident } = resolveLaterality(longestLateralitySegment(e.landmarks), options.laterality);
+    const { confident } = resolveLaterality(lateralitySegmentFor(e.landmarks, options.laterality), options.laterality);
     if (confident) {
       contributing.push(e);
     } else if (options.allowAmbiguousLaterality) {
