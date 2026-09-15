@@ -292,12 +292,13 @@ function isConfident(margin: LateralityMargin): boolean {
 
 /**
  * Below this much rotation (about 57 degrees) the swing's direction is not
- * trusted. Top-to-follow-through rotation on real clips, 2026-09-14:
- * right-handed +2.65 to +5.52 (the 5 organic right-handed clips and both
- * curated tour fixtures), left-handed -4.51 to -6.01 (the 7 organic left-
- * handed clips) - so 1.0 leaves more than 2.5x headroom under the weakest
- * real swing while still refusing a clip whose "swing" barely turned
- * (a half-swing, a practice waggle mistaken for the swing).
+ * trusted. Measured top-to-follow-through (swing.ts's `swingRotation`) on
+ * every real golf clip available, 2026-09-14: right-handed +2.73 to +4.68
+ * (5 organic phone clips and all 5 production reference extractions,
+ * which include both tour fixtures), left-handed -2.45 to -4.19 (7 organic
+ * phone clips). 1.0 leaves ~2.5x headroom under the weakest real swing
+ * while still refusing a clip whose "swing" barely turned (a half-swing, a
+ * practice waggle mistaken for the swing).
  */
 export const MIN_STANCE_ROTATION_RADIANS = 1.0;
 
@@ -379,10 +380,12 @@ export function resolveLaterality(frames: FrameLandmarks[], config: LateralityCo
  *     easy to confuse with the finish, which is on the other side.
  *   - Which way the hands move across the screen in the downswing: 5/12
  *     wrong - that depends on where the camera stood, not on the golfer.
- * What works (12/12, and both curated fixtures, and every mirrored copy
- * flips): the rotation of the hands around the body's vertical axis in
- * WORLD space from the top of the backswing to the follow-through - see
- * `swingRotation` in swing.ts for why it is immune to both failures above.
+ * What works (all 19 real clips - 12 organic, 5 production reference
+ * extractions, the 2 tour fixtures among them - and every mirrored copy
+ * flips): the hands' rotation about the body's vertical axis in WORLD space
+ * from the top of the backswing to the follow-through - see `swingRotation`
+ * in swing.ts for why it is immune to both failures above, and to the
+ * near-axis noise that broke its first version on a real tour clip.
  */
 function resolveStanceHandedness(frames: FrameLandmarks[]): LateralityResult {
   const { samples, frameIdxs } = swingSamplesFromFrames(frames);

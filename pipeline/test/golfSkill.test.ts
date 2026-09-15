@@ -5,6 +5,7 @@ import { classifyCameraView, computeCameraOrientation, orientationToYawDegrees }
 import type { FrameLandmarks, LateralityConfig } from '../src/types';
 import rory from './fixtures/real-clip-golf-dtl-rory.json';
 import slowmo from './fixtures/real-clip-golf-dtl-slowmo.json';
+import ee07cc from './fixtures/real-clip-golf-dtl-ee07cc.json';
 
 const golf = JSON.parse(readFileSync(new URL('../../content/skills/golf-iron-swing.json', import.meta.url), 'utf8'));
 const frames = (f: any) => f.results as unknown as FrameLandmarks[];
@@ -52,6 +53,18 @@ describe('golf-iron-swing on real down-the-line clips', () => {
       expect(Math.abs(a.metrics.headSway.value)).toBeLessThan(0.5);
     });
   }
+
+  it('resolves a right-handed tour swing whose hands pass right over the body axis as right-handed', () => {
+    // Production reference extraction iron-swing-20260827-ee07cc (Rory
+    // McIlroy, down the line - at the finish his back is to the camera and
+    // his right foot is up on its toe). Mid-downswing the hands pass within
+    // 1-2 cm of the vertical axis through the hips; the first version of
+    // swingRotation summed per-frame angle changes, six of those near-axis
+    // frames jumped by 1.4-3.1 rad, and it resolved LEFT with confidence.
+    const a = analyzeReferenceClip(ee07cc as unknown as FrameLandmarks[], golf.laterality as LateralityConfig, golf);
+    expect(a.side).toBe('right');
+    expect(a.lateralityConfident).toBe(true);
+  });
 
   it('resolves both tour swings as right-handed from the swing\'s own rotation', () => {
     for (const fixture of [rory, slowmo]) {

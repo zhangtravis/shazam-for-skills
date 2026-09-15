@@ -231,31 +231,45 @@ export function swingSamplesFromFrames(frames: FrameLandmarks[]): { samples: Swi
   return { samples, frameIdxs };
 }
 
-/** Signed rotation (radians) of the hands about the body's vertical axis
- * from the top of the backswing to the follow-through peak, from WORLD
+/** Signed rotation (about radians) of the hands about the body's vertical
+ * axis from the top of the backswing to the follow-through peak, from WORLD
  * landmarks. Positive for a right-handed swing, negative for a left-handed
  * one - see laterality.ts's `stance_handedness`.
+ *
+ * Measured as the area the hands sweep in the horizontal plane (sum of
+ * prev x cur, the 2D cross product) divided by their mean squared radius -
+ * for hands orbiting at a constant radius that is exactly the angle turned.
+ * NOT a sum of per-frame angle changes: that was the first version, and on
+ * a real tour clip (reference extraction iron-swing-20260827-ee07cc, Rory
+ * McIlroy, right-handed) the hands pass within 1-2 cm of the vertical axis
+ * mid-downswing, where the angle is meaningless - six frames there jumped
+ * +-1.4 to 3.1 rad and flipped the total to -1.33, a confident LEFT. The
+ * swept area weights each step by radius squared, so the same noise
+ * contributes almost nothing (+4.11 on that clip).
  *
  * Uses no left/right landmark LABELS at all: the wrist centre and the hip-
  * centred world origin are both label-symmetric, so a pose model that
  * swaps left and right on a golfer seen from behind cannot flip the answer.
  * It reads the chirality of the motion itself, which only a mirrored video
  * (a selfie-camera recording) could reverse. A constant yaw rotation of the
- * world frame (canonicalize.ts) leaves every angular difference unchanged. */
+ * world frame (canonicalize.ts) changes neither the areas nor the radii. */
 export function swingRotation(frames: FrameLandmarks[], fromFrame: number, toFrame: number): number {
-  let total = 0;
-  let previous: number | null = null;
+  let area = 0;
+  let radiusSquaredSum = 0;
+  let steps = 0;
+  let previous: [number, number] | null = null;
   for (let i = fromFrame; i <= toFrame; i++) {
     const w = frames[i]?.world;
     if (!frames[i]?.detected || !w) continue;
-    const angle = Math.atan2((w[L.LEFT_WRIST][2] + w[L.RIGHT_WRIST][2]) / 2, (w[L.LEFT_WRIST][0] + w[L.RIGHT_WRIST][0]) / 2);
+    const x = (w[L.LEFT_WRIST][0] + w[L.RIGHT_WRIST][0]) / 2;
+    const z = (w[L.LEFT_WRIST][2] + w[L.RIGHT_WRIST][2]) / 2;
     if (previous !== null) {
-      let d = angle - previous;
-      while (d > Math.PI) d -= 2 * Math.PI;
-      while (d < -Math.PI) d += 2 * Math.PI;
-      total += d;
+      area += previous[0] * z - previous[1] * x;
+      radiusSquaredSum += x * x + z * z;
+      steps++;
     }
-    previous = angle;
+    previous = [x, z];
   }
-  return total;
+  if (steps === 0 || radiusSquaredSum === 0) return 0;
+  return area / (radiusSquaredSum / steps);
 }
