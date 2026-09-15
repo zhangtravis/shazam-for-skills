@@ -6,6 +6,69 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-12 — Richard (agent): privacy policy + real delete-my-data, against a TestFlight-review gap list
+
+**What changed:** Pulled Travis's latest two commits first (`5061178`, `f00e68b` - progress-bar
+and reference-stills work below) - clean fast-forward, no conflicts. Then went through a friend's
+pre-review gap list (7 items) and decided what to actually build versus document versus flag as
+needing a human, rather than either fixing everything blindly or writing the whole list off.
+
+**Built, tested, real:**
+
+- **`docs/PRIVACY.md`** + a published policy (link in that file) - verified every factual claim
+  against the actual code first (video never uploaded - ADR 0015; only measurements reach Claude -
+  `coach/src/prompt.ts`'s own system prompt; anonymous accounts can't be recovered - true, no
+  sign-in exists yet) rather than restating the reviewer's claims on faith.
+- **A real delete-my-data path**, not just a promise in the policy: `SupabaseStore.
+  deleteAllDataForUser()` (`supabase-client/src/SupabaseStore.ts`) deletes every `video_clips` row
+  the caller's verified anonymous session owns (cascading to `pose_extractions`/
+  `attempt_evaluations` via the existing FK) plus their `rendered-frames` stills, and
+  `POST /v1/me/delete-data` (`api/src/routes/account.ts`) exposes it. This was buildable for real,
+  not just a documentation fix - despite `docs/ARCHITECTURE.md` still saying "no auth system
+  exists", real anonymous Supabase Auth + per-account quota (`consume_api_quota`, 20 attempts/60
+  submissions per hour) already shipped since that doc was written, and `video_clips.user_id` IS
+  populated for every hosted attempt. Worth a fresh look next time a doc says something is
+  unbuilt - check the code, not just the doc.
+- `scripts/hostedAcceptance.ts` now ends its run by calling the new route for both its throwaway
+  accounts and asserting the owner's attempt is actually gone afterward (`GET /v1/attempts/:id`
+  denies, not just omits it from history) - the strongest available proof it deletes for real.
+  **Run against the live project, with your go-ahead:** redeployed `api`/`coach-worker`
+  (`npm run build-edge --workspace scripts`, the Deno network-double check, then
+  `supabase functions deploy api coach-worker --project-ref oshmuikxslystkvdomff --use-api` -
+  no migration needed, this change touched no schema), then the acceptance script itself →
+  **14/14**, including a real attempt created, deleted, and confirmed gone (`clipsDeleted: 1`,
+  then `GET /v1/attempts/:id` → 404). The original 11 checks still pass unchanged, so this
+  redeploy did not regress anything the last one proved.
+- Tests: `supabase-client` +7 (`test/deleteAllData.test.ts`), `api` +3 (`test/account.test.ts`).
+  `npm test --workspace pipeline` (270), `--workspace scripts` (110, excl. `rlsIsolation`),
+  `--workspace api` (55), `--workspace supabase-client` (45), `--workspace coach` (58),
+  `--workspace skill-registry` (39), `--workspace workers` (20), `--workspace reference-bands`
+  (18), `--workspace app` (177) all passing. `npm run check-state --workspace scripts` → ok.
+
+**Decided NOT to build, and why - read this before redoing the same analysis:**
+
+- **No in-app "delete my data" button.** The reviewer's own bar for TestFlight is "a support
+  email that handles deletion requests is probably enough," and the app has no settings/account
+  screen at all yet to put a button on. A real App Store submission (not just TestFlight) needs
+  one, per Apple's account-deletion requirement - track that separately, don't treat this session
+  as having closed it.
+- **No crash reporting (Sentry or similar).** TestFlight's own crash reports and screenshot
+  feedback are the accepted tool for a small beta; revisit before a public launch.
+- **Cost/abuse controls beyond the existing quota are a human action, not code:** set a spend
+  limit in the Anthropic console, and check Supabase's anonymous sign-in rate limit (Auth → Rate
+  Limits) before sharing a TestFlight link widely. Anonymous identity alone was never meant to be
+  a signup-abuse control (`docs/DEPLOYMENT.md` already said this) - anyone can mint a fresh
+  account and quota window. Nothing in code closes this; it needs someone with dashboard access.
+- **Hosted load measurement** - still unmeasured, still needs a human to actually run a 20s clip
+  against the hosted Edge Runtime and watch it. The acceptance script above proves correctness,
+  not load, on purpose - they're different questions.
+- **Android** - no action. TestFlight is iOS-only and there is no Android pose extractor; both
+  were already known, documented limitations, not new information from this list.
+
+**What this means for you:** if you're the one sharing the TestFlight link next, do the two
+dashboard checks above first (spend limit, rate limit) - those are the one item on this list that
+is a real, live risk right now and nothing in this session's work protects against it.
+
 ## 2026-09-12 — Travis (agent): basketball and golf reference stills showed "Not detected"
 
 **Symptom:** the REFERENCE (COACH) side of every basketball free-throw phase read "Not detected".
