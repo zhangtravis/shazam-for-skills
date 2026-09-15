@@ -101,6 +101,20 @@ describe('tennis-forehand key events on real clips', () => {
     }
   });
 
+  it('as a reference, a clip keeps only the metrics read at moments it contains', () => {
+    // dimitrov-rep2 opens at the top of the backswing: no ready stance to
+    // measure, but a real contact.
+    const rep2 = analyzeReferenceClip(results(dimitrovRep2), lateralityConfig, forehand);
+    expect(rep2.metrics.stanceWidthAtReady).toBeUndefined();
+    expect(rep2.metrics.elbowAngleAtContact).toBeDefined();
+    // dimitrov-rep1 has no stroke at all; backview is filmed from behind.
+    expect(Object.keys(analyzeReferenceClip(results(dimitrovRep1), lateralityConfig, forehand).metrics)).toEqual([]);
+    expect(Object.keys(analyzeReferenceClip(framesOf(backview), lateralityConfig, forehand).metrics)).toEqual([]);
+    // A complete stroke keeps everything.
+    expect(Object.keys(analyzeReferenceClip(framesOf(nadal), lateralityConfig, forehand).metrics).sort())
+      .toEqual(['elbowAngleAtContact', 'stanceWidthAtReady']);
+  });
+
   it('resolves a confident racket arm on every clip, never guessing', () => {
     for (const frames of [results(dimitrovRep1), results(dimitrovRep2), framesOf(nadal), framesOf(dimitrovSlowmo)]) {
       const a = analyzeReferenceClip(frames, lateralityConfig, forehand);
