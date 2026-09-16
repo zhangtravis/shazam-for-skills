@@ -22,14 +22,29 @@ import { buildOverlayPlan, type Side } from 'pipeline';
 
 const execFileAsync = promisify(execFile);
 
-async function extractStillFrame(videoPath: string, timestampSeconds: number, outPath: string): Promise<void> {
-  await execFileAsync('ffmpeg', ['-y', '-ss', String(timestampSeconds), '-i', videoPath, '-frames:v', '1', outPath]);
+/**
+ * The Nth decoded frame, addressed by INDEX, never by a timestamp.
+ *
+ * `-ss <seconds>` looks equivalent and is not: ffmpeg returns the first
+ * frame whose presentation time is at or AFTER the seek, so any instant
+ * inside a frame's own display window lands on the NEXT frame - the
+ * opposite of AVFoundation, which returns the frame containing the instant
+ * (measured both ways, 2026-09-16). A landmark series counts frames the way
+ * `select=eq(n,N)` does: one sequential decode, no seeking (the extractor's
+ * own rule - see PoseExtractionHarness.swift). Addressing the still the same
+ * way removes the question entirely, for constant and variable frame rates
+ * alike, at the cost of decoding from the start of the clip.
+ */
+async function extractStillFrame(videoPath: string, frameIndex: number, outPath: string): Promise<void> {
+  await execFileAsync('ffmpeg', [
+    '-y', '-i', videoPath, '-vf', `select=eq(n\\,${frameIndex})`, '-vsync', '0', '-frames:v', '1', outPath,
+  ]);
 }
 
 /** Where the raw (un-annotated) still comes from. Only `fromVideo` remains:
  * as of issue #44 attempts are rendered on-device, so the one caller that
  * handed this function an already-extracted still (the workers) is gone. */
-export type StillSource = { kind: 'fromVideo'; videoPath: string; timestampSeconds: number };
+export type StillSource = { kind: 'fromVideo'; videoPath: string; frameIndex: number };
 
 export interface RenderAnnotatedFrameInput {
   source: StillSource;
@@ -55,7 +70,7 @@ export async function renderAnnotatedFrame({
   // using). Random makes a collision structurally impossible rather than
   // just unlikely.
   const stillPath = `${outPath}.${crypto.randomUUID()}.still.png`;
-  await extractStillFrame(source.videoPath, source.timestampSeconds, stillPath);
+  await extractStillFrame(source.videoPath, source.frameIndex, stillPath);
 
   const image = await loadImage(stillPath);
   const canvas = createCanvas(image.width, image.height);

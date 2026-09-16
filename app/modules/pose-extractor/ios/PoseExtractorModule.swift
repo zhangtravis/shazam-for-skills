@@ -128,7 +128,7 @@ public class PoseExtractorModule: Module {
 
     var outputPaths: [String] = []
     for timestampMs in timestampsMs {
-      let time = CMTime(seconds: timestampMs / 1000.0, preferredTimescale: 600)
+      let time = CMTime(seconds: timestampMs / 1000.0, preferredTimescale: 90_000)
       let cgImage = try generator.copyCGImage(at: time, actualTime: nil)
       let uiImage = UIImage(cgImage: cgImage)
       guard let jpegData = uiImage.jpegData(compressionQuality: 0.9) else {

@@ -27,7 +27,14 @@ import Foundation
 /// doesn't have to know that.
 struct FrameResult: Encodable {
     let frameIdx: Int
-    let timestampMs: Int
+    /// The instant the video DISPLAYS this frame, in milliseconds - the
+    /// sample buffer's own presentation time where the container carries one
+    /// (see PoseExtractionHarness.presentationTimestampMs). Fractional on
+    /// purpose: the app seeks to it to grab this frame's still, and whole-
+    /// millisecond rounding at 30fps lands in the previous frame (measured
+    /// against AVAssetImageGenerator, 2026-09-16). JSON numbers, so nothing
+    /// downstream needs to change to read it.
+    let timestampMs: Double
     let detected: Bool
     /// [x, y, z, visibility] per landmark, normalized image-space. nil when
     /// `detected` is false.

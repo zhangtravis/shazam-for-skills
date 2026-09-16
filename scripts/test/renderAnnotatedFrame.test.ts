@@ -60,11 +60,31 @@ beforeEach(() => {
 });
 
 describe('renderAnnotatedFrame', () => {
+  // ffmpeg's `-ss <seconds>` returns the first frame at or AFTER the seek,
+  // so an instant inside frame N's own display window lands on N+1 - the
+  // opposite of AVFoundation (measured both ways, 2026-09-16). Selecting by
+  // decoded frame index is the one addressing scheme that means the same
+  // thing as the landmark series' own frame numbering.
+  it('grabs the still by decoded frame index, never by a seek timestamp', async () => {
+    const { execFile } = await import('node:child_process');
+    const landmarks = Array.from({ length: 33 }, () => [0.5, 0.25, 0, 1] as Landmark);
+    await renderAnnotatedFrame({
+      source: { kind: 'fromVideo', videoPath: '/clip.mp4', frameIndex: 12 },
+      imageLandmarks: landmarks,
+      side: 'right',
+      priorityJoint: null,
+      outPath: '/tmp/out.png',
+    });
+    const args = vi.mocked(execFile).mock.calls[0]![1] as string[];
+    expect(args.join(' ')).toContain(String.raw`select=eq(n\,12)`);
+    expect(args).not.toContain('-ss');
+  });
+
   it("scales the plan's normalized coordinates by the real image size", async () => {
     const landmarks: Landmark[] = Array.from({ length: 33 }, () => [0.5, 0.25, 0, 1]);
 
     await renderAnnotatedFrame({
-      source: { kind: 'fromVideo', videoPath: '/clip.mp4', timestampSeconds: 1 },
+      source: { kind: 'fromVideo', videoPath: '/clip.mp4', frameIndex: 12 },
       imageLandmarks: landmarks,
       side: 'right',
       priorityJoint: null,
@@ -103,7 +123,7 @@ describe('renderAnnotatedFrame', () => {
 
   async function renderMixed() {
     await renderAnnotatedFrame({
-      source: { kind: 'fromVideo', videoPath: '/clip.mp4', timestampSeconds: 1 },
+      source: { kind: 'fromVideo', videoPath: '/clip.mp4', frameIndex: 12 },
       imageLandmarks: makeMixedConfidenceLandmarks(),
       side: 'right',
       priorityJoint: 'elbow',

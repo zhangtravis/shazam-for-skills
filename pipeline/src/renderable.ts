@@ -29,6 +29,50 @@ export function inferFpsFromFrames(frames: FrameLandmarks[]): number {
   return 1000 / medianDeltaMs;
 }
 
+/**
+ * The instant to seek to for a given frame of a landmark series - the frame's
+ * OWN recorded timestamp, nudged half a frame later.
+ *
+ * Seeking to `frameIndex / fps` instead is wrong in two ways that both showed
+ * up on a real attempt (2026-09-15, a golf swing whose stills sat ~2 frames
+ * ahead of their skeletons - legs lined up, arms did not):
+ *
+ * - Every extractor writes `timestampMs` as a whole number, so a 30fps clip
+ *   is 0, 33, 67, 100... and `inferFpsFromFrames` reads the median delta of
+ *   33 as **30.303fps**. Multiplying a frame index by that 1% error puts
+ *   frame 190 two frames early. The frame's own timestamp carries no such
+ *   accumulating error, whatever fps the clip really runs at (a
+ *   variable-frame-rate phone recording included, where no single fps is
+ *   right for every frame).
+ * - A frame is DISPLAYED over the window that starts at its timestamp, so
+ *   seeking to exactly that value sits on the boundary, where whole-
+ *   millisecond rounding can land inside the PREVIOUS frame. Half a frame
+ *   later is inside the intended window by construction, and never reaches
+ *   the next one.
+ *
+ * Both the app (AVAssetImageGenerator, zero tolerance) and the reference
+ * still renderer (ffmpeg -ss) go through this, so a skeleton drawn from
+ * frame N is always drawn on the image of frame N.
+ */
+export function stillSeekMs(frames: Pick<FrameLandmarks, 'timestampMs'>[], frameIndex: number): number {
+  const frame = frames[frameIndex];
+  if (!frame) {
+    throw new Error(`stillSeekMs: frame ${frameIndex} is outside a ${frames.length}-frame series`);
+  }
+  return frame.timestampMs + halfFrameMs(frames);
+}
+
+function halfFrameMs(frames: Pick<FrameLandmarks, 'timestampMs'>[]): number {
+  const deltas: number[] = [];
+  for (let i = 1; i < frames.length; i++) {
+    const delta = frames[i]!.timestampMs - frames[i - 1]!.timestampMs;
+    if (delta > 0) deltas.push(delta);
+  }
+  if (deltas.length === 0) return 0;
+  deltas.sort((a, b) => a - b);
+  return deltas[Math.floor(deltas.length / 2)]! / 2;
+}
+
 export interface RenderableClip {
   side: Side;
   fps: number;

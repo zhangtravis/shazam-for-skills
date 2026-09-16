@@ -39,7 +39,7 @@ describe('cacheReferenceStills', () => {
       expect.objectContaining({
         skill: 'golf-iron-swing',
         extractionId: 'extraction-1',
-        source: { kind: 'fromVideo', videoPath: '/inbox/iron-swing.mp4', fps: 30 },
+        source: { kind: 'fromVideo', videoPath: '/inbox/iron-swing.mp4' },
         phases: PHASES,
         side: 'right',
       }),

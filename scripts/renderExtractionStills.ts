@@ -61,7 +61,7 @@ async function main() {
       store,
       skill: SKILL_ID,
       extractionId: presentation.renderId,
-      source: { kind: 'fromVideo', videoPath: clipPath, fps: probe.fps },
+      source: { kind: 'fromVideo', videoPath: clipPath },
       landmarks: extraction.landmarks,
       phases: presentation.phases,
       side: extraction.shooting_side,

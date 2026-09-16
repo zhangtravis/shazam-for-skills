@@ -205,7 +205,6 @@ async function main() {
         skill: SKILL_ID,
         extractionId: extraction.id,
         videoPath: mp4Path,
-        fps: analysis.fps,
         landmarks: frames,
         phases: analysis.phases,
         side: analysis.side,

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { LateralityConfig, Phases } from 'pipeline';
+import type { FrameLandmarks, LateralityConfig, Phases } from 'pipeline';
 import { analyzeAttempt } from 'pipeline';
 
 // The native module is an Expo Native Module (`requireNativeModule`), which
@@ -168,19 +168,29 @@ describe('extractPhaseStills', () => {
     vi.mocked(PoseExtractor.extractStills).mockReset();
   });
 
-  // The regression: a hardcoded basketball phase list made every golf
-  // lookup `undefined`, so `(undefined / fps) * 1000` handed the native
-  // module four NaN timestamps and returned four basketball-keyed entries
-  // the caller could never index.
-  it("grabs a still at each resolved phase's real frame time, keyed by that skill's phase names", async () => {
+  /** A 30fps clip as every extractor writes it: whole-millisecond timestamps,
+   * so the gaps alternate 33, 34, 33 - which is exactly why deriving the
+   * instant from an inferred fps (1000/33 = 30.303) drifts. */
+  const framesAt30fps = (count: number): FrameLandmarks[] =>
+    Array.from({ length: count }, (_, i) => ({
+      frameIdx: i, timestampMs: Math.round((i / 30) * 1000), detected: true, image: [], world: [],
+    })) as unknown as FrameLandmarks[];
+
+  // The regression this pairing exists for: a still grabbed at
+  // `frame / inferredFps` sat up to two frames ahead of the skeleton drawn
+  // on it on a real 30fps attempt - the legs lined up and the arms did not
+  // (2026-09-15). The frame's own timestamp does not drift, whatever the
+  // clip's real frame rate is.
+  it("grabs each still at that phase frame's own timestamp, half a frame in", async () => {
     vi.mocked(PoseExtractor.extractStills).mockResolvedValue([
       'file:///a.jpg', 'file:///b.jpg', 'file:///c.jpg', 'file:///d.jpg',
     ]);
 
-    const stills = await extractPhaseStills('file:///swing.mov', GOLF_PHASES, 30);
+    const stills = await extractPhaseStills('file:///swing.mov', framesAt30fps(200), GOLF_PHASES);
 
-    // frame / 30fps * 1000 -> 0, 400, 800, 1200 ms. No NaN anywhere.
-    expect(PoseExtractor.extractStills).toHaveBeenCalledWith('file:///swing.mov', [0, 400, 800, 1200]);
+    // Frames 0/12/24/36 are timestamped 0/400/800/1200; +16.5ms lands inside
+    // each frame's own display window instead of on its leading edge.
+    expect(PoseExtractor.extractStills).toHaveBeenCalledWith('file:///swing.mov', [16.5, 416.5, 816.5, 1216.5]);
     expect(stills).toEqual({
       address: 'file:///a.jpg',
       top: 'file:///b.jpg',
@@ -189,14 +199,26 @@ describe('extractPhaseStills', () => {
     });
   });
 
+  it("does not drift with the frame index the way frame/inferredFps did", async () => {
+    vi.mocked(PoseExtractor.extractStills).mockResolvedValue(['file:///a.jpg']);
+    const frames = framesAt30fps(200);
+
+    await extractPhaseStills('file:///swing.mov', frames, { release: 190 });
+
+    const [, timestamps] = vi.mocked(PoseExtractor.extractStills).mock.calls[0]!;
+    // The real instant of frame 190 is 6333ms; the old maths (190 / 30.303 *
+    // 1000) asked for 6270ms, two frames earlier.
+    expect(timestamps[0]).toBeCloseTo(6333 + 16.5, 1);
+    expect(Math.abs(timestamps[0]! - (190 / 30.303) * 1000)).toBeGreaterThan(33);
+  });
+
   it("leaves basketball's four stills exactly as they were", async () => {
     vi.mocked(PoseExtractor.extractStills).mockResolvedValue([
       'file:///a.jpg', 'file:///b.jpg', 'file:///c.jpg', 'file:///d.jpg',
     ]);
 
-    const stills = await extractPhaseStills('file:///shot.mov', BASKETBALL_PHASES, 60);
+    const stills = await extractPhaseStills('file:///shot.mov', framesAt30fps(20), BASKETBALL_PHASES);
 
-    expect(PoseExtractor.extractStills).toHaveBeenCalledWith('file:///shot.mov', [0, 100, 200, 300]);
     expect(stills).toEqual({
       setup: 'file:///a.jpg',
       dip: 'file:///b.jpg',
@@ -208,9 +230,17 @@ describe('extractPhaseStills', () => {
   // Nothing degrades silently: zero resolved phases used to mean an empty
   // timestamp array, an empty result, and no error for the caller to show.
   it('throws rather than grabbing nothing when no phases were resolved', async () => {
-    await expect(extractPhaseStills('file:///swing.mov', {}, 30)).rejects.toThrow(
+    await expect(extractPhaseStills('file:///swing.mov', framesAt30fps(5), {})).rejects.toThrow(
       /^extractPhaseStills: no phases were resolved for this attempt - nothing to grab a still at$/,
     );
     expect(PoseExtractor.extractStills).not.toHaveBeenCalled();
+  });
+
+  // A phase name this skill never resolved reads back `undefined` from the
+  // index signature; that used to become NaN and cross the bridge.
+  it('names the bad frame instead of sending NaN across the bridge', async () => {
+    await expect(extractPhaseStills('file:///swing.mov', framesAt30fps(5), { release: 99 })).rejects.toThrow(
+      /stillSeekMs: frame 99 is outside a 5-frame series/,
+    );
   });
 });

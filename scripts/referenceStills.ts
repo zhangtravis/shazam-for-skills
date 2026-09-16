@@ -36,7 +36,6 @@ export interface CacheReferenceStillsInput {
   extractionId: string;
   /** The local clip, still in the inbox: call this BEFORE archiving it. */
   videoPath: string;
-  fps: number;
   landmarks: FrameLandmarks[];
   phases: Phases;
   side: Side;
@@ -53,7 +52,7 @@ export interface CacheReferenceStillsInput {
  * silent gap this module exists to close.
  */
 export async function cacheReferenceStills({
-  store, skill, extractionId, videoPath, fps, landmarks, phases, side,
+  store, skill, extractionId, videoPath, landmarks, phases, side,
 }: CacheReferenceStillsInput): Promise<void> {
   try {
     const presentation = referencePresentation(extractionId, phases);
@@ -61,7 +60,7 @@ export async function cacheReferenceStills({
       store,
       skill,
       extractionId: presentation.renderId,
-      source: { kind: 'fromVideo', videoPath, fps },
+      source: { kind: 'fromVideo', videoPath },
       landmarks,
       phases: presentation.phases,
       side,

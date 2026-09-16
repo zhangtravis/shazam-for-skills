@@ -14,7 +14,7 @@
 // same kind of drift-prone assertion the 2026-08-24 SESSION-NOTES entry
 // describes going stale once already. Nothing enforces the app and server
 // staying in sync beyond that test passing.
-import { analyzeAttempt, findUnsupportedSkillFeatures, quantizeLandmarks, type AttemptAnalysis, type FrameLandmarks, type InvalidAttempt, type LateralityConfig, type Phase, type Phases, type SkillDefinition } from 'pipeline';
+import { analyzeAttempt, findUnsupportedSkillFeatures, quantizeLandmarks, stillSeekMs, type AttemptAnalysis, type FrameLandmarks, type InvalidAttempt, type LateralityConfig, type Phase, type Phases, type SkillDefinition } from 'pipeline';
 import PoseExtractor from '../modules/pose-extractor/src/PoseExtractorModule';
 import type { ReferenceBand } from './api';
 import { appUpdateRequiredError } from './appUpdateRequired';
@@ -108,18 +108,23 @@ async function extractWithProgress(
  * these small images upload afterward, never the video itself. Keyed by
  * phase so the caller can pair each still with the matching upload URL.
  *
+ * Takes the `frames` the analysis ran on, not an fps: `stillSeekMs`
+ * (pipeline) reads each phase frame's OWN timestamp. Deriving the instant
+ * from `phases[phase] / fps` instead is what put every still up to two
+ * frames ahead of the skeleton drawn on it - `inferFpsFromFrames` reads
+ * 30.303 for a 30fps clip, because timestamps are whole milliseconds, and
+ * that 1% compounds with the frame index.
+ *
  * The phase list is derived from `phases` itself, never hardcoded: `Phases`
  * is an index signature (`Record<string, number>`), so a phase name this
- * skill does not use types as `number` and reads back `undefined`, and
- * `(undefined / fps) * 1000` is a silent `NaN` handed straight across the
- * bridge to the native extractor. Bound once, because the result below
- * pairs `localPaths` back to it by index. */
-export async function extractPhaseStills(videoUri: string, phases: Phases, fps: number): Promise<Record<Phase, string>> {
+ * skill does not use types as `number` and reads back `undefined`, which
+ * `stillSeekMs` rejects by name instead of sending `NaN` across the bridge. */
+export async function extractPhaseStills(videoUri: string, frames: FrameLandmarks[], phases: Phases): Promise<Record<Phase, string>> {
   const phaseNames = Object.keys(phases);
   if (phaseNames.length === 0) {
     throw new Error('extractPhaseStills: no phases were resolved for this attempt - nothing to grab a still at');
   }
-  const timestampsMs = phaseNames.map((phase) => (phases[phase] / fps) * 1000);
+  const timestampsMs = phaseNames.map((phase) => stillSeekMs(frames, phases[phase]));
   const localPaths = await PoseExtractor.extractStills(videoUri, timestampsMs);
   return Object.fromEntries(phaseNames.map((phase, i) => [phase, localPaths[i]])) as Record<Phase, string>;
 }

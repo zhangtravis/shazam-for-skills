@@ -29,7 +29,7 @@ export interface RenderKeyFrameStillsInput {
   extractionId: string;
   /** Where each phase's raw frame comes from - one video, shared across
    * every phase. */
-  source: { kind: 'fromVideo'; videoPath: string; fps: number };
+  source: { kind: 'fromVideo'; videoPath: string };
   landmarks: FrameLandmarks[];
   phases: Phases;
   side: Side;
@@ -62,7 +62,13 @@ export interface RenderKeyFrameStillsInput {
  * that fix - collision-proof either way, but this stops failures from
  * racing at all). */
 function sourceFor(source: RenderKeyFrameStillsInput['source'], frameIdx: number): StillSource {
-  return { kind: 'fromVideo', videoPath: source.videoPath, timestampSeconds: frameIdx / source.fps };
+  // By frame index, not by `frameIdx / fps`: the landmark series counts
+  // frames from one sequential decode, and so does `select=eq(n,N)`, so the
+  // still is the frame the skeleton was measured on by construction - no fps,
+  // no timestamp rounding, nothing that drifts with the frame index (a real
+  // attempt's stills sat two frames ahead of their skeletons that way,
+  // 2026-09-15).
+  return { kind: 'fromVideo', videoPath: source.videoPath, frameIndex: frameIdx };
 }
 
 export async function renderKeyFrameStills({

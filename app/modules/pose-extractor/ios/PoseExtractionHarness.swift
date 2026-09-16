@@ -26,8 +26,26 @@ enum PoseExtractionHarness {
     /// frame index names, or two extractors sample different moments of the
     /// same clip and "disagree" for a reason that has nothing to do with the
     /// model itself.
+    ///
+    /// Used only when a sample buffer carries no valid presentation time -
+    /// see `extract`, which prefers the real one.
     static func frameTimestampMs(frameIdx: Int, fps: Double) -> Int {
         Int(floor(Double(frameIdx) / fps * 1000.0 + 0.5))
+    }
+
+    /// The frame's OWN presentation time, in milliseconds, or nil if the
+    /// sample buffer doesn't carry one.
+    ///
+    /// This is what the app seeks to when it grabs that frame's still
+    /// (`stillSeekMs`, pipeline), so it has to be the instant the video
+    /// itself displays this frame - not `frameIdx / fps`, which is only the
+    /// same thing when every frame is exactly 1/fps apart. A phone recording
+    /// whose frame rate dips (low light, thermal throttling) drifts away from
+    /// it frame by frame, and nothing downstream can recover the difference.
+    static func presentationTimestampMs(of sampleBuffer: CMSampleBuffer) -> Double? {
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        guard pts.isValid && !pts.isIndefinite else { return nil }
+        return CMTimeGetSeconds(pts) * 1000.0
     }
 
     /// The `UIImage.Orientation` that turns a track's raw decoded buffers
@@ -205,6 +223,7 @@ enum PoseExtractionHarness {
 
         var results: [FrameResult] = []
         var frameIdx = 0
+        var lastDetectTimestampMs = -1
         var progress = ExtractionProgress(expectedFrameCount: Self.expectedFrameCount(of: asset, track: track))
 
         while let sampleBuffer = trackOutput.copyNextSampleBuffer() {
@@ -212,12 +231,19 @@ enum PoseExtractionHarness {
                 frameIdx += 1
                 continue
             }
-            let timestampMs = frameTimestampMs(frameIdx: frameIdx, fps: fps)
+            // The frame's own presentation time where the container has one,
+            // falling back to the index/fps rule for anything that doesn't.
+            // MediaPipe needs a strictly increasing whole number, so it gets
+            // the rounded value; what is RECORDED keeps the fraction, because
+            // the still grabber seeks with it.
+            let timestampMs = presentationTimestampMs(of: sampleBuffer) ?? Double(frameTimestampMs(frameIdx: frameIdx, fps: fps))
+            let detectTimestampMs = max(lastDetectTimestampMs + 1, Int(timestampMs.rounded()))
+            lastDetectTimestampMs = detectTimestampMs
             let uprightBuffer = try rotator?.upright(pixelBuffer) ?? pixelBuffer
             let mpImage = try MPImage(pixelBuffer: uprightBuffer)
 
             do {
-                let result = try poseLandmarker.detect(videoFrame: mpImage, timestampInMilliseconds: timestampMs)
+                let result = try poseLandmarker.detect(videoFrame: mpImage, timestampInMilliseconds: detectTimestampMs)
                 if let imageLandmarks = result.landmarks.first, let worldLandmarks = result.worldLandmarks.first {
                     // No coordinate mapping: the buffer handed to MediaPipe is
                     // already upright and correctly sized, so these normalised

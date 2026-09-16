@@ -43,7 +43,7 @@ function inputFor(skill: string, phases: Phases) {
     store: makeStore(),
     skill: skill as never,
     extractionId: 'extraction-1',
-    source: { kind: 'fromVideo' as const, videoPath: '/tmp/clip.mov', fps: 30 },
+    source: { kind: 'fromVideo' as const, videoPath: '/tmp/clip.mov' },
     landmarks: landmarksUpTo(Math.max(0, ...Object.values(phases))),
     phases,
     side: 'right' as const,

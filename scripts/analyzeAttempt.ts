@@ -227,7 +227,7 @@ async function main() {
           store,
           skill: SKILL_ID,
           extractionId: extraction.id,
-          source: { kind: 'fromVideo', videoPath: filePath, fps: result.fps },
+          source: { kind: 'fromVideo', videoPath: filePath },
           landmarks: frames,
           phases: result.phases,
           side: result.side,

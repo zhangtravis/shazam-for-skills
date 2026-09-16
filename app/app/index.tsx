@@ -374,7 +374,7 @@ export default function RecordScreen() {
       // Grabbed fresh every attempt, retry included: on-device, no network,
       // fast enough that checkpointing it would only add complexity for no
       // real saving (unlike `frames`/`analysis` above).
-      const localStills = await extractPhaseStills(videoUri, analysis.phases, analysis.fps);
+      const localStills = await extractPhaseStills(videoUri, frames, analysis.phases);
 
       // `stillUploadUrls`' keys (server, from the just-created extraction's
       // key_frames) and `analysis.phases`/`localStills`' keys (local, from
