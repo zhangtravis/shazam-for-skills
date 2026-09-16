@@ -16,11 +16,52 @@ import { RENDERED_FRAMES_BUCKET, VIDEO_CLIPS_BUCKET, renderedFramePath } from 's
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+/** How long to wait before the one retry below. */
+const LOGIN_ROLE_RETRY_MS = 10_000;
+
+/**
+ * The CLI answers with rows on success and an `{_tag: "Error"}` payload when
+ * the query never ran - most often because its per-invocation temp login role
+ * failed auth, which happens when another session is running the CLI at the
+ * same moment (`deployHosted.ts` retries its migration step for the same
+ * reason). Reading `.rows` off that payload used to hand the caller
+ * `undefined` and a `Cannot read properties of undefined (reading '0')`
+ * further up, which says nothing about what went wrong.
+ */
+export function parseLinkedQueryOutput<T>(output: string): T[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    throw new Error(`supabase db query: output was not JSON:\n${output.slice(0, 400)}`);
+  }
+  const rows = (parsed as { rows?: unknown }).rows;
+  if (Array.isArray(rows)) return rows as T[];
+  const message = JSON.stringify((parsed as { error?: unknown }).error ?? parsed).slice(0, 400);
+  if (/login role|auth|permission denied/i.test(message)) {
+    throw new Error(
+      `supabase db query: the CLI could not authenticate, so the query never ran - this is the transient ` +
+        `temp-login-role failure that happens when another session runs the CLI at the same moment. Retry. (${message})`,
+    );
+  }
+  throw new Error(`supabase db query returned no rows: ${message}`);
+}
+
 /** Read-only SQL through the Management API (`supabase db query --linked`),
- * the access scripts/hostingMigrations.ts already uses. */
+ * the access scripts/hostingMigrations.ts already uses. Retried once: see
+ * `parseLinkedQueryOutput` for the transient this recovers from. */
 export function queryLinked<T>(sql: string): T[] {
-  const output = execFileSync('supabase', ['db', 'query', '--linked', '--output-format', 'json', sql], { cwd: ROOT, encoding: 'utf8' });
-  return (JSON.parse(output) as { rows: T[] }).rows;
+  for (let attempt = 0; ; attempt++) {
+    const output = execFileSync('supabase', ['db', 'query', '--linked', '--output-format', 'json', sql], { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+    try {
+      return parseLinkedQueryOutput<T>(output);
+    } catch (err) {
+      if (attempt > 0 || !/could not authenticate/.test((err as Error).message)) throw err;
+      console.warn(`    ${(err as Error).message}`);
+      console.warn(`    retrying the query once in ${LOGIN_ROLE_RETRY_MS / 1000}s`);
+      execFileSync('sleep', [String(LOGIN_ROLE_RETRY_MS / 1000)]);
+    }
+  }
 }
 
 export interface StorageInventory {

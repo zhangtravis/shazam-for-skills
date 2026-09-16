@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { presentServedStills } from '../pruneStorage';
-import { deadObjects, servedStillPaths, staleReferenceStills, type StorageInventory } from '../storageInventory';
+import { deadObjects, parseLinkedQueryOutput, servedStillPaths, staleReferenceStills, type StorageInventory } from '../storageInventory';
 
 // 65b1c2c5... is tennis-forehand's reviewed reference extraction
 // (skill-registry/src/referencePresentation.ts): api/ serves it from a
@@ -96,5 +96,33 @@ describe('presentServedStills', () => {
   it('is what a prune must preserve: served paths that actually exist', () => {
     const present = presentServedStills(inventory([`golf-iron-swing/${ATTEMPT}/top.jpg`, `golf-iron-swing/${ATTEMPT}/top.png`]));
     expect([...present]).toEqual([`golf-iron-swing/${ATTEMPT}/top.jpg`]);
+  });
+});
+
+// The CLI answers with an error payload instead of rows when its
+// per-invocation temp login role fails auth - which happens when another
+// session runs the CLI at the same moment (the deploy's migration step
+// already retries for this reason). Reading `.rows[0]` of that payload threw
+// "Cannot read properties of undefined (reading '0')" at a caller who had no
+// way to know the query never ran (hit on 2026-09-15, running
+// verify-reference-stills during a deploy).
+describe('parseLinkedQueryOutput', () => {
+  it('returns the rows of a successful query', () => {
+    const rows = parseLinkedQueryOutput<{ ok: number }>('{"boundary":"x","rows":[{"ok":1}],"warning":"..."}');
+    expect(rows).toEqual([{ ok: 1 }]);
+  });
+
+  it('throws the CLI\'s own message when the query did not run', () => {
+    const payload = '{"_tag":"Error","error":{"code":"LegacyDbQueryUnexpectedStatusError","message":"unexpected status 400"}}';
+    expect(() => parseLinkedQueryOutput(payload)).toThrow(/LegacyDbQueryUnexpectedStatusError|unexpected status 400/);
+  });
+
+  it('names the transient cause when the CLI could not authenticate', () => {
+    const payload = '{"_tag":"Error","error":{"message":"failed to initialise login role: permission denied"}}';
+    expect(() => parseLinkedQueryOutput(payload)).toThrow(/another session|retry/i);
+  });
+
+  it('throws on output that is not JSON at all rather than returning undefined', () => {
+    expect(() => parseLinkedQueryOutput('Initialising login role...\n<html>502</html>')).toThrow(/not JSON|502/);
   });
 });

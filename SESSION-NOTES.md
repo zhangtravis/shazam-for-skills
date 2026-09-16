@@ -96,7 +96,11 @@ results card it produced, and fixed what was wrong with it.
 - **Smaller ones:** `extractClipsLandmarksIOS` extracts a batch in one harness build, and a pid +
   timestamp lock file stops two sessions clobbering each other's Resources/ (that happened
   mid-run today); the `ambiguous_laterality` message no longer tells tennis players to film from
-  the side, which contradicts the skill's own instructions.
+  the side, which contradicts the skill's own instructions; `queryLinked`
+  (`scripts/storageInventory.ts`) reads the CLI's error payload instead of `.rows[0]` of
+  `undefined` and retries once when the temp login role fails auth - running
+  `verify-reference-stills` during a deploy crashed with `Cannot read properties of undefined
+  (reading '0')`, which named nothing.
 
 **The tennis reference drift in the entry above is this change.** `verify-reference-phases`
 compares stored `ready` against what the CURRENT code derives, and these 15 clips were ingested
