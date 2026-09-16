@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RecordScreen from '../app/index';
 import SessionScreen from '../app/session';
+import { appUpdateRequiredError } from '../lib/appUpdateRequired';
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(), dismissTo: vi.fn(), blur: () => {}, permission: { granted: false, status: 'denied' }, requestCamera: vi.fn(),
@@ -346,6 +347,19 @@ describe('capture flow', () => {
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.getByTestId('camera-screen').contains(screen.getByRole('alert'))).toBe(true);
     expect(screen.getByRole('button', { name: 'Retake' })).toBeTruthy();
+    expect(mocks.push).not.toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  // "Check your connection and try again" would send someone on a build older
+  // than the skill retrying forever.
+  it('tells the user to update the app when this build cannot analyze the skill', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.analyze.mockRejectedValueOnce(appUpdateRequiredError(['frameSignals["contact"].fn "wristHeightAboveHipsTorso"']));
+    render(<RecordScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Update the app/);
     expect(mocks.push).not.toHaveBeenCalled();
     log.mockRestore();
   });

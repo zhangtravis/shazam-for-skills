@@ -14,9 +14,10 @@
 // same kind of drift-prone assertion the 2026-08-24 SESSION-NOTES entry
 // describes going stale once already. Nothing enforces the app and server
 // staying in sync beyond that test passing.
-import { analyzeAttempt, quantizeLandmarks, type AttemptAnalysis, type FrameLandmarks, type InvalidAttempt, type LateralityConfig, type Phase, type Phases, type SkillDefinition } from 'pipeline';
+import { analyzeAttempt, findUnsupportedSkillFeatures, quantizeLandmarks, type AttemptAnalysis, type FrameLandmarks, type InvalidAttempt, type LateralityConfig, type Phase, type Phases, type SkillDefinition } from 'pipeline';
 import PoseExtractor from '../modules/pose-extractor/src/PoseExtractorModule';
 import type { ReferenceBand } from './api';
+import { appUpdateRequiredError } from './appUpdateRequired';
 
 export interface OnDeviceResult {
   frames: FrameLandmarks[];
@@ -52,6 +53,12 @@ export async function analyzeOnDevice(
   if (!skill) {
     throw new Error('analyzeOnDevice: no skill definition - GET /v1/skills/:id/content must serve `definition`');
   }
+  // The definition comes from the API; the pipeline that runs it is frozen
+  // into this build. Checked before extraction so an app older than the
+  // skill fails in a second with "update the app", not minutes later with
+  // pipeline's "unknown measurement function".
+  const unsupported = findUnsupportedSkillFeatures(skill, laterality);
+  if (unsupported.length > 0) throw appUpdateRequiredError(unsupported);
   const modelPath = PoseExtractor.bundledModelPath();
   if (!modelPath) {
     throw new Error('analyzeOnDevice: no bundled model - see modules/pose-extractor/ios/Resources/README.md');

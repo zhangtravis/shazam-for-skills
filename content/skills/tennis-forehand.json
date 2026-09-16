@@ -3,6 +3,7 @@
   "name": "Tennis forehand groundstroke",
   "estimator": "body",
   "referenceView": "coronal",
+  "displayReferenceLabel": "forehand-a8749840ad",
   "laterality": {
     "model": "dominant_limb",
     "limbSet": "arms",
@@ -142,8 +143,8 @@
       "signal": "elbowAngle",
       "visibility": "armVisibility",
       "tolerance": {
-        "tolerance": 8,
-        "ceiling": 20,
+        "tolerance": 25,
+        "ceiling": 35,
         "min": 0,
         "max": 180
       }
@@ -157,8 +158,8 @@
       "signal": "stanceWidthRatio",
       "visibility": "stanceVisibility",
       "tolerance": {
-        "tolerance": 0.5,
-        "ceiling": 1.0,
+        "tolerance": 1.1,
+        "ceiling": 1.5,
         "min": 0
       }
     }

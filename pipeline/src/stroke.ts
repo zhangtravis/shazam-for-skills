@@ -78,17 +78,17 @@ const MIN_ACROSS_BODY = 0.5;
  * come forward this far (shoulder widths) from the furthest-back point. */
 const BACKSWING_TOLERANCE = 0.3;
 
-/** The ready stance lasts while the wrist stays within this many shoulder
- * widths of its furthest-forward point. */
-const READY_STANCE_TOLERANCE = 0.1;
+/** The ready stance lasts while the wrist stays within this share of the
+ * takeback's own amplitude of its closest-in point. */
+const READY_STANCE_FRACTION = 0.3;
+
+/** ...and while it has not yet travelled this share of that amplitude over
+ * the next sixth of the takeback. Without it the stance appears to run into
+ * the first frames of the turn, which is where federer-b's ready sat. */
+const READY_LEAVE_FRACTION = 0.3;
 
 /** A takeback carries the wrist at least this far back (shoulder widths). */
 const MIN_TAKEBACK = 0.4;
-
-/** Still means slower than this fraction of the forward swing's peak speed;
- * the takeback that precedes it means faster than twice that. Relative, so
- * slow motion and real time use the same numbers. */
-const STILL_FRACTION = 0.2;
 
 /** Speed is measured over a lag of (forward-swing frames / this), and median-
  * filtered over the same number of samples each side. 1 frame at phone
@@ -236,26 +236,77 @@ function strokesInRun(samples: StrokeSamples, direction: StrokeDirection, contac
       low,
     );
 
-    // Ready, first choice: where the wrist was furthest FORWARD along the
-    // shoulder line before the takeback carried it back to the top. Works at
-    // any playback speed - a slow-motion takeback is too slow, relative to
-    // the forward swing, to register as motion by speed.
+    // Ready is found on the wrist's distance OUT FROM THE BODY, not on its
+    // position along the shoulder line. Both say "the takeback has not
+    // started yet", but only the first is monotone through a modern loop
+    // takeback: on the 2010 Nadal front-view clip the wrist passes further
+    // forward ALONG the shoulder line mid-takeback (-0.04 shoulder widths at
+    // frame 330, racket already up and back) than it ever sits in the ready
+    // stance (-0.19), and the search stopped there. Out-from-the-body, the
+    // same takeback runs 0.1 -> 0.6 torso lengths without reversing.
+    //
+    // `awayFromBody` is signed so that it INCREASES toward the backswing top
+    // whichever side the wrist ends up: a forehand takes the racket out to
+    // the racket side, a one-handed backhand across to the other, and the
+    // ready stance sits between them with the hands near the body's middle.
     const lag = Math.max(1, Math.round(forwardSwing / TEMPO_DIVISOR));
-    const tempoSpeed = speedAt(lag, lag);
-    const peak = Math.max(...tempoSpeed.slice(low, high + 1));
     // Median-filtered over the stroke's own tempo: the racket crossing the
     // face mid-takeback makes the wrist flicker by more than the tolerance.
     const slowAlong = medianFilter(along, 2 * lag);
-    const forwardMost = walkToExtremum(slowAlong, backswingTop, -1, true, BACKSWING_TOLERANCE);
-    // The end of the ready stance, not an arbitrary frame inside it: the
-    // furthest-forward point of a still stance is wherever noise peaks
-    // (federer-b's moved 5-20 frames at a different frame rate or with a few
-    // detections missing), while the moment the takeback leaves it is one
-    // transition.
-    let ready = forwardMost;
-    while (ready + 1 < backswingTop && slowAlong[ready + 1]! >= slowAlong[forwardMost]! - READY_STANCE_TOLERANCE) ready++;
-    const readyFound = slowAlong[forwardMost]! - slowAlong[backswingTop]! >= MIN_TAKEBACK &&
-      (forwardMost > 0 || tempoSpeed[0]! <= STILL_FRACTION * peak);
+    const slowX = medianFilter(kept.map((p) => samples.x[p]!), 2 * lag);
+    const outward = Math.sign(slowX[backswingTop]!) || 1;
+    const awayFromBody = slowX.map((v) => -outward * v);
+    // The closest the wrist comes to the body before the backswing top - the
+    // ready stance's own position, whichever stance the player uses.
+    let closestIn = 0;
+    for (let k = 0; k < backswingTop; k++) if (awayFromBody[k]! > awayFromBody[closestIn]!) closestIn = k;
+    // Everything below is measured as a share of THIS takeback's amplitude,
+    // never in absolute units: a stance with the racket already held out in
+    // front (nadal, 0.29 torso lengths of travel to the top) and one with the
+    // hands at the waist (nadal-2010, 0.83) cannot share an absolute number.
+    const takeback = awayFromBody[closestIn]! - awayFromBody[backswingTop]!;
+    // The LAST moment in the stance, not the first: an 18s clip holds several
+    // quiet moments - a recovery from the previous ball, a walk back to
+    // position - and only the one the takeback leaves from is this stroke's
+    // ready position. Two conditions make a frame part of the stance: the
+    // wrist is still in close to the body, and it has not started leaving
+    // (over the next sixth of the takeback it travels a fraction of the
+    // takeback's own amplitude). Both sides of each comparison scale with
+    // playback speed, so slow motion needs no separate case.
+    const leaveWindow = Math.max(3, Math.round((backswingTop - closestIn) / 6));
+    const MIN_STANCE_FRAMES = Math.max(3, Math.round(leaveWindow / 2));
+    const inStance = (k: number): boolean => {
+      if (awayFromBody[k]! < awayFromBody[closestIn]! - READY_STANCE_FRACTION * takeback) return false;
+      const ahead = awayFromBody[Math.min(backswingTop, k + leaveWindow)]!;
+      return awayFromBody[k]! - ahead <= READY_LEAVE_FRACTION * takeback;
+    };
+    // A stance is a STRETCH of frames, not one frame that happens to qualify:
+    // a pause partway through the takeback (the racket hanging at the top of
+    // a loop) satisfies both conditions for a few frames at a time, and
+    // picking those made `ready` jump by 70 frames between a clip and a
+    // half-frame-rate copy of it.
+    let ready = closestIn;
+    let runStart: number | null = null;
+    for (let k = closestIn; k <= backswingTop; k++) {
+      if (k < backswingTop && inStance(k)) {
+        runStart ??= k;
+        continue;
+      }
+      if (runStart !== null && k - runStart >= MIN_STANCE_FRAMES) ready = k - 1;
+      runStart = null;
+    }
+    // A ready position was captured when the clip holds a real takeback in
+    // front of it: the wrist travels at least MIN_TAKEBACK back along the
+    // shoulder line between `ready` and the top. A clip that opens at the top
+    // (or part-way down the takeback) has nowhere near that, and is rejected
+    // as incomplete rather than scored against a ready stance it never shows.
+    //
+    // Deliberately NOT "ready is not the first frame, or the first frame is
+    // still": stillness is measured against the stroke's own peak speed, and
+    // a stance that qualifies on one recording fails on a half-frame-rate
+    // copy of it - that clause alone moved `ready` from 3 to 74 between two
+    // recordings of the same clip.
+    const readyFound = slowAlong[ready]! - slowAlong[backswingTop]! >= MIN_TAKEBACK;
     return {
       ready: kept[readyFound ? ready : backswingTop]!,
       backswingTop: kept[backswingTop]!,

@@ -5,6 +5,7 @@
 // you need to change how a stage itself works.
 export * from './types';
 export * from './skill';
+export * from './skillCompatibility';
 export * from './landmarks';
 export * from './angles';
 export * from './canonicalize';

@@ -37,6 +37,25 @@ widths. Design: `docs/superpowers/specs/2026-09-10-per-phase-coaching-design.md`
 This shipped on branch `per-phase-coaching`; see `STATE.md` for what is and
 isn't verified, and whether it has reached the hosted backend yet.
 
+### Which reference clip the app shows
+
+A skill names it: `displayReferenceLabel` in `content/skills/<id>.json`, resolved by
+`displayReferenceClip` (skill-registry) for `api/` and `verify-reference-stills`. Without it the
+API falls back to the oldest reference row, which is arbitrary - tennis-forehand's oldest was
+filmed from behind, footage the pipeline rejects when a user submits it, so every comparison put
+a front-view attempt beside a back-view coach. A declared label that matches no clip serves NO
+reference rather than a different one, and `npm run verify-reference-stills --workspace scripts`
+fails on it. The band still pools every reference clip; this only decides what is displayed.
+
+### Replaying a real upload without a phone
+
+`npx tsx scripts/replayAttempt.ts --api <baseUrl> --skill <id> --video <clip.mp4> --landmarks
+<landmarks.json>` runs the app's whole upload path - served skill definition, the app-side gates,
+submit-extraction, rendered stills PUT to the signed URLs, polling, coaching - and writes the
+results card as one image, phase by phase, with each metric's band. Landmarks come from
+`scripts/iosExtraction.ts`, the same Swift extractor the phone runs. It mutates the target it is
+pointed at. It does not cover the camera or pass 2's callout stills.
+
 ### Reviewed reference frames
 
 The tennis forehand example uses visually reviewed frames from one continuous
@@ -123,6 +142,16 @@ build for secure credential storage, which is blocked (see `STATE.md`).
    instead of passing a real skill does not degrade gracefully: measuring a
    golf swing with basketball's metric names throws in `alignAndDiff`, since
    golf's reference band contains none of those names.
+
+   **The served definition can be newer than the app's pipeline.** The API
+   redeploys on its own; the pipeline the app runs is frozen into its EAS
+   build. So `analyzeOnDevice` first runs `findUnsupportedSkillFeatures`
+   (`pipeline/src/skillCompatibility.ts`), which lists every measurement,
+   strategy, laterality signal, or key this build does not know. If the list
+   is not empty, the app says "Update the app" before extracting anything.
+   Shipping a skill that uses new pipeline vocabulary therefore means shipping
+   a new app build too. When you add a field to a skill type, the compiler
+   makes you add it to that module's key tables.
 
    The same rule covers a skill's **drill catalog**: it may legitimately be
    empty, and an empty one omits `drillNames` from the coach's tool schema
@@ -359,6 +388,8 @@ Phase 1 is a **human-in-the-loop** step, and the three tools it runs on live in 
 | `npm run harvest-youtube --workspace scripts -- "<movement> slow motion side view"` | Candidate footage onto disk, raw and unreviewed. |
 | `npm run probe-movement --workspace scripts -- <landmarks.json>` | Is this clip usable? Detection rate, body continuity, how far the athlete travels, every signal's extrema, an ASCII trace for locating repetitions. |
 | `npm run overlay-frames --workspace scripts -- <video> <landmarks.json> <frames...>` | Is the pipeline tracking the person you think it is? Draws the extracted skeleton back onto real frames. No numeric check replaces looking. |
+| `npm run extract-clip --workspace scripts -- <clip.mp4> --out <clip.json>` | Landmarks through the **production** extractor (MediaPipe iOS SDK via `mac-reference-harness/`, ADR 0015), with the athlete already picked out of however many people are in frame. Not `extract_poses.py` — that Python path still runs but is not what ships. |
+| `npm run select-moving-subject --workspace scripts -- <clip.json>` | Inspect or override that choice: every detected person as a track with its scores, `--track N` to export a runner-up, `--by vertical` to rank by height change. |
 | `npm run cut-segment --workspace scripts -- <video> --start S --end E --skill <id> --out <name>` | Cut one repetition, with provenance, without a keyframe shift. Optional `--crop` removes a second body; `--preview` judges the crop first. |
 
 The agent harvests, screens and verifies; **you pick which range is the repetition to coach**,

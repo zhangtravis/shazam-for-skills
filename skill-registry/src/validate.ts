@@ -189,6 +189,13 @@ export function validateSkill(skill: SkillDefinition): SkillDefinition {
     );
   }
 
+  if (skill.displayReferenceLabel !== undefined && (typeof skill.displayReferenceLabel !== 'string' || skill.displayReferenceLabel.trim() === '')) {
+    throw new Error(
+      `${label}: displayReferenceLabel must be a non-empty video_clips.label, got ${JSON.stringify(skill.displayReferenceLabel)}. ` +
+        'It names the reference clip the app shows beside the athlete; `npm run verify-reference-stills --workspace scripts` checks that the clip exists.',
+    );
+  }
+
   // checkReleaseIsRaise (pipeline/src/validity.ts) reads validity.armRaiseSignal
   // by name at analysis time with no fallback - a typo here currently only
   // surfaces as a runtime throw deep in attempt analysis. Catch it at load

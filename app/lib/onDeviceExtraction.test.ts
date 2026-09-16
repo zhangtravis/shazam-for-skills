@@ -15,6 +15,7 @@ vi.mock('pipeline', async (importOriginal) => ({ ...(await importOriginal<object
 
 import PoseExtractor from '../modules/pose-extractor/src/PoseExtractorModule';
 import type { ReferenceBand } from './api';
+import { appUpdateRequiredMessage, isAppUpdateRequired } from './appUpdateRequired';
 import { analyzeOnDevice, extractPhaseStills } from './onDeviceExtraction';
 
 const GOLF_PHASES: Phases = { address: 0, top: 12, impact: 24, finish: 36 };
@@ -29,13 +30,15 @@ let progressListener: ProgressListener | undefined;
 const removeListener = vi.fn();
 
 describe('analyzeOnDevice', () => {
+  // Real vocabulary (fn/strategy names this pipeline has): analyzeOnDevice
+  // checks the definition against the bundled pipeline before extracting.
   const GOLF_DEFINITION = {
-    frameSignals: [{ name: 'handHeight' }],
-    phases: [{ name: 'address' }, { name: 'top' }, { name: 'impact' }, { name: 'finish' }],
+    frameSignals: [{ name: 'handHeight', fn: 'wristCenterHeightImage' }],
+    phases: ['address', 'top', 'impact', 'finish'].map((name) => ({ name, strategy: 'initial_plateau' })),
     metrics: [{ name: 'headSway' }],
     validity: undefined,
   } as never;
-  const LATERALITY = { basis: 'bilateral_symmetric' } as unknown as LateralityConfig;
+  const LATERALITY: LateralityConfig = { model: 'stance_handedness', limbSet: 'arms', signal: 'excursion', landmark: 'wrist' };
   const BAND: ReferenceBand = { id: 'band-1', skill: 'golf-iron-swing', metrics: {} as ReferenceBand['metrics'] };
 
   beforeEach(() => {
@@ -86,6 +89,35 @@ describe('analyzeOnDevice', () => {
     );
     expect(analyzeAttempt).not.toHaveBeenCalled();
   });
+  // 2026-09-15: the API was redeployed with tennis skills naming a
+  // measurement newer than every installed build, and each tennis upload
+  // failed only after a full extraction, with "unknown measurement
+  // function". The check runs before extraction and says to update the app.
+  it('refuses a skill this build cannot analyze before extracting anything, and says to update the app', async () => {
+    const newerDefinition = {
+      ...(GOLF_DEFINITION as object),
+      frameSignals: [{ name: 'contactHeight', fn: 'wristHeightAboveRacketTorso' }],
+    } as never;
+
+    const failure = await analyzeOnDevice('file:///stroke.mov', BAND, LATERALITY, newerDefinition).catch((err: unknown) => err);
+
+    expect(isAppUpdateRequired(failure)).toBe(true);
+    expect((failure as Error).message).toContain('frameSignals["contactHeight"].fn "wristHeightAboveRacketTorso"');
+    expect(appUpdateRequiredMessage(failure)).toMatch(/update the app/i);
+    expect(PoseExtractor.extract).not.toHaveBeenCalled();
+    expect(analyzeAttempt).not.toHaveBeenCalled();
+  });
+
+  it('gives no update message for an ordinary failure, so the caller keeps its own copy', async () => {
+    vi.mocked(PoseExtractor.extract).mockRejectedValue(new Error('decode failed'));
+
+    const failure = await analyzeOnDevice('file:///swing.mov', BAND, LATERALITY, GOLF_DEFINITION).catch((err: unknown) => err);
+
+    expect(isAppUpdateRequired(failure)).toBe(false);
+    expect(appUpdateRequiredMessage(failure)).toBeNull();
+    expect(appUpdateRequiredMessage('not even an Error')).toBeNull();
+  });
+
   // The record screen's analyzing bar is filled from these events. Forwarded
   // while extract runs, for this clip only.
   it('forwards native extraction progress for this clip to onProgress', async () => {

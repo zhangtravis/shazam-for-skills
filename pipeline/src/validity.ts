@@ -486,7 +486,10 @@ export function checkLateralityConfidence(laterality: { confident: boolean; basi
       // "which arm is your shooting arm" is basketball's question, not golf's.
       message: laterality.basis === 'swing_rotation'
         ? "We couldn't see a full swing in that clip. Record one complete swing, from a still setup through your finish."
-        : "Couldn't confidently tell which arm is your shooting arm from this clip - the two sides looked too similar to call. Try filming more from the side, with the shooting arm clearly unobstructed.",
+        // Skill-neutral on purpose: basketball films from the side and tennis
+        // from in front, so naming a camera position here contradicts one of
+        // them (it used to tell tennis players to film side-on).
+        : "Couldn't tell which arm did the work in this clip - both arms moved too similarly. Record one full repetition with your working arm clearly in view the whole time.",
       detectionRate: 1,
       wristTravelBodyFractions: 0,
     };

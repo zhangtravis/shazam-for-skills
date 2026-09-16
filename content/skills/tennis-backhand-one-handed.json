@@ -3,6 +3,7 @@
   "name": "Tennis one-handed backhand groundstroke",
   "estimator": "body",
   "referenceView": "coronal",
+  "displayReferenceLabel": "backhand-one-handed-3fbc633860",
   "laterality": {
     "model": "dominant_limb",
     "limbSet": "arms",
@@ -142,8 +143,8 @@
       "signal": "elbowAngle",
       "visibility": "armVisibility",
       "tolerance": {
-        "tolerance": 8,
-        "ceiling": 20,
+        "tolerance": 22,
+        "ceiling": 32,
         "min": 0,
         "max": 180
       }

@@ -1,4 +1,4 @@
-import { referencePresentation } from 'skill-registry';
+import { displayReferenceClip, referencePresentation } from 'skill-registry';
 import type { FastifyInstance } from 'fastify';
 import { SupabaseStore, QueueStore, RENDERED_FRAMES_BUCKET, videoClipPath, renderedFramePath, type AttemptEvaluationRow, type PoseExtractionSummary, type VideoClipRow } from 'supabase-client';
 import { analyzeAttempt, quantizeLandmarks, type FrameLandmarks, type LateralityConfig, type Phase, type Phases } from 'pipeline';
@@ -95,7 +95,7 @@ interface AttemptView {
  * them anyway cost a Storage request per poll, for an attempt one that
  * always failed. */
 async function loadReferenceMedia(store: SupabaseStore, skill: string): Promise<AttemptView['reference']> {
-  const clip = await store.getPrimaryReferenceClip(skill);
+  const clip = await displayReferenceClip(store, skill, loadSkill(skill).displayReferenceLabel);
   if (!clip) return null;
   const extraction = await store.getLatestPoseExtractionSummary(clip.id);
   const presentation = extraction ? referencePresentation(extraction.id, extraction.key_frames) : null;

@@ -6,6 +6,89 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-13 — Travis (agent): TestFlight build config documented; no second privacy policy
+
+**What changed:** `app/README.md`'s "Ship to TestFlight" section now points to Richard's
+`docs/PRIVACY.md` for the Privacy Policy URL that external TestFlight testing needs. A separate
+policy draft (`docs/privacy-policy.md`) was written in parallel before pulling, then deleted
+unpublished once `8a3f2b2` turned out to already cover it, so there is one policy, not two.
+
+An in-app "Delete my data" button was also started, then stashed on Travis's machine unfinished
+(`git stash list`: "WIP delete-my-data button"). It predates `8a3f2b2` and duplicates its
+`POST /v1/me/delete-data` route, so it should not be popped as-is. If the button is picked up
+again, build it on Richard's route instead.
+
+**Verified:** `npm test --workspace pipeline` 283 passed; `check-state` ok. Docs only.
+
+**What this means for you:** Nothing in code. One open point on your `docs/PRIVACY.md`: its
+email path says a support human deletes data "using the requester's own session", but an
+anonymous user has no way to give anyone that session, so an email request cannot be carried
+out today. The in-app button is the real fix.
+
+## 2026-09-12 — Richard (agent): tennis-backhand-one-handed has a real reference band; both tennis skills' camera-angle metadata was backwards
+
+**What changed:** Continues directly from the entry below - a concurrent window had already
+landed `wristSpeed` (the measurement primitive) and left "author the skill JSON" as Phase 4.
+Finished that, plus two more things the real data surfaced.
+
+**1. `content/skills/tennis-backhand-one-handed.json`'s `contact` phase now uses `wristSpeed`**
+instead of `armExtension`, same `global_extremum_after` strategy. Filled in the file's
+`whyItMatters`/`instructions` placeholders. Also fixed a real bug in `global_extremum_after`
+itself while stress-testing this against `federer-courtlevel`'s real landmarks: it searched
+the RAW signal with no smoothing, unlike every walk-based strategy in the same file. Fine for
+`armExtension` (a spatial distance, already smooth) but wrong for a differenced velocity
+signal - a single-frame landmark-jitter spike in raw `wristSpeed` exceeded the genuine swing
+peak on that clip. Now smooths first (`pipeline/src/strategies.ts`); basketball/forehand are
+unaffected (smoothing an already-smooth signal doesn't move its argmax).
+
+**Honest limit, not swept under anything:** contact detection on real broadcast tennis is
+still not frame-perfect. Verified against the actual ball position in the source video for
+`federer-a` (ball at the wrist ~frame 30, gone by frame 35) - the shipped detector lands at
+frame 48, later than that. It is a large, verified improvement over the old signal (which
+landed AT/before `backswingTop`, i.e. still in the ready stance, on 2 of the 3 clips) - not a
+precise one. Tried several alternatives against all 4 real clips before accepting this:
+`elbowAngle`'s local minimum (looked clean on one clip, wrong on another - it's the top-of-
+backswing coil position, not contact, on some swings), `nearest_local_extremum_forward`
+instead of the global search (stops on early noise every time, even smoothed up to a 29-frame
+window). Further precision needs either ball-tracking or much more consistent reference
+footage (single camera style/pace) - more algorithm tuning against increasingly-diverse
+broadcast clips is a losing trade at this point. Real-clip regression tests in
+`pipeline/test/tennisBackhandSkill.test.ts`, fixtures committed.
+
+**`federer-courtlevel.mp4` moved to `reference-inbox/tennis-backhand-one-handed/needs-retrim/`**,
+not ingested. 13.5s and a full wrap-finish pose appears ~7s in - this is very likely a
+multi-shot rally clip, not one groundstroke, and phase detection cannot be expected to work on
+it regardless of signal choice (every skill's pipeline assumes one repetition per clip). See
+the README left in that folder.
+
+**2. Both tennis skills' `referenceView` was backwards, same mechanism as basketball's fix
+earlier this session.** Checked live `canonical_yaw_degrees` on every contributing clip:
+forehand is 4 coronal + 1 sagittal, backhand is 3/3 coronal - both declared `"sagittal"`.
+Broadcast tennis is filmed from behind the baseline, which is a coronal view (front/back
+plane), not side-on - every reference clip for both skills came from harvested broadcast
+footage. Fixed the declaration on both. This one needed more than a label fix: both skills'
+own `instructions[]` told a real user to film "side-on," the opposite of what the reference
+data actually is - rewrote both to say "film from behind or in front of the player, along the
+court's length" instead. Filed **#48** with the full evidence. Re-ran `rebuild-band` on both
+skills (no re-extraction needed, `npm run rebuild-band <skill>` re-derives from what's already
+in the database) - forehand's `mixedViewWarning` still fires (genuine 2-coronal/1-sagittal
+mix among its 3 confident-laterality clips) but no longer claims the declaration disagrees;
+backhand's is silent (its 3 clips agree).
+
+**What this means for you:** both tennis bands are real now (3 clips each, `confidence=low`
+by construction below ADR 0011's floor of 5 - same documented gap basketball has). If you're
+adding more backhand clips, keep filming them the way the current 3 were shot (broadcast-
+style, from behind/in front) or the band pools two camera angles for real, not just as a
+mislabel. `docs/PIPELINE.md` and `.claude/skills/adding-a-movement`'s Phase 0 doc (both the
+`.claude/` and `.agents/` copies) are updated: speed IS expressible now (`prevWorld`/
+`dtSeconds` on `MeasurementArgs`), with the caveat that a differenced signal needs real-clip
+verification a position signal doesn't, not something to reach for reflexively.
+
+**Verified:** `npm test --workspace pipeline` → 283 passed. `npm test --workspace
+skill-registry` → 39 passed. `npm run check-state --workspace scripts` → ok. Real production
+ingestion run for both skills (`ingest-references-ios` / `rebuild-band`), real
+`reference_bands` rows, not a local script's approximation.
+
 ## 2026-09-12 — Richard (agent): privacy policy + real delete-my-data, against a TestFlight-review gap list
 
 **What changed:** Pulled Travis's latest two commits first (`5061178`, `f00e68b` - progress-bar

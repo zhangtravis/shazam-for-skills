@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SupabaseStore, QueueStore, VideoClipRow, PoseExtractionRow, PoseExtractionSummary } from 'supabase-client';
 import { buildServer } from '../src/server';
@@ -201,7 +202,9 @@ it('serves reviewed forehand landmarks at the same frames as the rendered presen
   clearReferenceFrameMemo();
   const slice = vi.fn(async (_id, phases) => Object.fromEntries(Object.entries(phases).map(([phase, index]) => [phase, [landmark(Number(index) / 225, 0.5)]])));
   const store = makeStore({
-    getPrimaryReferenceClip: vi.fn(async () => makeReferenceClip('tennis-forehand')),
+    // tennis-forehand declares displayReferenceLabel, so the clip is resolved
+    // by label rather than by "oldest row" (see displayReference.ts).
+    getVideoClipByLabel: vi.fn(async () => makeReferenceClip('tennis-forehand')),
     getLatestPoseExtractionSummary: vi.fn(async () => makeExtractionSummary({
       id: '65b1c2c5-e42d-44e7-b3a0-1c310e77c809', key_frames: { ready: 8, backswingTop: 20, contact: 213, finish: 219 },
     })),
@@ -213,4 +216,56 @@ it('serves reviewed forehand landmarks at the same frames as the rendered presen
   expect(slice).toHaveBeenCalledWith('65b1c2c5-e42d-44e7-b3a0-1c310e77c809', { ready: 20, backswingTop: 50, contact: 179, finish: 219 });
   expect(response.json().frames.contact[0]).toEqual([179 / 225, 0.5]);
   await app.close();
+});
+
+// Which clip the app draws as "the coach" is a content decision, not
+// "whichever row is oldest". Live on 2026-09-15 the oldest tennis-forehand
+// reference was `forehand-df27cf8357`, filmed from behind - a clip the
+// pipeline REJECTS when a user submits one - so every forehand comparison put
+// a front-view attempt beside a back-view coach.
+const forehandSkill = JSON.parse(readFileSync(new URL('../../content/skills/tennis-forehand.json', import.meta.url), 'utf8')) as { displayReferenceLabel: string };
+
+describe('the skill-declared display reference clip', () => {
+  beforeEach(() => clearReferenceFrameMemo());
+
+  it('serves the declared clip rather than the oldest reference row', async () => {
+    const byLabel = vi.fn(async () => makeReferenceClip('tennis-forehand'));
+    const oldest = vi.fn(async () => makeReferenceClip('tennis-forehand'));
+    const store = makeStore({ getVideoClipByLabel: byLabel, getPrimaryReferenceClip: oldest });
+    const app = buildServer(store, queue);
+
+    const res = await app.inject({ method: 'GET', url: '/v1/skills/tennis-forehand/reference-frames' });
+
+    expect(res.statusCode).toBe(200);
+    // The label itself is content, and changes when a better reference clip
+    // is chosen - what this pins is that the route asks for the DECLARED one.
+    expect(byLabel).toHaveBeenCalledWith('tennis-forehand', forehandSkill.displayReferenceLabel);
+    expect(oldest).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('serves no reference at all when the declared clip is missing, never a different one', async () => {
+    const store = makeStore({
+      getVideoClipByLabel: vi.fn(async () => null),
+      getPrimaryReferenceClip: vi.fn(async () => makeReferenceClip('tennis-forehand')),
+    });
+    const app = buildServer(store, queue);
+
+    const res = await app.inject({ method: 'GET', url: '/v1/skills/tennis-forehand/reference-frames' });
+
+    expect(res.statusCode).toBe(404);
+    await app.close();
+  });
+
+  it('still falls back to the oldest row for a skill that declares nothing', async () => {
+    const oldest = vi.fn(async (skill: string) => makeReferenceClip(skill));
+    const store = makeStore({ getPrimaryReferenceClip: oldest, getVideoClipByLabel: vi.fn(async () => null) });
+    const app = buildServer(store, queue);
+
+    const res = await app.inject({ method: 'GET', url: '/v1/skills/golf-iron-swing/reference-frames' });
+
+    expect(res.statusCode).toBe(200);
+    expect(oldest).toHaveBeenCalledWith('golf-iron-swing');
+    await app.close();
+  });
 });

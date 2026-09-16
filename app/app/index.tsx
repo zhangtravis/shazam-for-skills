@@ -16,6 +16,7 @@ import { MAX_ATTEMPT_DURATION_SECONDS, tooLongMessage } from '../lib/clipDuratio
 import { readStoredSkill, resolveInitialSkill, storeSkill } from '../lib/skillPreference';
 import { persistRecordingLocally } from '../lib/localVideoStorage';
 import { requestErrorMessage } from '../lib/processingError';
+import { appUpdateRequiredMessage } from '../lib/appUpdateRequired';
 import { analyzeOnDevice, extractPhaseStills } from '../lib/onDeviceExtraction';
 import { renderPhaseOverlays } from '../lib/overlayRender';
 import { resolvePass1Inputs, savePendingStills, type PendingPhase } from '../lib/pendingStills';
@@ -459,7 +460,11 @@ export default function RecordScreen() {
     } catch (err) {
       console.error(err);
       setStage('preview');
-      setErrorMessage(requestErrorMessage(err, UPLOAD_ERROR));
+      // An app too old for the served skill comes first: "check your
+      // connection" would send that person retrying forever, and only an app
+      // update fixes it. Everything else falls through to the rate-limit copy
+      // and then the generic upload failure.
+      setErrorMessage(appUpdateRequiredMessage(err) ?? requestErrorMessage(err, UPLOAD_ERROR));
     }
   }
 

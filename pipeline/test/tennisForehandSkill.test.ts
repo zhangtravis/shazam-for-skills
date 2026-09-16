@@ -11,6 +11,7 @@ import dimitrovRep2 from './fixtures/real-clip-tennis-forehand-dimitrov-rep2.jso
 import nadal from './fixtures/real-clip-tennis-forehand-nadal.json';
 import dimitrovSlowmo from './fixtures/real-clip-tennis-forehand-dimitrov-slowmo.json';
 import backview from './fixtures/real-clip-tennis-forehand-backview.json';
+import nadalFront from './fixtures/real-clip-tennis-forehand-nadal-front-2010.json';
 
 const forehand = JSON.parse(readFileSync(new URL('../../content/skills/tennis-forehand.json', import.meta.url), 'utf8')) as SkillDefinition;
 const lateralityConfig = forehand.laterality as LateralityConfig;
@@ -43,11 +44,39 @@ describe('tennis-forehand key events on real clips', () => {
     expect(attempt(framesOf(nadal)).valid).toBe(true);
   });
 
+  // Read off the video with the skeleton drawn on (2026-09-15), 18s, 30fps,
+  // filmed from in front - the framing this skill asks a user for. The player
+  // is left-handed and takes the racket back in a high loop, which is what
+  // breaks a ready search along the shoulder line: mid-takeback the wrist
+  // passes FURTHER FORWARD along that line (-0.04 shoulder widths at frame
+  // 330) than it ever sits in the ready stance itself (-0.19), so the search
+  // stopped at 336, racket already up and back. Measured on this clip before
+  // the fix.
+  it('nadal 2010 (front view, high loop takeback): ready is the stance, not a frame inside the takeback', () => {
+    const a = analyzeReferenceClip(framesOf(nadalFront), lateralityConfig, forehand);
+    expect(a.side).toBe('left');
+    // Racket in front, feet set, frames ~120-185; the unit turn starts ~190.
+    expect(a.phases.ready).toBeGreaterThanOrEqual(110);
+    expect(a.phases.ready).toBeLessThanOrEqual(200);
+    // Racket furthest back, low, just before the forward swing.
+    expect(Math.abs(a.phases.backswingTop - 362)).toBeLessThanOrEqual(15);
+    // Ball on the strings at 388-390.
+    expect(Math.abs(a.phases.contact - 388)).toBeLessThanOrEqual(6);
+    // The racket keeps travelling to a wrap over the far shoulder at ~420,
+    // but `finish` is the top of the WRIST's rise, and the wrist peaks at
+    // 407-412 (1.35 torso lengths above the hips) before it starts back down.
+    expect(Math.abs(a.phases.finish - 410)).toBeLessThanOrEqual(10);
+    expect(attempt(framesOf(nadalFront)).valid).toBe(true);
+  });
+
   it('dimitrov slow motion (~4x, complete stroke): contact within 3 frames of the ball', () => {
     const a = analyzeReferenceClip(framesOf(dimitrovSlowmo), lateralityConfig, forehand);
     expect(a.side).toBe('right');
-    // Ready stance, racket in front, frames 0-100; takeback reaches the top ~245.
-    expect(a.phases.ready).toBeLessThanOrEqual(100);
+    // Ready stance, racket in front; the turn starts at ~110-115 (checked
+    // frame by frame on the video, 2026-09-15), and `ready` is the END of
+    // that stance, so anything up to the turn is right. The bound was 100
+    // when ready was searched along the shoulder line.
+    expect(a.phases.ready).toBeLessThanOrEqual(120);
     expect(Math.abs(a.phases.backswingTop - 245)).toBeLessThanOrEqual(15);
     expect(Math.abs(a.phases.contact - 333)).toBeLessThanOrEqual(3);
     expect(Math.abs(a.phases.finish - 366)).toBeLessThanOrEqual(6);

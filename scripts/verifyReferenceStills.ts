@@ -20,7 +20,7 @@ import { referencePresentation } from 'skill-registry';
 import 'dotenv/config';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { listSkillIds } from 'skill-registry';
+import { displayReferenceClip, loadSkill, listSkillIds } from 'skill-registry';
 import { SupabaseStore, RENDERED_FRAMES_BUCKET, renderedFramePath, type SkillId } from 'supabase-client';
 import { loadStorageInventory, staleReferenceStills } from './storageInventory';
 
@@ -56,10 +56,21 @@ async function main(): Promise<void> {
   let failures = 0;
 
   for (const skill of listSkillIds()) {
-    const clip = await store.getPrimaryReferenceClip(skill);
+    // The clip the app actually shows, which a skill may name explicitly
+    // (displayReferenceLabel) - checking the oldest row instead would verify
+    // stills nobody is served.
+    const clip = await displayReferenceClip(store, skill, loadSkill(skill).displayReferenceLabel);
     if (!clip) {
-      // A skill with no reference clips yet (tennis-backhand-one-handed today)
-      // is unfinished content, not drifted storage - reported, not failed.
+      const declared = loadSkill(skill).displayReferenceLabel;
+      if (declared !== undefined) {
+        // Declared and missing is a content error, not unfinished content:
+        // the API serves NO reference for this skill until it is fixed.
+        console.log(`FAIL  ${skill}: displayReferenceLabel "${declared}" matches no reference clip`);
+        failures++;
+        continue;
+      }
+      // A skill with no reference clips yet is unfinished content, not
+      // drifted storage - reported, not failed.
       console.log(`SKIP  ${skill}: no reference clip`);
       continue;
     }

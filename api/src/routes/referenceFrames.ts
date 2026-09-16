@@ -1,7 +1,7 @@
 import { referencePresentation } from 'skill-registry';
 import type { FastifyInstance } from 'fastify';
 import type { SupabaseStore } from 'supabase-client';
-import { listSkillIds } from 'skill-registry';
+import { displayReferenceClip, listSkillIds, loadSkill } from 'skill-registry';
 
 export interface ReferenceFrames {
   side: string;
@@ -48,7 +48,7 @@ export function registerReferenceFrameRoutes(app: FastifyInstance, store: Supaba
     const skill = req.params.id;
     if (!listSkillIds().includes(skill)) return reply.code(404).send({ error: 'no such skill' });
 
-    const clip = await store.getPrimaryReferenceClip(skill);
+    const clip = await displayReferenceClip(store, skill, loadSkill(skill).displayReferenceLabel);
     if (!clip) return reply.code(404).send({ error: 'no reference clip for this skill' });
 
     const summary = await store.getLatestPoseExtractionSummary(clip.id);

@@ -671,7 +671,7 @@ it('signs reviewed forehand stills from the same versioned presentation as its l
   const extractionId = '65b1c2c5-e42d-44e7-b3a0-1c310e77c809';
   const store = makeStore({
     getVideoClipById: vi.fn().mockResolvedValue(makeClip({ skill: 'tennis-forehand' })),
-    getPrimaryReferenceClip: vi.fn().mockResolvedValue(makeClip({ id: 'reference', role: 'reference', skill: 'tennis-forehand' })),
+    getVideoClipByLabel: vi.fn().mockResolvedValue(makeClip({ id: 'reference', role: 'reference', skill: 'tennis-forehand' })),
     getLatestPoseExtractionSummary: vi.fn().mockImplementation(async id => id === 'reference' ? { id: extractionId, key_frames: { ready: 8, backswingTop: 20, contact: 213, finish: 219 } } : null),
   });
   const app = buildServer(store, makeQueue());

@@ -141,18 +141,84 @@ function appContainerDocuments(udid: string): string {
 }
 
 /** Extracts one clip's landmarks via the on-device iOS SDK, through the
- * Simulator. Stages ONLY this clip into the harness's Resources/ (clearing
- * any other video left there from a previous call) so each run's output is
- * unambiguous - the harness itself always processes every clip it finds. */
+ * Simulator. See `extractClipsLandmarksIOS`. */
 export async function extractClipLandmarksIOS(mp4Path: string, options: IOSExtractOptions = {}): Promise<IOSExtractionResult> {
-  const label = path.basename(mp4Path, path.extname(mp4Path));
-  options.onDiagnostic?.(`staging ${label} into mac-reference-harness/Resources/`);
+  const [result] = await extractClipsLandmarksIOS([mp4Path], options);
+  return result!;
+}
+
+/** Extracts several clips in ONE harness build and launch - the build is the
+ * slow part (tens of seconds), and the harness already processes every clip
+ * in its bundle. Stages ONLY these clips into the harness's Resources/
+ * (clearing any other video left there from a previous call) so each run's
+ * output is unambiguous. Results come back in input order. */
+export async function extractClipsLandmarksIOS(mp4Paths: string[], options: IOSExtractOptions = {}): Promise<IOSExtractionResult[]> {
+  const release = await acquireHarnessLock(options.onDiagnostic);
+  try {
+    return await extractWhileLocked(mp4Paths, options);
+  } finally {
+    release();
+  }
+}
+
+const LOCK_PATH = path.join(HARNESS_DIR, '.extraction.lock');
+
+/** A lock older than this is reclaimed even if its pid is alive: pids get
+ * recycled, and a dead owner whose pid now belongs to an unrelated process
+ * would otherwise block every later run forever. Far above any real batch
+ * (84 clips took ~25 minutes on 2026-09-15). */
+const LOCK_STALE_MS = 6 * 60 * 60 * 1000;
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM means the process exists but belongs to someone else.
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** One harness run at a time, across processes. Every run wipes Resources/
+ * and rebuilds the app, so two concurrent runs (two sessions ingesting at
+ * once) silently swap each other's clips out and one waits forever for
+ * output that will never be written - measured 2026-09-15. The lock holds the
+ * owner's pid and start time, so a crashed owner's lock is reclaimed rather
+ * than blocking every later run. */
+async function acquireHarnessLock(onDiagnostic?: (line: string) => void): Promise<() => void> {
+  let announced = false;
+  for (;;) {
+    try {
+      fs.writeFileSync(LOCK_PATH, `${process.pid} ${Date.now()}`, { flag: 'wx' });
+      return () => fs.rmSync(LOCK_PATH, { force: true });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+    const [ownerText, startedText] = fs.readFileSync(LOCK_PATH, 'utf8').trim().split(/\s+/);
+    const owner = Number(ownerText);
+    const ageMs = startedText === undefined ? 0 : Date.now() - Number(startedText);
+    if (!Number.isInteger(owner) || !isProcessAlive(owner) || ageMs > LOCK_STALE_MS) {
+      onDiagnostic?.(`reclaiming a stale harness lock (pid ${ownerText}, ${Math.round(ageMs / 60000)} min old)`);
+      fs.rmSync(LOCK_PATH, { force: true });
+      continue;
+    }
+    if (!announced) onDiagnostic?.(`harness busy (pid ${owner} holds ${LOCK_PATH}) - waiting`);
+    announced = true;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+}
+
+async function extractWhileLocked(mp4Paths: string[], options: IOSExtractOptions): Promise<IOSExtractionResult[]> {
+  const labels = mp4Paths.map((p) => path.basename(p, path.extname(p)));
+  const duplicate = labels.find((label, i) => labels.indexOf(label) !== i);
+  if (duplicate) throw new Error(`iosExtraction: two clips share the label "${duplicate}" - the harness names its output by file basename`);
+  options.onDiagnostic?.(`staging ${labels.join(', ')} into mac-reference-harness/Resources/`);
 
   fs.mkdirSync(RESOURCES_DIR, { recursive: true });
   for (const f of fs.readdirSync(RESOURCES_DIR)) {
     if (/\.(mp4|mov)$/i.test(f)) fs.rmSync(path.join(RESOURCES_DIR, f));
   }
-  fs.copyFileSync(mp4Path, path.join(RESOURCES_DIR, `${label}${path.extname(mp4Path)}`));
+  mp4Paths.forEach((p, i) => fs.copyFileSync(p, path.join(RESOURCES_DIR, `${labels[i]}${path.extname(p)}`)));
 
   const modelSrc = path.join(REPO_ROOT, 'scripts', 'models', 'pose_landmarker_full.task');
   const modelDst = path.join(RESOURCES_DIR, 'pose_landmarker_full.task');
@@ -179,17 +245,19 @@ export async function extractClipLandmarksIOS(mp4Path: string, options: IOSExtra
   // device.
   sh('xcrun', ['simctl', 'install', udid, appPath]);
   const docsDir = appContainerDocuments(udid);
-  const outPath = path.join(docsDir, `${label}.${DELEGATE}.landmarks.json`);
-  fs.rmSync(outPath, { force: true });
+  const outPaths = labels.map((label) => path.join(docsDir, `${label}.${DELEGATE}.landmarks.json`));
+  for (const outPath of outPaths) fs.rmSync(outPath, { force: true });
 
   sh('xcrun', ['simctl', 'launch', udid, BUNDLE_ID]);
 
   options.onDiagnostic?.('waiting for extraction to finish...');
-  const timeoutMs = 5 * 60 * 1000;
+  // Scales with the batch: the harness works through clips one at a time.
+  const timeoutMs = 5 * 60 * 1000 * mp4Paths.length;
   const start = Date.now();
-  while (!fs.existsSync(outPath)) {
+  while (!outPaths.every((outPath) => fs.existsSync(outPath))) {
     if (Date.now() - start > timeoutMs) {
-      throw new Error(`iosExtraction: timed out waiting for ${outPath} - check the Simulator directly (\`xcrun simctl io ${udid} screenshot ...\`)`);
+      const missing = outPaths.filter((outPath) => !fs.existsSync(outPath));
+      throw new Error(`iosExtraction: timed out waiting for ${missing.join(', ')} - check the Simulator directly (\`xcrun simctl io ${udid} screenshot ...\`)`);
     }
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
@@ -198,6 +266,8 @@ export async function extractClipLandmarksIOS(mp4Path: string, options: IOSExtra
   // ondeviceParityTest.ts's own polling loops used successfully this session.
   await new Promise((resolve) => setTimeout(resolve, 500));
 
-  const parsed = parseExtractionOutputJson(fs.readFileSync(outPath, 'utf8'));
-  return { frames: parsed.frames, width: parsed.width, height: parsed.height, fps: parsed.fps };
+  return outPaths.map((outPath) => {
+    const parsed = parseExtractionOutputJson(fs.readFileSync(outPath, 'utf8'));
+    return { frames: parsed.frames, width: parsed.width, height: parsed.height, fps: parsed.fps };
+  });
 }

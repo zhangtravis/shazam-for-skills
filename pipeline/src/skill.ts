@@ -78,6 +78,14 @@ export interface SkillDefinition {
   name: string;
   estimator: 'body';
   referenceView?: 'coronal' | 'sagittal';
+  /** `video_clips.label` of the ONE reference clip the app shows beside the
+   * athlete's own stills. Without it the API falls back to the oldest
+   * reference row, which is arbitrary: tennis-forehand's oldest is filmed
+   * from behind - footage the pipeline rejects when a user submits it - so
+   * every comparison paired a front-view attempt with a back-view coach.
+   * The band still pools every reference clip; this only decides which clip
+   * is DISPLAYED, and it is a reviewed content choice, not a data accident. */
+  displayReferenceLabel?: string;
   laterality: unknown;                         // LateralityConfig, unchanged by this plan
   frameSignals: FrameSignalDecl[];
   phases: PhaseDecl[];            // RESOLUTION order - later phases may reference earlier ones
