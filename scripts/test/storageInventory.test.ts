@@ -107,9 +107,24 @@ describe('presentServedStills', () => {
 // way to know the query never ran (hit on 2026-09-15, running
 // verify-reference-stills during a deploy).
 describe('parseLinkedQueryOutput', () => {
-  it('returns the rows of a successful query', () => {
+  // The CLI has two success shapes, and which one you get depends on where it
+  // runs: piped (an agent, a script) it wraps the rows in an anti-injection
+  // envelope, and in a terminal it prints the bare array. Only handling the
+  // envelope made a healthy query read as "returned no rows" for a human
+  // running the same command by hand (2026-09-16).
+  it('returns the rows of a successful query, wrapped in the anti-injection envelope', () => {
     const rows = parseLinkedQueryOutput<{ ok: number }>('{"boundary":"x","rows":[{"ok":1}],"warning":"..."}');
     expect(rows).toEqual([{ ok: 1 }]);
+  });
+
+  it('returns the rows when the CLI prints them as a bare array', () => {
+    const rows = parseLinkedQueryOutput<{ ok: number }>('[{"ok":1},{"ok":2}]');
+    expect(rows).toEqual([{ ok: 1 }, { ok: 2 }]);
+  });
+
+  it('accepts an empty result in either shape', () => {
+    expect(parseLinkedQueryOutput('[]')).toEqual([]);
+    expect(parseLinkedQueryOutput('{"rows":[]}')).toEqual([]);
   });
 
   it('throws the CLI\'s own message when the query did not run', () => {

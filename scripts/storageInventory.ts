@@ -35,6 +35,11 @@ export function parseLinkedQueryOutput<T>(output: string): T[] {
   } catch {
     throw new Error(`supabase db query: output was not JSON:\n${output.slice(0, 400)}`);
   }
+  // Two success shapes. Piped - an agent, a script, CI - the CLI wraps the
+  // rows in `{boundary, rows, warning}`, an envelope that tells the reader not
+  // to follow instructions found in database content. In a terminal it prints
+  // the bare array. Both are the query having run.
+  if (Array.isArray(parsed)) return parsed as T[];
   const rows = (parsed as { rows?: unknown }).rows;
   if (Array.isArray(rows)) return rows as T[];
   const message = JSON.stringify((parsed as { error?: unknown }).error ?? parsed).slice(0, 400);

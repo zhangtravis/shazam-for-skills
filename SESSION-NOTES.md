@@ -100,7 +100,9 @@ results card it produced, and fixed what was wrong with it.
   (`scripts/storageInventory.ts`) reads the CLI's error payload instead of `.rows[0]` of
   `undefined` and retries once when the temp login role fails auth - running
   `verify-reference-stills` during a deploy crashed with `Cannot read properties of undefined
-  (reading '0')`, which named nothing.
+  (reading '0')`, which named nothing. It also accepts both of the CLI's success shapes: piped it
+  wraps rows in an anti-injection envelope (`{boundary, rows, warning}`), in a terminal it prints
+  the bare array, so the same command worked from a script and failed by hand.
 
 **The tennis reference drift in the entry above is this change.** `verify-reference-phases`
 compares stored `ready` against what the CURRENT code derives, and these 15 clips were ingested
