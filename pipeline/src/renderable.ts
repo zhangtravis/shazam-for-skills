@@ -73,6 +73,31 @@ function halfFrameMs(frames: Pick<FrameLandmarks, 'timestampMs'>[]): number {
   return deltas[Math.floor(deltas.length / 2)]! / 2;
 }
 
+/**
+ * Frames to ask "what movement is this?" with, before any skill has been
+ * chosen for the clip - evenly spaced across the frames where a person was
+ * actually detected, in time order.
+ *
+ * Deliberately plain. This is the sampling that was measured: with frames at
+ * even fractions of the clip, one Claude call named the sport correctly on
+ * 60 of 60 labelled clips (coach/src/classify.ts). Sampling around the
+ * fastest hand motion instead sounds better and is not - a free throw's
+ * fastest wrist frame is the hand dropping after the release, and a clip
+ * that opens with dribbling has its longest fast stretch there - and when
+ * the frames were re-sampled that way for the one thing the model does get
+ * wrong (which tennis stroke), accuracy fell rather than rose.
+ *
+ * Undetected frames are skipped: a clip often opens before the athlete walks
+ * into shot, and an empty frame is a wasted question.
+ */
+export function classificationFrames(frames: FrameLandmarks[], count = 4): number[] {
+  const detected = frames.map((f, i) => (f.detected && f.image ? i : -1)).filter((i) => i >= 0);
+  if (detected.length === 0) return [];
+  const picked = Array.from({ length: count }, (_, i) =>
+    detected[Math.min(detected.length - 1, Math.floor(((i + 1) / (count + 1)) * detected.length))]!);
+  return [...new Set(picked)];
+}
+
 export interface RenderableClip {
   side: Side;
   fps: number;

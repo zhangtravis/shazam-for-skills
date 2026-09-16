@@ -1,6 +1,13 @@
 import { File, Paths } from 'expo-file-system';
 
-/** Which skill the record screen was last set to, remembered across launches.
+/** The last skill an attempt was actually analysed as, remembered across
+ * launches - what the Sessions screen opens on.
+ *
+ * NOT what the record screen starts on: since 2026-09-16 that starts on
+ * "auto-detect" every launch (app/lib/skillDetection.ts), because the app
+ * working out the skill from the clip is the point. Remembering a choice
+ * there is how a golf swing got analysed as a free throw - one stale
+ * default, invisible until the results came back wrong.
  *
  * A single small JSON file through `expo-file-system` - already a dependency,
  * already the way `localVideoStorage.ts` writes to Documents - rather than
@@ -62,4 +69,11 @@ export function resolveInitialSkill(stored: string | null, available: string[], 
   if (available.length === 0) return stored ?? fallback;
   if (stored && available.includes(stored)) return stored;
   return available.includes(fallback) ? fallback : available[0];
+}
+
+/** The skill the Sessions screen should open on when the record screen is
+ * set to auto-detect: the last one analysed, else the fallback. */
+export function browsingSkill(picked: string, auto: string, fallback: string): string {
+  if (picked !== auto) return picked;
+  return readStoredSkill() ?? fallback;
 }

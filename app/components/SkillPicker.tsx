@@ -3,6 +3,11 @@ import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View
 import { listSkills } from '../lib/api';
 import { colors, layout, radii, spacing, type } from '../theme';
 
+/** The record screen's default: the app decides from the clip itself
+ * (app/lib/skillDetection.ts). Offered first, and never fetched from the
+ * server - it is a mode, not a skill. */
+export const AUTO_OPTION = 'auto';
+
 export default function SkillPicker({ value, onChange }: { value: string; onChange: (skill: string) => void }) {
   const [skills, setSkills] = useState<string[]>([value]);
   const [open, setOpen] = useState(false);
@@ -38,11 +43,11 @@ export default function SkillPicker({ value, onChange }: { value: string; onChan
               <Text style={[type.headline, styles.sheetTitle]}>What are you practicing?</Text>
               <Pressable accessibilityRole="button" accessibilityLabel="Close skill picker" style={styles.close} onPress={() => setOpen(false)}><Text style={type.headline}>×</Text></Pressable>
             </View>
-            <Text style={styles.subtitle}>Choose a skill for your next attempt.</Text>
+            <Text style={styles.subtitle}>Leave it on "Detect my sport" and we'll work it out from your clip.</Text>
             {loading && <ActivityIndicator color={colors.accent} accessibilityLabel="Loading skills" />}
             {error && <View style={styles.error}><Text style={styles.errorText}>Couldn't load skills.</Text><Pressable accessibilityRole="button" style={styles.close} onPress={() => setRetry((n) => n + 1)}><Text style={styles.retry}>Retry</Text></Pressable></View>}
             <ScrollView>
-              {skills.map((skill) => (
+              {[AUTO_OPTION, ...skills.filter((skill) => skill !== AUTO_OPTION)].map((skill) => (
                 <Pressable key={skill} accessibilityRole="button" accessibilityState={{ selected: skill === value }}
                   style={[styles.option, skill === value && styles.optionActive]} onPress={() => { onChange(skill); setOpen(false); }}>
                   <Text style={[styles.optionText, skill === value && styles.optionTextActive]}>{skillLabel(skill)}</Text>
@@ -58,6 +63,7 @@ export default function SkillPicker({ value, onChange }: { value: string; onChan
 }
 
 export function skillLabel(skillId: string): string {
+  if (skillId === AUTO_OPTION) return 'Detect my sport';
   return skillId.replace(/([a-z])([A-Z])/g, '$1 $2').split('-').filter(Boolean).map((word) => word[0].toUpperCase() + word.slice(1)).join(' ');
 }
 

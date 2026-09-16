@@ -5,6 +5,7 @@ import { registerAttemptRoutes } from './routes/attempts.js';
 import { registerSkillRoutes } from './routes/skills.js';
 import { registerReferenceRoutes } from './routes/referenceClips.js';
 import { registerAccountRoutes } from './routes/account.js';
+import { registerClassifyRoutes } from './routes/classify.js';
 
 /**
  * App factory, separated from index.ts's listen() call so tests can build
@@ -31,6 +32,7 @@ export function buildServer(store: SupabaseStore = new SupabaseStore('service'),
   registerSkillRoutes(app, store);
   registerReferenceRoutes(app, store);
   registerAccountRoutes(app, store);
+  registerClassifyRoutes(app, store);
 
   return app;
 }

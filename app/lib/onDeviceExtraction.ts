@@ -46,31 +46,69 @@ export async function analyzeOnDevice(
   skill: Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics' | 'validity'>,
   onProgress?: (fraction: number) => void,
 ): Promise<OnDeviceResult> {
-  // The type stops a call site from omitting this; this stops a server that
-  // doesn't serve `definition` (an older api/, a hand-edited skill file) from
-  // reintroducing the basketball fallback at runtime, where it would show up
-  // as wrong coaching rather than as an error.
-  if (!skill) {
-    throw new Error('analyzeOnDevice: no skill definition - GET /v1/skills/:id/content must serve `definition`');
-  }
-  // The definition comes from the API; the pipeline that runs it is frozen
-  // into this build. Checked before extraction so an app older than the
-  // skill fails in a second with "update the app", not minutes later with
-  // pipeline's "unknown measurement function".
-  const unsupported = findUnsupportedSkillFeatures(skill, laterality);
-  if (unsupported.length > 0) throw appUpdateRequiredError(unsupported);
+  // Checked BEFORE extraction whenever the skill is known up front, so an app
+  // older than the skill definition fails in a second with "update the app"
+  // rather than minutes later with pipeline's "unknown measurement function".
+  // The detection path cannot do that - it does not know the skill until the
+  // frames exist - so `analyzeExtraction` checks again for it.
+  assertSkillSupported(skill, laterality);
+  const frames = await extractOnDevice(videoUri, onProgress);
+  return { frames, analysis: analyzeExtraction(frames, referenceBand, laterality, skill) };
+}
+
+/**
+ * Landmarks only - no skill needed, because which skill this clip even IS
+ * may not be known yet (app/lib/skillDetection.ts asks with a few of these
+ * frames). Extraction is the slow half and is skill-independent, so it runs
+ * first and its result is reused whatever the answer turns out to be.
+ */
+export async function extractOnDevice(videoUri: string, onProgress?: (fraction: number) => void): Promise<FrameLandmarks[]> {
   const modelPath = PoseExtractor.bundledModelPath();
   if (!modelPath) {
-    throw new Error('analyzeOnDevice: no bundled model - see modules/pose-extractor/ios/Resources/README.md');
+    throw new Error('extractOnDevice: no bundled model - see modules/pose-extractor/ios/Resources/README.md');
   }
   const fps = await PoseExtractor.probeFps(videoUri);
   const json = await extractWithProgress(videoUri, modelPath, fps, onProgress);
   // Quantized before anything reads it, so this analysis, the upload and the
   // server's re-derivation all see the same numbers - and the submit body is
   // about half the size (pipeline/src/quantize.ts).
-  const frames = quantizeLandmarks((JSON.parse(json) as { results: FrameLandmarks[] }).results);
-  const analysis = analyzeAttempt(frames, referenceBand.metrics, laterality, skill);
-  return { frames, analysis };
+  return quantizeLandmarks((JSON.parse(json) as { results: FrameLandmarks[] }).results);
+}
+
+/** The measuring half: this is what makes an analysis THIS skill's. `skill`
+ * is REQUIRED, unlike `analyzeAttempt`'s own optional fourth parameter -
+ * passing `undefined` falls back to pipeline's basketball-shaped
+ * PROTECTED_TEST_DEFAULT_* arrays, which is what silently measured every
+ * attempt, golf swings included, as a free throw. */
+export function analyzeExtraction(
+  frames: FrameLandmarks[],
+  referenceBand: ReferenceBand,
+  laterality: LateralityConfig,
+  skill: Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics' | 'validity'>,
+): AttemptAnalysis | InvalidAttempt {
+  assertSkillSupported(skill, laterality);
+  return analyzeAttempt(frames, referenceBand.metrics, laterality, skill);
+}
+
+/** The two ways a skill definition can be unusable by THIS build, in one
+ * place because both entry points have to refuse the same things.
+ *
+ * Missing entirely: the type stops a call site omitting it, this stops a
+ * server that doesn't serve `definition` (an older api/, a hand-edited skill
+ * file) reintroducing the basketball fallback at runtime, where it shows up
+ * as wrong coaching rather than as an error.
+ *
+ * Present but ahead of us: the definition comes from the API, the pipeline
+ * that runs it is frozen into this build. */
+function assertSkillSupported(
+  skill: Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics' | 'validity'>,
+  laterality: LateralityConfig,
+): void {
+  if (!skill) {
+    throw new Error('analyzeExtraction: no skill definition - GET /v1/skills/:id/content must serve `definition`');
+  }
+  const unsupported = findUnsupportedSkillFeatures(skill, laterality);
+  if (unsupported.length > 0) throw appUpdateRequiredError(unsupported);
 }
 
 /** `PoseExtractor.extract`, with its `onExtractProgress` events forwarded to

@@ -6,6 +6,53 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-13 — Richard (agent): suggested-drills section shipped; coaching voice refined
+
+**TL;DR:** Richard asked for a "suggested drills" section and for the coaching feedback to sound
+less AI-generated, "like a coach standing right next to you." The surprising part going in: the
+DATA side of drills already existed and was already solid - Claude (and the deterministic
+fallback) already picked 2-3 catalog drills targeting the biggest out-of-band flaws, schema-
+enum-validated so it can't invent one, and the app already rendered `DrillCard`s for them. The
+actual gaps were (1) no section identity - just floating cards with a "Practice drill N" label
+and no heading - and (2) the coaching *voice* itself, which was already well-grounded but read
+like a report, not a person.
+
+**What changed:**
+
+1. **New `CoachOutput.drillRationale` field** (`coach/src/{types,schema,prompt,index,fallback,
+   stubClient}.ts`) - 1-2 sentences tying the picked drills to *this* attempt's actual flaws,
+   grounded exactly like everything else the model says (schema-required alongside `drillNames`,
+   forced to `null` when zero drills are picked, whatever the model wrote - same pattern as a
+   clean phase forcing `whyItMatters`/`correction` to null). The deterministic fallback path gets
+   one too, naming the real flagged metrics rather than a generic line. `app/lib/api.ts`'s mirror
+   type has it as `string | null | undefined` - **absent, not just null, on every coach_output row
+   written before today**, and the UI must treat both identically (it does - a plain truthiness
+   check, no crash on old rows).
+2. **A real section now, not floating cards**: `AttemptComparisonCard.tsx` renders a "Suggested
+   drills" heading + the rationale (when present) above the drill cards. Dropped the redundant
+   per-card "Practice drill N" label from `DrillCard.tsx` (removed the `order` prop entirely) -
+   the section heading already says what this is, repeating it on every card was clutter.
+3. **System prompt got an explicit Voice section** (`coach/src/prompt.ts`) - the grounding rules
+   were already excellent (verbatim-numbers-only, no visual claims, gentle on single-clip bands)
+   and are untouched. Added: say the important thing first and plainly, no hedging on what the
+   numbers already show, corrections as a physical feeling not a geometry lesson ("punch the
+   elbow through" beats "increase extension by 13°" - the number's already in the metric row
+   right there), match length to actual severity instead of uniform padding, earn compliments
+   with a specific rather than handing out generic praise, and a banned-phrase list ("it's
+   important to note", "overall,", "additionally,", any sentence you could cut and lose nothing).
+
+**What this means for you:** the actual Claude-generated text quality can only really be judged
+against a live model call - everything here is prompt instructions and schema, verified for
+plumbing (grounding, null-forcing, backward compat) via 10 new tests across `coach/test/`, not
+for "does this actually read better," which needs a real attempt. Worth watching the next few
+real coaching calls to see if the voice change lands the way it's meant to, and tightening the
+prompt further if it doesn't. Did not touch the static drill-catalog `why`/`how` text in
+`content/skills/*.json` - that wasn't what Richard flagged as sounding generated, and it's
+already fairly specific per-drill copy, not templated.
+
+Gates run before this push: `npm test --workspace pipeline` (283), `coach` (68), `app` (188),
+`api` (55), `workers` (20), `supabase-client` (45), `npm run check-state --workspace scripts`.
+
 ## 2026-09-13 — Travis (agent): TestFlight build config documented; no second privacy policy
 
 **What changed:** `app/README.md`'s "Ship to TestFlight" section now points to Richard's

@@ -9,15 +9,16 @@ import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { AttemptAnalysis, FrameLandmarks, Phase } from 'pipeline';
 import CaptureGuide from '../components/CaptureGuide';
-import SkillPicker from '../components/SkillPicker';
+import SkillPicker, { skillLabel } from '../components/SkillPicker';
 import { createAttempt, getReferenceBand, getSkillContent, listSkills, submitOnDeviceExtraction } from '../lib/api';
 import { extensionOf } from '../lib/attemptPaths';
 import { MAX_ATTEMPT_DURATION_SECONDS, tooLongMessage } from '../lib/clipDuration';
-import { readStoredSkill, resolveInitialSkill, storeSkill } from '../lib/skillPreference';
+import { browsingSkill, resolveInitialSkill, storeSkill } from '../lib/skillPreference';
+import { AUTO_SKILL, decideSkill } from '../lib/skillDetection';
 import { persistRecordingLocally } from '../lib/localVideoStorage';
 import { requestErrorMessage } from '../lib/processingError';
 import { appUpdateRequiredMessage } from '../lib/appUpdateRequired';
-import { analyzeOnDevice, extractPhaseStills } from '../lib/onDeviceExtraction';
+import { analyzeExtraction, extractOnDevice, extractPhaseStills } from '../lib/onDeviceExtraction';
 import { renderPhaseOverlays } from '../lib/overlayRender';
 import { resolvePass1Inputs, savePendingStills, type PendingPhase } from '../lib/pendingStills';
 import { uploadFile } from '../lib/upload';
@@ -63,6 +64,9 @@ type Stage = 'camera' | 'preview' | 'analyzing' | 'uploading';
  */
 interface AttemptCheckpoint {
   videoUri: string;
+  /** The skill this clip is being analysed as - detected or answered, never
+   * re-decided on a retry (asking twice for the same clip is a bug). */
+  skill?: string;
   frames?: FrameLandmarks[];
   analysis?: AttemptAnalysis;
   attemptId?: string;
@@ -90,10 +94,13 @@ export default function RecordScreen() {
   const [videoUri, setVideoUri] = useState<string | null>(null);
   const [uploadPct, setUploadPct] = useState(0);
   const [analyzePct, setAnalyzePct] = useState(0);
-  // Seeded synchronously from disk rather than in an effect - expo-file-
-  // system's API is sync, so there is no reason to render the wrong skill for
-  // a frame and correct it afterwards.
-  const [skill, setSkill] = useState(() => resolveInitialSkill(readStoredSkill(), [], DEFAULT_SKILL_ID));
+  // Non-null while the app is waiting for the athlete to say which skill this
+  // clip is - only ever set when detection could not decide on its own.
+  const [skillChoices, setSkillChoices] = useState<string[] | null>(null);
+  // Starts on auto-detect every launch: the app works out what the clip is
+  // from the clip itself (app/lib/skillDetection.ts). A remembered choice is
+  // exactly what made a golf swing come back scored as a free throw.
+  const [skill, setSkill] = useState<string>(AUTO_SKILL);
 
   const insets = useSafeAreaInsets();
   const cameraRef = useRef<CameraView>(null);
@@ -159,7 +166,11 @@ export default function RecordScreen() {
     let cancelled = false;
     listSkills()
       .then((available) => {
-        if (!cancelled) setSkill((current) => resolveInitialSkill(current, available, DEFAULT_SKILL_ID));
+        // Auto-detect needs no reconciling; an explicit pick can go stale
+        // (GET /v1/skills is `SELECT DISTINCT skill FROM video_clips`, so a
+        // skill leaves that list when its last clip does) and is corrected
+        // before the upload button can 404 on it.
+        if (!cancelled) setSkill((current) => (current === AUTO_SKILL ? current : resolveInitialSkill(current, available, DEFAULT_SKILL_ID)));
       })
       .catch((err) => console.error('[record] listSkills failed, keeping the stored skill:', err));
     return () => {
@@ -169,7 +180,16 @@ export default function RecordScreen() {
 
   function chooseSkill(next: string) {
     setSkill(next);
-    storeSkill(next);
+  }
+
+  /** Answers "which skill is this clip?" when detection could not, then
+   * carries on exactly where `uploadAndProcess` left off - the extracted
+   * frames are already cached against this clip. */
+  function answerSkill(picked: string) {
+    checkpointRef.current.skill = picked;
+    storeSkill(picked);
+    setSkillChoices(null);
+    void uploadAndProcess();
   }
 
   useEffect(() => {
@@ -329,37 +349,54 @@ export default function RecordScreen() {
     setAnalyzePct(checkpoint.analysis ? 1 : 0);
     try {
       let { frames, analysis } = checkpoint;
-      if (!frames || !analysis) {
-        // ADR 0015: extract + analyze on-device FIRST, before anything ever
-        // touches the network. An invalid clip (no real shot detected) is
-        // rejected instantly and locally - no attempt row, no upload, no
-        // round trip.
-        const [referenceBand, skillContent] = await Promise.all([getReferenceBand(skill), getSkillContent(skill)]);
+      if (!frames) {
+        // ADR 0015: extract on-device FIRST, before anything ever touches the
+        // network. Extraction needs no skill, which is what lets the app work
+        // out WHICH skill from these same frames a moment later.
+        frames = await extractOnDevice(videoUri, setAnalyzePct);
+        checkpoint.frames = frames;
+      }
+
+      if (!checkpoint.skill) {
+        const decision = await decideSkill(videoUri, frames, skill);
+        if ('choices' in decision) {
+          // Cannot tell (tennis, an unrecognised clip, no network): ask,
+          // rather than analysing as whatever the picker happened to say.
+          // The frames above are kept, so answering resumes from here.
+          setSkillChoices(decision.choices);
+          setStage('preview');
+          return;
+        }
+        checkpoint.skill = decision.skill;
+        storeSkill(decision.skill);
+      }
+      const clipSkill = checkpoint.skill;
+
+      if (!analysis) {
+        const [referenceBand, skillContent] = await Promise.all([getReferenceBand(clipSkill), getSkillContent(clipSkill)]);
         // `skillContent.definition` is what makes this analysis THIS skill's.
         // It used to be `undefined`, which falls back to pipeline's basketball-
         // shaped defaults - so every attempt, golf included, was measured as a
-        // free throw. `analyzeOnDevice` now requires it.
-        const result = await analyzeOnDevice(videoUri, referenceBand, skillContent.laterality, skillContent.definition, setAnalyzePct);
-        if (!result.analysis.valid) {
+        // free throw.
+        const result = analyzeExtraction(frames, referenceBand, skillContent.laterality, skillContent.definition);
+        if (!result.valid) {
           setStage('preview');
-          setErrorMessage(result.analysis.validity.message ?? UPLOAD_ERROR);
+          setErrorMessage(result.validity.message ?? UPLOAD_ERROR);
           return;
         }
-        ({ frames } = result);
-        analysis = result.analysis;
+        analysis = result;
         // Cached from here on: a later step failing (network, most likely)
         // must never cost this clip another multi-minute re-analysis.
-        checkpoint.frames = frames;
         checkpoint.analysis = analysis;
         setStage('uploading');
       }
 
       let { attemptId, extractionId, stillUploadUrls } = checkpoint;
       if (!attemptId || !stillUploadUrls) {
-        attemptId ??= (await createAttempt(skill, extensionOf(videoUri))).attemptId;
+        attemptId ??= (await createAttempt(clipSkill, extensionOf(videoUri))).attemptId;
         checkpoint.attemptId = attemptId;
 
-        const submitResult = await submitOnDeviceExtraction(attemptId, skill, frames);
+        const submitResult = await submitOnDeviceExtraction(attemptId, clipSkill, frames);
         if (!submitResult.stillUploadUrls) {
           setStage('preview');
           setErrorMessage(submitResult.validity?.message ?? UPLOAD_ERROR);
@@ -410,7 +447,7 @@ export default function RecordScreen() {
       // pendingStills.ts's doc comment on why a swallowed failure here must
       // not also mean zero stills for pass 1.
       const savedPhases = savePendingStills(attemptId, {
-        skill,
+        skill: clipSkill,
         extractionId: extractionId!,
         side: analysis.side,
         createdAt: Date.now(),
@@ -448,7 +485,7 @@ export default function RecordScreen() {
         }),
       );
 
-      router.push({ pathname: '/session', params: { justSubmittedAttemptId: attemptId, skill } });
+      router.push({ pathname: '/session', params: { justSubmittedAttemptId: attemptId, skill: clipSkill } });
       // Reset for next time this screen is revisited. Clearing the
       // checkpoint too: a fully-succeeded attempt has nothing left to
       // resume, and holding onto a completed attemptId would let a future,
@@ -512,7 +549,7 @@ export default function RecordScreen() {
             while it visibly does nothing is its own kind of confusing. */}
         {!isRecording && <View style={styles.cameraToolbar}>
           <Text style={styles.cameraBrand}>{reviewing ? 'Review your clip' : 'skill issue'}</Text>
-          <Pressable accessibilityRole="button" style={styles.cameraPill} onPress={() => router.push({ pathname: '/session', params: { skill } })}>
+          <Pressable accessibilityRole="button" style={styles.cameraPill} onPress={() => router.push({ pathname: '/session', params: { skill: browsingSkill(skill, AUTO_SKILL, DEFAULT_SKILL_ID) } })}>
             <Text style={styles.cameraControlText}>Sessions</Text>
           </Pressable>
         </View>}
@@ -523,6 +560,27 @@ export default function RecordScreen() {
           </Pressable>}
         </View>}
       </View>
+      {/* Asked only when detection could not decide: a tennis clip (the
+          classifier reads the sport reliably and the stroke not at all -
+          coach/src/classify.ts), something it does not recognise, or no
+          network. One tap, and the clip is already extracted, so answering
+          resumes immediately. */}
+      <Modal visible={skillChoices !== null} transparent animationType="fade" onRequestClose={() => setSkillChoices(null)}>
+        <View style={styles.choiceBackdrop}>
+          <View style={styles.choiceSheet} accessibilityViewIsModal>
+            <Text style={[type.headline, styles.choiceTitle]}>Which one was that?</Text>
+            <Text style={styles.choiceSubtitle}>We couldn't tell from the clip.</Text>
+            {(skillChoices ?? []).map((choice) => (
+              <Pressable key={choice} accessibilityRole="button" style={styles.choiceOption} onPress={() => answerSkill(choice)}>
+                <Text style={styles.choiceOptionText}>{skillLabel(choice)}</Text>
+              </Pressable>
+            ))}
+            <Pressable accessibilityRole="button" style={styles.choiceCancel} onPress={() => setSkillChoices(null)}>
+              <Text style={styles.choiceCancelText}>Not now</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
       <View style={[styles.cameraBottom, { paddingBottom: insets.bottom + spacing.md }]}>
         {errorMessage && <View accessibilityRole="alert" style={styles.errorBanner}><Text style={styles.errorBannerText}>{errorMessage}</Text></View>}
         {isRecording && <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${progressPct}%` }]} /></View>}
@@ -590,6 +648,15 @@ export default function RecordScreen() {
 }
 
 const styles = StyleSheet.create({
+  choiceBackdrop: { flex: 1, backgroundColor: colors.scrim, justifyContent: 'center', padding: layout.screenGutter },
+  choiceSheet: { width: '100%', maxWidth: 480, alignSelf: 'center', backgroundColor: colors.panel, borderRadius: radii.card, padding: spacing.xl, gap: spacing.sm },
+  choiceTitle: { marginBottom: spacing.xs },
+  choiceSubtitle: { ...type.body, fontSize: 14, color: colors.slate, marginBottom: spacing.md },
+  choiceOption: { padding: spacing.lg, minHeight: layout.buttonHeight, borderRadius: radii.button, backgroundColor: colors.accentSoft, justifyContent: 'center' },
+  choiceOptionText: { ...type.body, color: colors.accent, fontWeight: '600' },
+  choiceCancel: { minHeight: layout.minTouchTarget, justifyContent: 'center', alignItems: 'center', marginTop: spacing.sm },
+  choiceCancelText: { ...type.body, color: colors.slate },
+
   // Opaque surfaces guarantee readable controls regardless of live footage or appearance.
   immersive: { flex: 1, backgroundColor: colors.ink },
   cameraTop: { paddingHorizontal: spacing.lg, gap: spacing.md },

@@ -7,6 +7,64 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-15 — Richard (agent): the overlay is drawn on the frame it was measured on; the app works out the sport itself
+
+**What changed:**
+
+- **The skeleton was drawn on the wrong frame, by up to two frames, and it showed.** Three
+  screenshots of a left-handed golfer had the drawn arms visibly off the real arms. Root cause,
+  proven not guessed: phase stills were seeked at `frameIndex / fps`, where `fps` was inferred
+  from timestamps rounded to whole milliseconds - a 30fps clip reports 30.303, so the error grows
+  with the frame index and passes 1 frame by index ~33 and 2 frames by ~66. Impact and finish are
+  late in a swing, so they were always the worst. Two fixes, both in the scaffolding rather than
+  per-clip: stills now seek at **the frame's own recorded timestamp plus half a frame**
+  (`stillSeekMs` in `pipeline/src/renderable.ts` - AVFoundation returns the frame CONTAINING a
+  time with zero tolerance, ffmpeg returns the first frame AT OR AFTER it, so the midpoint is the
+  only value both agree on), and the iOS extractor now records **real presentation timestamps**
+  from `AVAssetReader` instead of a synthesised frame clock (`PoseExtractionHarness.swift`,
+  `preferredTimescale: 90_000`). Checked by eye on all 12 organic golf clips, both handednesses:
+  limbs land on limbs.
+- **A clip is no longer silently measured as whatever skill the picker was left on.** A golf
+  swing was being scored against basketball free-throw because free-throw is the default. The
+  picker now defaults to **"Detect my sport"**: after extraction the app sends 4 evenly spaced
+  frames to `POST /v1/clip-classification` (new route → `coach/src/classify.ts` → Sonnet with a
+  forced tool call) and analyses as whatever comes back.
+- **The classifier decides the sport and deliberately refuses to decide the tennis stroke.**
+  Measured on 60 labelled real clips: sport was right **60/60** (golf, basketball and tennis are
+  never confused), forehand vs one-handed backhand was **53/60 and confidently wrong every time
+  it missed**; sampling frames at the strike and describing each stroke made it worse (18/26).
+  So it returns `tennis` as a family and the app asks one question - "Which one was that?" - with
+  the two strokes as buttons. Pose-only features were tried first and cannot do this at all: golf
+  and basketball both read as "two hands, big vertical hand travel".
+- **Nothing guesses on failure.** Offline, a model timeout, a refusal, or a clip with nobody in
+  it all end at the same question with every available skill offered. Analysis resumes from the
+  already-extracted frames, so answering costs no second extraction.
+
+**Verified:** pipeline 402, app 214, coach 73, api 66, workers 21, reference-bands 19,
+skill-registry 42, supabase-client 54; `tsc` clean in every package; `check-state` ok. The
+overlay fix was verified visually against rendered frames from all 12 golf clips, which is the
+only check that could have caught it - every test passed while it was broken.
+
+**Two things of yours I had to adapt, both merge-clean but semantically conflicting:**
+`scripts/replayAttempt.ts` rendered its stills with `{ timestampSeconds }`, which no longer
+exists - `renderAnnotatedFrame` now takes `{ frameIndex }` and ffmpeg selects that exact frame
+(`select=eq(n\,N)`), which is the node-side version of the fix above. And
+`findUnsupportedSkillFeatures` moved from `analyzeOnDevice` into a shared `assertSkillSupported`
+called by both entry points: the detection path does not know the skill until after extraction,
+so checking only before extraction would have skipped it exactly there. `analyzeOnDevice` still
+checks first, so your "fails in a second, not minutes" property is unchanged for callers that
+know the skill up front.
+
+**What this means for you:** Two things need a rebuild, not a reload: the real-PTS extraction is
+**Swift, so it needs an EAS build** - without one the phone still mis-seeks stills. The skill
+detection is JS plus a deployed route, so a reload is enough once the API is deployed.
+`docs/PRIVACY.md` has a row that is now out of date on purpose and flagged: **frames of an
+attempt now leave the phone** (to us, then to Anthropic, unstored) whenever detection runs, which
+is the default path. The published policy artifact says "only measurements reach Claude, never
+images" and must be republished before the next TestFlight build. Coaching itself is unchanged -
+still measurements only.
+
+
 ## 2026-09-16 — Richard (agent): the leftover cost items, closed and measured
 
 **What changed:**
@@ -750,50 +808,3 @@ time, not because they're bad.
 **Verified:** `npm test --workspace pipeline` → 283 passed (unchanged, no pipeline code touched).
 Real iOS extraction on 6 clips, 3 overlay renders visually inspected against known player
 handedness.
-
-## 2026-09-13 — Richard (agent): suggested-drills section shipped; coaching voice refined
-
-**TL;DR:** Richard asked for a "suggested drills" section and for the coaching feedback to sound
-less AI-generated, "like a coach standing right next to you." The surprising part going in: the
-DATA side of drills already existed and was already solid - Claude (and the deterministic
-fallback) already picked 2-3 catalog drills targeting the biggest out-of-band flaws, schema-
-enum-validated so it can't invent one, and the app already rendered `DrillCard`s for them. The
-actual gaps were (1) no section identity - just floating cards with a "Practice drill N" label
-and no heading - and (2) the coaching *voice* itself, which was already well-grounded but read
-like a report, not a person.
-
-**What changed:**
-
-1. **New `CoachOutput.drillRationale` field** (`coach/src/{types,schema,prompt,index,fallback,
-   stubClient}.ts`) - 1-2 sentences tying the picked drills to *this* attempt's actual flaws,
-   grounded exactly like everything else the model says (schema-required alongside `drillNames`,
-   forced to `null` when zero drills are picked, whatever the model wrote - same pattern as a
-   clean phase forcing `whyItMatters`/`correction` to null). The deterministic fallback path gets
-   one too, naming the real flagged metrics rather than a generic line. `app/lib/api.ts`'s mirror
-   type has it as `string | null | undefined` - **absent, not just null, on every coach_output row
-   written before today**, and the UI must treat both identically (it does - a plain truthiness
-   check, no crash on old rows).
-2. **A real section now, not floating cards**: `AttemptComparisonCard.tsx` renders a "Suggested
-   drills" heading + the rationale (when present) above the drill cards. Dropped the redundant
-   per-card "Practice drill N" label from `DrillCard.tsx` (removed the `order` prop entirely) -
-   the section heading already says what this is, repeating it on every card was clutter.
-3. **System prompt got an explicit Voice section** (`coach/src/prompt.ts`) - the grounding rules
-   were already excellent (verbatim-numbers-only, no visual claims, gentle on single-clip bands)
-   and are untouched. Added: say the important thing first and plainly, no hedging on what the
-   numbers already show, corrections as a physical feeling not a geometry lesson ("punch the
-   elbow through" beats "increase extension by 13°" - the number's already in the metric row
-   right there), match length to actual severity instead of uniform padding, earn compliments
-   with a specific rather than handing out generic praise, and a banned-phrase list ("it's
-   important to note", "overall,", "additionally,", any sentence you could cut and lose nothing).
-
-**What this means for you:** the actual Claude-generated text quality can only really be judged
-against a live model call - everything here is prompt instructions and schema, verified for
-plumbing (grounding, null-forcing, backward compat) via 10 new tests across `coach/test/`, not
-for "does this actually read better," which needs a real attempt. Worth watching the next few
-real coaching calls to see if the voice change lands the way it's meant to, and tightening the
-prompt further if it doesn't. Did not touch the static drill-catalog `why`/`how` text in
-`content/skills/*.json` - that wasn't what Richard flagged as sounding generated, and it's
-already fairly specific per-drill copy, not templated.
-
-Gates run before this push: `npm test --workspace pipeline` (283), `coach` (68), `app` (188),
-`api` (55), `workers` (20), `supabase-client` (45), `npm run check-state --workspace scripts`.

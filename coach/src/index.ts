@@ -21,6 +21,7 @@ export { fallbackCoaching } from './fallback';
 export { createStubCoachClient } from './stubClient';
 export { buildSystemPrompt } from './prompt';
 export { severityForPhase } from './severity';
+export { classifyClip, MAX_CLASSIFY_IMAGES, type ClipClassification, type ClipMovement, type ClassifyClipOptions } from './classify';
 
 // claude-sonnet-5 rejects a non-default `temperature` with a 400 (see
 // CLAUDE.md § Stack facts) - determinism comes from the strict tool schema +

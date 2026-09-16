@@ -346,6 +346,23 @@ export function listSkills(): Promise<string[]> {
   return request('/v1/skills');
 }
 
+/** What movement the clip shows, decided from a few of its own frames.
+ *
+ * `skill` set means the app can analyse straight away. `skill` null means
+ * ASK - `choices` is what to offer, which for tennis is the two strokes the
+ * classifier deliberately does not choose between (coach/src/classify.ts).
+ * A failure here is never fatal: the caller asks instead. */
+export interface ClipClassification {
+  skill: string | null;
+  choices: string[];
+  movement: string;
+  confidence: 'high' | 'medium' | 'low';
+}
+
+export function classifyClip(images: string[]): Promise<ClipClassification> {
+  return request('/v1/clip-classification', { method: 'POST', body: JSON.stringify({ images }) });
+}
+
 export function getSkillContent(skill: string): Promise<SkillContent> {
   return request(`/v1/skills/${encodeURIComponent(skill)}/content`);
 }

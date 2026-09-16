@@ -89,13 +89,6 @@ async function expectOk(label: string, call: Promise<{ status: number; body: any
   return body;
 }
 
-/** Frame index to seconds from the frame's own timestamp: the landmark
- * array's index and the video's decode order are the same frames, and the
- * timestamp is what the phone seeks by (extractPhaseStills). */
-function secondsAt(frames: FrameLandmarks[], frameIndex: number): number {
-  return (frames[frameIndex]!.timestampMs ?? 0) / 1000;
-}
-
 async function renderAndUploadStills(
   video: string, frames: FrameLandmarks[], phases: Record<string, number>, side: string,
   uploadUrls: Record<string, string>, outDir: string,
@@ -106,7 +99,13 @@ async function renderAndUploadStills(
     if (frameIndex === undefined || !image) throw new Error(`no local landmarks for phase "${phase}" - the server minted a URL the app could not fill`);
     const outPath = path.join(outDir, `you-${phase}.jpg`);
     await renderAnnotatedFrame({
-      source: { kind: 'fromVideo', videoPath: video, timestampSeconds: secondsAt(frames, frameIndex) },
+      // By frame index, never by a time: the landmark array's index and the
+      // video's decode order are the same frames, so ffmpeg's select=eq(n,N)
+      // returns exactly the frame these landmarks were measured on. Seeking
+      // by a derived time is what drew the skeleton up to two frames off the
+      // athlete (see stillSeekMs in pipeline/src/renderable.ts for the
+      // phone's equivalent, which has no frame-exact seek available).
+      source: { kind: 'fromVideo', videoPath: video, frameIndex },
       imageLandmarks: image as Array<[number, number, number, number]>,
       side: side as 'left' | 'right',
       priorityJoint: null,

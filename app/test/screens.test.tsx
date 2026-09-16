@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   record: vi.fn(), stopRecording: vi.fn(),
   analyze: vi.fn(), getReferenceBand: vi.fn(), createAttempt: vi.fn(), submitExtraction: vi.fn(), stills: vi.fn(), upload: vi.fn(),
   savePendingStills: vi.fn(), renderPhaseOverlays: vi.fn(),
+  extract: vi.fn(), analyzeExtraction: vi.fn(), decideSkill: vi.fn(),
 }));
 vi.mock('react-native', async (original) => {
   const native = await original<typeof import('react-native')>();
@@ -34,9 +35,12 @@ vi.mock('expo-camera', async () => {
 });
 vi.mock('expo-image-picker', () => ({ requestMediaLibraryPermissionsAsync: mocks.requestLibrary, launchImageLibraryAsync: mocks.pick, VideoExportPreset: { H264_1280x720: 1 } }));
 vi.mock('expo-video', () => ({ useVideoPlayer: () => ({}), VideoView: ({ contentFit }: { contentFit: string }) => <div data-fit={contentFit}>Video preview</div> }));
-vi.mock('../lib/skillPreference', () => ({ readStoredSkill: () => null, resolveInitialSkill: () => 'basketball-free-throw', storeSkill: vi.fn() }));
+vi.mock('../lib/skillPreference', () => ({ readStoredSkill: () => null, resolveInitialSkill: () => 'basketball-free-throw', browsingSkill: () => 'basketball-free-throw', storeSkill: vi.fn() }));
 vi.mock('../lib/localVideoStorage', () => ({ persistRecordingLocally: (uri: string) => uri }));
-vi.mock('../lib/onDeviceExtraction', () => ({ analyzeOnDevice: mocks.analyze, extractPhaseStills: mocks.stills }));
+vi.mock('../lib/onDeviceExtraction', () => ({ analyzeOnDevice: mocks.analyze, extractOnDevice: mocks.extract, analyzeExtraction: mocks.analyzeExtraction, extractPhaseStills: mocks.stills }));
+// Detection is exercised on its own (lib/skillDetection.test.ts); these
+// screen tests only care that a decided skill flows through the capture flow.
+vi.mock('../lib/skillDetection', () => ({ AUTO_SKILL: 'auto', decideSkill: mocks.decideSkill }));
 vi.mock('../lib/upload', () => ({ uploadFile: mocks.upload }));
 vi.mock('../lib/overlayRender', () => ({ renderPhaseOverlays: mocks.renderPhaseOverlays }));
 // `resolvePass1Inputs` is pure and unit-tested in lib/pendingStills.test.ts. Here it
@@ -62,7 +66,9 @@ beforeEach(() => {
   mocks.getReferenceBand.mockResolvedValue({ metrics: {} });
   // `frames` has to hold a real entry at the phase's frame index: the screen reads
   // `frames[analysis.phases[phase]].image` to build the overlay plan's landmarks.
-  mocks.analyze.mockResolvedValue({ frames: [{ image: { nose: { x: 0.5, y: 0.2, visibility: 1 } } }], analysis: { valid: true, validity: { valid: true }, phases: { setup: 0 }, fps: 30, side: 'right' } });
+  mocks.extract.mockResolvedValue([{ image: { nose: { x: 0.5, y: 0.2, visibility: 1 } } }]);
+  mocks.decideSkill.mockResolvedValue({ skill: 'basketball-free-throw' });
+  mocks.analyzeExtraction.mockReturnValue({ valid: true, validity: { valid: true }, phases: { setup: 0 }, fps: 30, side: 'right' });
   mocks.createAttempt.mockResolvedValue({ attemptId: 'new-attempt' });
   mocks.submitExtraction.mockResolvedValue({ extractionId: 'new-extraction', stillUploadUrls: { setup: 'https://upload.example/frame' } });
   mocks.stills.mockResolvedValue({ setup: 'file:///frame.jpg' });
@@ -194,7 +200,10 @@ describe('capture flow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Library' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
     await waitFor(() => expect(mocks.push).toHaveBeenCalledWith({ pathname: '/session', params: { justSubmittedAttemptId: 'new-attempt', skill: 'basketball-free-throw' } }));
-    expect(mocks.analyze).toHaveBeenCalledWith('file:///attempt.mov', { metrics: {} }, {}, {}, expect.any(Function));
+    // Extraction first (no skill needed), then the skill, then the measuring.
+    expect(mocks.extract).toHaveBeenCalledWith('file:///attempt.mov', expect.any(Function));
+    expect(mocks.decideSkill).toHaveBeenCalledWith('file:///attempt.mov', expect.anything(), 'auto');
+    expect(mocks.analyzeExtraction).toHaveBeenCalledWith(expect.anything(), { metrics: {} }, {}, {});
     // The phone draws the skeleton itself and uploads a finished PNG (ADR 0018) -
     // the raw JPEG never leaves the device, and there is no submitAttempt call to
     // kick off a server-side render any more.
@@ -209,9 +218,9 @@ describe('capture flow', () => {
   it('keeps the same media surface through analysis and upload failure, and resumes - not restarts - on retry', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     let finishAnalysis!: (value: unknown) => void;
-    const analysisResult = await mocks.analyze();
-    mocks.analyze.mockClear(); // that call above is test setup, not part of the flow under test
-    mocks.analyze.mockImplementationOnce(() => new Promise((resolve) => { finishAnalysis = resolve; }));
+    const extracted = await mocks.extract();
+    mocks.extract.mockClear(); // that call above is test setup, not part of the flow under test
+    mocks.extract.mockImplementationOnce(() => new Promise((resolve) => { finishAnalysis = resolve; }));
     let failUpload!: (reason: Error) => void;
     mocks.upload.mockImplementationOnce(() => new Promise((_resolve, reject) => { failUpload = reject; }));
     render(<RecordScreen />);
@@ -227,7 +236,7 @@ describe('capture flow', () => {
     // navigating to Sessions while an upload is still in flight" test below
     // for what happens on the other side of that tap.
     expect(screen.getByRole('button', { name: 'Sessions' })).toBeTruthy();
-    await act(async () => finishAnalysis(analysisResult));
+    await act(async () => finishAnalysis(extracted));
     expect(await screen.findByText('Uploading… 0%')).toBeTruthy();
     expect(screen.getByTestId('camera-background')).toBe(surface);
     await act(async () => failUpload(new Error('offline')));
@@ -241,7 +250,7 @@ describe('capture flow', () => {
     // The real point of this test: a network failure after the slow step
     // completed must never cost that work again, and must never mint a
     // second attempt row for the same clip.
-    expect(mocks.analyze).toHaveBeenCalledTimes(1);
+    expect(mocks.extract).toHaveBeenCalledTimes(1);
     expect(mocks.createAttempt).toHaveBeenCalledTimes(1);
     expect(mocks.submitExtraction).toHaveBeenCalledTimes(1);
     log.mockRestore();
@@ -260,16 +269,16 @@ describe('capture flow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Library' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
     await waitFor(() => expect(mocks.push).toHaveBeenCalled());
-    expect(mocks.analyze).toHaveBeenCalledTimes(2);
-    expect(mocks.analyze).toHaveBeenLastCalledWith('file:///second-attempt.mov', expect.anything(), expect.anything(), expect.anything(), expect.any(Function));
+    expect(mocks.extract).toHaveBeenCalledTimes(2);
+    expect(mocks.extract).toHaveBeenLastCalledWith('file:///second-attempt.mov', expect.any(Function));
     expect(mocks.createAttempt).toHaveBeenCalledTimes(2);
     log.mockRestore();
   });
   it('keeps uploading after the screen loses focus - navigating to Sessions must not cancel it', async () => {
     let finishAnalysis!: (value: unknown) => void;
-    const analysisResult = await mocks.analyze();
-    mocks.analyze.mockClear();
-    mocks.analyze.mockImplementationOnce(() => new Promise((resolve) => { finishAnalysis = resolve; }));
+    const extracted = await mocks.extract();
+    mocks.extract.mockClear();
+    mocks.extract.mockImplementationOnce(() => new Promise((resolve) => { finishAnalysis = resolve; }));
     render(<RecordScreen />);
     fireEvent.click(screen.getByRole('button', { name: 'Library' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
@@ -284,7 +293,7 @@ describe('capture flow', () => {
     expect(mocks.push).toHaveBeenCalledWith({ pathname: '/session', params: { skill: 'basketball-free-throw' } });
     act(() => mocks.blur());
 
-    await act(async () => finishAnalysis(analysisResult));
+    await act(async () => finishAnalysis(extracted));
     await waitFor(() => expect(mocks.push).toHaveBeenCalledWith(
       expect.objectContaining({ pathname: '/session', params: expect.objectContaining({ justSubmittedAttemptId: 'new-attempt' }) }),
     ));
@@ -295,8 +304,8 @@ describe('capture flow', () => {
   it('fills a single analyzing bar from extraction progress instead of looping', async () => {
     let reportProgress!: (fraction: number) => void;
     let finishAnalysis!: (value: unknown) => void;
-    const analysisResult = await mocks.analyze();
-    mocks.analyze.mockImplementationOnce((_uri, _band, _laterality, _definition, onProgress) => {
+    const extracted = await mocks.extract();
+    mocks.extract.mockImplementationOnce((_uri, onProgress) => {
       reportProgress = onProgress;
       return new Promise((resolve) => { finishAnalysis = resolve; });
     });
@@ -315,32 +324,60 @@ describe('capture flow', () => {
     expect(screen.getByTestId('processing-progress-fill').style.width).toBe('42%');
 
     // The same single bar carries on into upload, starting from its own 0.
-    await act(async () => finishAnalysis(analysisResult));
+    await act(async () => finishAnalysis(extracted));
     await waitFor(() => expect(mocks.push).toHaveBeenCalled());
   });
   it('starts a second attempt\'s analyzing bar empty, not where the first one ended', async () => {
     const progressCallbacks: Array<(fraction: number) => void> = [];
-    const analysisResult = await mocks.analyze();
-    mocks.analyze.mockImplementation(async (_uri, _band, _laterality, _definition, onProgress) => {
+    const extracted = await mocks.extract();
+    mocks.extract.mockImplementation(async (_uri, onProgress) => {
       progressCallbacks.push(onProgress);
       onProgress(1);
-      return { ...analysisResult, analysis: { valid: false, validity: { valid: false, message: 'No shot found' } } };
+      return extracted;
     });
+    mocks.analyzeExtraction.mockReturnValueOnce({ valid: false, validity: { valid: false, message: 'No shot found' } });
     render(<RecordScreen />);
     fireEvent.click(screen.getByRole('button', { name: 'Library' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
     expect(await screen.findByRole('alert')).toBeTruthy();
 
+    // A genuinely new clip: the same one would resume from its cached
+    // frames (that is the point of the checkpoint) and never show the
+    // analyzing bar again.
     let finishAnalysis!: (value: unknown) => void;
-    mocks.analyze.mockImplementationOnce(() => new Promise((resolve) => { finishAnalysis = resolve; }));
-    fireEvent.click(screen.getByRole('button', { name: 'Upload & process' }));
+    mocks.extract.mockImplementationOnce(() => new Promise((resolve) => { finishAnalysis = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retake' }));
+    mocks.pick.mockResolvedValueOnce({ canceled: false, assets: [{ uri: 'file:///second-attempt.mov', duration: 4000 }] });
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
     expect(await screen.findByText('Analyzing your form… 0%')).toBeTruthy();
     expect(progressCallbacks).toHaveLength(1);
-    await act(async () => finishAnalysis(analysisResult));
+    await act(async () => finishAnalysis(extracted));
   });
+  // Nothing is analysed as a skill nobody chose: when detection cannot
+  // decide (a tennis clip, an unfamiliar movement, no network), the screen
+  // asks - and answering resumes from the frames already extracted rather
+  // than starting the slow step again.
+  it('asks which skill it is when detection cannot decide, then resumes without re-extracting', async () => {
+    mocks.decideSkill.mockResolvedValueOnce({ choices: ['tennis-forehand', 'tennis-backhand-one-handed'] });
+    render(<RecordScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
+
+    expect(await screen.findByText('Which one was that?')).toBeTruthy();
+    expect(mocks.createAttempt).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tennis Backhand One Handed' }));
+    await waitFor(() => expect(mocks.push).toHaveBeenCalled());
+    expect(mocks.createAttempt).toHaveBeenCalledWith('tennis-backhand-one-handed', 'mov');
+    expect(mocks.extract).toHaveBeenCalledTimes(1);
+    // Asked once for this clip, not again on the way through.
+    expect(mocks.decideSkill).toHaveBeenCalledTimes(1);
+  });
+
   it('returns to preview with an error when analysis fails', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    mocks.analyze.mockRejectedValueOnce(new Error('native extraction failed'));
+    mocks.extract.mockRejectedValueOnce(new Error('native extraction failed'));
     render(<RecordScreen />);
     fireEvent.click(screen.getByRole('button', { name: 'Library' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
@@ -355,7 +392,12 @@ describe('capture flow', () => {
   // than the skill retrying forever.
   it('tells the user to update the app when this build cannot analyze the skill', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    mocks.analyze.mockRejectedValueOnce(appUpdateRequiredError(['frameSignals["contact"].fn "wristHeightAboveHipsTorso"']));
+    // Thrown by `analyzeExtraction`, not by extraction: the skill is not
+    // known until detection has run, so the compatibility check moved to the
+    // measuring half (see assertSkillSupported in lib/onDeviceExtraction.ts).
+    mocks.analyzeExtraction.mockImplementationOnce(() => {
+      throw appUpdateRequiredError(['frameSignals["contact"].fn "wristHeightAboveHipsTorso"']);
+    });
     render(<RecordScreen />);
     fireEvent.click(screen.getByRole('button', { name: 'Library' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
