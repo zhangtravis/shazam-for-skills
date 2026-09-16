@@ -22,8 +22,12 @@ Plain language. If you use a term, use the real name of the thing.
   time with zero tolerance, ffmpeg returns the first frame AT OR AFTER it, so the midpoint is the
   only value both agree on), and the iOS extractor now records **real presentation timestamps**
   from `AVAssetReader` instead of a synthesised frame clock (`PoseExtractionHarness.swift`,
-  `preferredTimescale: 90_000`). Checked by eye on all 12 organic golf clips, both handednesses:
-  limbs land on limbs.
+  `preferredTimescale: 90_000`). Checked by eye on the 7
+  organic golf clips that have landmark fixtures, both handednesses: on the 6 that produce a
+  swing, the drawn joints sit on the grip, elbows and feet at every phase opened, `finish` at
+  frame 204 included. The 7th (IMG_9724) is a 1.03-second fragment and is refused as
+  `incomplete_motion`, which is the right answer, not a miss. That covers the node renderer;
+  the phone's half is the Swift change and cannot be verified without an EAS build.
 - **A clip is no longer silently measured as whatever skill the picker was left on.** A golf
   swing was being scored against basketball free-throw because free-throw is the default. The
   picker now defaults to **"Detect my sport"**: after extraction the app sends 4 evenly spaced
@@ -40,10 +44,12 @@ Plain language. If you use a term, use the real name of the thing.
   it all end at the same question with every available skill offered. Analysis resumes from the
   already-extracted frames, so answering costs no second extraction.
 
-**Verified:** pipeline 402, app 214, coach 73, api 66, workers 21, reference-bands 19,
-skill-registry 42, supabase-client 54; `tsc` clean in every package; `check-state` ok. The
-overlay fix was verified visually against rendered frames from all 12 golf clips, which is the
-only check that could have caught it - every test passed while it was broken.
+**Verified:** pipeline 431, app 217, coach 73, api 70, scripts 160 (live `rlsIsolation` excepted),
+workers 21, reference-bands 19, skill-registry 42, supabase-client 54; `tsc` clean in every package; `check-state` ok. The
+overlay fix was verified by LOOKING at rendered frames, which is the only check that could have
+caught it - every test passed while it was broken. Detection was verified against the DEPLOYED
+route on 33 organic clips: golf 12/12 (including IMG_9735, the left-handed clip in Richard's
+screenshots), tennis 10/10 as a family, free throw 11/11 - every one `confidence: high`.
 
 **Two things of yours I had to adapt, both merge-clean but semantically conflicting:**
 `scripts/replayAttempt.ts` rendered its stills with `{ timestampSeconds }`, which no longer
