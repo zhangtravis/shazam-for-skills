@@ -7,6 +7,48 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-16 — Richard (agent): the leftover cost items, closed and measured
+
+**What changed:**
+
+- **Landmarks already in the database were still full-precision** (68 of 92 MB). A new
+  `backfill-quantized-landmarks` (dry run by default) rounds them, re-deriving each row before and
+  after and REFUSING any row whose phases or side move - 85 rows written, 0 refused, which is also
+  the strongest evidence yet that 4 decimals changes nothing. With a `vacuum full`: **database
+  101 MB → 47 MB, `pose_extractions` 81 → 27 MB.** Roughly 2,000 attempts of headroom now.
+- **The landmark budget checks stored DECIMALS, not bytes.** A long clip stores more bytes without
+  storing more precision; only a write path skipping `quantizeLandmarks` stores more decimals.
+- **Supabase Auth's sign-in 429 is now retryable, and named.** The edge function mints anonymous
+  sessions server-side, so Auth's per-IP limit effectively applies to every install at once. The
+  app retries, then says "Too many sign-ins right now" instead of blaming the connection; the
+  hourly attempt quota keeps its own message and stays non-retryable (retrying it is pointless).
+- **`hostedAcceptance` deletes the two anonymous accounts it creates** (and their quota rows) via a
+  new `deleteUserAccount`; they were accumulating as monthly actives. Two leaked by an earlier
+  failed run were removed by hand. Acceptance is now 17/17.
+- **Stills encode at JPEG 0.8** in both rasterizers - measured 83 KB against 122 KB on a real
+  720x1280 frame with no visible difference (I compared them). Reference stills are re-rendered;
+  the phone's `OverlayRenderer.swift` half needs an EAS build. Stills are ~1.8 MB per attempt, the
+  biggest thing an attempt writes, so the usage report now prints it. Capping pixel size would
+  save more and is deliberately NOT done: the overlay plan's stroke widths are absolute pixels
+  shared with the node-canvas renderer, so both would have to scale together and it needs a device
+  to judge.
+- **`mintStillUploadUrls` no longer calls `ensureBucket`** - it listed every bucket on each submit
+  and let a request path create buckets. Ingest tooling owns bucket creation.
+
+**What this means for you:** Reload the app for the auth-error handling. **The deploy gate is
+blocking on tennis**: 16 of 39 reference extractions recompute a different `ready` than they
+store, all of them the 15 tennis clips ingested 2026-09-15 18:11 PDT, whose bands were rebuilt at
+18:24 - and the detector commit `b99f91f` predates that ingest by hours, so ingest and
+`analyzeReferenceClip` disagree about `ready` on those clips. Worth diagnosing before ingesting
+more; until then a deploy needs `--allow-reference-drift tennis-forehand,tennis-backhand-one-handed`
+(today's did; basketball and golf stayed gated at 0 drift). Then `reanalyze-references --apply`,
+`rebuild-band`, `render-frames` for both tennis skills.
+
+**Verified:** pipeline 398, app 206, scripts 153, supabase-client 54, api 60, workers 21, coach 68,
+skill-registry 42, reference-bands 19; `tsc` clean; `check-state` ok. `deploy-hosted --apply`
+shipped `a300935` after all gates: acceptance **17/17** (incl. the account cleanup and real Claude
+coaching), every usage budget OK, stale reference stills 0.
+
 ## 2026-09-15 — Richard (agent): deploy gates for reference drift and stale stills; tennis backhand stills fixed
 
 **What changed:**
@@ -688,67 +730,3 @@ again, build it on Richard's route instead.
 email path says a support human deletes data "using the requester's own session", but an
 anonymous user has no way to give anyone that session, so an email request cannot be carried
 out today. The in-app button is the real fix.
-
-## 2026-09-12 — Richard (agent): tennis-backhand-one-handed has a real reference band; both tennis skills' camera-angle metadata was backwards
-
-**What changed:** Continues directly from the entry below - a concurrent window had already
-landed `wristSpeed` (the measurement primitive) and left "author the skill JSON" as Phase 4.
-Finished that, plus two more things the real data surfaced.
-
-**1. `content/skills/tennis-backhand-one-handed.json`'s `contact` phase now uses `wristSpeed`**
-instead of `armExtension`, same `global_extremum_after` strategy. Filled in the file's
-`whyItMatters`/`instructions` placeholders. Also fixed a real bug in `global_extremum_after`
-itself while stress-testing this against `federer-courtlevel`'s real landmarks: it searched
-the RAW signal with no smoothing, unlike every walk-based strategy in the same file. Fine for
-`armExtension` (a spatial distance, already smooth) but wrong for a differenced velocity
-signal - a single-frame landmark-jitter spike in raw `wristSpeed` exceeded the genuine swing
-peak on that clip. Now smooths first (`pipeline/src/strategies.ts`); basketball/forehand are
-unaffected (smoothing an already-smooth signal doesn't move its argmax).
-
-**Honest limit, not swept under anything:** contact detection on real broadcast tennis is
-still not frame-perfect. Verified against the actual ball position in the source video for
-`federer-a` (ball at the wrist ~frame 30, gone by frame 35) - the shipped detector lands at
-frame 48, later than that. It is a large, verified improvement over the old signal (which
-landed AT/before `backswingTop`, i.e. still in the ready stance, on 2 of the 3 clips) - not a
-precise one. Tried several alternatives against all 4 real clips before accepting this:
-`elbowAngle`'s local minimum (looked clean on one clip, wrong on another - it's the top-of-
-backswing coil position, not contact, on some swings), `nearest_local_extremum_forward`
-instead of the global search (stops on early noise every time, even smoothed up to a 29-frame
-window). Further precision needs either ball-tracking or much more consistent reference
-footage (single camera style/pace) - more algorithm tuning against increasingly-diverse
-broadcast clips is a losing trade at this point. Real-clip regression tests in
-`pipeline/test/tennisBackhandSkill.test.ts`, fixtures committed.
-
-**`federer-courtlevel.mp4` moved to `reference-inbox/tennis-backhand-one-handed/needs-retrim/`**,
-not ingested. 13.5s and a full wrap-finish pose appears ~7s in - this is very likely a
-multi-shot rally clip, not one groundstroke, and phase detection cannot be expected to work on
-it regardless of signal choice (every skill's pipeline assumes one repetition per clip). See
-the README left in that folder.
-
-**2. Both tennis skills' `referenceView` was backwards, same mechanism as basketball's fix
-earlier this session.** Checked live `canonical_yaw_degrees` on every contributing clip:
-forehand is 4 coronal + 1 sagittal, backhand is 3/3 coronal - both declared `"sagittal"`.
-Broadcast tennis is filmed from behind the baseline, which is a coronal view (front/back
-plane), not side-on - every reference clip for both skills came from harvested broadcast
-footage. Fixed the declaration on both. This one needed more than a label fix: both skills'
-own `instructions[]` told a real user to film "side-on," the opposite of what the reference
-data actually is - rewrote both to say "film from behind or in front of the player, along the
-court's length" instead. Filed **#48** with the full evidence. Re-ran `rebuild-band` on both
-skills (no re-extraction needed, `npm run rebuild-band <skill>` re-derives from what's already
-in the database) - forehand's `mixedViewWarning` still fires (genuine 2-coronal/1-sagittal
-mix among its 3 confident-laterality clips) but no longer claims the declaration disagrees;
-backhand's is silent (its 3 clips agree).
-
-**What this means for you:** both tennis bands are real now (3 clips each, `confidence=low`
-by construction below ADR 0011's floor of 5 - same documented gap basketball has). If you're
-adding more backhand clips, keep filming them the way the current 3 were shot (broadcast-
-style, from behind/in front) or the band pools two camera angles for real, not just as a
-mislabel. `docs/PIPELINE.md` and `.claude/skills/adding-a-movement`'s Phase 0 doc (both the
-`.claude/` and `.agents/` copies) are updated: speed IS expressible now (`prevWorld`/
-`dtSeconds` on `MeasurementArgs`), with the caveat that a differenced signal needs real-clip
-verification a position signal doesn't, not something to reach for reflexively.
-
-**Verified:** `npm test --workspace pipeline` → 283 passed. `npm test --workspace
-skill-registry` → 39 passed. `npm run check-state --workspace scripts` → ok. Real production
-ingestion run for both skills (`ingest-references-ios` / `rebuild-band`), real
-`reference_bands` rows, not a local script's approximation.
