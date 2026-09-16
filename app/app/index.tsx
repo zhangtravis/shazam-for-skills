@@ -15,6 +15,7 @@ import { extensionOf } from '../lib/attemptPaths';
 import { MAX_ATTEMPT_DURATION_SECONDS, tooLongMessage } from '../lib/clipDuration';
 import { readStoredSkill, resolveInitialSkill, storeSkill } from '../lib/skillPreference';
 import { persistRecordingLocally } from '../lib/localVideoStorage';
+import { requestErrorMessage } from '../lib/processingError';
 import { analyzeOnDevice, extractPhaseStills } from '../lib/onDeviceExtraction';
 import { renderPhaseOverlays } from '../lib/overlayRender';
 import { resolvePass1Inputs, savePendingStills, type PendingPhase } from '../lib/pendingStills';
@@ -458,7 +459,7 @@ export default function RecordScreen() {
     } catch (err) {
       console.error(err);
       setStage('preview');
-      setErrorMessage(UPLOAD_ERROR);
+      setErrorMessage(requestErrorMessage(err, UPLOAD_ERROR));
     }
   }
 

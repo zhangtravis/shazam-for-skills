@@ -29,6 +29,7 @@ const ALLOWED_PROJECTIONS = new Set([
   "'id, landmarks'", // withLandmarks: the one deliberate landmarks read, behind the cache
   'select', // getImageLandmarksAtFrames: server-side JSON-path slices of single frames
   "'id, clip_id, key_frames'", // deleteAllDataForUser
+  "'id'", // a write confirming which row it touched
 ]);
 
 describe('pose_extractions egress guards', () => {

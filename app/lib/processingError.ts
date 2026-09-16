@@ -26,3 +26,21 @@ export function errorMessageFrom(error: unknown, status: ProcessingStatus | null
   }
   return null;
 }
+
+/**
+ * What to show when a request fails outright, rather than "check your
+ * connection" for everything.
+ *
+ * Two of these are rate limits and say so: the per-hour attempt quota
+ * (api/src/edgeHandler.ts) and Supabase Auth's sign-in limit, which the
+ * hosted API hits on behalf of every install because it mints anonymous
+ * sessions server-side. Telling someone to check their connection when the
+ * server asked them to wait is the kind of error message that makes people
+ * retry until the limit gets worse.
+ */
+export function requestErrorMessage(error: unknown, fallback: string): string {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  if (/\/v1\/auth\/\w+ -> 429/.test(message)) return 'Too many sign-ins right now. Wait a minute and try again.';
+  if (/ -> 429/.test(message)) return "You've hit the hourly attempt limit. Try again a bit later.";
+  return fallback;
+}

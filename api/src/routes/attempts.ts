@@ -40,7 +40,11 @@ const SUBMIT_EXTRACTION_BODY_LIMIT_BYTES = 16 * 1024 * 1024;
  * upload, and GET /v1/attempts signs by the extraction's own key_frames, so
  * a phase vocabulary invented here would break both ends at once. */
 async function mintStillUploadUrls(store: SupabaseStore, skill: string, extractionId: string, phases: Phases): Promise<Record<Phase, string>> {
-  await store.ensureBucket(RENDERED_FRAMES_BUCKET);
+  // No ensureBucket here: it listed every bucket on each submit and each
+  // still-upload-urls call, and it let a request path create buckets. The
+  // bucket is created by ingest/seed tooling (scripts/*.ts call ensureBucket)
+  // and exists in every deployed project; a missing one fails loudly on the
+  // signing call below rather than being conjured mid-request.
   const entries = await Promise.all(
     Object.keys(phases).map(
       async (phase) =>

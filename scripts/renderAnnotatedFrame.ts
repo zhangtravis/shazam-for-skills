@@ -14,6 +14,9 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+
+/** Shared with OverlayRenderer.swift (see the write call below). */
+export const STILL_JPEG_QUALITY = 0.8;
 import { createCanvas, loadImage } from 'canvas';
 import { buildOverlayPlan, type Side } from 'pipeline';
 
@@ -97,7 +100,11 @@ export async function renderAnnotatedFrame({
   // and supabase-client/src/paths.ts's `renderedFramePath` - both draw an
   // opaque flattened composite with no transparency to lose, so PNG's
   // lossless encoding bought nothing but bytes.
-  fs.writeFileSync(outPath, canvas.toBuffer('image/jpeg', { quality: 0.9 }));
+  // 0.8, not 0.9: measured on a real 720x1280 reference frame, 83 KB vs 122
+  // KB for output that is indistinguishable at the size a card renders. Keep
+  // in step with OverlayRenderer.swift's compression quality - the two
+  // rasterizers are meant to produce the same still.
+  fs.writeFileSync(outPath, canvas.toBuffer('image/jpeg', { quality: STILL_JPEG_QUALITY }));
   // force: true, not unlinkSync: scratch-file cleanup, not a correctness
   // step - a random UUID in stillPath's own name already makes a collision
   // structurally impossible, but there's no reason cleanup itself should be

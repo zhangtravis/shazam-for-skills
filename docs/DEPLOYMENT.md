@@ -124,6 +124,8 @@ reads, 562 MB of storage no request could reach, and a cron log on course for
 | Storage no request can reach | `npm run prune-storage --workspace scripts` (dry run by default) |
 | Reference stills left showing old frames after a re-analysis | renders stamp `user_metadata.frame`; `verify-reference-stills` (a deploy gate) and the usage report fail on a mismatch |
 | Unbounded `cron.job_run_details` | hourly `purge-cron-run-details` (migration `20260915120000`) |
+| Landmarks stored at full float precision by an older write path | `npm run backfill-quantized-landmarks --workspace scripts` (dry run by default; refuses any row whose analysis would move) |
+| Test accounts piling up as monthly actives | `hostedAcceptance.ts` deletes the two it creates |
 
 Check the budgets after any deploy and before sharing a build widely:
 
@@ -134,6 +136,17 @@ npm run usage-report --workspace scripts
 It is read-only, uses the linked project, and exits 1 when a budget (set at 70%
 of the free-plan quotas, plus zero unreachable storage) is exceeded. Egress is
 not visible from SQL: read Organization -> Usage in the dashboard.
+
+Two numbers it prints as context rather than budgets, because they are the next
+levers rather than regressions: landmark bytes per attempt, and **stills bytes
+per attempt** - the largest thing an attempt writes (about 1.8 MB across four
+phases, written twice). JPEG quality dropped from 0.9 to 0.8 on 2026-09-16 in
+both rasterizers (`renderAnnotatedFrame.ts`, `OverlayRenderer.swift`), measured
+at -32% with no visible difference; the phone half of that needs an EAS build to
+take effect. Capping the pixel size would save more and is NOT done: the
+overlay plan's stroke widths are absolute pixels shared with the node-canvas
+reference renderer, so both rasterizers would have to scale together and the
+result needs a device to judge.
 
 **Pruning.** Never delete Storage objects with hand-written SQL rules. On
 2026-09-15 one compared still folder names to extraction ids, did not know about

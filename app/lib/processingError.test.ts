@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { errorMessageFrom } from './processingError';
+import { errorMessageFrom, requestErrorMessage } from './processingError';
 
 describe('errorMessageFrom', () => {
   it('prefers the specific message from a ValidityResult (invalid status)', () => {
@@ -33,5 +33,21 @@ describe('errorMessageFrom', () => {
 
   it('falls back to null for an object with no message field', () => {
     expect(errorMessageFrom({ foo: 'bar' }, 'invalid')).toBeNull();
+  });
+});
+
+describe('requestErrorMessage', () => {
+  it('names the sign-in rate limit, which is shared across installs', () => {
+    const message = requestErrorMessage(new Error('POST /v1/auth/anonymous -> 429: {"error":"rate limit"}'), 'fallback');
+    expect(message).toBe('Too many sign-ins right now. Wait a minute and try again.');
+  });
+
+  it('names the hourly attempt quota separately', () => {
+    expect(requestErrorMessage(new Error('POST /v1/attempts -> 429: limit'), 'fallback')).toBe("You've hit the hourly attempt limit. Try again a bit later.");
+  });
+
+  it('falls back for anything else, including a dropped connection', () => {
+    expect(requestErrorMessage(new Error('Network request failed'), 'fallback')).toBe('fallback');
+    expect(requestErrorMessage(new Error('POST /v1/attempts -> 500: boom'), 'fallback')).toBe('fallback');
   });
 });

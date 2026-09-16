@@ -266,7 +266,9 @@ describe('POST /v1/attempts/:id/submit-extraction', () => {
     const res = await app.inject({ method: 'POST', url: '/v1/attempts/clip-1/submit-extraction', payload: landmarksBody });
 
     expect(res.statusCode).toBe(200);
-    expect(store.ensureBucket).toHaveBeenCalledWith('rendered-frames');
+    // Never from a request path: it listed every bucket on each call and let
+    // a request create one. Ingest tooling owns bucket creation.
+    expect(store.ensureBucket).not.toHaveBeenCalled();
     const { stillUploadUrls } = res.json();
     expect(Object.keys(stillUploadUrls).sort()).toEqual(['dip', 'followThrough', 'release', 'setup']);
     expect(store.createSignedUploadUrl).toHaveBeenCalledWith('rendered-frames', 'basketball-free-throw/extraction-1/setup.jpg', { upsert: true });

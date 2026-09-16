@@ -141,6 +141,23 @@ export class SupabaseStore {
     return data.user?.id ?? null;
   }
 
+  /**
+   * Removes an anonymous identity entirely: its quota rows (no foreign key
+   * puts them there) and the auth user itself. Its DATA is a separate
+   * operation - `deleteAllDataForUser` - because deleting someone's attempts
+   * and retiring the identity that owns them are different requests.
+   *
+   * Used by `scripts/hostedAcceptance.ts` to clean up after itself: it signs
+   * in twice against the live project on every run, and those accounts would
+   * otherwise accumulate forever as monthly-active users.
+   */
+  async deleteUserAccount(userId: string): Promise<void> {
+    const { error: quotaError } = await this.client.from('api_quota_windows').delete().eq('user_id', userId);
+    if (quotaError) throw new Error(`deleteUserAccount(${userId}): quota rows: ${quotaError.message}`);
+    const { error } = await this.client.auth.admin.deleteUser(userId);
+    if (error) throw new Error(`deleteUserAccount(${userId}): ${error.message}`);
+  }
+
   async consumeApiQuota(userId: string, action: 'attempt' | 'submit'): Promise<boolean> {
     const { data, error } = await this.client.rpc('consume_api_quota', { owner_id: userId, quota_action: action });
     if (error) throw new Error(`consumeApiQuota: ${error.message}`);
@@ -485,6 +502,26 @@ export class SupabaseStore {
       .single();
     if (error) throw new Error(`updatePoseExtractionAnalysis(${id}): ${error.message}`);
     return data as unknown as PoseExtractionSummary;
+  }
+
+  /**
+   * Rewrites ONE extraction's landmarks, for the single purpose of rounding
+   * them to `LANDMARK_DECIMALS` (scripts/backfillQuantizedLandmarks.ts).
+   *
+   * Landmarks are otherwise immutable - that is what lets an extraction id be
+   * a permanent cache key (`LandmarksCache`) and what makes a stored row
+   * comparable with a re-derivation. Rounding is the one rewrite that
+   * preserves the measurement: it drops digits MediaPipe never measured (it
+   * computes in 32-bit floats), and it is proven not to move any phase, side
+   * or validity verdict on real clips (pipeline/test/quantize.test.ts). The
+   * backfill checks that again per row before writing, and refuses the row if
+   * anything moved. Do not use this for anything else.
+   */
+  async quantizeStoredLandmarks(id: string, landmarks: FrameLandmarks[]): Promise<void> {
+    const quantized = quantizeLandmarks(landmarks);
+    const { error } = await this.client.from('pose_extractions').update({ landmarks: quantized }).eq('id', id).select('id').single();
+    if (error) throw new Error(`quantizeStoredLandmarks(${id}): ${error.message}`);
+    this.config.landmarksCache?.set(id, quantized);
   }
 
   async getPoseExtractionById(id: string): Promise<PoseExtractionRow | null> {

@@ -71,7 +71,13 @@ enum OverlayRenderer {
     format.opaque = true
 
     let renderer = UIGraphicsImageRenderer(size: pixelSize, format: format)
-    let jpeg = renderer.jpegData(withCompressionQuality: 0.9) { context in
+    // 0.8 matches scripts/renderAnnotatedFrame.ts's STILL_JPEG_QUALITY - the
+    // two rasterizers draw the same still and must encode it the same way.
+    // Measured on a real 720x1280 frame: 83 KB against 122 KB at 0.9, with no
+    // visible difference at the size a results card renders. Attempt stills
+    // are the largest thing this app writes to Storage (~1.4 MB per attempt
+    // across four phases, written twice).
+    let jpeg = renderer.jpegData(withCompressionQuality: 0.8) { context in
       image.draw(in: CGRect(origin: .zero, size: pixelSize))
       let cg = context.cgContext
       cg.setLineCap(.butt)

@@ -124,7 +124,13 @@ async function fetchSession(baseUrl: string, path: string, body: object): Promis
     });
     if (!response.ok) {
       const responseBody = await response.text().catch(() => '');
-      throw new RequestFailure(`POST ${path} -> ${response.status}: ${responseBody}`, response.status >= 500);
+      // 429 here is Supabase Auth's sign-in rate limit, not our per-hour
+      // attempt quota (that one comes back from a different route and must
+      // NOT be retried): anonymous sessions are minted by the edge function,
+      // so every install shares its address as far as that limit is
+      // concerned. Retrying rides out a short window; a long one still
+      // surfaces, and the app says what happened (app/lib/processingError.ts).
+      throw new RequestFailure(`POST ${path} -> ${response.status}: ${responseBody}`, response.status >= 500 || response.status === 429);
     }
     const value = await response.json() as { access_token?: string; refresh_token?: string; expires_at?: number };
     return {

@@ -31,6 +31,7 @@
     "build-edge": "node --import tsx buildEdgeFunctions.ts",
     "usage-report": "node --import tsx supabaseUsage.ts",
     "prune-storage": "node --import tsx pruneStorage.ts",
+    "backfill-quantized-landmarks": "node --import tsx backfillQuantizedLandmarks.ts",
     "deploy-hosted": "node --import tsx deployHosted.ts",
     "hosted-acceptance": "node --import tsx hostedAcceptance.ts"
   },

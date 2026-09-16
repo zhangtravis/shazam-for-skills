@@ -26,7 +26,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
 import type { FrameLandmarks } from 'pipeline';
+import { SupabaseStore } from 'supabase-client';
 
 /** A denial is any of these: which one depends on whether the route checks the
  * token or the row first, and both are correct isolation. A 200 is a leak. */
@@ -291,6 +293,27 @@ async function run(baseUrl: string, checks: Check[]): Promise<void> {
     denied(afterDelete.status),
     `GET /v1/attempts/:id -> ${afterDelete.status}`,
   ));
+
+  // This run signed in twice against the live project. Left behind, those
+  // accounts pile up as monthly-active users forever - a test that mutates
+  // production cleans up after itself. Service-role, so it needs
+  // scripts/.env; a missing key fails this check and nothing else.
+  checks.push(await deleteTestAccounts([owner, intruder]));
+}
+
+async function deleteTestAccounts(sessions: SessionTokens[]): Promise<Check> {
+  try {
+    // By path, not cwd: this script is also run from the repository root and
+    // from a deploy worktree, and the service key lives in scripts/.env.
+    dotenv.config({ path: path.join(path.dirname(fileURLToPath(import.meta.url)), '.env') });
+    const store = new SupabaseStore('service');
+    const ids = await Promise.all(sessions.map((session) => store.verifyAccessToken(session.access_token)));
+    const deletable = ids.filter((id): id is string => !!id);
+    await Promise.all(deletable.map((id) => store.deleteUserAccount(id)));
+    return check('the two test accounts are deleted, not left as monthly actives', deletable.length === sessions.length, `${deletable.length}/${sessions.length} deleted`);
+  } catch (error) {
+    return check('the two test accounts are deleted, not left as monthly actives', false, error instanceof Error ? error.message : String(error));
+  }
 }
 
 async function main(): Promise<void> {

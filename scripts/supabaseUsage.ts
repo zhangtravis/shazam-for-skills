@@ -14,6 +14,7 @@
 // `supabase db query --linked` (the Management API), so no database password
 // is needed - the same access scripts/hostingMigrations.ts uses.
 import path from 'node:path';
+import { LANDMARK_DECIMALS } from 'pipeline';
 import { fileURLToPath } from 'node:url';
 import { deadObjects, loadStorageInventory, queryLinked, staleReferenceStills } from './storageInventory';
 
@@ -35,9 +36,10 @@ export const BUDGETS = {
   attemptVideoBytes: 100 * MB,
   /** purge-cron-run-details keeps one day; the 10s wake-up writes 8,640/day. */
   cronRunDetailRows: 20_000,
-  /** Quantized landmarks (pipeline/src/quantize.ts) store at ~250 KB for a
-   * typical attempt; raw float noise stored at ~790 KB. */
-  recentAttemptLandmarkBytes: 400 * 1024,
+  /** Stored landmarks must carry no more precision than pipeline rounds to;
+   * more means a write path skipped `quantizeLandmarks`, and the row stores
+   * ~3x bigger. Byte size alone cannot tell that apart from a longer clip. */
+  landmarkDecimals: LANDMARK_DECIMALS,
 } as const;
 
 export interface UsageSnapshot {
@@ -54,9 +56,14 @@ export interface UsageSnapshot {
   queueArchiveRows: number;
   authUsers: number;
   authUsersWithoutAttempts: number;
-  /** Average stored landmark size of the newest attempts (up to
-   * RECENT_ATTEMPTS); null when there are none. */
+  /** Average stored landmark size of the newest attempts (context only). */
   recentAttemptLandmarkBytes: number | null;
+  /** Average bytes of rendered stills per recent attempt (context only): the
+   * largest thing an attempt writes to Storage, and the next lever if storage
+   * grows (a lower JPEG quality shipped 2026-09-16 needs an EAS build). */
+  recentAttemptStillBytes: number | null;
+  /** Most decimal places any of those rows stores; null when there are none. */
+  recentAttemptLandmarkDecimals: number | null;
   recentAttempts: number;
 }
 
@@ -83,12 +90,12 @@ export function evaluateUsage(snapshot: UsageSnapshot, budgets: typeof BUDGETS =
     { check: 'attempt videos in storage', value: mb(snapshot.attemptVideoBytes), budget: mb(budgets.attemptVideoBytes), ok: snapshot.attemptVideoBytes <= budgets.attemptVideoBytes },
     { check: 'cron run log rows', value: String(snapshot.cronRunDetailRows), budget: String(budgets.cronRunDetailRows), ok: snapshot.cronRunDetailRows <= budgets.cronRunDetailRows },
   ];
-  if (snapshot.recentAttemptLandmarkBytes !== null) {
+  if (snapshot.recentAttemptLandmarkDecimals !== null) {
     findings.push({
-      check: `landmarks per attempt (newest ${snapshot.recentAttempts})`,
-      value: kb(snapshot.recentAttemptLandmarkBytes),
-      budget: kb(budgets.recentAttemptLandmarkBytes),
-      ok: snapshot.recentAttemptLandmarkBytes <= budgets.recentAttemptLandmarkBytes,
+      check: `landmark decimals stored (newest ${snapshot.recentAttempts})`,
+      value: String(snapshot.recentAttemptLandmarkDecimals),
+      budget: String(budgets.landmarkDecimals),
+      ok: snapshot.recentAttemptLandmarkDecimals <= budgets.landmarkDecimals,
     });
   }
   return findings;
@@ -96,7 +103,13 @@ export function evaluateUsage(snapshot: UsageSnapshot, budgets: typeof BUDGETS =
 
 const USAGE_SQL = `
 with recent as (
-  select pg_column_size(e.landmarks) size from public.pose_extractions e join public.video_clips c on c.id = e.clip_id
+  select pg_column_size(e.landmarks) size,
+    -- Frame 0 is enough: quantization applies to a whole array at once.
+    (select max(length(split_part(coordinate.value::text, '.', 2)))
+       from jsonb_array_elements(e.landmarks->0->'image') as point, jsonb_array_elements(point.value) as coordinate) decimals
+    ,(select coalesce(sum((o.metadata->>'size')::bigint), 0) from storage.objects o
+      where o.bucket_id = 'rendered-frames' and o.name like '%/' || e.id::text || '/%') still_bytes
+  from public.pose_extractions e join public.video_clips c on c.id = e.clip_id
   where c.role = 'attempt' order by e.created_at desc limit ${RECENT_ATTEMPTS}
 )
 select json_build_object(
@@ -110,6 +123,8 @@ select json_build_object(
   'authUsers', (select count(*) from auth.users),
   'authUsersWithoutAttempts', (select count(*) from auth.users u where not exists (select 1 from public.video_clips c where c.user_id = u.id)),
   'recentAttemptLandmarkBytes', (select avg(size)::bigint from recent),
+  'recentAttemptLandmarkDecimals', (select max(decimals) from recent),
+  'recentAttemptStillBytes', (select avg(still_bytes)::bigint from recent where still_bytes > 0),
   'recentAttempts', (select count(*) from recent)
 ) as usage`;
 
@@ -140,7 +155,9 @@ async function main(): Promise<void> {
   for (const [bucket, { objects, bytes }] of Object.entries(snapshot.storageByBucket)) {
     console.log(`  bucket ${bucket}: ${objects} objects, ${mb(Number(bytes))}`);
   }
-  console.log(`  pose_extractions: ${mb(snapshot.poseExtractionsBytes)} of ${mb(snapshot.databaseBytes)} database`);
+  console.log(`  pose_extractions: ${mb(snapshot.poseExtractionsBytes)} of ${mb(snapshot.databaseBytes)} database`
+    + (snapshot.recentAttemptLandmarkBytes === null ? '' : `; newest ${snapshot.recentAttempts} attempts average ${kb(snapshot.recentAttemptLandmarkBytes)} of landmarks`)
+    + (snapshot.recentAttemptStillBytes === null ? '' : ` and ${kb(snapshot.recentAttemptStillBytes)} of stills`));
   console.log(`  auth users: ${snapshot.authUsers} (${snapshot.authUsersWithoutAttempts} with no attempts); evaluate_jobs archive: ${snapshot.queueArchiveRows} rows`);
   console.log('  egress is not visible from SQL - check Organization -> Usage in the dashboard.');
 
