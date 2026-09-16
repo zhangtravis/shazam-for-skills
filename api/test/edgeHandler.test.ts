@@ -15,6 +15,7 @@ function setup(overrides: Partial<EdgeHandlerDependencies> = {}) {
       server.get('/v1/attempts', async req => ({ userId, query: req.query }));
       server.post('/v1/attempts', async req => req.body);
       server.post('/v1/attempts/id/submit-extraction', async () => ({ status: 'analyzing' }));
+      server.post('/v1/clip-classification', async () => ({ skill: 'golf-iron-swing' }));
       server.get('/v1/broken', async () => { throw new Error('secret database address'); });
       return server;
     }), wakeWorker: vi.fn().mockResolvedValue(undefined), waitUntil: vi.fn(), ...overrides };
@@ -47,6 +48,16 @@ describe('hosted API boundary', () => {
     expect(auth.consumeApiQuota).toHaveBeenCalledWith('user-one', 'attempt');
     auth.consumeApiQuota.mockResolvedValue(false);
     expect((await request('/v1/attempts', init)).status).toBe(429);
+  });
+  // Detection stores nothing, so nothing else caps it - without this an
+  // account could spend Claude calls in a loop by re-picking a clip.
+  it('meters clip classification, the one route that spends a model call with no row to show for it', async () => {
+    const { request, auth } = setup();
+    const init = { method: 'POST', body: JSON.stringify({ images: ['x'] }), headers: { 'content-type': 'application/json' } };
+    expect((await request('/v1/clip-classification', init)).status).toBe(200);
+    expect(auth.consumeApiQuota).toHaveBeenCalledWith('user-one', 'classify');
+    auth.consumeApiQuota.mockResolvedValue(false);
+    expect((await request('/v1/clip-classification', init)).status).toBe(429);
   });
   it('rejects a streamed oversized request even without a content length', async () => {
     const { request, deps } = setup();

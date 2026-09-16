@@ -55,6 +55,15 @@ so checking only before extraction would have skipped it exactly there. `analyze
 checks first, so your "fails in a second, not minutes" property is unchanged for callers that
 know the skill up front.
 
+**One thing is committed but NOT applied, and the order matters.** The classification route
+spends a Claude call without writing a row, so no existing quota touches it - an account could
+loop it. `supabase/migrations/20260916120000_classify_quota.sql` adds a `classify` action
+(40/hour, alongside attempt's 20 and submit's 60) and `edgeHandler` now charges it. Applying
+migrations was refused by this session's permission classifier, so it is still unapplied:
+`npx tsx scripts/hostingMigrations.ts --apply` FIRST, then `npm run deploy-hosted -- --apply`.
+Deploying the mapping against a database that does not know the action turns every detection
+into a 500. Until then the deployed route (`0738cc9`) is authenticated but unmetered.
+
 **What this means for you:** Two things need a rebuild, not a reload: the real-PTS extraction is
 **Swift, so it needs an EAS build** - without one the phone still mis-seeks stills. The skill
 detection is JS plus a deployed route, so a reload is enough once the API is deployed.

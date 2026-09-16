@@ -158,7 +158,11 @@ export class SupabaseStore {
     if (error) throw new Error(`deleteUserAccount(${userId}): ${error.message}`);
   }
 
-  async consumeApiQuota(userId: string, action: 'attempt' | 'submit'): Promise<boolean> {
+  /** The action names are the ones `consume_api_quota` knows: anything else
+   * raises "Invalid quota input" rather than passing unmetered, so adding one
+   * here means adding it to a migration too (20260916120000 added
+   * 'classify'). */
+  async consumeApiQuota(userId: string, action: 'attempt' | 'submit' | 'classify'): Promise<boolean> {
     const { data, error } = await this.client.rpc('consume_api_quota', { owner_id: userId, quota_action: action });
     if (error) throw new Error(`consumeApiQuota: ${error.message}`);
     return data === true;

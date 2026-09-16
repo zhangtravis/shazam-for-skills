@@ -69,8 +69,11 @@ async function authorize(request: Request, path: string, deps: EdgeHandlerDepend
   if (!match) throw new RequestError(401, 'Authentication required');
   const userId = await deps.auth.verifyAccessToken(match[1]);
   if (!userId) throw new RequestError(401, 'Session expired or invalid');
+  // Classification is metered like a write even though it stores nothing:
+  // it is the one route that spends a Claude call before any row exists.
   const action = request.method !== 'POST' ? null : path === '/v1/attempts' ? 'attempt'
-    : /^\/v1\/attempts\/[^/]+\/submit-extraction$/.test(path) ? 'submit' : null;
+    : /^\/v1\/attempts\/[^/]+\/submit-extraction$/.test(path) ? 'submit'
+    : path === '/v1/clip-classification' ? 'classify' : null;
   if (action && !await deps.auth.consumeApiQuota(userId, action)) {
     throw new RequestError(429, 'Attempt limit reached; try again later');
   }
