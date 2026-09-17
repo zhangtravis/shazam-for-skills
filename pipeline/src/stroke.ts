@@ -16,12 +16,17 @@
  *   the two strokes do not share one. Measured on the frames with the ball
  *   on the strings (2026-09-14):
  *   - Forehand: rising out of the bottom of the forward swing, the wrist
- *     passes 0.4 torso lengths above the hip centre - the waist-height
- *     contact point coaches teach. At the ball it sat 0.36-0.57 on five
- *     clips (four players, real time and slow motion); the crossing lands
- *     within 6 frames on four of them and 13 frames early on the 10x
- *     slow-motion Federer clip. Its position along the shoulder line is NOT
- *     shared: ~0 for Nadal and Dimitrov, ~1 for Federer.
+ *     passes 0.35 of the way up that swing's OWN rise - roughly the
+ *     waist-height contact point coaches teach, but measured against the
+ *     swing rather than in absolute torso lengths. An absolute level was
+ *     tried first and is wrong: at the ball the height sat 0.36-0.84 torso
+ *     lengths across eight clips (six players, real time and slow motion),
+ *     and 0.4 fired six frames early on a flat-path swing whose wrist
+ *     plateaus at 0.36-0.47 for the twelve frames before contact. As a
+ *     share of each swing's rise the same moment sits at 0.22-0.50, mean
+ *     0.33, and 0.35 lands every one of the eight within 3 frames of the
+ *     ball. Its position along the shoulder line is NOT shared either: ~0
+ *     for Nadal and Dimitrov, ~1 for Federer.
  *   - One-handed backhand: the wrist passes 1.0 shoulder widths along the
  *     shoulder line toward the racket side - arm extended out from the
  *     front shoulder - at 0.95-1.18 on all three clips with a visible ball,
@@ -31,13 +36,16 @@
  *   through or the recovery), and the speed maximum inside the forward
  *   swing (right at 30fps, 10 frames early on both slow-motion clips - the
  *   wrist decelerates as the racket whips through).
- * - The FORWARD SWING is the rise of the wrist through that height: from
- *   the lowest point before it to the highest point after it, each found by
- *   a value-based walk (`EXTREMUM_TOLERANCE`, in torso lengths, so slow
- *   motion and real time share it). A clip can pass the height more than
- *   once - a racket raised in the takeback, a second stroke, the recovery -
- *   so every crossing is scored and the biggest, fastest rise that also
- *   moves the wrist across the body in the stroke's own direction wins.
+ * - The FORWARD SWING is a rise of the wrist: from a low point to the high
+ *   point above it, each found by a value-based walk (`EXTREMUM_TOLERANCE`,
+ *   in torso lengths, so slow motion and real time share it). Every distinct
+ *   rise in the clip is a candidate - a racket raised in the takeback, a
+ *   second stroke, the recovery - and the biggest, fastest one that also
+ *   moves the wrist across the body in the stroke's own direction wins;
+ *   contact is placed inside the winner. Candidates are enumerated WITHOUT
+ *   the contact cue on purpose: while the cue also generated them, an
+ *   absolute level had to stay loose enough to fire on every real stroke,
+ *   and then fired early on the ones whose wrist dawdles through it.
  *   None qualifying means the clip holds no stroke (dimitrov-rep1 is only a
  *   takeback; federer-backview opens after contact).
  * - BACKSWING TOP is where the racket wrist was furthest back along the
@@ -110,10 +118,29 @@ const CUT_ISOLATION_RATIO = 3;
 
 /** The posture that marks contact: `signal` ("height", torso lengths above
  * the hips, or "along", shoulder widths along the shoulder line in the
- * stroke's forward direction) rising through `at`. */
+ * stroke's forward direction) rising through a level, declared EITHER
+ * absolutely (`at`, in the signal's own units) or as `atFraction` of the
+ * cue's own range across this forward swing. Exactly one of the two.
+ *
+ * Which one a stroke needs is a property of the stroke, not a preference:
+ * - The one-handed backhand's cue is `along`, and reads 0.95-1.18 shoulder
+ *   widths at the ball on all three clips with a visible ball. An absolute
+ *   level fits that.
+ * - The forehand's cue is `height`, and the ball sits at 0.36-0.84 torso
+ *   lengths above the hips across eight clips - a 2.3x spread no absolute
+ *   level can cover. Measured against the ball frame (2026-09-16), 0.4
+ *   landed six frames early on a flat-path swing whose wrist plateaus
+ *   between 0.36 and 0.47 for the twelve frames before contact, and four
+ *   frames early on a clip whose wrist bumps to 0.61 and settles back to
+ *   0.46 by the ball. As a fraction of each swing's own rise, contact sits
+ *   at 0.22-0.50 (mean 0.33), and 0.35 puts all eight clips within three
+ *   frames of the ball - the same amplitude-relative treatment `ready`
+ *   already gets, and for the same reason: players of different heights,
+ *   swing shapes and camera distances do not share an absolute number. */
 export interface StrokeContact {
   signal: 'height' | 'along';
-  at: number;
+  at?: number;
+  atFraction?: number;
 }
 
 /** Which way the racket wrist travels along the shoulder line (measured
@@ -182,6 +209,24 @@ function uncutRuns(samples: StrokeSamples): [number, number][] {
 
 type ScoredStroke = StrokeEvents & { score: number };
 
+/** Where the cue rises through its contact level inside one forward swing
+ * (`low`..`high`, positions into the run's kept samples), or null if it never
+ * does - a rise of the wrist that is not this stroke. */
+function contactWithin(cue: number[], low: number, high: number, contactCue: StrokeContact): number | null {
+  const { at, atFraction } = contactCue;
+  if ((at === undefined) === (atFraction === undefined)) {
+    throw new Error(`detectStroke: contact needs exactly one of "at" or "atFraction", got ${JSON.stringify(contactCue)}`);
+  }
+  let level = at;
+  if (level === undefined) {
+    const window = cue.slice(low, high + 1);
+    const lowest = Math.min(...window);
+    level = lowest + atFraction! * (Math.max(...window) - lowest);
+  }
+  for (let k = low + 1; k <= high; k++) if (cue[k - 1]! < level && cue[k]! >= level) return k;
+  return null;
+}
+
 export function detectStroke(samples: StrokeSamples, direction: StrokeDirection, contactCue: StrokeContact): StrokeEvents {
   const n = samples.height.length;
   if (n < 3) throw new Error(`detectStroke: need at least 3 detected frames, got ${n}`);
@@ -217,14 +262,28 @@ function strokesInRun(samples: StrokeSamples, direction: StrokeDirection, contac
 
   const candidates: { contact: number; low: number; high: number; score: number }[] = [];
   const cue = contactCue.signal === 'height' ? h : along;
-  for (let k = 1; k < m; k++) {
-    if (!(cue[k - 1]! < contactCue.at && cue[k]! >= contactCue.at)) continue;
+  // Every rise of the wrist that could be a forward swing, enumerated WITHOUT
+  // the contact cue: walking out from any sample inside one rise lands on that
+  // rise's own bottom and top, so the distinct (bottom, top) pairs are the
+  // distinct rises. The cue used to do double duty - generate the candidates
+  // AND place contact inside them - which is why an absolute level had to be
+  // loose enough to fire on every real stroke, and then fired early on the
+  // ones whose wrist dawdles through it.
+  const seen = new Set<string>();
+  for (let k = 0; k < m; k++) {
     const low = walkToExtremum(h, k, -1, false, EXTREMUM_TOLERANCE);
     const high = walkToExtremum(h, k, 1, true, EXTREMUM_TOLERANCE);
+    if (high <= low) continue;
+    const key = `${low}|${high}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     const rise = h[high]! - h[low]!;
-    const acrossBody = Math.max(...along.slice(k, high + 1)) - Math.min(...along.slice(low, k + 1));
-    if (rise < MIN_RISE || acrossBody < MIN_ACROSS_BODY) continue;
-    candidates.push({ contact: k, low, high, score: rise * Math.max(...speed.slice(low, high + 1)) });
+    if (rise < MIN_RISE) continue;
+    const contact = contactWithin(cue, low, high, contactCue);
+    if (contact === null) continue;
+    const acrossBody = Math.max(...along.slice(contact, high + 1)) - Math.min(...along.slice(low, contact + 1));
+    if (acrossBody < MIN_ACROSS_BODY) continue;
+    candidates.push({ contact, low, high, score: rise * Math.max(...speed.slice(low, high + 1)) });
   }
 
   const eventsFor = ({ contact, low, high, score }: { contact: number; low: number; high: number; score: number }): ScoredStroke => {

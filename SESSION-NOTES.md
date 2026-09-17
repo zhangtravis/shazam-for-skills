@@ -7,6 +7,80 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-17 — Travis (agent): the forehand contact frame was not the ball
+
+**The report:** "the contact phase of the tennis forehand is slightly off, it doesn't happen when
+the player racket hits the ball."
+
+**What was wrong:** `contact` was the first frame where the racket wrist rose through a *fixed*
+height — 0.4 torso lengths above the hip centre, declared as `contactAt` in
+`content/skills/tennis-forehand.json`. Pose cannot see the ball, so a posture is the only thing
+available, but that particular height is not the same posture on every player. Reading the ball
+off the video on all eight forehand clips that have a hand-read impact frame (four already in the
+tests, four I read this session off `scripts/downloads/`), the wrist sits anywhere from **0.36 to
+0.84** torso lengths above the hips at the moment the ball is on the strings. Where a player's
+wrist climbs through 0.4 slowly or noisily, the crossing fires well before the racket gets there:
+
+- `nadal` swings on a flat path — the wrist stays between 0.36 and 0.47 for the twelve frames
+  *before* the ball (173–184) — so the crossing landed at 178, **six frames early**.
+- `forehand-90f633f4a3`: contact at 156, ball on the strings at 162, **six frames early**.
+- `forehand-930a917375`: the wrist bumps to 0.61 at frame 204 and settles back to 0.46 by the ball
+  at 208, so the crossing fired **four frames early**.
+
+The suite passed the whole time because `nadal`'s assertion allowed ±6 frames.
+
+**The fix:** the level is now declared as `contactAtFraction` — a share (0.35) of the cue's own
+range across that swing's rise, exactly the amplitude-relative treatment `ready` already got for
+the same reason. Two supporting changes: candidate forward swings are now enumerated from the
+wrist's rises (`EXTREMUM_TOLERANCE` walks, deduped by their bottom/top pair) rather than from
+crossings of the cue, so the cue no longer does double duty — it was having to stay loose enough
+to fire on every real stroke, which is what made it fire early — and `strategies.ts` now requires
+exactly one of `contactAt` or `contactAtFraction`, throwing if a skill declares both or neither.
+
+The one-handed backhand deliberately keeps its absolute `contactAt`: its cue is the wrist's
+position along the shoulder line, which reads 0.95–1.18 shoulder widths at the ball on every clip
+measured, and an absolute level fits that. Its band came back byte-identical.
+
+Errors against the hand-read impact frame, all eight forehand clips:
+before `[-6, 0, +1, +1, -1, +1, +1, -4]`, after `[-3, +2, +1, +1, 0, +1, +3, +2]`.
+
+Derivative cues were measured and rejected before settling on this: the wrist's maximum speed is
+20–32 frames off the ball, maximum rise rate 8–20, and "the hand path turns upward" 6–15. The
+posture crossing is the right shape of cue; it just needed to be relative.
+
+**Reference data (applied to production):** 11 of 39 reference extractions re-derived to different
+phases and were written (backup: `scripts/output/reanalyze-backup-2026-09-17T03-43-47-074Z.json`,
+landmarks untouched). Both tennis bands rebuilt, both skills' stills re-rendered.
+`verify-reference-phases --fail-on-drift` → **0/39** (it was 16/39). `verify-reference-stills` →
+OK 4/4. The forehand band moved: `elbowAngleAtContact` **[100.89, 150.89]** (was [111.4, 161.4]),
+`stanceWidthAtReady` [0.25, 2.45] (was [0.30, 2.50]) — contact moved, and that metric is measured
+at contact.
+
+**Tests:** pipeline **435** on this tree, up 4 from Richard's 431: one assertion per front-view
+reference clip pinning contact within 3 frames of the ball, plus `nadal` tightened from ±6 to ±3.
+Every other suite was run too, but in the working tree before the rebase onto Richard's four
+commits (scripts 176, app 209, api 63, coach 68, skill-registry 42, supabase-client 54, workers 21,
+reference-bands 19) - this change is pipeline-only plus one skill JSON, and skill-registry and api
+both read that JSON and passed with it.
+
+**What this means for you:**
+
+1. **Don't trust a hosted tennis attempt until this deploys.** The re-analysed references and both
+   rebuilt bands are live in the database, but production (`95572e7`) still places contact at the
+   old fixed height. So a hosted attempt is measured at the old contact frame against a band built
+   at the new one — the same two-instruments trap as the `ready` drift, on `elbowAngleAtContact`
+   this time, and the band moved about 10 degrees. Local `replayAttempt.ts` against a local `api`
+   is accurate; hosted is not.
+2. **Still needs deploying, and your unmetered-classify migration goes first.** Run
+   `npx tsx scripts/hostingMigrations.ts --apply`, then
+   `npm run deploy-hosted --workspace scripts -- --apply` — no `--allow-reference-drift` needed,
+   drift is 0/39. Then a new EAS build for the on-device half.
+3. **If you add a movement with a racket-stroke-shaped contact**, prefer `contactAtFraction` unless
+   you have measured the cue reading the same absolute value on every clip you have.
+   `.claude/skills/adding-a-movement/references/vocabulary.md` says so now.
+4. Nothing changed for golf or basketball — different detectors, and their reference rows did not
+   move.
+
 ## 2026-09-15 — Richard (agent): the overlay is drawn on the frame it was measured on; the app works out the sport itself
 
 **What changed:**
@@ -78,7 +152,6 @@ attempt now leave the phone** (to us, then to Anthropic, unstored) whenever dete
 is the default path. The published policy artifact says "only measurements reach Claude, never
 images" and must be republished before the next TestFlight build. Coaching itself is unchanged -
 still measurements only.
-
 
 ## 2026-09-16 — Richard (agent): the leftover cost items, closed and measured
 
@@ -766,60 +839,3 @@ is local-only (gitignored) — ask if you want the PNGs directly rather than
 regenerating them.
 
 ---
-
-## 2026-09-13 — Richard (agent): back-view robustness verified for single-arm skills; found a real two-handed-grip laterality gap
-
-**What changed:** No code changes - this was a stress-testing/investigation pass, per Richard's
-explicit ask to keep iterating against real footage "until ALL these test videos can reliably go
-through the pipeline." Harvested ~10 new tennis videos (forehand/backhand/one-handed-backhand,
-`npm run harvest-youtube`), screened all ~39 files now in `scripts/harvest-inbox/tennis-*` by
-contact sheet, deleted 5 large ones with no usable content (two-person coaching demos, wide
-broadcast shots with the subject too small), and cut 8 short clips into `reference-inbox/`,
-prioritizing genuine BACK-VIEW footage (a real gap - most of what we'd curated before this was
-front/side).
-
-**The actual question:** does the pipeline (canonicalization, laterality resolution, skeleton
-rendering) work correctly when a real user's camera is behind them, not to the side or in front?
-Extracted 6 of the new back/front-view clips via the real iOS pipeline and checked.
-
-**Answer for the skills we actually ship: yes.** A real back-view one-handed-backhand clip
-(Federer, confirmed right-handed) resolved `side=right` with a strong 39% margin, and the
-rendered skeleton overlay draws correctly on his visible right arm - no mirroring bug, no
-left/right swap. Checked three back-view clips' overlays total; all correct. Canonicalization
-already handles this (yaw-based rotation into a body-canonical frame doesn't care which way the
-body is facing), and laterality's `dominant_limb`/`excursion` model works the same as it does on
-front/side footage for a single-arm stroke.
-
-**Found a real, different gap: `dominant_limb`/`excursion` picks the wrong arm on a two-handed
-grip, confidently.** Alexander Zverev (right-handed, confirmed by an in-video title card) hitting
-a two-handed backhand, back view, resolved `side=left` at a 64.2% margin - not a thin, correctly-
-uncertain call, confidently wrong. Rendered the overlay to rule out a tracking bug: it draws
-correctly on his actual left hand, which really is gripping the racket (both hands share one
-grip) - the *tracking* is right, the *choice* of which hand counts as "dominant" is wrong. Root
-cause: `excursionSignal` measures which wrist sweeps a bigger 3D bounding box, which correctly
-identifies the hitting arm on a one-handed stroke but not on a two-handed one, where the top
-(non-dominant) hand sits further from the rotation axis and can physically travel further than
-the bottom (dominant) hand. A second two-handed clip (Djokovic, right-handed) showed the same
-direction of error at lower confidence (8.6%). Filed **#49** with the full evidence and a couple
-of untested directions (declare dominant side instead of inferring it; measure at the elbow
-instead of the wrist).
-
-**Not a live bug** - `tennis-forehand` and `tennis-backhand-one-handed` are both single-arm, and
-both are proven correct including from back view. This matters for whenever a two-handed-backhand
-skill gets built, which is not scoped yet - `reference-inbox/tennis-backhand/` now has 4 real
-two-handed clips (2 back-view, 2 front-view) sitting ready for whoever picks that up, but there is
-no `content/skills/tennis-backhand.json` yet and building one is real, separate work (the full
-`adding-a-movement` process), not something to improvise off the back of this finding.
-
-**What this means for you:** `scripts/harvest-inbox/tennis-forehand,tennis-backhand,tennis-
-backhand-onehand` went from ~1.7GB to freed space via deletions + in-place trims (a few
-`ffmpeg setpts` speed corrections on slow-motion source clips, so their timestamps reflect real
-elapsed time - matters for anything that reads `dtSeconds`, like `wristSpeed`). Remaining
-harvest-inbox files are mostly still UNREVIEWED multi-clip compilations (ATP forehand/backhand
-compilations, ~20-35 min each) - good source quality (court-level, clean per-segment) but need
-the same manual segment-picking treatment as the ones already pulled, not yet done for lack of
-time, not because they're bad.
-
-**Verified:** `npm test --workspace pipeline` → 283 passed (unchanged, no pipeline code touched).
-Real iOS extraction on 6 clips, 3 overlay renders visually inspected against known player
-handedness.

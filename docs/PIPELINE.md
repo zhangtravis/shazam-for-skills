@@ -711,13 +711,28 @@ each file's header for the numbers.
   before the top; finish is where the pose settles with hands high. Editing
   cuts are split out first. 12 organic phone clips plus the curated fixtures.
 - **Tennis, `stroke_*` (`stroke.ts`):** contact is a posture the racket wrist
-  passes at the ball, declared per skill (`contactSignal`/`contactAt`):
-  forehand, rising through 0.4 torso lengths above the hips; one-handed
-  backhand, 1.0 shoulder widths out along the shoulder line. The forward swing
-  is the rise through that posture; backswing top and ready are the furthest
-  back and furthest forward along the shoulder line (world space, so it follows
-  the torso's turn). Every stroke in every uncut stretch is scored and the
-  strongest one that includes a ready is chosen. 31 tennis clips.
+  passes at the ball, declared per skill (`contactSignal`, plus exactly one of
+  `contactAt` or `contactAtFraction`): one-handed backhand, 1.0 shoulder widths
+  out along the shoulder line, an absolute level because the cue reads 0.95-1.18
+  at the ball on every clip; forehand, 0.35 of the wrist height's own range
+  across the forward swing, because the ball sits at 0.36-0.84 torso lengths
+  above the hips across eight clips and no absolute level spans that. Candidate
+  forward swings are the wrist's rises (bottom to top, `EXTREMUM_TOLERANCE`),
+  found independently of the contact cue; contact is then placed inside the
+  chosen one. Backswing top and ready are the furthest back and furthest
+  forward along the shoulder line (world space, so it follows the torso's
+  turn). Every stroke in every uncut stretch is scored and the strongest one
+  that includes a ready is chosen. 31 tennis clips.
+  - **Measured against the ball (2026-09-16), all eight forehand clips with a
+    hand-read impact frame:** the absolute 0.4 height cue was 6 frames early on
+    `nadal` (flat swing path - the wrist plateaus at 0.36-0.47 for the twelve
+    frames before the ball) and 4 early on `930a917375` (the wrist bumps to
+    0.61 at frame 204 and settles back to 0.46 by the ball at 208). Errors were
+    [-6, 0, +1, +1, -1, +1, +1, -4]; amplitude-relative they are
+    [-3, +2, +1, +1, 0, +1, +3, +2] - every clip within 3 frames.
+    `tennisForehandSkill.test.ts` pins all eight. Derivative cues were measured
+    and rejected: max wrist speed is 20-32 frames off, "the hand path turns
+    upward" 6-15.
 - **Basketball, `shot_setup`/`shot_dip` (`shot.ts`):** anchored on `release`
   (unchanged); see §6.4.
 

@@ -12,6 +12,10 @@ import nadal from './fixtures/real-clip-tennis-forehand-nadal.json';
 import dimitrovSlowmo from './fixtures/real-clip-tennis-forehand-dimitrov-slowmo.json';
 import backview from './fixtures/real-clip-tennis-forehand-backview.json';
 import nadalFront from './fixtures/real-clip-tennis-forehand-nadal-front-2010.json';
+import refAlcaraz from './fixtures/real-clip-tennis-forehand-ref-a8749840ad.json';
+import refMusetti from './fixtures/real-clip-tennis-forehand-ref-7894e06f13.json';
+import ref0a52 from './fixtures/real-clip-tennis-forehand-ref-0a52c4f9e0.json';
+import ref930a from './fixtures/real-clip-tennis-forehand-ref-930a917375.json';
 
 const forehand = JSON.parse(readFileSync(new URL('../../content/skills/tennis-forehand.json', import.meta.url), 'utf8')) as SkillDefinition;
 const lateralityConfig = forehand.laterality as LateralityConfig;
@@ -38,8 +42,12 @@ describe('tennis-forehand key events on real clips', () => {
     // Racket furthest back and dropping into the loop, ~110-150.
     expect(a.phases.backswingTop).toBeGreaterThanOrEqual(105);
     expect(a.phases.backswingTop).toBeLessThanOrEqual(150);
-    // Ball meets the strings at frame 183-184.
-    expect(Math.abs(a.phases.contact - 184)).toBeLessThanOrEqual(6);
+    // Ball meets the strings at frame 183-184. This player swings on a flat
+    // path: the wrist sits between 0.36 and 0.47 torso lengths above the hips
+    // for the twelve frames BEFORE the ball (173-184), so a fixed contact
+    // height of 0.4 fires mid-plateau, six frames early. The tolerance was 6
+    // and hid it; see stroke.ts on scaling the cue to the swing's own rise.
+    expect(Math.abs(a.phases.contact - 184)).toBeLessThanOrEqual(3);
     expect(Math.abs(a.phases.finish - 238)).toBeLessThanOrEqual(6);
     expect(attempt(framesOf(nadal)).valid).toBe(true);
   });
@@ -81,6 +89,24 @@ describe('tennis-forehand key events on real clips', () => {
     expect(Math.abs(a.phases.contact - 333)).toBeLessThanOrEqual(3);
     expect(Math.abs(a.phases.finish - 366)).toBeLessThanOrEqual(6);
     expect(attempt(framesOf(dimitrovSlowmo)).valid).toBe(true);
+  });
+
+  // The four front-view clips the forehand band is built from, each with its
+  // ball frame read off scripts/downloads/<clip>.mp4 (2026-09-16). These are
+  // the clips a user's stroke is actually compared against, and
+  // `elbowAngleAtContact` is measured at whatever frame `contact` picks, so
+  // a contact that misses the ball measures the wrong posture into the band
+  // itself. 930a917375 was the second clip the fixed 0.4 height cue missed:
+  // the wrist bumps to 0.61 at frame 204 and settles back to 0.46 by the
+  // ball at 208, so the crossing fired four frames early.
+  it.each([
+    ['a8749840ad (Alcaraz, the display reference)', refAlcaraz, 47],
+    ['7894e06f13 (Musetti)', refMusetti, 26],
+    ['0a52c4f9e0', ref0a52, 187],
+    ['930a917375', ref930a, 208],
+  ] as const)('reference clip %s: contact within 3 frames of the ball', (_label, clip, ball) => {
+    const a = analyzeReferenceClip(framesOf(clip), lateralityConfig, forehand);
+    expect(Math.abs(a.phases.contact - ball)).toBeLessThanOrEqual(3);
   });
 
   it('dimitrov mid-rally clip that opens at the top of the backswing: contact and finish found, attempt rejected as incomplete', () => {

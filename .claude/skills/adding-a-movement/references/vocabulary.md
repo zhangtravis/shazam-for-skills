@@ -87,7 +87,7 @@ both render nothing. Golf shipped `[]` from authoring until 2026-09-10 for this 
 | `initial_plateau` | `tolerance?` (fraction of the smoothed signal's range, 0<t<1, default 0.06), `window?` | The clip opens with the athlete still. Found by shape and position, never magnitude. Takes no `from`. |
 | `fixed_offset_after` | `from`, `seconds` | A fixed time after an anchor. The only time-based strategy, so the only one sensitive to playback rate. |
 | `swing_address` / `swing_top` / `swing_impact` / `swing_finish` | `signal` (hand height, up-positive), `x`, `scale` (torso length) | A two-handed club/bat swing (golf). One shared pass over the whole clip - `swing.ts`. |
-| `stroke_ready` / `stroke_backswing_top` / `stroke_contact` / `stroke_finish` | `height`, `x`, `along`, `bodyJump`, `visibility`, `direction`, `contactSignal`, `contactAt` | A one-arm racket stroke (tennis). One shared pass - `stroke.ts`. |
+| `stroke_ready` / `stroke_backswing_top` / `stroke_contact` / `stroke_finish` | `height`, `x`, `along`, `bodyJump`, `visibility`, `direction`, `contactSignal`, and exactly one of `contactAt` (absolute) or `contactAtFraction` (share of the forward swing's own range) | A one-arm racket stroke (tennis). One shared pass - `stroke.ts`. Prefer `contactAtFraction` unless the cue reads the same absolute value on every clip you have measured: the forehand's contact height spans 0.36-0.84 torso lengths across eight clips, and an absolute level landed up to six frames off the ball. |
 | `shot_setup` / `shot_dip` | `from` (release), `knee`, `wristY` | A free throw's load before an already-located release - `shot.ts`. |
 
 The whole-motion strategies exist because chained per-phase walks failed on real footage for

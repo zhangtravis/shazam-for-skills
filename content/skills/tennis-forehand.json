@@ -81,7 +81,7 @@
         "visibility": "wristVisibility",
         "direction": "across_body",
         "contactSignal": "height",
-        "contactAt": 0.4
+        "contactAtFraction": 0.35
       }
     },
     {
@@ -95,7 +95,7 @@
         "visibility": "wristVisibility",
         "direction": "across_body",
         "contactSignal": "height",
-        "contactAt": 0.4
+        "contactAtFraction": 0.35
       }
     },
     {
@@ -109,7 +109,7 @@
         "visibility": "wristVisibility",
         "direction": "across_body",
         "contactSignal": "height",
-        "contactAt": 0.4
+        "contactAtFraction": 0.35
       }
     },
     {
@@ -123,7 +123,7 @@
         "visibility": "wristVisibility",
         "direction": "across_body",
         "contactSignal": "height",
-        "contactAt": 0.4
+        "contactAtFraction": 0.35
       }
     }
   ],

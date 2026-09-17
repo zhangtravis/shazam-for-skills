@@ -631,9 +631,13 @@ function strokeEventFrame(strategy: string, event: 'ready' | 'backswingTop' | 'c
     throw new Error(`phase strategy "${strategy}": "direction" must be "toward_racket_side" or "across_body", got ${JSON.stringify(direction)}`);
   }
   const contactSignal = params.contactSignal;
+  // Exactly one of the two: an absolute level in the cue's own units, or a
+  // fraction of the cue's range across the forward swing. See StrokeContact.
   const contactAt = params.contactAt;
-  if ((contactSignal !== 'height' && contactSignal !== 'along') || typeof contactAt !== 'number') {
-    throw new Error(`phase strategy "${strategy}": needs "contactSignal" ("height" or "along") and a numeric "contactAt", got ${JSON.stringify(contactSignal)} / ${JSON.stringify(contactAt)}`);
+  const contactAtFraction = params.contactAtFraction;
+  const levels = [contactAt, contactAtFraction].filter((v) => v !== undefined);
+  if ((contactSignal !== 'height' && contactSignal !== 'along') || levels.length !== 1 || typeof levels[0] !== 'number') {
+    throw new Error(`phase strategy "${strategy}": needs "contactSignal" ("height" or "along") and exactly one numeric "contactAt" or "contactAtFraction", got ${JSON.stringify(contactSignal)} / ${JSON.stringify(contactAt)} / ${JSON.stringify(contactAtFraction)}`);
   }
   const names = STROKE_SIGNALS.map((key) => {
     const v = params[key];
@@ -642,7 +646,7 @@ function strokeEventFrame(strategy: string, event: 'ready' | 'backswingTop' | 'c
     }
     return v;
   });
-  const key = `${names.join('|')}|${direction}|${contactSignal}|${contactAt}`;
+  const key = `${names.join('|')}|${direction}|${contactSignal}|${contactAt}|${contactAtFraction}`;
   let perSeries = strokeCache.get(features);
   if (!perSeries) {
     perSeries = new Map();
@@ -661,7 +665,11 @@ function strokeEventFrame(strategy: string, event: 'ready' | 'backswingTop' | 'c
     // bodyJump is measured against the previous DETECTED frame; per frame, so
     // a jump across missed detections is not read as an edit.
     const perFrameJump = bodyJump.map((jump, k) => (k === 0 ? jump : jump / Math.max(1, idxs[k]! - idxs[k - 1]!)));
-    events = detectStroke({ height, x, along, bodyJump: perFrameJump, visibility }, direction as StrokeDirection, { signal: contactSignal, at: contactAt } as StrokeContact);
+    events = detectStroke(
+      { height, x, along, bodyJump: perFrameJump, visibility },
+      direction as StrokeDirection,
+      { signal: contactSignal, at: contactAt, atFraction: contactAtFraction } as StrokeContact,
+    );
     perSeries.set(key, events);
   }
   return idxs[events[event]]!;

@@ -47,6 +47,24 @@ a front-view attempt beside a back-view coach. A declared label that matches no 
 reference rather than a different one, and `npm run verify-reference-stills --workspace scripts`
 fails on it. The band still pools every reference clip; this only decides what is displayed.
 
+### Where a tennis contact frame comes from
+
+Pose cannot see the ball, so `contact` is the frame where the racket wrist passes a posture every
+stroke of that kind goes through at the ball (`pipeline/src/stroke.ts`). A skill declares the cue
+and, with it, exactly one of two levels: `contactAt`, an absolute value in the cue's own units, or
+`contactAtFraction`, a share of the cue's range across that swing's own rise. The one-handed
+backhand uses the absolute form (its cue reads 0.95-1.18 shoulder widths at the ball on every clip
+measured); the forehand uses the fraction, because the ball sits anywhere from 0.36 to 0.84 torso
+lengths above the hips depending on the player and an absolute level cannot span that. Measured
+against the ball on the eight forehand clips with a hand-read impact frame (2026-09-16), the
+absolute level was up to 6 frames early - on a flat-path swing the wrist plateaus either side of
+it for twelve frames before contact - and the fraction puts every clip within 3. See
+`docs/PIPELINE.md` § 6.6 for the per-clip numbers and the cues that were rejected.
+
+Changing this moves every reference clip's stored `contact`, and `elbowAngleAtContact` is measured
+there, so it is always: re-analyse references, rebuild the band, re-render the stills, in that
+order (`scripts/reanalyzeReferences.ts` prints the commands).
+
 ### Replaying a real upload without a phone
 
 `npx tsx scripts/replayAttempt.ts --api <baseUrl> --skill <id> --video <clip.mp4> --landmarks
