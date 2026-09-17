@@ -165,9 +165,11 @@ describe('tennis-forehand key events on real clips', () => {
     // dimitrov-rep1 has no stroke at all; backview is filmed from behind.
     expect(Object.keys(analyzeReferenceClip(results(dimitrovRep1), lateralityConfig, forehand).metrics)).toEqual([]);
     expect(Object.keys(analyzeReferenceClip(framesOf(backview), lateralityConfig, forehand).metrics)).toEqual([]);
-    // A complete stroke keeps everything.
+    // A complete stroke keeps everything - one metric per phase in phaseOrder
+    // since 2026-09-17, when backswingTop and finish stopped rendering as
+    // "Not measured for this skill yet".
     expect(Object.keys(analyzeReferenceClip(framesOf(nadal), lateralityConfig, forehand).metrics).sort())
-      .toEqual(['elbowAngleAtContact', 'stanceWidthAtReady']);
+      .toEqual(['elbowAngleAtContact', 'elbowAngleAtTop', 'followThroughHeight', 'stanceWidthAtReady']);
   });
 
   it('resolves a confident racket arm on every clip, never guessing', () => {

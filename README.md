@@ -37,6 +37,35 @@ widths. Design: `docs/superpowers/specs/2026-09-10-per-phase-coaching-design.md`
 This shipped on branch `per-phase-coaching`; see `STATE.md` for what is and
 isn't verified, and whether it has reached the hosted backend yet.
 
+### Every tennis phase is measured now, except one
+
+`backswingTop` and `finish` used to render "Not measured for this skill yet": both
+tennis skills declared metrics only at `ready` and `contact`, so the other two
+phases got a still and nothing else. Three new metrics close that, all built on
+frame signals the skills already computed for phase detection - no new pipeline
+measurement code:
+
+| skill | phase | metric | live band |
+|---|---|---|---|
+| forehand | `backswingTop` | `elbowAngleAtTop` | 129.5-180.0° |
+| forehand | `finish` | `followThroughHeight` | 1.07-1.47 torso lengths |
+| one-handed backhand | `finish` | `elbowAngleAtFinish` | 146.5-178.5° |
+
+Every tolerance was set from measured spread across the reference clips, then
+checked leave-one-out by `pipeline/test/tennisBandCoverage.test.ts` - build the
+band from every clip but one and the held-out professional must still score in
+band. The first pass failed that check (it flagged Nadal's follow-through), which
+is exactly what the check is for.
+
+**The backhand's `backswingTop` is deliberately still unmeasured.** Three
+reference clips read 148-157° at the top of the takeback and a fourth (Thiem)
+reads 109°. Holding all four needs a ±45° band, which after the 180° anatomical
+clamp spans nearly every elbow a person can produce - a metric that cannot flag
+anything. Rendering the frames showed the detection is right and the 109° is
+real, so the open question is whether that is style variation or depth noise on
+an arm crossing the torso; more one-handed clips filmed from an angle where the
+takeback is not occluded would settle it (`#46`).
+
 ### A clean phase is not a phase with nothing to say
 
 "In band" used to be binary, so a rep sitting on the edge of the reference

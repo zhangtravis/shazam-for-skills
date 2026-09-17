@@ -39,6 +39,7 @@ import { analyzeReferenceClip, type LateralityConfig, type FrameLandmarks, type 
 import { loadSkill, listSkillIds } from 'skill-registry';
 import { SupabaseStore } from 'supabase-client';
 import { diskLandmarksCache } from './landmarksCache';
+import { changedMetrics, changedPhases } from './referenceDrift';
 
 const APPLY = process.argv.includes('--apply');
 const skillFlag = process.argv.indexOf('--skill');
@@ -77,14 +78,6 @@ function writeBackup(rows: RowBackup[]): string {
   return path;
 }
 
-/** Phase names whose recomputed index differs from the stored one. */
-function changedPhases(recomputed: Phases, stored: Phases | null): string[] {
-  if (!stored) return Object.keys(recomputed);
-  const s = stored as unknown as Record<string, number>;
-  const r = recomputed as unknown as Record<string, number>;
-  return Object.keys(r).filter((name) => s[name] !== r[name]).map((name) => `${name} ${s[name]}->${r[name]}`);
-}
-
 async function main() {
   const store = new SupabaseStore('service', { landmarksCache: diskLandmarksCache() });
   const skillIds = ONLY_SKILL ? [ONLY_SKILL] : listSkillIds();
@@ -95,6 +88,7 @@ async function main() {
   const pending: Array<{ backup: RowBackup; id: string; analysis: ReturnType<typeof analyzeReferenceClip> }> = [];
   let examined = 0;
   let changed = 0;
+  let changedPhaseRows = 0;
   let written = 0;
 
   for (const skillId of skillIds) {
@@ -119,15 +113,25 @@ async function main() {
       }
 
       const analysis = analyzeReferenceClip(r.landmarks, skill.laterality as LateralityConfig, skill);
-      const diff = changedPhases(analysis.phases, r.key_frames);
-      if (diff.length === 0) {
+      const phaseDiff = changedPhases(analysis.phases, r.key_frames);
+      const metricDiff = changedMetrics(analysis.metrics as Record<string, unknown>, r.features);
+      if (phaseDiff.length === 0 && metricDiff.length === 0) {
         console.log(`  ${String(label).padEnd(32)} unchanged`);
         continue;
       }
 
       changed++;
+      if (phaseDiff.length > 0) changedPhaseRows++;
       skillsNeedingRebuild.add(skillId);
-      console.log(`  ${String(label).padEnd(32)} ${diff.join(', ')}${analysis.lateralityConfident ? '' : '   [laterality NOT confident]'}`);
+      // Phases and metrics are reported separately because they mean different
+      // things: a moved phase is the detector disagreeing with what is stored,
+      // while a changed metric set is usually a skill file declaring something
+      // new at a phase that did not move.
+      const summary = [
+        phaseDiff.length > 0 ? phaseDiff.join(', ') : null,
+        metricDiff.length > 0 ? `metrics: ${metricDiff.join(', ')}` : null,
+      ].filter(Boolean).join('   ');
+      console.log(`  ${String(label).padEnd(32)} ${summary}${analysis.lateralityConfident ? '' : '   [laterality NOT confident]'}`);
 
       if (APPLY) {
         pending.push({
@@ -147,7 +151,10 @@ async function main() {
     }
   }
 
-  console.log(`\n${changed}/${examined} reference extraction(s) re-derive to different phases than are stored.`);
+  console.log(
+    `\n${changed}/${examined} reference extraction(s) re-derive differently than stored ` +
+      `(${changedPhaseRows} with moved phases, ${changed - changedPhaseRows} with the same phases but different metrics).`,
+  );
   if (!APPLY) {
     console.log('DRY RUN - nothing was written. Re-run with --apply to write.');
     return;

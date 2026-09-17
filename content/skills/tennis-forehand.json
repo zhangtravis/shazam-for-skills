@@ -135,6 +135,35 @@
   ],
   "metrics": [
     {
+      "name": "stanceWidthAtReady",
+      "label": "Stance width at ready",
+      "unit": "ratio",
+      "whyItMatters": "A stance that is too narrow at the start of the swing leaves no stable base to rotate the hips and shoulders against, so power has to come from the arm instead of the legs and core.",
+      "phase": "ready",
+      "signal": "stanceWidthRatio",
+      "visibility": "stanceVisibility",
+      "tolerance": {
+        "tolerance": 1.1,
+        "ceiling": 1.5,
+        "min": 0
+      }
+    },
+    {
+      "name": "elbowAngleAtTop",
+      "label": "Elbow angle at the top of the takeback",
+      "unit": "deg",
+      "whyItMatters": "The takeback sets how much room the arm has to accelerate through. An arm that straightens out behind the body has to be pulled back into position before it can drive forward, which costs time the ball does not give you; one folded up too tightly leaves the swing no length to build speed in.",
+      "phase": "backswingTop",
+      "signal": "elbowAngle",
+      "visibility": "armVisibility",
+      "tolerance": {
+        "tolerance": 26,
+        "ceiling": 40,
+        "min": 0,
+        "max": 180
+      }
+    },
+    {
       "name": "elbowAngleAtContact",
       "label": "Elbow extension at contact",
       "unit": "deg",
@@ -150,16 +179,16 @@
       }
     },
     {
-      "name": "stanceWidthAtReady",
-      "label": "Stance width at ready",
+      "name": "followThroughHeight",
+      "label": "Follow-through height",
       "unit": "ratio",
-      "whyItMatters": "A stance that is too narrow at the start of the swing leaves no stable base to rotate the hips and shoulders against, so power has to come from the arm instead of the legs and core.",
-      "phase": "ready",
-      "signal": "stanceWidthRatio",
-      "visibility": "stanceVisibility",
+      "whyItMatters": "Where the hand finishes is the record of what the swing did after contact. A finish that stays low means the racket decelerated through the ball rather than accelerating past it, and that deceleration starts before contact, not after it.",
+      "phase": "finish",
+      "signal": "strokeWristHeight",
+      "visibility": "wristVisibility",
       "tolerance": {
-        "tolerance": 1.1,
-        "ceiling": 1.5,
+        "tolerance": 0.2,
+        "ceiling": 0.3,
         "min": 0
       }
     }

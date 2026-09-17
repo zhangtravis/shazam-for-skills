@@ -148,6 +148,21 @@
         "min": 0,
         "max": 180
       }
+    },
+    {
+      "name": "elbowAngleAtFinish",
+      "label": "Elbow extension at the finish",
+      "unit": "deg",
+      "whyItMatters": "The one-handed backhand finishes with the arm long and the racket high - that extension is the evidence the swing went through the ball rather than at it. An elbow still bent at the finish means the hitting arm pulled in early, which is what turns a drive into a push.",
+      "phase": "finish",
+      "signal": "elbowAngle",
+      "visibility": "armVisibility",
+      "tolerance": {
+        "tolerance": 16,
+        "ceiling": 25,
+        "min": 0,
+        "max": 180
+      }
     }
   ],
   "alignmentSignal": [
