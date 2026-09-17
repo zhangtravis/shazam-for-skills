@@ -66,6 +66,16 @@ export interface PhaseFeedback {
   whyItMatters: string | null;
   /** What the fix should feel like. Null on a clean phase - nothing to fix. */
   correction: string | null;
+  /** The part of THIS phase that is worth repeating, named specifically.
+   * Present only on a clean phase (severity 'good'): a phase with a real flaw
+   * spends its words on the flaw. Absent - not null - on every coach_output
+   * row written before this field existed, which the app must render
+   * identically to null. See bandFit.ts for how "worth repeating" is chosen. */
+  keepDoing?: string | null;
+  /** The in-band metric riding closest to its band edge, framed as the next
+   * thing to work on. Null when this phase has no second rankable metric to
+   * point at, and absent on pre-existing rows exactly like `keepDoing`. */
+  workOnNext?: string | null;
   /** Side-agnostic joint the feedback centers on - rendering resolves
    * left/right via the clip's own laterality resolution. Null on a clean
    * phase, and always null on fallback output (see fallback.ts). */

@@ -259,6 +259,12 @@ export interface PhaseFeedback {
   observation: string;
   whyItMatters: string | null;
   correction: string | null;
+  /** The clean-phase pair - what to repeat and what moves next. Absent on any
+   * coach_output row written before these existed; treat missing exactly like
+   * null. Never populated together with whyItMatters/correction: a phase is
+   * either clean or flawed, and the coach nulls the other pair either way. */
+  keepDoing?: string | null;
+  workOnNext?: string | null;
   priorityJoint: string | null;
   /** LEGACY, read-only - see coach/src/types.ts. Rendered only when
    * `observation` is absent. */

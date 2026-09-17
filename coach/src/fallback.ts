@@ -1,4 +1,5 @@
 import type { MetricName, Phase } from 'pipeline';
+import { planCleanPhase } from './bandFit';
 import type { PhaseDiffGroup } from './contract';
 import { metricInfoFor, roundForUnit } from './contract';
 import { severityForPhase } from './severity';
@@ -31,6 +32,7 @@ export function fallbackCoaching(grouped: PhaseDiffGroup[], skill: SkillConfig):
         observation: 'All measurements here are within the reference range — keep this part of your motion consistent.',
         whyItMatters: null,
         correction: null,
+        ...cleanPhaseLines(group.diffs, skill),
         priorityJoint: null,
       };
       continue;
@@ -55,6 +57,10 @@ export function fallbackCoaching(grouped: PhaseDiffGroup[], skill: SkillConfig):
       correction:
         `Aim to bring it ${direction === 'above' ? 'down' : 'up'} toward the reference of ` +
         `${formatValue(worst.diff.referenceMean, info.unit)} on your next attempts.`,
+      // Null on a flawed phase: a "keep doing" line beside metric rows reading
+      // "Focus here" is the same self-contradicting card severity.ts prevents.
+      keepDoing: null,
+      workOnNext: null,
       // The label is deliberately absent here. The observation line directly above
       // already names the metric and shows both measured and reference values, so
       // this line refers to "it" instead. Splicing a label that already carries a
@@ -88,6 +94,38 @@ export function fallbackCoaching(grouped: PhaseDiffGroup[], skill: SkillConfig):
         : `These target ${joinNaturally([...new Set(flagged)].map((name) => metricInfoFor(skill, name).label))}.`;
 
   return { source: 'fallback', perPhaseFeedback, overallFeedback, drillNames, drillRationale, progressNote: null };
+}
+
+/**
+ * The clean-phase pair: what to repeat, and what moves next.
+ *
+ * Deliberately states no number. Nothing is out of band on these phases, so a
+ * measurement here reads as a flaw the athlete does not have - the same rule
+ * the system prompt gives the model, kept identical on the deterministic path
+ * so an outage changes the words but not what they claim.
+ */
+function cleanPhaseLines(
+  diffs: PhaseDiffGroup['diffs'],
+  skill: SkillConfig,
+): { keepDoing: string | null; workOnNext: string | null } {
+  // Same plan the model is handed (see prompt.ts), so an outage changes the
+  // words but never which metric they are about.
+  const plan = planCleanPhase(diffs);
+
+  const keep = plan.keepDoing;
+  const next = plan.workOnNext;
+  const nextInfo = next ? metricInfoFor(skill, next.name) : null;
+
+  return {
+    keepDoing: keep
+      ? `${metricInfoFor(skill, keep.name).label} is the most repeatable part of this phase — closest ` +
+        'to the reference of anything measured here. Keep doing whatever produced that.'
+      : null,
+    workOnNext: nextInfo
+      ? `${nextInfo.label} is inside the reference range but at the loose end of it — the first ` +
+        `thing likely to slip when you tire or go harder. ${nextInfo.whyItMatters}`
+      : null,
+  };
 }
 
 /** "A", "A and B", "A, B, and C" - no Intl.ListFormat dependency for three items. */

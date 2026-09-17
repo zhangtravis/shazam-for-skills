@@ -50,3 +50,16 @@ describe('buildUserPayload', () => {
     }
   });
 });
+
+describe('buildUserPayload — band fit', () => {
+  it('carries a computed band_fit for every metric', () => {
+    const skill = makeSkill();
+    const payload = buildUserPayload(groupDiffByPhase(makeDiff(), skill.phaseOrder), skill, null) as any;
+    const dip = payload.measured_diffs.find((g: any) => g.phase === 'dip');
+    // kneeBend: 120 against a mean of 118 in [112, 124] - a third of the way out.
+    expect(dip.metrics[0].band_fit).toBe('locked');
+    const setup = payload.measured_diffs.find((g: any) => g.phase === 'setup');
+    // Out of band, so tightness has no answer.
+    expect(setup.metrics[0].band_fit).toBe('unknown');
+  });
+});

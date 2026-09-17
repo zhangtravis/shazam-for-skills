@@ -43,6 +43,12 @@ export function createStubCoachClient(): CoachClient {
                   observation: `[stub] Placeholder observation for ${phase}. No Claude call was made.`,
                   whyItMatters: `[stub] Placeholder mechanism for ${phase}.`,
                   correction: `[stub] Placeholder correction for ${phase}.`,
+                  // Both halves filled regardless of whether this phase is
+                  // clean: the stub cannot see the diff, and parseResult is
+                  // what decides which pair survives. Filling both is how the
+                  // stub exercises that forcing in either direction.
+                  keepDoing: `[stub] Placeholder keep-doing line for ${phase}.`,
+                  workOnNext: `[stub] Placeholder work-on-next line for ${phase}.`,
                   // Cycled rather than fixed so a multi-phase attempt
                   // exercises callout rendering at more than one joint.
                   priorityJoint: JOINTS[i % JOINTS.length],

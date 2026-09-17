@@ -92,6 +92,14 @@ export default function PhaseBlock({
               <Beat label="WHAT HAPPENED" text={feedback.observation} />
               <Beat label="WHY IT MATTERS" text={feedback.whyItMatters} />
               <Beat label="WHAT TO FEEL" text={feedback.correction} />
+              {/* The clean-phase pair. Mutually exclusive with the two beats
+                  above by construction (coach/src/index.ts nulls whichever
+                  pair does not apply), so a phase never shows four beats -
+                  and a phase with nothing wrong is no longer a phase with
+                  nothing to say. Absent on pre-2026-09-17 rows; Beat renders
+                  nothing for a null or an undefined alike. */}
+              <Beat label="KEEP DOING" text={feedback.keepDoing ?? null} />
+              <Beat label="WORK ON NEXT" text={feedback.workOnNext ?? null} />
             </>
           )}
         </View>

@@ -182,6 +182,8 @@ async function main() {
       if (pf?.observation) console.log(`      observation:   ${pf.observation}`);
       if (pf?.whyItMatters) console.log(`      whyItMatters:  ${pf.whyItMatters}`);
       if (pf?.correction) console.log(`      correction:    ${pf.correction}`);
+      if (pf?.keepDoing) console.log(`      keepDoing:     ${pf.keepDoing}`);
+      if (pf?.workOnNext) console.log(`      workOnNext:    ${pf.workOnNext}`);
     }
     if (feedback.progressNote) console.log(`    progressNote: ${feedback.progressNote}`);
 

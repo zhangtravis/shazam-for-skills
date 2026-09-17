@@ -108,7 +108,8 @@ function parseResult(
 ): CoachOutput {
   const rawPhases = input.phases as Array<{
     phase: Phase; headline: string; observation: string;
-    whyItMatters: string | null; correction: string | null; priorityJoint: string | null;
+    whyItMatters: string | null; correction: string | null;
+    keepDoing: string | null; workOnNext: string | null; priorityJoint: string | null;
   }>;
   if (!Array.isArray(rawPhases)) {
     throw new Error('coach tool input missing phases array');
@@ -144,6 +145,12 @@ function parseResult(
       observation: p.observation,
       whyItMatters: clean ? null : p.whyItMatters,
       correction: clean ? null : p.correction,
+      // The mirror of the two above, and forced the same way: a "keep doing"
+      // line on a phase whose metric rows read "Focus here" is the same
+      // self-contradicting card severity.ts exists to prevent, just pointed
+      // the other way.
+      keepDoing: clean ? (p.keepDoing ?? null) : null,
+      workOnNext: clean ? (p.workOnNext ?? null) : null,
       priorityJoint: clean ? null : (p.priorityJoint as PhaseFeedback['priorityJoint']),
     };
   }

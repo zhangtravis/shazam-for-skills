@@ -37,6 +37,34 @@ widths. Design: `docs/superpowers/specs/2026-09-10-per-phase-coaching-design.md`
 This shipped on branch `per-phase-coaching`; see `STATE.md` for what is and
 isn't verified, and whether it has reached the hosted backend yet.
 
+### A clean phase is not a phase with nothing to say
+
+"In band" used to be binary, so a rep sitting on the edge of the reference
+range and one on the reference mean rendered identically ("In range") and a
+clean phase got a single reinforcing line. Every phase whose metrics are all in
+band now also carries **KEEP DOING** and **WORK ON NEXT**: the part of that
+phase most worth repeating, and the metric closest to leaving the range - not a
+flaw, but the thing that slips first when the athlete tires, and therefore what
+earns the next bit of progress.
+
+Which metric each line is about is arithmetic, not judgment. `coach/src/bandFit.ts`
+grades an in-band metric by how far it sits from the reference mean as a share
+of the distance to the band edge **the athlete is on** (bands are clamped to a
+metric's physical limits, so they are not symmetric around their mean), buckets
+that into `locked` / `comfortable` / `edge`, and `planCleanPhase` assigns the
+two lines. The model is handed that plan and writes only the words - the same
+argument `severity.ts` makes for computing severity rather than asking for it.
+The deterministic fallback uses the identical plan, so an outage changes the
+wording but never which metric it is about.
+
+A clean phase is sent to the model **without its measurements**. Telling it not
+to cite numbers it could see did not hold (it wrote "112 degrees against a
+reference mean of 132" about an in-band contact); withholding them makes it
+impossible instead, via the grounding rule the coach already runs on. Nothing
+there is out of band, so a number reads to the athlete as a flaw they do not
+have. Nothing new is authored per sport - the lines are assembled from each
+skill file's existing `label` and `whyItMatters`, so this works for any skill.
+
 ### Which reference clip the app shows
 
 A skill names it: `displayReferenceLabel` in `content/skills/<id>.json`, resolved by

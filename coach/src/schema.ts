@@ -42,11 +42,17 @@ export function buildCoachTool(phases: string[], drillNames: string[]): Record<s
               // phase is clean and has nothing to explain or correct".
               whyItMatters: { anyOf: [{ type: 'string' }, { type: 'null' }] },
               correction: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+              // The clean-phase pair, mirroring whyItMatters/correction: those
+              // two are null when there is nothing wrong, these two are null
+              // when there is. Declared (not omitted) for the same `strict`
+              // reason - null is how the model says "not this phase".
+              keepDoing: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+              workOnNext: { anyOf: [{ type: 'string' }, { type: 'null' }] },
               priorityJoint: {
                 anyOf: [{ type: 'string', enum: JOINTS }, { type: 'null' }],
               },
             },
-            required: ['phase', 'headline', 'observation', 'whyItMatters', 'correction', 'priorityJoint'],
+            required: ['phase', 'headline', 'observation', 'whyItMatters', 'correction', 'keepDoing', 'workOnNext', 'priorityJoint'],
             additionalProperties: false,
           },
         },

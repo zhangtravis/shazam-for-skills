@@ -55,6 +55,34 @@ describe('PhaseBlock', () => {
     expect(screen.queryByText(/^Circled:/)).toBeNull();
   });
 
+  it('renders the keep/next beats on a clean phase', () => {
+    renderPhase({ severity: 'good', headline: 'Consistent here',
+      observation: 'Everything landed inside the reference range.', whyItMatters: null, correction: null,
+      keepDoing: 'Your base is the strongest part of this swing.',
+      workOnNext: 'Lead wrist is inside the range but at the loose end.', priorityJoint: null });
+    expect(screen.getByText('KEEP DOING')).toBeTruthy();
+    expect(screen.getByText(/strongest part/)).toBeTruthy();
+    expect(screen.getByText('WORK ON NEXT')).toBeTruthy();
+    expect(screen.getByText(/loose end/)).toBeTruthy();
+  });
+
+  it('renders no keep/next labels on a row written before those fields existed', () => {
+    // Absent, not null - an empty labelled section reads as a load failure.
+    renderPhase({ severity: 'good', headline: 'Consistent here',
+      observation: 'Everything landed inside the reference range.', whyItMatters: null,
+      correction: null, priorityJoint: null });
+    expect(screen.queryByText('KEEP DOING')).toBeNull();
+    expect(screen.queryByText('WORK ON NEXT')).toBeNull();
+  });
+
+  it('shows no keep/next beats beside a real flaw', () => {
+    renderPhase({ severity: 'major', headline: 'Hips thrusting toward the ball',
+      observation: 'Your hips moved 0.19 torso-lengths.', whyItMatters: 'The spine has to stand up.',
+      correction: 'Keep your rear pockets back.', keepDoing: null, workOnNext: null, priorityJoint: 'hip' });
+    expect(screen.queryByText('KEEP DOING')).toBeNull();
+    expect(screen.queryByText('WORK ON NEXT')).toBeNull();
+  });
+
   it('renders a pre-2026-09-10 row through the legacy feedback branch', () => {
     // An absent `observation` is the discriminator - see PhaseFeedback.feedback.
     renderPhase({ feedback: 'Elbow flares out at release.', priorityJoint: 'elbow' } as unknown as PhaseFeedback);

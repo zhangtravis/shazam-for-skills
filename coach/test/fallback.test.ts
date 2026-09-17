@@ -27,6 +27,75 @@ describe('fallbackCoaching', () => {
     expect(result.perPhaseFeedback.dip!.observation).toMatch(/within the reference range/i);
   });
 
+  it('names what to keep and what to work on next on a clean phase', () => {
+    const diff = makeDiff();
+    // Two in-band metrics in one phase: knee bend sits on the mean (locked),
+    // elbow flare rides the top edge of [0, 4].
+    diff.kneeBend = { ...diff.kneeBend!, phase: 'dip', userValue: 118, deltaFromMean: 0, inBand: true };
+    diff.elbowFlare = { ...diff.elbowFlare!, phase: 'dip', userValue: 3.8, referenceMean: 2, referenceRange: [0, 4], deltaFromMean: 1.8, inBand: true };
+    const dip = fallbackCoaching(groupDiffByPhase(diff, makeSkill().phaseOrder), makeSkill()).perPhaseFeedback.dip!;
+
+    expect(dip.severity).toBe('good');
+    expect(dip.keepDoing).toContain('Knee bend');
+    expect(dip.workOnNext).toContain('Elbow flare from vertical');
+    // The authored mechanism copy carries the why, same as the flawed path.
+    expect(dip.workOnNext).toContain(metricInfoFor(makeSkill(), 'elbowFlare').whyItMatters);
+  });
+
+  it('states no number on a clean phase', () => {
+    const diff = makeDiff();
+    diff.elbowFlare = { ...diff.elbowFlare!, phase: 'dip', userValue: 3.8, referenceMean: 2, referenceRange: [0, 4], deltaFromMean: 1.8, inBand: true };
+    const dip = fallbackCoaching(groupDiffByPhase(diff, makeSkill().phaseOrder), makeSkill()).perPhaseFeedback.dip!;
+    // Nothing is out of band here, so a measurement reads as a flaw the
+    // athlete does not have.
+    for (const text of [dip.observation, dip.keepDoing, dip.workOnNext]) {
+      expect(text ?? '').not.toMatch(/\d/);
+    }
+  });
+
+  it('keeps a lone in-band metric as what to repeat when it sits well inside', () => {
+    // makeDiff's dip is kneeBend alone: 120 against a mean of 118 in [112, 124].
+    const dip = fallbackCoaching(groupDiffByPhase(makeDiff(), makeSkill().phaseOrder), makeSkill()).perPhaseFeedback.dip!;
+    expect(dip.keepDoing).toContain('Knee bend');
+    expect(dip.workOnNext).toBeNull();
+  });
+
+  it('routes a lone in-band metric to work-on-next when it rides the edge', () => {
+    // Tennis's `contact` is exactly this shape: one metric, clean, but close
+    // to leaving the band - which is the whole point of saying anything.
+    const diff = makeDiff();
+    diff.kneeBend = { ...diff.kneeBend!, userValue: 123.5, deltaFromMean: 5.5, inBand: true };
+    const dip = fallbackCoaching(groupDiffByPhase(diff, makeSkill().phaseOrder), makeSkill()).perPhaseFeedback.dip!;
+    expect(dip.keepDoing).toBeNull();
+    expect(dip.workOnNext).toContain('Knee bend');
+  });
+
+  it('gives no work-on-next when every metric in the phase is locked in', () => {
+    const diff = makeDiff();
+    diff.kneeBend = { ...diff.kneeBend!, phase: 'dip', userValue: 118, deltaFromMean: 0, inBand: true };
+    diff.elbowFlare = { ...diff.elbowFlare!, phase: 'dip', userValue: 2.1, referenceMean: 2, referenceRange: [0, 4], deltaFromMean: 0.1, inBand: true };
+    const dip = fallbackCoaching(groupDiffByPhase(diff, makeSkill().phaseOrder), makeSkill()).perPhaseFeedback.dip!;
+    // Singling out the looser of two tight metrics invents a weakness.
+    expect(dip.workOnNext).toBeNull();
+  });
+
+  it('leaves both clean-phase fields null on a phase with a real flaw', () => {
+    const release = fallbackCoaching(groupDiffByPhase(makeDiff(), makeSkill().phaseOrder), makeSkill()).perPhaseFeedback.release!;
+    expect(release.severity).not.toBe('good');
+    expect(release.keepDoing).toBeNull();
+    expect(release.workOnNext).toBeNull();
+  });
+
+  it('keeps both fields null when a clean phase has no rankable metric', () => {
+    const diff = makeDiff();
+    // Zero-width band: one reference clip, so there is no spread to sit inside.
+    diff.followThroughHold = { ...diff.followThroughHold!, userValue: 0.4, deltaFromMean: 0, inBand: true };
+    const phase = fallbackCoaching(groupDiffByPhase(diff, makeSkill().phaseOrder), makeSkill()).perPhaseFeedback.followThrough!;
+    expect(phase.severity).toBe('good');
+    expect(phase.keepDoing).toBeNull();
+    expect(phase.workOnNext).toBeNull();
+  });
+
   it('selects drills that target flagged metrics (fixes) and never a progress note', () => {
     const result = fallbackCoaching(groupDiffByPhase(makeDiff(), makeSkill().phaseOrder), makeSkill());
     expect(result.drillNames).toHaveLength(2);

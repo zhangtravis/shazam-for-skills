@@ -98,6 +98,35 @@ describe('generateFeedback — widened per-phase shape', () => {
     expect(dip.priorityJoint).toBeNull();
   });
 
+  it('keeps the keep/next pair on a clean phase', async () => {
+    const client = respondWith([
+      phase({ phase: 'dip', keepDoing: 'that base is repeatable', workOnNext: 'this one rides the loose end' }),
+    ]);
+    const dip = (await generateFeedback({ ...base, client })).perPhaseFeedback.dip!;
+    expect(dip.keepDoing).toBe('that base is repeatable');
+    expect(dip.workOnNext).toBe('this one rides the loose end');
+  });
+
+  it('strips the keep/next pair from a phase with a real flaw', async () => {
+    // `release` has two out-of-band metrics, so a "keep doing" line there
+    // would sit above metric rows reading "Focus here".
+    const client = respondWith([
+      phase({ phase: 'release', keepDoing: 'model praised a flawed phase', workOnNext: 'and softened the flaw' }),
+    ]);
+    const release = (await generateFeedback({ ...base, client })).perPhaseFeedback.release!;
+    expect(release.keepDoing).toBeNull();
+    expect(release.workOnNext).toBeNull();
+  });
+
+  it('treats a clean phase with the pair omitted entirely as null, not undefined', async () => {
+    // An older model response, or a schema change: absent must render the
+    // same as null in the app rather than crashing a Beat.
+    const client = respondWith([phase({ phase: 'dip' })]);
+    const dip = (await generateFeedback({ ...base, client })).perPhaseFeedback.dip!;
+    expect(dip.keepDoing).toBeNull();
+    expect(dip.workOnNext).toBeNull();
+  });
+
   it('warns but keeps the response when a flagged phase returns a null mechanism', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const client = respondWith([phase({ phase: 'release', whyItMatters: null })]);
