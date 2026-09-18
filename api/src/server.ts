@@ -19,9 +19,10 @@ import { registerClassifyRoutes } from './routes/classify.js';
 export interface ServerOptions { hosted?: boolean; }
 
 export function buildServer(store: SupabaseStore = new SupabaseStore('service'), queue: QueueStore = new QueueStore(), options: ServerOptions = {}): FastifyInstance {
-  // Fastify's 1 MiB default body limit stays the server-wide rule. Exactly
-  // one route legitimately needs more and raises it for itself - see
-  // routes/attempts.ts's SUBMIT_EXTRACTION_BODY_LIMIT_BYTES.
+  // Fastify's 1 MiB default body limit stays the server-wide rule. Two
+  // routes legitimately need more and raise it for themselves - see
+  // routes/attempts.ts's SUBMIT_EXTRACTION_BODY_LIMIT_BYTES and
+  // routes/classify.ts's CLASSIFY_BODY_LIMIT_BYTES.
   const app = Fastify({ logger: !options.hosted && process.env.NODE_ENV !== 'test' });
 
   if (!options.hosted) app.register(cors, { origin: true });

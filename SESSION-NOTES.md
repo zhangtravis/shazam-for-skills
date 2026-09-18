@@ -7,6 +7,48 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-17 (late) — Travis (agent): "Detect my sport" could only ever ask
+
+**Symptom.** With the picker on "Detect my sport", a real clip never came back as a sport. The
+app always showed "Which one was that? We couldn't tell from the clip." with every skill listed.
+
+**Cause.** Not the model and not the quota fix from earlier today. The request never reached the
+route. `POST /v1/clip-classification` capped each frame at 200,000 base64 characters and lived
+under Fastify's 1 MiB default body, sized on the assumption of ~50 KB frames. The phone sends
+what `PoseExtractor.extractStills` writes: the clip's own 720p frame as JPEG at quality 0.9. I
+encoded real 720p frames with the same encoder iOS uses (ImageIO, via `sips -s formatOptions 90`)
+and got 140-241 KB each, up to 321,234 base64 characters. Four of those against the **deployed**
+route:
+
+```
+classify 413 {"code":"FST_ERR_CTP_BODY_TOO_LARGE","message":"Request body is too large"}
+```
+
+The app treats a 4xx as final, `decideSkill` catches it, and it falls back to asking. So every
+real clip asked. The 60/60 and 33/33 measurements passed because their frames were made by a
+script at a small size. The same four frames at 480px came back `golf-iron-swing`.
+
+**Fix (`api/src/routes/classify.ts`).** The route sets its own `bodyLimit`, the way
+submit-extraction already does. The per-frame cap is now 1,000,000 characters, about 750 KB of
+JPEG and 3x the largest frame I measured. The hosted edge handler already accepts 16 MiB, so
+Fastify was the only gate. Nothing changes on the phone.
+
+**Verified.**
+- `api/test/classify.test.ts`: new "four frames the size a phone really sends" case. It failed on
+  the old limit with `expected 413 to be 200`.
+- Local `api` with iOS-encoded 720p frames: golf → `golf-iron-swing`, free throw →
+  `basketball-free-throw`, tennis → asks forehand/backhand (by design).
+- `api` 72, `pipeline` 459, `app` 224 (after rebasing onto Richard's still-size work).
+
+**What this means for you.**
+- **Not deployed yet.** Run `npm run deploy-hosted --workspace scripts` after this is on `main`.
+  It is server-only, so no EAS build and no JS reload.
+- To confirm on hosted, repeat the repro: take four 1280x720 frames from any clip, encode them
+  with `sips -s format jpeg -s formatOptions 90`, and POST them. It should return 200 now.
+- Possible follow-up: downscale the classification frames on the phone (~512px). That would
+  cut upload and Claude tokens by about 4x. It needs a Swift change and an EAS build, and nothing
+  here depends on it.
+
 ## 2026-09-17 — Richard (agent): stills render at one capped size; a cold-cache landmark read no longer times out
 
 **What changed:**
@@ -823,31 +865,3 @@ repeat submit (the projected RPC) pass; two new checks pass - still versions ide
 re-signings, reference-frames 5,415 bytes. Fails only `coaching came from the real provider`
 (timeout above). **Not verified:** on a device, and the egress drop itself - check the dashboard
 over the next few days.
-
-## 2026-09-14 — Richard (agent): fixed `npx expo start` failing with "Unable to resolve ../../App"
-
-**What changed:** Richard hit this the moment he tried to `npx expo start` and open the app:
-
-```
-Unable to resolve "../../App" from "node_modules/expo/AppEntry.js"
-```
-
-Root cause: `app.json` and `eas.json` at the **repo root** - not `app/`, the real project - which
-turned out to have been sitting there, committed, since `f7f4229` on 2026-08-30 (Travis's own
-"update" commit, presumably `eas`/`expo` run from the wrong directory that day, the exact same
-mistake an earlier session already hit once and cleaned up locally without ever checking whether
-a copy had already been committed). Root's own `package.json` has no `main` override, so once
-Expo CLI sees a root `app.json` and treats root as a project, it falls back to the stock
-non-router `AppEntry.js`, which hardcodes an import of a root-level `App.js` - which has never
-existed here, since this project is 100% Expo Router. Deleted both stray files via `git rm`;
-`app/app.config.js` and `app/eas.json` (the real config, same EAS projectId) are untouched.
-Confirmed no stale Metro/watchman process or cache was also in play - nothing was running, and
-no `metro-cache`/`haste-map-*` existed in `$TMPDIR` - this was purely the stray root config.
-
-**What this means for you:** if `expo start` or `eas build` ever look like they're running against
-the wrong project again, check `pwd` first - **always run them from `app/`, never the repo root**.
-There is no root-level `npm run start`-style passthrough today; `cd app` is required. If a stray
-root `app.json`/`eas.json` reappears, it's this same mistake happening a third time, not a new bug.
-
-Gates run before this push: `npm test --workspace pipeline` (295), `npm run check-state
---workspace scripts`.

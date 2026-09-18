@@ -2,10 +2,21 @@ import type { FastifyInstance } from 'fastify';
 import type { SupabaseStore } from 'supabase-client';
 import { classifyClip, MAX_CLASSIFY_IMAGES, type ClipMovement } from 'coach';
 
-/** Base64 of a ~50KB JPEG is ~70KB of text; 200KB each leaves room for a
- * bigger frame without letting a client post a video here. Five of those
- * still fit inside the server-wide 1MiB body limit. */
-const MAX_IMAGE_CHARS = 200_000;
+/** Sized from what the phone really sends, not from a guess at a small
+ * frame. `PoseExtractor.extractStills` writes each frame at the clip's own
+ * resolution - 720p, the cap both capture paths apply - as JPEG at quality
+ * 0.9. Real 720p frames through the same encoder (ImageIO) came to 140-241 KB,
+ * i.e. up to ~321,000 base64 characters. The previous cap assumed ~50 KB
+ * frames (200,000 characters, inside Fastify's 1 MiB default body), so a real
+ * clip got a 413, the app read it as "cannot tell" and asked every time
+ * (2026-09-17). 1,000,000 characters is ~750 KB of JPEG: 3x the largest
+ * measured frame, still far below anything that could carry a video. */
+export const MAX_CLASSIFY_IMAGE_CHARS = 1_000_000;
+
+/** Every frame at the cap, plus room for the JSON around them. This route
+ * raises the server-wide 1 MiB limit for itself only, as submit-extraction
+ * does (routes/attempts.ts). */
+const CLASSIFY_BODY_LIMIT_BYTES = MAX_CLASSIFY_IMAGES * MAX_CLASSIFY_IMAGE_CHARS + 64 * 1024;
 
 /** Tennis groundstrokes the classifier deliberately does not choose between -
  * see coach/src/classify.ts for the measurement behind that. The athlete is
@@ -34,13 +45,13 @@ export interface ClipClassificationResponse {
  * a 404 the athlete cannot act on.
  */
 export function registerClassifyRoutes(app: FastifyInstance, store: SupabaseStore): void {
-  app.post<{ Body: { images?: unknown } }>('/v1/clip-classification', async (req, reply) => {
+  app.post<{ Body: { images?: unknown } }>('/v1/clip-classification', { bodyLimit: CLASSIFY_BODY_LIMIT_BYTES }, async (req, reply) => {
     const images = req.body?.images;
     if (!Array.isArray(images) || images.length === 0 || images.length > MAX_CLASSIFY_IMAGES) {
       return reply.code(400).send({ error: `images must be 1-${MAX_CLASSIFY_IMAGES} base64 JPEG frames` });
     }
-    if (!images.every((image) => typeof image === 'string' && image.length > 0 && image.length <= MAX_IMAGE_CHARS)) {
-      return reply.code(400).send({ error: `each frame must be base64 JPEG of at most ${MAX_IMAGE_CHARS} characters` });
+    if (!images.every((image) => typeof image === 'string' && image.length > 0 && image.length <= MAX_CLASSIFY_IMAGE_CHARS)) {
+      return reply.code(400).send({ error: `each frame must be base64 JPEG of at most ${MAX_CLASSIFY_IMAGE_CHARS} characters` });
     }
 
     const available = await store.listSkills();
