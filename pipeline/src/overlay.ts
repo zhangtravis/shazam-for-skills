@@ -46,6 +46,23 @@ export const OVERLAY_STYLE = {
   // DIMMED AND DASHED, never dropped - dropping is the "whole far arm
   // vanishes" bug (SESSION-NOTES 2026-08-03/04).
   confidentVisibility: 0.5,
+  /**
+   * Longest edge, in pixels, a rendered still is drawn at.
+   *
+   * The widths above are ABSOLUTE pixels, so without a cap the same plan
+   * draws 3px lines over a 720p reference frame and over a 4K phone frame -
+   * the same geometry at a quarter of the relative thickness. Capping both
+   * rasterizers at one size is what makes those pixel widths mean the same
+   * thing, and it is also the biggest remaining Storage cost: a phase still
+   * measured ~356 KB at full phone resolution against ~100 KB here, times
+   * four phases, written twice per attempt.
+   *
+   * 1280 is above the ~1050px a results card uses at 3x on the widest phone,
+   * so nothing on screen is upscaled. Both rasterizers must agree:
+   * OverlayRenderer.swift reads it from StillRenderSize.swift, which cannot
+   * import this file.
+   */
+  maxRenderEdge: 1280,
 } as const;
 
 /** Dims one of `OVERLAY_STYLE`'s `#RRGGBB` callout colors to the same alpha

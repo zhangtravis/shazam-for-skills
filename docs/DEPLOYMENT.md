@@ -137,16 +137,18 @@ It is read-only, uses the linked project, and exits 1 when a budget (set at 70%
 of the free-plan quotas, plus zero unreachable storage) is exceeded. Egress is
 not visible from SQL: read Organization -> Usage in the dashboard.
 
-Two numbers it prints as context rather than budgets, because they are the next
-levers rather than regressions: landmark bytes per attempt, and **stills bytes
-per attempt** - the largest thing an attempt writes (about 1.8 MB across four
-phases, written twice). JPEG quality dropped from 0.9 to 0.8 on 2026-09-16 in
-both rasterizers (`renderAnnotatedFrame.ts`, `OverlayRenderer.swift`), measured
-at -32% with no visible difference; the phone half of that needs an EAS build to
-take effect. Capping the pixel size would save more and is NOT done: the
-overlay plan's stroke widths are absolute pixels shared with the node-canvas
-reference renderer, so both rasterizers would have to scale together and the
-result needs a device to judge.
+Two numbers it prints as context rather than budgets, because they track a
+lever rather than a regression: landmark bytes per attempt, and **stills bytes
+per attempt** - the largest thing an attempt writes (four phases, written
+twice). Both rasterizers now encode at JPEG 0.8 (from 0.9: -32%, measured, no
+visible difference) and render at `OVERLAY_STYLE.maxRenderEdge` (1280 on the
+longest edge: a 1920x1080 reference still went 208 KB -> 114 KB, and a 1080x1920
+phone still renders at 720x1280 instead of full size). The cap also makes the
+plan's absolute stroke widths mean the same thing in both rasterizers, which
+they did not before. `StillRenderSize.swift` holds the Swift half and
+`app/lib/stillRenderSizeSwift.test.ts` fails if the two constants diverge.
+**The phone half of both changes needs an EAS build to take effect**; reference
+stills are already re-rendered.
 
 **Pruning.** Never delete Storage objects with hand-written SQL rules. On
 2026-09-15 one compared still folder names to extraction ids, did not know about

@@ -65,7 +65,11 @@ enum OverlayRenderer {
     // device's own scale factor would silently draw 2x or 3x thicker lines
     // than the reference on any Retina device - a parity break that would
     // only ever be visible on a phone.
-    let pixelSize = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+    // Capped at StillRenderSize.maxEdge, matching the node-canvas rasterizer:
+    // the plan's stroke widths are absolute pixels, and a full-resolution
+    // phone still is also the largest thing an attempt writes to Storage.
+    // Every coordinate in the plan is normalized, so nothing else changes.
+    let pixelSize = StillRenderSize.fit(CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale))
     let format = UIGraphicsImageRendererFormat.default()
     format.scale = 1
     format.opaque = true

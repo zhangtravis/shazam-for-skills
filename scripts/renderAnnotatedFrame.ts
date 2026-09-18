@@ -18,7 +18,7 @@ import fs from 'node:fs';
 /** Shared with OverlayRenderer.swift (see the write call below). */
 export const STILL_JPEG_QUALITY = 0.8;
 import { createCanvas, loadImage } from 'canvas';
-import { buildOverlayPlan, type Side } from 'pipeline';
+import { buildOverlayPlan, OVERLAY_STYLE, type Side } from 'pipeline';
 
 const execFileAsync = promisify(execFile);
 
@@ -73,12 +73,19 @@ export async function renderAnnotatedFrame({
   await extractStillFrame(source.videoPath, source.frameIndex, stillPath);
 
   const image = await loadImage(stillPath);
-  const canvas = createCanvas(image.width, image.height);
+  // Capped, and the same cap the Swift rasterizer uses: the plan's stroke
+  // widths are absolute pixels, so rendering every still at one size is what
+  // makes them mean the same thing (see OVERLAY_STYLE.maxRenderEdge). All
+  // coordinates in the plan are normalized, so scaling needs nothing else.
+  const scale = Math.min(1, OVERLAY_STYLE.maxRenderEdge / Math.max(image.width, image.height));
+  const width = Math.round(image.width * scale);
+  const height = Math.round(image.height * scale);
+  const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d');
-  ctx.drawImage(image, 0, 0);
+  ctx.drawImage(image, 0, 0, width, height);
 
   const plan = buildOverlayPlan(imageLandmarks, side, priorityJoint);
-  const px = (point: [number, number]): [number, number] => [point[0] * image.width, point[1] * image.height];
+  const px = (point: [number, number]): [number, number] => [point[0] * width, point[1] * height];
 
   // Iterate the plan exactly as written - the ORDER is part of the contract
   // (pipeline/src/overlay.ts), shared with the Swift rasterizer. Adding a
