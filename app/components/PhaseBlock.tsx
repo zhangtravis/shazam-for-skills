@@ -6,7 +6,7 @@ import type { MetricDiff, PhaseFeedback, SkillContent } from '../lib/api';
 import { calloutCaption } from '../lib/calloutCaption';
 import { FALLBACK_STILL_ASPECT, stillAspect } from '../lib/stillAspect';
 import { REFERENCE_RING_SIZE, referenceRingPosition } from '../lib/referenceRing';
-import { bodyCropRect, cropImageStyle, framingScale, pairFramingScale, PAIR_ASPECT, type CropRect } from '../lib/bodyFrame';
+import { bodyCropRect, cropImageStyle, framingScale, pairFramingScale, pairStillSize, PAIR_ASPECT, type CropRect } from '../lib/bodyFrame';
 import { colors, radii, spacing, type } from '../theme';
 import { skillLabel } from './SkillPicker';
 import MetricRow from './MetricRow';
@@ -204,11 +204,17 @@ function PhaseStills({
   const scale = pairFramingScale(youScale, coachScale);
   const youCrop = youImageAspect === null ? null : bodyCropRect(youLandmarks, youImageAspect, PAIR_ASPECT, scale);
   const coachCrop = coachImageAspect === null ? null : bodyCropRect(referenceLandmarks, coachImageAspect, PAIR_ASPECT, scale);
+  // Framed stills get an exact size from the row's measured width - see
+  // pairStillSize for why they are not left to flex + aspectRatio + maxHeight.
+  const [rowWidth, setRowWidth] = useState(0);
+  // Until the row has measured itself (one layout pass), a framed still holds
+  // a 1x1 placeholder rather than falling back to the flex layout.
+  const framedSize = framed ? pairStillSize(rowWidth, spacing.sm) ?? UNMEASURED_STILL : null;
   const boxAspect = framed ? PAIR_ASPECT : aspect;
   return (
-    <View style={[styles.stillsRow, (wide || framed) && styles.stillsRowWide]}>
-      <Still uri={youUri} tag="YOU" size={size} aspect={boxAspect} crop={youCrop} onImageAspect={(a) => { setYouImageAspect(a); setAspect(a); }} />
-      <Still uri={coachUri} tag="COACH" size={size} aspect={boxAspect} crop={coachCrop} onImageAspect={setCoachImageAspect} referenceLandmarks={referenceLandmarks} joint={joint} referenceSide={referenceSide} />
+    <View style={[styles.stillsRow, (wide || framed) && styles.stillsRowWide]} onLayout={(e) => setRowWidth(e.nativeEvent.layout.width)}>
+      <Still uri={youUri} tag="YOU" size={size} aspect={boxAspect} fixedSize={framedSize} crop={youCrop} onImageAspect={(a) => { setYouImageAspect(a); setAspect(a); }} />
+      <Still uri={coachUri} tag="COACH" size={size} aspect={boxAspect} fixedSize={framedSize} crop={coachCrop} onImageAspect={setCoachImageAspect} referenceLandmarks={referenceLandmarks} joint={joint} referenceSide={referenceSide} />
     </View>
   );
 }
@@ -218,6 +224,7 @@ function Still({
   tag,
   size,
   aspect,
+  fixedSize,
   crop,
   onImageAspect,
   referenceLandmarks,
@@ -228,6 +235,9 @@ function Still({
   tag: string;
   size: 'compact' | 'featured';
   aspect: number;
+  /** Exact box size for a framed pair; null lays the still out by flex and
+   * aspect ratio, the unframed presentation. */
+  fixedSize: { width: number; height: number } | null;
   crop: CropRect | null;
   onImageAspect?: (aspect: number) => void;
   referenceLandmarks?: Array<[number, number]> | null;
@@ -246,9 +256,12 @@ function Still({
   const imageAspect = loadedImage?.uri === uri ? loadedImage.aspect : null;
   const ring = tag === 'COACH' && !showFallback && imageAspect !== null
     ? referenceRingPosition(referenceLandmarks ?? null, joint ?? null, referenceSide ?? null, container, imageAspect, crop) : null;
-  const cropped = crop !== null && container.width > 0;
+  const cropped = crop !== null && imageAspect !== null && container.width > 0;
+  const boxStyle = fixedSize
+    ? [styles.still, styles.stillFixed, fixedSize]
+    : [styles.still, styles.stillFlex, size === 'featured' && styles.stillFeatured, { aspectRatio: aspect }];
   return (
-    <View style={[styles.still, size === 'featured' && styles.stillFeatured, { aspectRatio: aspect }]} onLayout={(e) => setContainer(e.nativeEvent.layout)}>
+    <View testID={`still-${tag}`} style={boxStyle} onLayout={(e) => setContainer(e.nativeEvent.layout)}>
       {showFallback ? (
         <View style={styles.stillFallback}>
           <Text style={styles.stillFallbackText}>{uri ? "Still didn't load" : 'Not detected'}</Text>
@@ -257,7 +270,7 @@ function Still({
         <Image
           source={stillSource(uri)}
           accessibilityLabel={`${tag} phase frame`}
-          style={cropped ? cropImageStyle(crop, container) : styles.stillImage}
+          style={cropped ? cropImageStyle(crop, container, imageAspect) : styles.stillImage}
           contentFit={cropped ? 'fill' : 'contain'}
           onError={() => setFailed(true)}
           onLoad={({ source }) => {
@@ -283,6 +296,8 @@ function Still({
   );
 }
 
+const UNMEASURED_STILL = { width: 1, height: 1 };
+
 const styles = StyleSheet.create({
   phaseBlock: { gap: spacing.md },
   phaseBlockWide: { width: '48%', flexGrow: 1 },
@@ -299,8 +314,11 @@ const styles = StyleSheet.create({
   // putting the eye on the same landmark in both images.
   stillsRow: { flexDirection: 'column', gap: spacing.sm },
   stillsRowWide: { flexDirection: 'row' },
-  still: { flex: 1, borderRadius: radii.still, overflow: 'hidden', backgroundColor: colors.ink, maxHeight: 440 },
+  still: { borderRadius: radii.still, overflow: 'hidden', backgroundColor: colors.ink },
+  stillFlex: { flex: 1, maxHeight: 440 },
   stillFeatured: { maxHeight: 520 },
+  // Sized by pairStillSize; flexShrink 0 so the row never renegotiates it.
+  stillFixed: { flexGrow: 0, flexShrink: 0 },
   stillImage: { flex: 1 },
   referenceRing: {
     position: 'absolute',

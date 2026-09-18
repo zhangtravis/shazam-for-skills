@@ -121,24 +121,58 @@ export function bodyCropRect(
 }
 
 /** Where a normalized image point lands inside a box showing `crop`, in the
- * box's own points. Null when it falls outside the visible window. */
+ * box's own points - through the SAME transform `cropImageStyle` draws the
+ * image with, so a ring can never drift off the joint it marks. Null when the
+ * point falls outside the box. */
 export function projectIntoCrop(
   point: [number, number],
   crop: CropRect,
   box: { width: number; height: number },
+  imageAspect: number,
 ): { x: number; y: number } | null {
-  const u = (point[0] - crop.x) / crop.width;
-  const v = (point[1] - crop.y) / crop.height;
-  if (u < 0 || u > 1 || v < 0 || v > 1) return null;
-  return { x: u * box.width, y: v * box.height };
+  const image = cropImageStyle(crop, box, imageAspect);
+  const x = image.left + point[0] * image.width;
+  const y = image.top + point[1] * image.height;
+  if (x < 0 || x > box.width || y < 0 || y > box.height) return null;
+  return { x, y };
 }
 
-/** The absolute style that makes an image show exactly `crop` inside a box of
- * `box` size: the image is scaled up and shifted so the window fills it. */
-export function cropImageStyle(crop: CropRect, box: { width: number; height: number }): { position: 'absolute'; width: number; height: number; left: number; top: number } {
-  const width = box.width / crop.width;
-  const height = box.height / crop.height;
-  return { position: 'absolute', width, height, left: -crop.x * width, top: -crop.y * height };
+/**
+ * The absolute style that makes an image show `crop` inside a box of `box`
+ * size: scaled up and shifted so the window fills the box.
+ *
+ * ONE scale for both axes, taken from the image's own aspect, so the picture
+ * can never be stretched. Scaling each axis by box/crop separately (the first
+ * version) was only undistorted while the box had exactly the crop's aspect -
+ * and on a phone the box did not, which is what drew a stretched athlete. If
+ * the box and window disagree, the window is covered (never letterboxed) and
+ * centred instead of distorted.
+ */
+export function cropImageStyle(
+  crop: CropRect,
+  box: { width: number; height: number },
+  imageAspect: number,
+): { position: 'absolute'; width: number; height: number; left: number; top: number } {
+  // The window in pixel-proportional units (image height = 1, width = imageAspect).
+  const windowWidth = crop.width * imageAspect;
+  const windowHeight = crop.height;
+  const scale = Math.max(box.width / windowWidth, box.height / windowHeight);
+  const width = imageAspect * scale;
+  const height = scale;
+  const left = -crop.x * width + (box.width - windowWidth * scale) / 2;
+  const top = -crop.y * height + (box.height - windowHeight * scale) / 2;
+  return { position: 'absolute', width, height, left, top };
+}
+
+/** Exact pixel size of each still in a side-by-side pair, from the row's
+ * measured width. Set explicitly rather than negotiated by `flex: 1` +
+ * `aspectRatio` + `maxHeight`: on an iPhone that combination sized each still
+ * at 390x520 in a 294pt card (height clamped first, width derived from it),
+ * pushing the pair off the screen. Null until the row has been measured. */
+export function pairStillSize(rowWidth: number, gap: number, aspect: number = PAIR_ASPECT): { width: number; height: number } | null {
+  if (!(rowWidth > gap) || !(aspect > 0)) return null;
+  const width = (rowWidth - gap) / 2;
+  return { width, height: width / aspect };
 }
 
 function clamp(value: number, lo: number, hi: number): number {

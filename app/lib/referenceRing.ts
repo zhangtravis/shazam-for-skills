@@ -39,7 +39,7 @@ export function referenceRingPosition(
   if (!point) return null;
   if (crop) {
     // A joint outside the framed window has no honest place to be drawn.
-    const framed = projectIntoCrop(point, crop, container);
+    const framed = projectIntoCrop(point, crop, container, aspect);
     return framed ? { left: framed.x - REFERENCE_RING_SIZE / 2, top: framed.y - REFERENCE_RING_SIZE / 2 } : null;
   }
   const { x, y } = projectLandmark(point, container, aspect);

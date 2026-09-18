@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bodyCropRect, cropImageStyle, framingScale, pairFramingScale, PAIR_ASPECT, projectIntoCrop } from './bodyFrame';
+import { bodyCropRect, cropImageStyle, framingScale, pairFramingScale, pairStillSize, PAIR_ASPECT, projectIntoCrop } from './bodyFrame';
 
 /** A standing body: head at `top`, feet at `bottom`, arms `halfWidth` either
  * side of `cx`. Enough landmarks to have a real box. */
@@ -88,22 +88,51 @@ describe('pairFramingScale', () => {
 });
 
 describe('projectIntoCrop / cropImageStyle', () => {
-  const crop = { x: 0.25, y: 0.5, width: 0.5, height: 0.25 };
+  // A 3:4 window of a 9:16 image: width 0.5 of 0.5625 = 0.28125, height 0.375.
+  const imageAspect = 9 / 16;
+  const crop = { x: 0.25, y: 0.5, width: 0.5, height: 0.28125 / 0.75 };
   const box = { width: 300, height: 400 };
 
-  it('maps a point inside the window into box points', () => {
-    expect(projectIntoCrop([0.5, 0.625], crop, box)).toEqual({ x: 150, y: 200 });
+  it('fills a box of the crop aspect exactly, window corner on box corner', () => {
+    const style = cropImageStyle(crop, box, imageAspect);
+    expect(style.left + crop.x * style.width).toBeCloseTo(0);
+    expect(style.top + crop.y * style.height).toBeCloseTo(0);
+    expect(crop.width * style.width).toBeCloseTo(300);
+    expect(crop.height * style.height).toBeCloseTo(400);
   });
 
-  it('returns null for a point outside the visible window', () => {
-    expect(projectIntoCrop([0.1, 0.6], crop, box)).toBeNull();
+  it('never stretches: the drawn image keeps its own aspect whatever the box', () => {
+    // The phone case: a box that is NOT the crop's aspect.
+    for (const odd of [{ width: 390, height: 520 }, { width: 390, height: 300 }, { width: 143, height: 400 }]) {
+      const style = cropImageStyle(crop, odd, imageAspect);
+      expect(style.width / style.height).toBeCloseTo(imageAspect, 6);
+      // Covered, not letterboxed: the image reaches every edge of the box.
+      expect(style.left).toBeLessThanOrEqual(1e-9);
+      expect(style.top).toBeLessThanOrEqual(1e-9);
+      expect(style.left + style.width).toBeGreaterThanOrEqual(odd.width - 1e-9);
+      expect(style.top + style.height).toBeGreaterThanOrEqual(odd.height - 1e-9);
+    }
   });
 
-  it('scales and shifts the image so the window exactly fills the box', () => {
-    const style = cropImageStyle(crop, box);
-    expect(style).toEqual({ position: 'absolute', width: 600, height: 1600, left: -150, top: -800 });
-    // The window's top-left corner lands on the box's.
-    expect(style.left + crop.x * style.width).toBe(0);
-    expect(style.top + crop.y * style.height).toBe(0);
+  it('places a joint through the same transform the image is drawn with', () => {
+    const point: [number, number] = [0.5, 0.6];
+    for (const b of [box, { width: 390, height: 300 }]) {
+      const style = cropImageStyle(crop, b, imageAspect);
+      expect(projectIntoCrop(point, crop, b, imageAspect)).toEqual({ x: style.left + point[0] * style.width, y: style.top + point[1] * style.height });
+    }
+  });
+
+  it('returns null for a point outside the box', () => {
+    expect(projectIntoCrop([0.05, 0.6], crop, box, imageAspect)).toBeNull();
+  });
+});
+
+describe('pairStillSize', () => {
+  it('splits the measured row in two at 3:4 - what a 294pt phone card must get', () => {
+    expect(pairStillSize(294, 8)).toEqual({ width: 143, height: 143 / 0.75 });
+  });
+  it('is null until the row has been measured', () => {
+    expect(pairStillSize(0, 8)).toBeNull();
+    expect(pairStillSize(8, 8)).toBeNull();
   });
 });
