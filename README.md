@@ -37,6 +37,36 @@ widths. Design: `docs/superpowers/specs/2026-09-10-per-phase-coaching-design.md`
 This shipped on branch `per-phase-coaching`; see `STATE.md` for what is and
 isn't verified, and whether it has reached the hosted backend yet.
 
+### The results page leads with the next rep
+
+The results card used to be a phase-by-phase report: correct, but it gave an
+athlete between reps four sections to read and no single thing to do. It now
+opens with one fix (`NextRepCard`) and a button to go record the next rep, and
+Sessions shows a per-metric progress strip across your reps with a practice
+streak. Details in [`app/README.md`](app/README.md) § UI structure.
+
+Three things behind it were wrong, not just unhelpful, and are fixed:
+
+- **The two stills could not be compared.** A baseline phone clip puts the
+  athlete at a fifth of a portrait frame; the reference is landscape broadcast
+  footage. Both are now cropped around the body at one shared scale
+  (`app/lib/bodyFrame.ts`), using the athlete's own key-frame landmarks from
+  the new `GET /v1/attempts/:id/frames`.
+- **The coaching could point the wrong way.** A metric's `whyItMatters` often
+  describes one side only ("an elbow still bent at contact..."). An athlete
+  whose arm was *straighter* than the range was handed that text and told to
+  straighten further. Metrics can now declare `directions` - a body-terms
+  label and mechanism for each side - and the coach receives only the side the
+  athlete is on (`side_of_range`, `side_meaning`), plus each phase's severity
+  so a 1-degree miss is framed as small. `directions` is stripped from the
+  served analysis `definition`, because installed apps refuse metric keys
+  their pipeline predates (`findUnsupportedSkillFeatures`).
+- **Drills were picked by prose.** The model never saw what a drill fixes, so
+  a too-high finish got an elbow drill. Drills can declare a `side`, the model
+  now sees `fixes`, and `coach` drops any pick that does not target a metric
+  missed on the side it corrects (`drillTargetsMiss`), on the Claude path and
+  the fallback alike.
+
 ### Every tennis phase is measured now, except one
 
 `backswingTop` and `finish` used to render "Not measured for this skill yet": both

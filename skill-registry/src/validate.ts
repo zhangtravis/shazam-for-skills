@@ -67,6 +67,20 @@ export function validateSkill(skill: SkillDefinition): SkillDefinition {
           `docs/superpowers/specs/2026-09-10-per-phase-coaching-design.md § 3.`,
       );
     }
+    if (metric.directions !== undefined) {
+      // Both sides or neither: the coach and the metric row pick the side the
+      // athlete is on, and half a declaration would silently leave one side
+      // on the two-sided copy while the other reads as authored.
+      for (const side of ['above', 'below'] as const) {
+        const direction = metric.directions[side];
+        if (!direction || typeof direction.label !== 'string' || direction.label.trim() === '') {
+          throw new Error(`${label}: metric "${metric.name}" directions.${side}.label is missing - declare both sides or neither`);
+        }
+        if (direction.whyItMatters !== undefined && (typeof direction.whyItMatters !== 'string' || direction.whyItMatters.trim() === '')) {
+          throw new Error(`${label}: metric "${metric.name}" directions.${side}.whyItMatters is empty - omit it to fall back to whyItMatters`);
+        }
+      }
+    }
     if (!declaredPhases.has(metric.phase)) {
       throw new Error(
         `${label}: metric "${metric.name}" phase "${metric.phase}" is not declared ` +
@@ -173,6 +187,9 @@ export function validateSkill(skill: SkillDefinition): SkillDefinition {
         `${at} field "fixes" must be an array of strings, got ${JSON.stringify(drill.fixes)} - ` +
           `coach/src/fallback.ts calls fixes.some(...) on it while picking a drill for a flawed metric.`,
       );
+    }
+    if (drill.side !== undefined && drill.side !== 'above' && drill.side !== 'below') {
+      throw new Error(`${at} field "side" must be "above" or "below" when present, got ${JSON.stringify(drill.side)}.`);
     }
   });
 

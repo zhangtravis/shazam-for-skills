@@ -58,4 +58,15 @@ describe('referenceRingPosition', () => {
       top: 50 - REFERENCE_RING_SIZE / 2,
     });
   });
+
+  it('places the ring inside a framed (cropped) still, not the letterboxed whole', () => {
+    const crop = { x: 0.25, y: 0.25, width: 0.5, height: 0.5 };
+    const pos = referenceRingPosition(landmarksWith(RIGHT_HIP, 0.5, 0.5), 'hip', 'right', CONTAINER, ASPECT, crop);
+    expect(pos).toEqual({ left: 100 - REFERENCE_RING_SIZE / 2, top: 50 - REFERENCE_RING_SIZE / 2 });
+  });
+
+  it('draws no ring when the joint falls outside the framed window', () => {
+    const crop = { x: 0.6, y: 0.6, width: 0.3, height: 0.3 };
+    expect(referenceRingPosition(landmarksWith(RIGHT_HIP, 0.5, 0.5), 'hip', 'right', CONTAINER, ASPECT, crop)).toBeNull();
+  });
 });

@@ -139,6 +139,16 @@
       "label": "Elbow extension at contact",
       "unit": "deg",
       "whyItMatters": "A one-handed backhand relies on a firm, extended arm to transfer the racket's speed into the ball - an elbow that is still noticeably bent at contact absorbs that speed instead, which is what turns a driving groundstroke into a weak, floating shot.",
+      "directions": {
+        "above": {
+          "label": "Straighter arm",
+          "whyItMatters": "An arm straighter at contact than the reference means the ball is being met at the very end of your reach, with no give left in the elbow to adjust when a ball comes in late, low or with extra pace."
+        },
+        "below": {
+          "label": "More bent arm",
+          "whyItMatters": "A one-handed backhand relies on a firm, extended arm to transfer the racket's speed into the ball - an elbow that is still noticeably bent at contact absorbs that speed instead, which is what turns a driving groundstroke into a weak, floating shot."
+        }
+      },
       "phase": "contact",
       "signal": "elbowAngle",
       "visibility": "armVisibility",
@@ -154,6 +164,16 @@
       "label": "Elbow extension at the finish",
       "unit": "deg",
       "whyItMatters": "The one-handed backhand finishes with the arm long and the racket high - that extension is the evidence the swing went through the ball rather than at it. An elbow still bent at the finish means the hitting arm pulled in early, which is what turns a drive into a push.",
+      "directions": {
+        "above": {
+          "label": "Straighter arm",
+          "whyItMatters": "An arm straighter at the finish than the reference usually means the arm kept reaching after the ball instead of the shoulders turning the racket up and through, so the finish is carried by the arm rather than the body."
+        },
+        "below": {
+          "label": "More bent arm",
+          "whyItMatters": "An elbow still bent at the finish means the hitting arm pulled in early rather than extending through the ball, which is what turns a drive into a push."
+        }
+      },
       "phase": "finish",
       "signal": "elbowAngle",
       "visibility": "armVisibility",

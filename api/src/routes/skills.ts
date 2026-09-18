@@ -32,7 +32,7 @@ interface SkillContent {
    * app/lib/metricInfo.ts, a hand-synced duplicate of coach's own table -
    * so a newly ingested skill rendered nothing. */
   phaseOrder: string[];
-  metrics: Array<{ name: string; label: string; unit: 'deg' | 's' | 'ratio' }>;
+  metrics: Array<{ name: string; label: string; unit: 'deg' | 's' | 'ratio'; directions?: { above: { label: string }; below: { label: string } } }>;
   /** What the app MEASURES with, as opposed to `metrics` above, which is what
    * it LABELS rows with. Deliberately a separate key holding the full
    * `MetricDecl`: one `metrics` field meaning two different shapes depending
@@ -61,11 +61,21 @@ function loadSkillContent(skill: string): SkillContent | null {
             drillCatalog: entry.drillCatalog as SkillContent['drillCatalog'],
             laterality: entry.laterality as SkillContent['laterality'],
             phaseOrder: entry.phaseOrder,
-            metrics: entry.metrics.map((m) => ({ name: m.name, label: m.label, unit: m.unit })),
+            // Only the side LABELS reach the app - the per-side mechanism copy
+            // is the coach's to ground in, not something the row displays.
+            metrics: entry.metrics.map((m) => ({
+              name: m.name, label: m.label, unit: m.unit,
+              ...(m.directions ? { directions: { above: { label: m.directions.above.label }, below: { label: m.directions.below.label } } } : {}),
+            })),
             definition: {
               frameSignals: entry.frameSignals,
               phases: entry.phases,
-              metrics: entry.metrics,
+              // `directions` stripped: analysis never reads it, and an
+              // installed app whose pipeline predates the key refuses a
+              // definition carrying a key it does not know
+              // (findUnsupportedSkillFeatures) - it would ask every tennis
+              // player to update the app over coaching copy.
+              metrics: entry.metrics.map(({ directions: _directions, ...analysis }) => analysis),
               validity: entry.validity,
             } };
 }

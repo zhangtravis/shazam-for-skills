@@ -6,6 +6,7 @@ import type { MetricDiff, PhaseFeedback, SkillContent } from '../lib/api';
 import { calloutCaption } from '../lib/calloutCaption';
 import { FALLBACK_STILL_ASPECT, stillAspect } from '../lib/stillAspect';
 import { REFERENCE_RING_SIZE, referenceRingPosition } from '../lib/referenceRing';
+import { bodyCropRect, cropImageStyle, framingScale, pairFramingScale, PAIR_ASPECT, type CropRect } from '../lib/bodyFrame';
 import { colors, radii, spacing, type } from '../theme';
 import { skillLabel } from './SkillPicker';
 import MetricRow from './MetricRow';
@@ -30,6 +31,7 @@ export default function PhaseBlock({
   youUri,
   coachUri,
   referenceLandmarks,
+  youLandmarks = null,
   side,
   referenceSide,
   size,
@@ -48,11 +50,12 @@ export default function PhaseBlock({
   feedback: PhaseFeedback | undefined;
   youUri: string | null;
   coachUri: string | null;
-  // Declared and threaded through in THIS task even though nothing reads
-  // them until Task 11 (the reference-ring overlay) - a prop added in one
-  // task and consumed in the next is cheaper than changing this signature
-  // twice.
+  // The reference's key-frame landmarks: place the ring, and frame the
+  // reference still around its athlete.
   referenceLandmarks: Array<[number, number]> | null;
+  // The athlete's own key-frame landmarks - frame the YOU still around the
+  // body so it matches the reference's scale. Null shows the still whole.
+  youLandmarks?: Array<[number, number]> | null;
   // The ATHLETE's own clip's side. Feeds calloutCaption only - the text is
   // about the athlete's body ("Circled: your right hip"), so it must use the
   // athlete's own synchronous extraction data, never the async reference
@@ -78,7 +81,7 @@ export default function PhaseBlock({
         {feedback?.severity && <SeverityChip severity={feedback.severity} />}
       </View>
       {feedback?.headline && <Text style={styles.headline}>{feedback.headline}</Text>}
-      <PhaseStills youUri={youUri} coachUri={coachUri} size={size} referenceLandmarks={referenceLandmarks} joint={feedback?.priorityJoint ?? null} referenceSide={referenceSide} wide={wide} />
+      <PhaseStills youUri={youUri} coachUri={coachUri} size={size} youLandmarks={youLandmarks} referenceLandmarks={referenceLandmarks} joint={feedback?.priorityJoint ?? null} referenceSide={referenceSide} wide={wide} />
       {caption && <Text style={styles.caption}>{caption}</Text>}
       {feedback && (
         <View style={styles.coaching}>
@@ -157,25 +160,25 @@ export function PendingRow({ label }: { label: string }) {
 }
 
 /**
- * One phase's YOU/COACH pair, sized to the footage rather than to a constant.
+ * One phase's YOU/COACH pair.
  *
- * The aspect ratio used to be a hardcoded `9/16`, which is exactly
- * basketball's reference clips (720x1280) and exactly wrong for golf's
- * (1280x720): `contentFit="cover"` into a portrait box keeps only
- * 0.5625/1.778 = 32% of a landscape frame's width, so the club, the hands
- * and half the swing were cropped out of every still. Same
- * basketball-shaped-constant family as the hardcoded phase lists.
+ * With both bodies' key-frame landmarks in hand, each still is FRAMED around
+ * its athlete at one shared scale (lib/bodyFrame.ts) and the two sit side by
+ * side at the same portrait aspect - so the athlete's body and the
+ * reference's are the same height on screen and can be read joint for joint.
+ * Shown whole, a baseline phone clip's athlete filled a fifth of the frame
+ * and the landscape broadcast reference sat letterboxed in a portrait box:
+ * two small figures of different sizes, not a comparison.
  *
- * Both stills share ONE aspect, taken from the user's own footage, so the
- * pair stays visually aligned instead of going ragged when the athlete's
- * clip and the reference clip were filmed in different orientations.
- * `contentFit` is `contain` regardless: a coaching still that crops the
- * athlete's feet or club out of frame is worse than one with a letterbox.
+ * Without landmarks for either side (older rows, a failed fetch) the pair
+ * falls back to the original presentation: both whole, one shared aspect
+ * taken from the athlete's footage, `contain` so nothing is cropped away.
  */
 function PhaseStills({
   youUri,
   coachUri,
   size,
+  youLandmarks,
   referenceLandmarks,
   joint,
   referenceSide,
@@ -184,6 +187,7 @@ function PhaseStills({
   youUri: string | null;
   coachUri: string | null;
   size: 'compact' | 'featured';
+  youLandmarks?: Array<[number, number]> | null;
   referenceLandmarks?: Array<[number, number]> | null;
   joint?: string | null;
   // The REFERENCE clip's side - used only to index into referenceLandmarks
@@ -192,10 +196,19 @@ function PhaseStills({
   wide?: boolean;
 }) {
   const [aspect, setAspect] = useState(FALLBACK_STILL_ASPECT);
+  const [youImageAspect, setYouImageAspect] = useState<number | null>(null);
+  const [coachImageAspect, setCoachImageAspect] = useState<number | null>(null);
+  const framed = !!youLandmarks || !!referenceLandmarks;
+  const youScale = youImageAspect === null ? null : framingScale(youLandmarks, youImageAspect);
+  const coachScale = coachImageAspect === null ? null : framingScale(referenceLandmarks, coachImageAspect);
+  const scale = pairFramingScale(youScale, coachScale);
+  const youCrop = youImageAspect === null ? null : bodyCropRect(youLandmarks, youImageAspect, PAIR_ASPECT, scale);
+  const coachCrop = coachImageAspect === null ? null : bodyCropRect(referenceLandmarks, coachImageAspect, PAIR_ASPECT, scale);
+  const boxAspect = framed ? PAIR_ASPECT : aspect;
   return (
-    <View style={[styles.stillsRow, wide && styles.stillsRowWide]}>
-      <Still uri={youUri} tag="YOU" size={size} aspect={aspect} onAspect={setAspect} />
-      <Still uri={coachUri} tag="COACH" size={size} aspect={aspect} referenceLandmarks={referenceLandmarks} joint={joint} referenceSide={referenceSide} />
+    <View style={[styles.stillsRow, (wide || framed) && styles.stillsRowWide]}>
+      <Still uri={youUri} tag="YOU" size={size} aspect={boxAspect} crop={youCrop} onImageAspect={(a) => { setYouImageAspect(a); setAspect(a); }} />
+      <Still uri={coachUri} tag="COACH" size={size} aspect={boxAspect} crop={coachCrop} onImageAspect={setCoachImageAspect} referenceLandmarks={referenceLandmarks} joint={joint} referenceSide={referenceSide} />
     </View>
   );
 }
@@ -205,7 +218,8 @@ function Still({
   tag,
   size,
   aspect,
-  onAspect,
+  crop,
+  onImageAspect,
   referenceLandmarks,
   joint,
   referenceSide,
@@ -214,7 +228,8 @@ function Still({
   tag: string;
   size: 'compact' | 'featured';
   aspect: number;
-  onAspect?: (aspect: number) => void;
+  crop: CropRect | null;
+  onImageAspect?: (aspect: number) => void;
   referenceLandmarks?: Array<[number, number]> | null;
   joint?: string | null;
   referenceSide?: string | null;
@@ -224,12 +239,14 @@ function Still({
   const [container, setContainer] = useState({ width: 0, height: 0 });
   useEffect(() => setFailed(false), [uri]);
   const showFallback = failed || !uri;
-  // Only render the ring on the reference (COACH) still, not on the YOU still
-  // The pair shares a layout aspect, but each contained image paints a
-  // different rectangle. Project onto this image, never the athlete's box.
+  // Only render the ring on the reference (COACH) still: the athlete's own
+  // still has its callout burned in on the phone (overlay pass 2).
+  // The pair shares a layout aspect, but each image paints a different
+  // rectangle. Project onto this image (and its crop), never the athlete's box.
   const imageAspect = loadedImage?.uri === uri ? loadedImage.aspect : null;
   const ring = tag === 'COACH' && !showFallback && imageAspect !== null
-    ? referenceRingPosition(referenceLandmarks ?? null, joint ?? null, referenceSide ?? null, container, imageAspect) : null;
+    ? referenceRingPosition(referenceLandmarks ?? null, joint ?? null, referenceSide ?? null, container, imageAspect, crop) : null;
+  const cropped = crop !== null && container.width > 0;
   return (
     <View style={[styles.still, size === 'featured' && styles.stillFeatured, { aspectRatio: aspect }]} onLayout={(e) => setContainer(e.nativeEvent.layout)}>
       {showFallback ? (
@@ -240,14 +257,14 @@ function Still({
         <Image
           source={stillSource(uri)}
           accessibilityLabel={`${tag} phase frame`}
-          style={styles.stillImage}
-          contentFit="contain"
+          style={cropped ? cropImageStyle(crop, container) : styles.stillImage}
+          contentFit={cropped ? 'fill' : 'contain'}
           onError={() => setFailed(true)}
           onLoad={({ source }) => {
             const measured = stillAspect(source?.width, source?.height);
             if (measured !== null) {
               setLoadedImage({ uri, aspect: measured });
-              onAspect?.(measured);
+              onImageAspect?.(measured);
             }
           }}
         />
@@ -298,7 +315,9 @@ const styles = StyleSheet.create({
   },
   stillFallback: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.sm, minHeight: 110 },
   stillFallbackText: { ...type.label, color: colors.mutedOnInk, textAlign: 'center', fontSize: 12 },
-  tag: { position: 'absolute', top: spacing.sm, left: spacing.sm, backgroundColor: colors.scrim, borderRadius: 6, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
+  // Bottom corner: the top of a broadcast reference carries the network's
+  // name graphic, and a tag laid over it read as one garbled caption.
+  tag: { position: 'absolute', bottom: spacing.sm, left: spacing.sm, backgroundColor: colors.scrim, borderRadius: 6, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
   tagText: { ...type.label, color: colors.onInk, fontSize: 11 },
   metrics: { gap: spacing.xs },
   unmeasuredText: { ...type.label, color: colors.slate, paddingVertical: spacing.sm },

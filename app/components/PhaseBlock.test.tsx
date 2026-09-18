@@ -13,7 +13,7 @@ vi.mock('expo-image', () => ({ Image: ({ source, accessibilityLabel, onLoad, onE
 // expo-modules-core, which throws on the undefined `__DEV__` global under
 // jsdom. comparison.test.tsx hits the same transitive chain and mocks the
 // same way.
-vi.mock('../lib/api', () => ({ listSkills: vi.fn().mockResolvedValue([]), getReferenceFrames: vi.fn().mockResolvedValue(null) }));
+vi.mock('../lib/api', () => ({ listSkills: vi.fn().mockResolvedValue([]), getReferenceFrames: vi.fn().mockResolvedValue(null), getAttemptFrames: vi.fn().mockResolvedValue(null) }));
 afterEach(cleanup);
 
 const content = { ...golf, definition: golf } as unknown as SkillContent;

@@ -6,6 +6,64 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-14 — Richard (agent): Supabase egress quota blown - measured the cause, fixed it, deployed
+
+**What changed:** Supabase flagged "Egress Exceeded". The dashboard split was **~90% Storage**
+(1.1 GB on Sep 10 alone), the rest PostgREST. Measured against production (read-only SQL:
+`storage.objects` sizes, `pg_stat_statements`) rather than guessed:
+
+- **Stills re-downloaded constantly.** A signed URL has a new token every signing, and
+  expo-image caches by URL, so every 2s results-card poll and every history-screen load
+  re-downloaded every still. Before Sep 13 those were PNGs of 0.8-1.8 MB (some basketball ones
+  7.7 MB); a results card shows 8. `pg_stat_statements` shows ~3,300 Storage object reads, which
+  at ~1 MB each matches the dashboard total. **Fix:** new `public.storage_object_versions` RPC
+  (migration `20260914120000`); `api/src/media.ts` appends `#v=<last write>` to each still URL,
+  and `app/lib/stillSource.ts` turns that into an expo-image `cacheKey` (path + version), so each
+  still downloads once per version. The version still changes when pass 2 overwrites a still
+  with the flaw callout. The fragment never reaches Storage; with no version the app behaves as
+  before.
+- **Full landmark rows (0.9-3 MB each) fetched ~4,000 times.** `evaluateJob` read the whole row
+  for `features`; `submit_extraction_and_enqueue` and `createPoseExtraction` returned the whole
+  row, echoing the landmarks just uploaded; `reference-frames` re-read the full array on every
+  cold edge isolate; `ingestReferencesIOS`' dedup check and devtools/review's listings read full
+  rows for existence/summary fields. All now use summary columns. `reference-frames` slices only
+  the key frames server-side (`getImageLandmarksAtFrames`, a PostgREST JSON path): **11 KB
+  instead of 721 KB**, measured on basketball's reference.
+- **Dev tooling re-downloaded every reference clip's landmarks per run** (reanalyze, verify,
+  band rebuilds, render-frames, devtools/review). Landmarks never change, so
+  `SupabaseStore` now takes an optional `landmarksCache`; `scripts/landmarksCache.ts` stores them
+  on disk in `scripts/.cache/` (gitignored), one download per extraction per machine.
+  `getLatestPoseExtractionsForSkill` also stopped downloading superseded extractions' landmarks.
+
+**What this means for you:** Deployed: migration applied, `api` and `coach-worker` redeployed
+from a clean worktree of `1a766e0`; reload the app to pick up the cache keys (pure JS, no EAS
+build). **Hosted coaching is falling back to canned text**, unrelated to this change: the
+Claude call measured 44.7s/44.8s locally against the worker's 45s timeout, and Sep 12's coach
+code timed out at 45.0s too - see STATE.md's Blocked section. `SupabaseStore.createPoseExtraction` and
+`submitExtractionAndEnqueue` now return `PoseExtractionSummary` (no `landmarks`) - tsc catches
+any caller that used them. **Deploy only from committed code**: at the time of writing another
+session had uncommitted `pipeline/` work in this checkout, and a function deploy bundles the
+working tree. Not done here: ~400 MB of orphaned `.png` stills sit in `rendered-frames` (storage
+size, not egress - cleanup is destructive, so it needs a human yes); stills render at full
+video resolution at JPEG q=0.9 (`OverlayRenderer.swift`), and capping them would cut the
+first download further but needs an EAS build; `session.tsx` and `CalloutRenderer` poll the same
+attempt in parallel.
+
+**Verified:** app 193, api 56 (+1 failure in the skills-content test from the other session's
+uncommitted golf `validity` change, untouched here), workers 20, supabase-client 49, scripts 114
+(excl. `rlsIsolation`), `check-state` ok, tsc clean for supabase-client/api/workers/scripts/
+devtools/review/app apart from pre-existing `drillRationale` test-fixture errors. The migration
+and its privilege assertions (added to `verifyHostingDatabase.mjs`) ran in PGlite, because this
+Mac's Homebrew `postgresql@15` is broken (missing ICU 74) - not yet run under that harness.
+`pipeline` shows 5 failures from the other session's in-progress `pipeline/` edits; nothing here
+touches `pipeline/`; the same commit in a clean worktree passed pipeline 295, api 57, workers 20,
+supabase-client 49, app 193, plus the Deno bundle check. Deployed, then
+`HOSTED_API_URL=... node --import tsx scripts/hostedAcceptance.ts` → **15/16**: submit and
+repeat submit (the projected RPC) pass; two new checks pass - still versions identical across two
+re-signings, reference-frames 5,415 bytes. Fails only `coaching came from the real provider`
+(timeout above). **Not verified:** on a device, and the egress drop itself - check the dashboard
+over the next few days.
+
 ## 2026-09-14 — Richard (agent): fixed `npx expo start` failing with "Unable to resolve ../../App"
 
 **What changed:** Richard hit this the moment he tried to `npx expo start` and open the app:

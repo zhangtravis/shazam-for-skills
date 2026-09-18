@@ -13,6 +13,10 @@ export interface MetricInfo {
   name: string;
   label: string;
   unit: MetricUnit;
+  /** Body-terms name for each side of the band ("Straighter arm"), when the
+   * skill authors one. Absent on skills that don't - the row then says
+   * "Above the range" / "Below the range". */
+  directions?: { above: { label: string }; below: { label: string } };
 }
 
 /** Throws rather than defaulting: a metric the skill did not declare means

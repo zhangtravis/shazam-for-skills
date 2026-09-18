@@ -1,4 +1,5 @@
 import { JOINT_TO_LANDMARKS, projectLandmark } from 'pipeline';
+import { projectIntoCrop, type CropRect } from './bodyFrame';
 
 /** Diameter in points. Large enough to read against a busy frame, small
  * enough not to hide the joint it is marking. */
@@ -24,6 +25,9 @@ export function referenceRingPosition(
   side: string | null,
   container: { width: number; height: number },
   aspect: number,
+  // The window the still is framed to (lib/bodyFrame.ts). Null means the
+  // whole image is shown letterboxed, the original projection.
+  crop: CropRect | null = null,
 ): { left: number; top: number } | null {
   if (!landmarks || !joint) return null;
   const pair = JOINT_TO_LANDMARKS[joint];
@@ -33,6 +37,11 @@ export function referenceRingPosition(
   }
   const point = landmarks[side === 'left' ? pair[0] : pair[1]];
   if (!point) return null;
+  if (crop) {
+    // A joint outside the framed window has no honest place to be drawn.
+    const framed = projectIntoCrop(point, crop, container);
+    return framed ? { left: framed.x - REFERENCE_RING_SIZE / 2, top: framed.y - REFERENCE_RING_SIZE / 2 } : null;
+  }
   const { x, y } = projectLandmark(point, container, aspect);
   return { left: x - REFERENCE_RING_SIZE / 2, top: y - REFERENCE_RING_SIZE / 2 };
 }

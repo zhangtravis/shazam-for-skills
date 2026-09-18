@@ -6,7 +6,7 @@ import AttemptComparisonCard from './AttemptComparisonCard';
 
 // History contains multiple skills. The modal owns its content so reviewing
 // a golf attempt never changes the selected skill or a current basketball run.
-export default function AttemptReview({ attempt, initialContent }: { attempt: AttemptView; initialContent: SkillContent | null }) {
+export default function AttemptReview({ attempt, initialContent, previous = null, onRecordNext }: { attempt: AttemptView; initialContent: SkillContent | null; previous?: AttemptView | null; onRecordNext?: () => void }) {
   const matchingContent = initialContent?.id === attempt.skill ? initialContent : null;
   const [content, setContent] = useState<SkillContent | null>(matchingContent);
   const [error, setError] = useState(false);
@@ -27,7 +27,7 @@ export default function AttemptReview({ attempt, initialContent }: { attempt: At
 
   if (error) return <View accessibilityRole="alert" style={styles.panel}><Text style={styles.error}>Couldn't load this attempt’s coaching content.</Text><Pressable accessibilityRole="button" style={styles.retry} onPress={() => setRetry((value) => value + 1)}><Text style={styles.retryText}>Retry review</Text></Pressable></View>;
   if (!content || content.id !== attempt.skill) return <View style={styles.panel}><ActivityIndicator color={colors.accent} /><Text style={type.body}>Loading attempt review…</Text></View>;
-  return <AttemptComparisonCard attempt={attempt} skillContent={content} size="compact" />;
+  return <AttemptComparisonCard attempt={attempt} skillContent={content} size="compact" previous={previous} onRecordNext={onRecordNext} />;
 }
 
 const styles = StyleSheet.create({

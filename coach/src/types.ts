@@ -17,6 +17,10 @@ export interface DrillSpec {
   why: string;
   how: string;
   fixes: MetricName[];
+  /** Which side of the band this drill corrects. Absent means either side.
+   * A drill that straightens a bent arm must not be handed to an athlete
+   * whose arm is already straighter than the range. */
+  side?: 'above' | 'below';
 }
 
 /** A metric's display metadata, read from the skill file's `metrics[]`.
@@ -30,6 +34,13 @@ export interface MetricInfo {
    * (pipeline/src/skill.ts). The coach grounds `PhaseFeedback.whyItMatters` in
    * this; the deterministic fallback quotes it verbatim. */
   whyItMatters: string;
+  /** Per-side label and mechanism - see MetricDecl.directions
+   * (pipeline/src/skill.ts). Optional: a metric without it is coached from
+   * `whyItMatters` alone, which must then read correctly for both sides. */
+  directions?: {
+    above: { label: string; whyItMatters?: string };
+    below: { label: string; whyItMatters?: string };
+  };
 }
 
 /** The per-skill content the coach needs, loaded by the caller from

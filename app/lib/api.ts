@@ -326,7 +326,7 @@ export interface SkillContent {
    * app/lib/metricInfo.ts, a hand-synced duplicate of coach's own table -
    * so a newly ingested skill rendered nothing. */
   phaseOrder: string[];
-  metrics: Array<{ name: string; label: string; unit: 'deg' | 's' | 'ratio' }>;
+  metrics: Array<{ name: string; label: string; unit: 'deg' | 's' | 'ratio'; directions?: { above: { label: string }; below: { label: string } } }>;
   /** What `analyzeOnDevice` MEASURES with - exactly `analyzeAttempt`'s fourth
    * parameter. Distinct from `metrics` above, which is display metadata
    * (label/unit) for rendering a diff row; these are the full `MetricDecl`s.
@@ -449,4 +449,27 @@ export function getReferenceFrames(skill: string): Promise<ReferenceFrames | nul
 /** Test seam only - the cache is app-lifetime by design. */
 export function clearReferenceFrameCache(): void {
   referenceFrameCache.clear();
+  attemptFrameCache.clear();
+}
+
+// An attempt's key frames never change once extraction has landed, so one
+// fetch per attempt per launch. Keyed by attempt id; history cards and the
+// review modal for the same attempt share it.
+const attemptFrameCache = new Map<string, Promise<ReferenceFrames | null>>();
+
+/** The athlete's OWN key-frame landmarks - same shape as the reference's, so
+ * the results card frames both stills of a pair around the body at the same
+ * scale (lib/bodyFrame.ts). Null rather than throwing, like
+ * getReferenceFrames: without them the stills show whole, as they always did. */
+export function getAttemptFrames(attemptId: string): Promise<ReferenceFrames | null> {
+  const cached = attemptFrameCache.get(attemptId);
+  if (cached) return cached;
+  const pending = request<ReferenceFrames>(`/v1/attempts/${encodeURIComponent(attemptId)}/frames`)
+    .catch((err) => {
+      console.warn(`[api] could not load attempt frames for ${attemptId}:`, err);
+      attemptFrameCache.delete(attemptId);
+      return null;
+    });
+  attemptFrameCache.set(attemptId, pending);
+  return pending;
 }

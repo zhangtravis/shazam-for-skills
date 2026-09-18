@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-na
 import type { AttemptView } from '../lib/api';
 import { colors, radii, spacing, type } from '../theme';
 import { skillLabel } from './SkillPicker';
+import { formatAttemptDate } from '../lib/attemptDate';
 
 export default function AttemptSummaryRow({ attempt, onPress }: { attempt: AttemptView; onPress: () => void }) {
   const small = useWindowDimensions().width < 600;
@@ -22,7 +23,7 @@ export default function AttemptSummaryRow({ attempt, onPress }: { attempt: Attem
       </View>
       <View style={styles.text}>
         <View style={styles.metadata}><Text style={styles.skill}>{skillLabel(attempt.skill)}</Text><Text style={styles.status}>{status}</Text></View>
-        <Text style={styles.date}>{date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} at {date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</Text>
+        <Text style={styles.date}>{formatAttemptDate(date)}</Text>
         <Text style={styles.feedback} numberOfLines={2}>{attempt.coachOutput?.overallFeedback ?? 'Open this attempt to see its progress and details.'}</Text>
       </View>
       <View style={styles.open}><Text style={styles.chevron}>↗</Text></View>

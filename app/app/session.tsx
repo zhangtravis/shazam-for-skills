@@ -7,9 +7,11 @@ import AttemptComparisonCard from '../components/AttemptComparisonCard';
 import AttemptReview from '../components/AttemptReview';
 import AttemptSummaryRow from '../components/AttemptSummaryRow';
 import ProcessingBar from '../components/ProcessingBar';
+import ProgressPanel from '../components/ProgressPanel';
 import SkillPicker from '../components/SkillPicker';
 import { getSkillContent, listAttempts, listSkills, type AttemptView, type SkillContent } from '../lib/api';
 import { useAttemptPolling } from '../lib/useAttemptPolling';
+import { previousAttempt } from '../lib/progress';
 import { colors, layout, radii, spacing, type } from '../theme';
 
 type HistoryFilter = 'all' | 'skill';
@@ -109,16 +111,27 @@ export default function SessionScreen() {
   }, [skill, filter, currentComplete, historyRetry]);
 
   const visibleHistory = history.filter((attempt) => attempt.attemptId !== currentAttempt?.attemptId);
+  // This skill's attempts, the just-finished one included - what progress and
+  // "closer than your last rep" are computed from. Either history filter
+  // holds them: "Recent" lists every skill, "This skill" just this one.
+  const skillAttempts = [...(currentAttempt ? [currentAttempt] : []), ...visibleHistory].filter((a) => a.skill === skill);
+  const recordNext = () => {
+    setExpandedAttempt(null);
+    router.dismissTo('/');
+  };
 
   return (
     <View style={styles.container}>
       <StudioHeader active="session" skill={skill} />
       <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xxl }]}>
         {justSubmittedAttemptId && !currentComplete && <View style={styles.processingCard}><ProcessingBar status={currentAttempt?.status ?? 'pending'} error={currentAttempt?.error} /></View>}
-        <View style={styles.heading}>
+        {/* Arriving from an upload, the rep IS the page: the 40pt hero and
+            its tagline pushed the result below the fold on a phone, so they
+            shrink to one line and the result starts on the first screen. */}
+        <View style={[styles.heading, justSubmittedAttemptId && styles.headingCompact]}>
           <View style={styles.headingCopy}>
-            <Text accessibilityRole="header" style={type.display}>Your film room.</Text>
-            <Text style={styles.description}>Look closer. Learn something. Take it into your next attempt.</Text>
+            <Text accessibilityRole="header" style={justSubmittedAttemptId ? type.headline : type.display}>{justSubmittedAttemptId ? 'Your rep, broken down' : 'Your film room.'}</Text>
+            {!justSubmittedAttemptId && <Text style={styles.description}>Look closer. Learn something. Take it into your next attempt.</Text>}
           </View>
           <SkillPicker value={skill} onChange={setSkill} />
         </View>
@@ -131,7 +144,10 @@ export default function SessionScreen() {
             renders each still-pending piece (a phase's comparison, the
             coaching text) as its own inline spinner, so this doesn't jump the
             gun on data that isn't there yet. */}
-        {currentAttempt?.extraction && <AttemptComparisonCard attempt={currentAttempt} skillContent={skillContent} size="featured" />}
+        {currentAttempt?.extraction && <AttemptComparisonCard attempt={currentAttempt} skillContent={skillContent} size="featured" previous={previousAttempt(skillAttempts, currentAttempt)} onRecordNext={recordNext} />}
+        {/* Waits for history: drawn from a half-loaded list it would show a
+            streak or a trend that changes a moment later. */}
+        {skillContent?.id === skill && !historyLoading && !historyError && <ProgressPanel attempts={skillAttempts} skillContent={skillContent} />}
         <View style={styles.historyHeader}>
           <View style={styles.historyTitle}><Text style={type.headline}>Previous attempts</Text>{!historyLoading && !historyError && <Text style={styles.count}>{visibleHistory.length}</Text>}</View>
           <View style={styles.filterRow}>
@@ -153,7 +169,7 @@ export default function SessionScreen() {
         <View style={[styles.container, { paddingTop: insets.top }]}>
           <View style={styles.modalHeader}><Text style={type.headline}>Attempt review</Text><Pressable accessibilityRole="button" style={styles.closeButton} onPress={() => setExpandedAttempt(null)}><Text style={styles.closeButtonText}>Close ×</Text></Pressable></View>
           <ScrollView contentContainerStyle={[styles.modalContent, { paddingBottom: insets.bottom + spacing.xxl }]}>
-            {expandedAttempt && <AttemptReview key={expandedAttempt.attemptId} attempt={expandedAttempt} initialContent={skillContent} />}
+            {expandedAttempt && <AttemptReview key={expandedAttempt.attemptId} attempt={expandedAttempt} initialContent={skillContent} previous={previousAttempt(history, expandedAttempt)} onRecordNext={recordNext} />}
           </ScrollView>
         </View>
       </Modal>
@@ -179,6 +195,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.court },
   content: { width: '100%', maxWidth: layout.maxWidth, alignSelf: 'center', padding: layout.screenGutter, gap: spacing.xl },
   heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xl, paddingVertical: spacing.xl },
+  headingCompact: { paddingVertical: 0, gap: spacing.md },
   headingCopy: { gap: spacing.md, flexShrink: 1 },
   description: { ...type.body, color: colors.slate },
   processingCard: { backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.line, borderRadius: radii.card, padding: layout.cardPadding },

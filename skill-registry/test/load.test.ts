@@ -40,6 +40,34 @@ describe('skill registry', () => {
     })).toThrow(/phase "nope" is not declared/);
   });
 
+  it('rejects a directions block that declares only one side', () => {
+    const s = loadSkill('basketball-free-throw');
+    expect(() => validateSkill({
+      ...s,
+      metrics: [{ ...s.metrics[0]!, directions: { above: { label: 'More open' } } as never }],
+    })).toThrow(/directions\.below\.label is missing/);
+  });
+
+  it('rejects an empty per-side whyItMatters instead of rendering a blank mechanism', () => {
+    const s = loadSkill('basketball-free-throw');
+    expect(() => validateSkill({
+      ...s,
+      metrics: [{ ...s.metrics[0]!, directions: { above: { label: 'More open', whyItMatters: ' ' }, below: { label: 'More closed' } } }],
+    })).toThrow(/directions\.above\.whyItMatters is empty/);
+  });
+
+  // The bug directions exist for: a one-sided whyItMatters coached the wrong
+  // side. Every tennis metric's two-sided fallback is one-sided prose, so both
+  // of its sides must carry their own copy.
+  it('gives every tennis metric its own mechanism copy for both sides', () => {
+    for (const id of ['tennis-forehand', 'tennis-backhand-one-handed']) {
+      for (const metric of loadSkill(id).metrics) {
+        expect(metric.directions?.above.whyItMatters, `${id} ${metric.name} above`).toBeTruthy();
+        expect(metric.directions?.below.whyItMatters, `${id} ${metric.name} below`).toBeTruthy();
+      }
+    }
+  });
+
   it('rejects a tolerance whose ceiling is below its tolerance', () => {
     const s = loadSkill('basketball-free-throw');
     expect(() => validateSkill({

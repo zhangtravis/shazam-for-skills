@@ -1,12 +1,16 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import type { AttemptView, DrillContent, ReferenceFrames, SkillContent } from '../lib/api';
-import { getReferenceFrames } from '../lib/api';
+import { getAttemptFrames, getReferenceFrames } from '../lib/api';
 import { groupDiffByPhase } from '../lib/metricInfo';
 import { colors, layout, radii, spacing, type } from '../theme';
 import { skillLabel } from './SkillPicker';
 import DrillCard from './DrillCard';
+import NextRepCard, { focusDiffs } from './NextRepCard';
 import PhaseBlock, { PendingRow } from './PhaseBlock';
+import PhaseStrip from './PhaseStrip';
+import { nextFocus, trend } from '../lib/progress';
+import { formatAttemptDate } from '../lib/attemptDate';
 
 // The app writes extraction + base stills itself, on-device, before this
 // screen even mounts (ADR 0018) - there is no worker in that half any more.
@@ -38,10 +42,17 @@ export default function AttemptComparisonCard({
   attempt,
   skillContent,
   size = 'compact',
+  previous = null,
+  onRecordNext,
 }: {
   attempt: AttemptView;
   skillContent: SkillContent | null;
   size?: 'compact' | 'featured';
+  /** The athlete's attempt of this skill just before this one, for "closer
+   * than your last rep". Null when there is none or history has not loaded. */
+  previous?: AttemptView | null;
+  /** Where "Record your next rep" goes. Omitted, the button is not shown. */
+  onRecordNext?: () => void;
 }) {
   const featured = size === 'featured';
   const wide = useWindowDimensions().width >= layout.wideBreakpoint;
@@ -53,6 +64,17 @@ export default function AttemptComparisonCard({
     getReferenceFrames(attempt.skill).then((frames) => { if (!cancelled) setReferenceFrames(frames); });
     return () => { cancelled = true; };
   }, [attempt.skill]);
+  // The athlete's own key-frame landmarks, for framing their stills at the
+  // reference's scale. Only once extraction exists - before that the route
+  // has nothing to slice and would 404.
+  const [attemptFrames, setAttemptFrames] = useState<ReferenceFrames | null>(null);
+  const hasExtraction = !!attempt.extraction;
+  useEffect(() => {
+    if (!hasExtraction) return;
+    let cancelled = false;
+    getAttemptFrames(attempt.attemptId).then((frames) => { if (!cancelled) setAttemptFrames(frames); });
+    return () => { cancelled = true; };
+  }, [attempt.attemptId, hasExtraction]);
   // `skillContent` is always the currently-*selected* skill's content
   // (session.tsx's own `skill` state), but `attempt` can be any skill's
   // attempt - the "Recent" filter renders across all skills via
@@ -107,6 +129,14 @@ export default function AttemptComparisonCard({
   const measuresPhase = (phase: string) => measuredPhases === null || measuredPhases.has(phase);
   const coachingPending = !attempt.coachOutput && !failed;
   const drills = resolveDrills(attempt.coachOutput?.drillNames ?? [], skillContent);
+  // Waits for the coaching: before it lands there are no words to quote, and
+  // a focus card with a verdict but no cue is a promise with nothing behind it.
+  const focus = attempt.coachOutput ? nextFocus(attempt.diffs, attempt.coachOutput.perPhaseFeedback, phaseOrder) : null;
+  const focusPair = focus ? focusDiffs(focus, attempt.diffs, previous?.diffs ?? null) : null;
+  const focusMetric = focus?.metric ? skillContent?.metrics.find((m) => m.name === focus.metric) ?? null : null;
+  const stripPhases = attempt.coachOutput
+    ? knownPhases.filter(measuresPhase).map((phase) => ({ phase, severity: attempt.coachOutput!.perPhaseFeedback[phase]?.severity ?? null }))
+    : [];
 
   return (
     <View style={[styles.card, featured && styles.cardFeatured]}>
@@ -115,8 +145,19 @@ export default function AttemptComparisonCard({
           <Text style={styles.ribbonText}>{attempt.status === 'complete' ? 'Latest attempt' : 'Your attempt is taking shape'}</Text>
         </View>
       )}
-      <View style={styles.cardHeader}><Text style={type.headline}>{skillLabel(attempt.skill)}</Text><Text style={styles.date}>{new Date(attempt.createdAt).toLocaleString()}</Text></View>
-      {attempt.coachOutput && <View style={styles.overallQuote}><Text style={styles.coachLabel}>Your coaching takeaway</Text><Text style={styles.overallText}>{attempt.coachOutput.overallFeedback}</Text></View>}
+      <View style={styles.cardHeader}><Text style={type.headline}>{skillLabel(attempt.skill)}</Text><Text style={styles.date}>{formatAttemptDate(new Date(attempt.createdAt))}</Text></View>
+      <PhaseStrip phases={stripPhases} />
+      {focus && (
+        <NextRepCard
+          focus={focus}
+          headline={attempt.coachOutput?.perPhaseFeedback[focus.phase]?.headline ?? null}
+          metric={focusMetric}
+          focusTrend={focusPair ? trend(focusPair[0], focusPair[1]) : null}
+          drill={drills[0] ?? null}
+          onRecordNext={onRecordNext}
+        />
+      )}
+      {attempt.coachOutput && <View style={styles.overallQuote}><Text style={styles.coachLabel}>Coach's take</Text><Text style={styles.overallText}>{attempt.coachOutput.overallFeedback}</Text></View>}
       <View style={[styles.phaseGrid, wide && styles.phaseGridWide]}>
       {knownPhases.map((phase) => (
         <PhaseBlock
@@ -128,6 +169,7 @@ export default function AttemptComparisonCard({
           youUri={attempt.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null}
           coachUri={attempt.reference?.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null}
           referenceLandmarks={referenceFrames?.frames[phase] ?? null}
+          youLandmarks={attemptFrames?.frames[phase] ?? null}
           // The athlete's own clip's side - synchronous, present at mount
           // (extraction runs on-device before this screen renders, ADR
           // 0018). Feeds calloutCaption, which describes the ATHLETE's body.

@@ -67,7 +67,7 @@ describe('buildCoachTool with an empty drill catalog', () => {
   it('drops the drill instruction from the system prompt when there are no drills', () => {
     const withDrills = buildSystemPrompt(makeSkill());
     const withoutDrills = buildSystemPrompt({ ...makeSkill(), drills: [] });
-    expect(withDrills).toMatch(/drillNames: pick 2 or 3 drills/);
+    expect(withDrills).toMatch(/drillNames: pick up to 3 drills/);
     expect(withoutDrills).not.toMatch(/drillNames/);
   });
 });

@@ -9,7 +9,7 @@ import ProcessingBar from './ProcessingBar';
 import golf from '../../content/skills/golf-iron-swing.json';
 
 vi.mock('expo-image', () => ({ Image: ({ source, accessibilityLabel, onError }: { source: { uri: string }; accessibilityLabel: string; onError: () => void }) => <img src={source.uri} alt={accessibilityLabel} onError={onError} /> }));
-vi.mock('../lib/api', () => ({ listSkills: vi.fn().mockResolvedValue([]), getReferenceFrames: vi.fn().mockResolvedValue(null) }));
+vi.mock('../lib/api', () => ({ listSkills: vi.fn().mockResolvedValue([]), getReferenceFrames: vi.fn().mockResolvedValue(null), getAttemptFrames: vi.fn().mockResolvedValue(null) }));
 afterEach(cleanup);
 
 const content = { ...golf, definition: golf } as unknown as SkillContent;
@@ -102,16 +102,26 @@ describe('attempt presentation', () => {
 });
 
 describe('measurements and processing', () => {
-  it('shows only the verdict for a degree metric, never the angle itself', () => {
+  it('shows a degree metric as a side and a track, never the angle itself', () => {
     render(<MetricRow name="spineTilt" metrics={content.metrics} diff={{ ...attempt.diffs!.spineTilt, referenceRange: [35, 35], inBand: false }} />);
     expect(screen.queryByText(/°/)).toBeNull();
-    expect(screen.getByText('Focus here')).toBeTruthy();
+    // 32 against a single-clip reference of 35: below it. A side, not "Focus here".
+    expect(screen.getByText('Below the range')).toBeTruthy();
+    expect(screen.getByTestId('band-track')).toBeTruthy();
+  });
+  it("names the side in the skill's own body terms when it authors them", () => {
+    const metrics = [{ name: 'elbowAngleAtContact', label: 'Elbow extension at contact', unit: 'deg' as const, directions: { above: { label: 'Straighter arm' }, below: { label: 'More bent arm' } } }];
+    render(<MetricRow name="elbowAngleAtContact" metrics={metrics} diff={{ phase: 'contact', userValue: 152, referenceMean: 126, referenceRange: [101, 151], deltaFromMean: 26, inBand: false }} />);
+    // Verdict plus the right end of the track: the flaw's side, twice.
+    expect(screen.getAllByText(/Straighter arm/)).toHaveLength(2);
+    expect(screen.getByText('← More bent arm')).toBeTruthy();
+    expect(screen.queryByText('Focus here')).toBeNull();
   });
   it('uses words as well as color for an out-of-range non-degree metric, and formats a single target', () => {
     const headSway = { phase: 'impact', userValue: -0.04, referenceMean: -0.04, referenceRange: [-0.1, -0.1] as [number, number], deltaFromMean: 0, inBand: false };
     render(<MetricRow name="headSway" metrics={content.metrics} diff={headSway} />);
     expect(screen.getByText('Reference -0.1')).toBeTruthy();
-    expect(screen.getByText('Focus here')).toBeTruthy();
+    expect(screen.getByText('Above the range')).toBeTruthy();
   });
   it.each(['pending', 'processing', 'analyzing', 'complete'] as const)('renders the real %s stage', (status) => {
     render(<ProcessingBar status={status} />);

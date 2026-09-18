@@ -1,5 +1,5 @@
 import type { DiffResult, MetricDiff, MetricName, Phase } from 'pipeline';
-import type { Joint, MetricInfo, SkillConfig } from './types';
+import type { DrillSpec, Joint, MetricInfo, SkillConfig } from './types';
 
 /** Side-agnostic joints the coach may anchor a flaw callout to - see
  * `types.ts`'s `Joint`. Kept here (not re-derived from `Joint` via
@@ -21,6 +21,37 @@ export function metricInfoFor(skill: SkillConfig, name: string): MetricInfo {
     );
   }
   return info;
+}
+
+/** Which side of its reference band an out-of-band value landed on, or null
+ * in band. Read off the band edges, not the sign of `deltaFromMean`: bands
+ * are clamped to physical limits (an elbow cannot pass 180), so they are not
+ * symmetric about the mean, and the edge is what "out of band" means. */
+export function outOfBandSide(diff: MetricDiff): 'above' | 'below' | null {
+  if (diff.inBand) return null;
+  const [lo, hi] = diff.referenceRange;
+  if (diff.userValue > hi) return 'above';
+  if (diff.userValue < lo) return 'below';
+  // Out of band yet between the edges only happens on a zero-width band
+  // (one reference clip); the mean is then the only reference there is.
+  return diff.deltaFromMean > 0 ? 'above' : 'below';
+}
+
+/** The mechanism copy for the side the athlete is actually on. Falls back to
+ * the two-sided `whyItMatters` when the metric declares no copy for it. */
+export function whyItMattersFor(info: MetricInfo, side: 'above' | 'below' | null): string {
+  return (side && info.directions?.[side].whyItMatters) || info.whyItMatters;
+}
+
+/** Whether a drill targets a metric this attempt actually missed, on the side
+ * it missed on. The one rule for "is this drill relevant", shared by the
+ * Claude path's post-check and the deterministic fallback. */
+export function drillTargetsMiss(drill: DrillSpec, diffs: Map<string, MetricDiff>): boolean {
+  return drill.fixes.some((metric) => {
+    const diff = diffs.get(metric);
+    const side = diff ? outOfBandSide(diff) : null;
+    return side !== null && (drill.side === undefined || drill.side === side);
+  });
 }
 
 /** Degrees render as whole numbers in coaching text; ratios and seconds

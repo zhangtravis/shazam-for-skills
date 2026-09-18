@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { groupDiffByPhase } from './contract';
+import { drillTargetsMiss, groupDiffByPhase } from './contract';
 import type { PhaseDiffGroup } from './contract';
 import { fallbackCoaching } from './fallback';
 import { createStubCoachClient } from './stubClient';
@@ -155,11 +155,22 @@ function parseResult(
     };
   }
 
-  const catalogNames = new Set(skill.drills.map((d) => d.name));
-  const drillNames = rawDrillNames.slice(0, 3);
-  for (const name of drillNames) {
-    if (!catalogNames.has(name)) throw new Error(`coach picked unknown drill "${name}"`);
+  const catalogByName = new Map(skill.drills.map((d) => [d.name, d]));
+  for (const name of rawDrillNames) {
+    if (!catalogByName.has(name)) throw new Error(`coach picked unknown drill "${name}"`);
   }
+  // Enforced, not just asked for: a drill for a flaw the athlete does not
+  // have (an arm-straightening drill for an arm already too straight) is
+  // advice that makes the rep worse.
+  const allDiffs = new Map(grouped.flatMap((g) => g.diffs.map(({ name, diff }) => [name, diff] as const)));
+  const relevant = rawDrillNames.filter((name) => drillTargetsMiss(catalogByName.get(name)!, allDiffs));
+  if (relevant.length < rawDrillNames.length) {
+    console.warn(`[coach] dropped drills that target no missed metric: ${rawDrillNames.filter((n) => !relevant.includes(n)).join(', ')}`);
+  }
+  const drillNames = relevant.slice(0, 3);
+  // The rationale was written about the model's whole pick; once any of it is
+  // dropped it may explain a drill no longer shown, so it goes too.
+  const rationaleStillTrue = relevant.length === rawDrillNames.length;
 
   return {
     source: 'claude',
@@ -169,7 +180,7 @@ function parseResult(
     // Forced null on zero drills regardless of what the model said, same
     // reasoning as a clean phase's whyItMatters/correction above: a
     // rationale for nothing picked isn't a rationale, it's an invented line.
-    drillRationale: drillNames.length > 0 ? ((input.drillRationale as string | null | undefined) ?? null) : null,
+    drillRationale: drillNames.length > 0 && rationaleStillTrue ? ((input.drillRationale as string | null | undefined) ?? null) : null,
     // null on the user's first session, whatever the model said.
     progressNote: priorFlaws ? ((input.progressNote as string | null) ?? null) : null,
   };

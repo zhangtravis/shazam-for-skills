@@ -1,6 +1,7 @@
 import { bandFit, planCleanPhase } from './bandFit';
 import type { PhaseDiffGroup } from './contract';
-import { metricInfoFor, roundForUnit } from './contract';
+import { metricInfoFor, outOfBandSide, roundForUnit, whyItMattersFor } from './contract';
+import { severityForPhase } from './severity';
 import type { SkillConfig } from './types';
 
 /** Grounding rules and coaching style are already skill-agnostic; only the
@@ -12,8 +13,11 @@ export function buildSystemPrompt(skill: SkillConfig): string {
 
 Grounding rules (non-negotiable):
 - Every number you state must appear verbatim in the measured_diffs you are given. Never invent, estimate, or re-derive a measurement.
+- Never write a payload field name (user_value, reference_mean, band_fit, side_of_range...) - say "you" and "the reference" the way a coach would.
 - You have no video or images — only measurements. Do not describe anything visual you cannot know from the numbers.
 - A reference_range of null means only one reference clip existed, so any deviation gets flagged; treat small deltas there gently rather than as definite flaws.
+- An out-of-band metric carries side_of_range ("above_range" or "below_range") and side_meaning, what that side is in body terms (e.g. "Straighter arm"). Everything you write about that metric - headline, observation, whyItMatters, correction, overallFeedback - describes THAT side. Never describe the opposite fault and never tell the athlete to move further the way they already went: an athlete whose arm is straighter than the range must not hear that their arm is still bent. Its why_it_matters is already the copy for that side.
+- Each phase carries severity, computed from the numbers: "minor" is just outside the range, "major" is well outside it. Weigh your words by it. When every flagged phase is "minor", overallFeedback frames the fix as a small adjustment worth making, not as a big problem.
 - band_fit describes where an in-band metric sits inside the reference range: "locked" is repeatably close to the reference, "comfortable" is inside with room, "edge" is inside but close to leaving, "unknown" means it cannot be judged. It is given to you already computed. Never re-derive it from the numbers and never contradict it.
 
 Voice - this is what makes it read like a coach and not a generated report:
@@ -37,7 +41,7 @@ A phase where every metric is in band is NOT a phase with nothing to say. It get
 - A clean phase is sent to you WITHOUT its measurements, deliberately: nothing there is out of band, so a number would read as a flaw the athlete does not have. Say "riding the loose end of the range", not "3 degrees from the edge". Do not ask for the numbers and do not estimate them.
 - A clean phase's headline must not read as a fault. "Elbow still bent at contact" is a flaw headline on a phase where nothing is wrong; "Contact shape is holding up" says the same measurement honestly.
 - priorityJoint: the single joint your feedback for that phase is centered on (a flaw callout is drawn there in the video). Use null when the phase has no flaw worth calling out.
-${skill.drills.length > 0 ? '- drillNames: pick 2 or 3 drills from the catalog that target the biggest out-of-band flaws, ordered most important first. Empty is fine on a clean attempt - do not pad it to hit a count.\n- drillRationale: 1-2 sentences, in your own voice, on why THESE drills for THIS attempt - name the actual flaw each one is aimed at, the same way you would hand someone a drill in person rather than just naming it. Null when drillNames is empty.\n' : ''}- overallFeedback: 2-3 sentences — the single biggest fix first, stated plainly, then what is already working, earned with a specific.
+${skill.drills.length > 0 ? '- drillNames: pick up to 3 drills from the catalog that target the biggest out-of-band flaws, ordered most important first. A drill qualifies only when its fixes names an out-of-band metric and, if it has fixes_side, that matches that metric\'s side_of_range. Empty is right when nothing qualifies - never pad it with a drill for a flaw this athlete does not have.\n- drillRationale: 1-2 sentences, in your own voice, on why THESE drills for THIS attempt - name the actual flaw each one is aimed at, the same way you would hand someone a drill in person rather than just naming it. Null when drillNames is empty.\n' : ''}- overallFeedback: 2-3 sentences — the single biggest fix first, stated plainly, then what is already working, earned with a specific.
 - progressNote: only when previous_session_flaws is non-empty, write 1-2 sentences on how this attempt compares to those flaws. Otherwise it must be null.`;
 }
 
@@ -62,6 +66,9 @@ export function buildUserPayload(
       return {
         phase: g.phase,
         all_in_band: clean,
+        // Same derivation the app's verdict chip uses (severity.ts), so the
+        // model's weight matches what the athlete sees above its words.
+        severity: severityForPhase(g.diffs),
         // Which metric each clean-phase line is about, decided by arithmetic
         // and not left to the model - same reasoning as severity. Null means
         // "write null for that field".
@@ -76,11 +83,15 @@ export function buildUserPayload(
         metrics: g.diffs.map(({ name, diff }) => {
           const info = metricInfoFor(skill, name);
           const [lo, hi] = diff.referenceRange;
+          const side = outOfBandSide(diff);
           const base = {
             name,
             label: info.label,
             unit: info.unit,
-            why_it_matters: info.whyItMatters,
+            // The copy for the side the athlete is on, when the metric has
+            // one - a one-sided text handed over for the other side is how a
+            // too-straight arm was coached to straighten further.
+            why_it_matters: whyItMattersFor(info, side),
             in_band: diff.inBand,
             // Computed here rather than left to the model: it is the ordering
             // key behind "keep this / work on this next", and a model judging
@@ -91,6 +102,9 @@ export function buildUserPayload(
           if (clean) return base;
           return {
             ...base,
+            ...(side
+              ? { side_of_range: `${side}_range`, side_meaning: info.directions?.[side].label ?? (side === 'above' ? 'higher than the reference range' : 'lower than the reference range') }
+              : {}),
             user_value: roundForUnit(diff.userValue, info.unit),
             reference_mean: roundForUnit(diff.referenceMean, info.unit),
             reference_range: lo === hi ? null : [roundForUnit(lo, info.unit), roundForUnit(hi, info.unit)],
@@ -99,7 +113,10 @@ export function buildUserPayload(
         }),
       };
     }),
-    drill_catalog: skill.drills.map((d) => ({ name: d.name, why: d.why, how: d.how })),
+    // `fixes` and `side` are what the model needs to pick a relevant drill
+    // at all; without them it matched on prose and handed an elbow drill to a
+    // too-high finish. The pick is also re-checked after (index.ts).
+    drill_catalog: skill.drills.map((d) => ({ name: d.name, why: d.why, how: d.how, fixes: d.fixes, ...(d.side ? { fixes_side: `${d.side}_range` } : {}) })),
     previous_session_flaws: priorFlaws && priorFlaws.length > 0 ? priorFlaws : null,
   };
 }

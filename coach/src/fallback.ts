@@ -1,7 +1,7 @@
 import type { MetricName, Phase } from 'pipeline';
 import { planCleanPhase } from './bandFit';
 import type { PhaseDiffGroup } from './contract';
-import { metricInfoFor, roundForUnit } from './contract';
+import { drillTargetsMiss, metricInfoFor, outOfBandSide, roundForUnit, whyItMattersFor } from './contract';
 import { severityForPhase } from './severity';
 import type { CoachOutput, PhaseFeedback, SkillConfig } from './types';
 
@@ -43,17 +43,19 @@ export function fallbackCoaching(grouped: PhaseDiffGroup[], skill: SkillConfig):
       Math.abs(b.diff.deltaFromMean) > Math.abs(a.diff.deltaFromMean) ? b : a,
     );
     const info = metricInfoFor(skill, worst.name);
-    const direction = worst.diff.deltaFromMean > 0 ? 'above' : 'below';
+    const side = outOfBandSide(worst.diff);
+    const direction = side ?? (worst.diff.deltaFromMean > 0 ? 'above' : 'below');
+    const sideLabel = info.directions?.[direction].label;
     perPhaseFeedback[group.phase] = {
       severity,
-      headline: `${info.label} is ${direction} the reference`,
+      headline: sideLabel ? `${sideLabel} than the reference` : `${info.label} is ${direction} the reference`,
       observation:
         `${info.label} measured ${formatValue(worst.diff.userValue, info.unit)}, ` +
         `${direction} the reference of ${formatValue(worst.diff.referenceMean, info.unit)}.`,
       // Quoted verbatim, never paraphrased: there is no model here to combine
       // across metrics, and inventing a mechanism is exactly what the authored
       // copy exists to prevent.
-      whyItMatters: info.whyItMatters,
+      whyItMatters: whyItMattersFor(info, direction),
       correction:
         `Aim to bring it ${direction === 'above' ? 'down' : 'up'} toward the reference of ` +
         `${formatValue(worst.diff.referenceMean, info.unit)} on your next attempts.`,
@@ -76,11 +78,13 @@ export function fallbackCoaching(grouped: PhaseDiffGroup[], skill: SkillConfig):
       ? 'Every measurement landed inside the reference range — a very consistent attempt. Focus on repeating this motion.'
       : `${flagged.length} of ${total} measurements landed outside the reference range. Focus on the flagged phases above, one fix at a time.`;
 
-  // Prefer drills that target a flagged metric; pad from the catalog if fewer
-  // than two match so the response always carries a practice plan.
-  const targeted = skill.drills.filter((d) => d.fixes.some((m) => flagged.includes(m)));
-  const padded = [...targeted, ...skill.drills.filter((d) => !targeted.includes(d))];
-  const drillNames = padded.slice(0, 2).map((d) => d.name);
+  // Drills that target a flagged metric on the side it missed. Padded from
+  // the rest of the catalog ONLY on a clean attempt: with a real flaw, a
+  // padded drill aimed at some other fault reads as advice about this rep.
+  const allDiffs = new Map(grouped.flatMap((g) => g.diffs.map(({ name, diff }) => [name, diff] as const)));
+  const targeted = skill.drills.filter((d) => drillTargetsMiss(d, allDiffs));
+  const pool = flagged.length === 0 ? skill.drills : targeted;
+  const drillNames = pool.slice(0, 2).map((d) => d.name);
 
   // Same rule as the Claude path: no rationale for no drills. Otherwise names
   // what's actually flagged rather than a generic "these will help" - there is

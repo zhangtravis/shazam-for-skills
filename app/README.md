@@ -163,9 +163,28 @@ are in [`docs/PRIVACY.md`](../docs/PRIVACY.md).
 - Camera controls reuse navy `#12243E` and white `#FFFFFF` (15.6:1 contrast);
   a dark scrim protects lower controls over bright footage. System text scales
   normally; help adds no animation or blur dependency.
-- `AttemptComparisonCard` keeps progressive results, uncropped frame pairs,
-  metrics, coaching, drills and progress notes. Reference ranges retain the
-  server's values; “In range” / “Focus here” supplement color.
+- `AttemptComparisonCard` reads top-down as: a `PhaseStrip` (one chip per
+  phase, "3 of 4 phases on reference"), a `NextRepCard` (the ONE fix to take
+  into the next rep, the coach's own correction, the matching drill, "closer
+  than your last rep", and **Record your next rep**), the coach's take, then
+  the phase-by-phase breakdown and drills. Which metric the focus card names
+  is arithmetic (`lib/progress.ts` `nextFocus`: furthest past its band edge, in
+  band widths), not model choice, so it cannot disagree with the chips.
+- Each phase's YOU/Reference stills are **framed around the athlete at one
+  shared scale** (`lib/bodyFrame.ts`), side by side at 3:4, so the two bodies
+  are the same height and can be read joint for joint. The athlete's key-frame
+  landmarks come from `GET /v1/attempts/:id/frames`; without them (older rows,
+  a failed fetch) the stills show whole, as before.
+- `MetricRow` names the side of a miss in body terms ("Straighter arm", from
+  the skill's `directions`) instead of "Focus here", and draws a band track -
+  reference range, mean tick, your dot - so a degree metric shows direction
+  and distance without a number. Ratios and seconds still show the value.
+- `ProgressPanel` (Sessions, below the latest rep) shows each metric's last
+  10 reps as dots (filled = in range), the in-range count, how the latest
+  moved ("Back in range", "Closer", "Slipped out") and the practice streak.
+  Built from the history list already loaded; no request of its own.
+- Arriving from an upload, the 40pt hero shrinks to one line so the result
+  starts on the first screen. Dates read "Today at 11:26 PM".
 - `AttemptReview` loads the opened attempt's own skill content, independently
   of the history filter. Thumbnails use the earliest detected phase, and
   display labels are derived from skill/phase names without a sport list.

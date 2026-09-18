@@ -20,7 +20,7 @@ type LateralityAnnotationKey = 'validatedAgainstFixtures' | 'worstMarginRatio';
 const FRAME_SIGNAL_KEYS: Record<keyof FrameSignalDecl, true> = { name: true, fn: true, params: true };
 const PHASE_KEYS: Record<keyof PhaseDecl, true> = { name: true, strategy: true, params: true };
 const METRIC_KEYS: Record<keyof MetricDecl, true> = {
-  name: true, label: true, unit: true, whyItMatters: true, phase: true, signal: true, visibility: true,
+  name: true, label: true, unit: true, whyItMatters: true, directions: true, phase: true, signal: true, visibility: true,
   baselinePhase: true, measurableWhen: true, normalizeBy: true, holdFrom: true, holdDirection: true, tolerance: true,
 };
 const VALIDITY_KEYS: Record<keyof ValidityConfig, true> = { armRaiseSignal: true, orderedPhases: true, facingCamera: true };

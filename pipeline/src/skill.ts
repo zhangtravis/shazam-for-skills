@@ -12,6 +12,19 @@ export interface PhaseDecl {
   params?: Record<string, string | number>;
 }
 
+/** What being on one side of a metric's reference band means for the body,
+ * authored per metric because the number alone never says it: a HIGHER elbow
+ * angle is a straighter arm, a higher follow-through is a hand finishing
+ * higher. See `MetricDecl.directions`. */
+export interface MetricDirection {
+  /** Two or three words naming this side in body terms, e.g. "Straighter arm".
+   * Shown to the athlete on the metric row and given to the coach. */
+  label: string;
+  /** The mechanism for THIS side only. Optional: when absent the coach falls
+   * back to the metric's two-sided `whyItMatters`. */
+  whyItMatters?: string;
+}
+
 export interface MetricDecl {
   name: string;
   label: string;
@@ -25,6 +38,14 @@ export interface MetricDecl {
   // Required, so an unauthored metric fails at load time instead of producing
   // a phase whose explanation is silently missing.
   whyItMatters: string;
+  // Optional, per-side copy. Exists because a one-sided `whyItMatters` ("an
+  // elbow still bent at contact...") was handed to the coach for an athlete
+  // who was out of band on the OTHER side - arm straighter than the range -
+  // and the coaching told them to straighten it further. Coaching and display
+  // metadata only: never read by analysis, and stripped from the served
+  // analysis `definition` so apps whose pipeline predates it still load the
+  // skill (see skillCompatibility.ts and api/src/routes/skills.ts).
+  directions?: { above: MetricDirection; below: MetricDirection };
   phase: string;                               // must match a PhaseDecl.name
   signal: string;                              // must match a FrameSignalDecl.name
   // Frame-signal name (must match a FrameSignalDecl.name) used to pick the

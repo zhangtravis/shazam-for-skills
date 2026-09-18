@@ -67,6 +67,22 @@ describe('GET /v1/skills/:id/content - the on-device analysis definition', () =>
     expect(measured.phase).toBeDefined();
   });
 
+  // Installed apps run findUnsupportedSkillFeatures on `definition` and refuse
+  // any metric key their pipeline predates. `directions` is coaching copy, so
+  // it must never reach `definition` - or every tennis player on an older
+  // build is told to update over words, not analysis.
+  it('serves direction labels for display and keeps them out of the analysis definition', async () => {
+    const app = buildServer(store, queue);
+    const body = (await app.inject({ method: 'GET', url: '/v1/skills/tennis-forehand/content' })).json();
+    const contact = body.metrics.find((m: { name: string }) => m.name === 'elbowAngleAtContact');
+    expect(contact.directions).toEqual({ above: { label: 'Straighter arm' }, below: { label: 'More bent arm' } });
+    const PRE_DIRECTIONS_METRIC_KEYS = new Set(['name', 'label', 'unit', 'whyItMatters', 'phase', 'signal', 'visibility',
+      'baselinePhase', 'measurableWhen', 'normalizeBy', 'holdFrom', 'holdDirection', 'tolerance']);
+    for (const metric of body.definition.metrics) {
+      for (const key of Object.keys(metric)) expect(PRE_DIRECTIONS_METRIC_KEYS, `definition key "${key}"`).toContain(key);
+    }
+  });
+
   // The gate has three behaviours (see analyzeAttempt.ts): no skill at all ->
   // the legacy 'wristYImage' default; armRaiseSignal set -> use it; skill
   // passed WITHOUT armRaiseSignal -> skip the gate entirely. Golf must land in
