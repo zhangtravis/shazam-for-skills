@@ -25,6 +25,15 @@ import Foundation
 /// downstream pipeline check is `if (!fl.image) ...`, which treats
 /// `undefined` and `null` identically. Kept exact anyway so a future reader
 /// doesn't have to know that.
+/// One detected person within a frame, for footage with more than one body
+/// in it. MediaPipe assigns these no identity and their order is not stable
+/// across frames - linking them into per-person tracks and choosing the
+/// athlete is the reader's job (`pipeline/src/subject.ts`).
+struct PoseResult: Encodable {
+    let image: [[Double]]
+    let world: [[Double]]
+}
+
 struct FrameResult: Encodable {
     let frameIdx: Int
     /// The instant the video DISPLAYS this frame, in milliseconds - the
@@ -43,9 +52,14 @@ struct FrameResult: Encodable {
     /// false. NOTE: matches extract_poses.py's own comment - world landmarks
     /// carry no visibility, hence 3-tuples not 4-tuples here.
     let world: [[Double]]?
+    /// Every pose MediaPipe returned, present only when the landmarker was
+    /// built for more than one and more than one was found. `image`/`world`
+    /// above always describe the FIRST pose, so a reader that ignores this
+    /// field behaves exactly as it did before multi-pose existed.
+    let poses: [PoseResult]?
 
     enum CodingKeys: String, CodingKey {
-        case frameIdx, timestampMs, detected, image, world
+        case frameIdx, timestampMs, detected, image, world, poses
     }
 
     func encode(to encoder: Encoder) throws {
@@ -58,6 +72,7 @@ struct FrameResult: Encodable {
         // is belt-and-suspenders rather than strictly required.
         if let image { try container.encode(image, forKey: .image) }
         if let world { try container.encode(world, forKey: .world) }
+        if let poses, poses.count > 1 { try container.encode(poses, forKey: .poses) }
     }
 }
 
