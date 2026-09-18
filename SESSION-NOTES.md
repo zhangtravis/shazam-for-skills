@@ -41,10 +41,11 @@ Fastify was the only gate. Nothing changes on the phone.
 - `api` 72, `pipeline` 459, `app` 224 (after rebasing onto Richard's still-size work).
 
 **What this means for you.**
-- **Not deployed yet.** Run `npm run deploy-hosted --workspace scripts` after this is on `main`.
-  It is server-only, so no EAS build and no JS reload.
-- To confirm on hosted, repeat the repro: take four 1280x720 frames from any clip, encode them
-  with `sips -s format jpeg -s formatOptions 90`, and POST them. It should return 200 now.
+- **Deployed** (`e2bbbc2`, `deploy-hosted --apply`, acceptance 17/17). It is server-only, so no
+  EAS build and no JS reload. Against production, the same iOS-encoded frames that got the 413
+  now return golf, free throw, and the tennis family. Not yet tried from a phone.
+- To repeat the check: take four 1280x720 frames from any clip, encode them with
+  `sips -s format jpeg -s formatOptions 90`, and POST them. It returns 200.
 - Possible follow-up: downscale the classification frames on the phone (~512px). That would
   cut upload and Claude tokens by about 4x. It needs a Swift change and an EAS build, and nothing
   here depends on it.
