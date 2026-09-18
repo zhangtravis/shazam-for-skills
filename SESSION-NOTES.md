@@ -7,6 +7,39 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-17 — Richard (agent): stills render at one capped size; a cold-cache landmark read no longer times out
+
+**What changed:**
+
+- **Both rasterizers render a still at `OVERLAY_STYLE.maxRenderEdge` (1280 longest edge).** The
+  overlay plan's stroke widths are ABSOLUTE pixels, so the same plan drew 3px lines over a 720p
+  reference frame and over a 1080p+ phone frame - the same geometry at different relative
+  thickness. One size makes those widths mean one thing, and stills are the largest thing an
+  attempt writes to Storage: a 1920x1080 reference still went **208 KB → 114 KB** (measured, and I
+  looked at it: skeleton and callout land correctly), and a phone's 1080x1920 still now renders at
+  720x1280. `StillRenderSize.swift` holds the Swift half - CoreGraphics only, so `swiftc` tests it
+  without a simulator, and `app/lib/stillRenderSizeSwift.test.ts` fails if its constant diverges
+  from pipeline's, if the podspec stops compiling it, or if the renderer stops calling it.
+  Reference stills re-rendered (`verify-reference-stills` OK 4/4). **The phone half of this and of
+  the JPEG 0.8 change needs an EAS build.**
+- **`withLandmarks` fetched every uncached row in one query**, which is fine warm and fatal cold:
+  a fresh deploy worktree has no landmark cache, so it asked for 14 tennis references at once and
+  got "canceling statement due to statement timeout" - Postgres detoasts and serializes all of
+  them before sending any. Now three rows per query (~3 MB). **The deploy's own reference-phase
+  gate caught this before production**; every local run had a warm cache and passed.
+
+**What this means for you:** Nothing to do for the server - `deploy-hosted --apply` shipped
+`ce9ef3c` with every gate passing unexempted (0/39 drift, stills 4/4, acceptance **17/17**, all
+usage budgets OK). The two native still changes (size cap, JPEG 0.8) only reach a phone through a
+new EAS build; until then the phone keeps writing full-resolution stills at 0.9. If you add a
+rasterizer or change `OVERLAY_STYLE.maxRenderEdge`, change `StillRenderSize.swift` in the same
+commit - the test pins them together.
+
+**Verified:** pipeline 435, app 224, api 70, supabase-client 55, scripts 170 (12 skipped), plus the
+Swift tests under `swiftc`; `tsc` clean in pipeline/app/scripts/supabase-client; `check-state` ok.
+Live: usage report all OK (database 45.8 MB, storage 125.6 MB, 0 unreachable, 0 stale stills,
+landmark decimals 4).
+
 ## 2026-09-17 — Travis (agent): tennis measures every phase but one; the app hang was a quota constraint
 
 Three separate things, in the order they happened.
@@ -818,78 +851,3 @@ root `app.json`/`eas.json` reappears, it's this same mistake happening a third t
 
 Gates run before this push: `npm test --workspace pipeline` (295), `npm run check-state
 --workspace scripts`.
-
-## 2026-09-14 — Richard (agent): a live attempt filmed sideways or upside down is now caught before scoring; re-investigated #41, didn't force a fix
-
-**What changed:** Richard asked to keep pushing on robustness toward a bar
-where users won't hit algo bugs. Rather than keep tuning phase detection
-(diminishing returns there this week - see the audit two entries back),
-looked for a different class of risk: garbage input that the pipeline
-currently accepts and scores as if it were normal.
-
-**Shipped: `checkAttemptValidity` (`pipeline/src/validity.ts`) now rejects a
-clip that's sideways or upside down, before any metric is computed.** Two
-new generic sub-checks, both running for every skill (not basketball-only,
-unlike the existing wrist-travel check):
-
-- **Sideways**: the tracked body's own bounding box (shoulders/hips/ankles/
-  wrists) is wider than tall by more than `MIN_BODY_ASPECT_RATIO` (0.65).
-  Not a metadata check - `FrameRotator` in `app/modules/pose-extractor`
-  already fixes a clip whose rotation is carried as display-matrix metadata.
-  This catches the OTHER case: rotation baked into the pixels with no
-  metadata to read at all, which is a confirmed real failure
-  (`real-clip-free-throw-woman-left`, already in `pipeline/test/fixtures/` -
-  `ffprobe` reports no rotation tag on it whatsoever). Checked this is a
-  real path a live attempt can take, not just a curation-pipeline concern:
-  `app/app/index.tsx` uses `ImagePicker`, so a user can pick a video from
-  their library, not just record live - exactly where a video re-encoded by
-  some other app could pick up this defect.
-- **Upside down**: shoulders below hips below ankles on a majority of
-  frames. A 180-degree rotation has the SAME bounding-box aspect ratio as
-  upright, so the sideways check alone can't see it - this is a separate,
-  logical (not tuned) invariant: a real standing/moving human's shoulders
-  are never below their hips. Majority vote, not any-frame, because a real
-  clip's head can momentarily distort a naive per-frame reading (measured:
-  1/150 frames on a real golf clip, from a head tilt during the swing, not
-  bad footage).
-
-Both thresholds are backed by real data, not guessed: checked against every
-real clip already discovered this week - the 9 basketball fixtures, the 12
-golf `IMG_97xx` clips, and 7 tennis clips from the multi-skill audit two
-entries back - 28 legitimate clips across all three shipped skills, all
-comfortably clear of both thresholds, plus the one confirmed-real rotated
-clip, comfortably on the other side. `npm test --workspace pipeline` → 295
-passed (was 291) - one real-clip regression test (this rejects the known
-rotated fixture now, where it used to silently score it - `stanceWidthRatio`
-1.68 and `kneeBend` 108.8, both outlying every other real clip) plus five
-synthetic ones pinning the exact mechanics. Every other workspace (api,
-workers, coach, app, skill-registry, reference-bands, supabase-client) still
-green - this only touches `pipeline/`.
-
-**Investigated `#41` further, did NOT ship a fix.** Re-checked the pinned
-fixture (`real-clip-free-throw-right2`): the structural `setup === dip`
-collapse this issue originally reported is already gone, as a side effect
-of unrelated tuning that landed since. The underlying wrong answer is not -
-rendered the real video at the current `dip`/`setup` frames and they're
-still mid-dribble, not the loaded shot pocket, which sits at a real,
-unambiguous knee-angle minimum the current search never reaches. Checked
-the obvious fix (bound how far back the search may look, the same style of
-fix that worked for golf's `address` this week) against all 9 basketball
-fixtures and it does NOT generalize: the clip this issue is about needs a
-tighter bound than `right3`'s own, already-verified-correct answer can
-survive - distance-from-anchor discriminates nothing here, unlike golf.
-Wrote up the full evidence on the issue rather than guess under time
-pressure at a fix for a metric (`kneeBend`, `elbowAngle`) real coaching
-depends on.
-
-**What this means for you:** a real user picking a badly-encoded video from
-their library, or somehow recording sideways, now gets an actionable
-message instead of confidently wrong coaching - this closes a real gap, not
-a hypothetical one. Basketball's `dip`/`setup` accuracy on a real dribble-
-into-shot motion (both the already-documented cases and `#41`'s) is
-unchanged - still open, now better understood. Nothing else in this
-session's list moved: golf's `impact`/`finish`, left-handed golf (`#50`),
-tennis-backhand-one-handed's `ready` phase (`#51`), and basketball's 2-clip
-band (`#45`) are all exactly where the last two entries left them.
-
----

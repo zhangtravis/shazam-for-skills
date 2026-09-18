@@ -4310,3 +4310,80 @@ verification a position signal doesn't, not something to reach for reflexively.
 skill-registry` → 39 passed. `npm run check-state --workspace scripts` → ok. Real production
 ingestion run for both skills (`ingest-references-ios` / `rebuild-band`), real
 `reference_bands` rows, not a local script's approximation.
+
+---
+
+## 2026-09-14 — Richard (agent): a live attempt filmed sideways or upside down is now caught before scoring; re-investigated #41, didn't force a fix
+
+**What changed:** Richard asked to keep pushing on robustness toward a bar
+where users won't hit algo bugs. Rather than keep tuning phase detection
+(diminishing returns there this week - see the audit two entries back),
+looked for a different class of risk: garbage input that the pipeline
+currently accepts and scores as if it were normal.
+
+**Shipped: `checkAttemptValidity` (`pipeline/src/validity.ts`) now rejects a
+clip that's sideways or upside down, before any metric is computed.** Two
+new generic sub-checks, both running for every skill (not basketball-only,
+unlike the existing wrist-travel check):
+
+- **Sideways**: the tracked body's own bounding box (shoulders/hips/ankles/
+  wrists) is wider than tall by more than `MIN_BODY_ASPECT_RATIO` (0.65).
+  Not a metadata check - `FrameRotator` in `app/modules/pose-extractor`
+  already fixes a clip whose rotation is carried as display-matrix metadata.
+  This catches the OTHER case: rotation baked into the pixels with no
+  metadata to read at all, which is a confirmed real failure
+  (`real-clip-free-throw-woman-left`, already in `pipeline/test/fixtures/` -
+  `ffprobe` reports no rotation tag on it whatsoever). Checked this is a
+  real path a live attempt can take, not just a curation-pipeline concern:
+  `app/app/index.tsx` uses `ImagePicker`, so a user can pick a video from
+  their library, not just record live - exactly where a video re-encoded by
+  some other app could pick up this defect.
+- **Upside down**: shoulders below hips below ankles on a majority of
+  frames. A 180-degree rotation has the SAME bounding-box aspect ratio as
+  upright, so the sideways check alone can't see it - this is a separate,
+  logical (not tuned) invariant: a real standing/moving human's shoulders
+  are never below their hips. Majority vote, not any-frame, because a real
+  clip's head can momentarily distort a naive per-frame reading (measured:
+  1/150 frames on a real golf clip, from a head tilt during the swing, not
+  bad footage).
+
+Both thresholds are backed by real data, not guessed: checked against every
+real clip already discovered this week - the 9 basketball fixtures, the 12
+golf `IMG_97xx` clips, and 7 tennis clips from the multi-skill audit two
+entries back - 28 legitimate clips across all three shipped skills, all
+comfortably clear of both thresholds, plus the one confirmed-real rotated
+clip, comfortably on the other side. `npm test --workspace pipeline` → 295
+passed (was 291) - one real-clip regression test (this rejects the known
+rotated fixture now, where it used to silently score it - `stanceWidthRatio`
+1.68 and `kneeBend` 108.8, both outlying every other real clip) plus five
+synthetic ones pinning the exact mechanics. Every other workspace (api,
+workers, coach, app, skill-registry, reference-bands, supabase-client) still
+green - this only touches `pipeline/`.
+
+**Investigated `#41` further, did NOT ship a fix.** Re-checked the pinned
+fixture (`real-clip-free-throw-right2`): the structural `setup === dip`
+collapse this issue originally reported is already gone, as a side effect
+of unrelated tuning that landed since. The underlying wrong answer is not -
+rendered the real video at the current `dip`/`setup` frames and they're
+still mid-dribble, not the loaded shot pocket, which sits at a real,
+unambiguous knee-angle minimum the current search never reaches. Checked
+the obvious fix (bound how far back the search may look, the same style of
+fix that worked for golf's `address` this week) against all 9 basketball
+fixtures and it does NOT generalize: the clip this issue is about needs a
+tighter bound than `right3`'s own, already-verified-correct answer can
+survive - distance-from-anchor discriminates nothing here, unlike golf.
+Wrote up the full evidence on the issue rather than guess under time
+pressure at a fix for a metric (`kneeBend`, `elbowAngle`) real coaching
+depends on.
+
+**What this means for you:** a real user picking a badly-encoded video from
+their library, or somehow recording sideways, now gets an actionable
+message instead of confidently wrong coaching - this closes a real gap, not
+a hypothetical one. Basketball's `dip`/`setup` accuracy on a real dribble-
+into-shot motion (both the already-documented cases and `#41`'s) is
+unchanged - still open, now better understood. Nothing else in this
+session's list moved: golf's `impact`/`finish`, left-handed golf (`#50`),
+tennis-backhand-one-handed's `ready` phase (`#51`), and basketball's 2-clip
+band (`#45`) are all exactly where the last two entries left them.
+
+---
