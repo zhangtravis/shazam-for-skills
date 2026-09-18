@@ -4,6 +4,13 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+// Every timestamped migration in supabase/migrations must be listed here, in
+// order. This is an allowlist, not a directory scan, so a migration absent
+// from it is skipped in SILENCE - which is how
+// 20260917120000_classify_quota_action_check.sql came to be written, committed
+// and then not applied on 2026-09-17. `scripts/test/hostingMigrations.test.ts`
+// fails when the two disagree. The `000N_` migrations predate this script and
+// are deliberately not listed.
 export const HOSTING_MIGRATIONS = [
   '20260910164840_hosted_attempt_durability.sql',
   '20260911010602_coach_worker_recovery.sql',
@@ -11,6 +18,7 @@ export const HOSTING_MIGRATIONS = [
   '20260914120000_storage_object_versions.sql',
   '20260915120000_purge_cron_run_details.sql',
   '20260916120000_classify_quota.sql',
+  '20260917120000_classify_quota_action_check.sql',
 ] as const;
 
 export function migrationTransaction(filename: string, sql: string): string {

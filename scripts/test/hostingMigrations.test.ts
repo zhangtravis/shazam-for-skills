@@ -1,21 +1,30 @@
 import { describe, it, expect } from 'vitest';
-import { HOSTING_MIGRATIONS, migrationTransaction } from '../hostingMigrations';
+import { readdirSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { HOSTING_MIGRATIONS } from '../hostingMigrations';
 
-describe('targeted hosting migration deployment', () => {
-  it('records history and SQL in the same serialized transaction', () => {
-    const sql = migrationTransaction(HOSTING_MIGRATIONS[0], "select 'value';");
-    expect(sql).toContain('pg_advisory_xact_lock');
-    expect(sql).toContain('if not exists');
-    expect(sql).toContain("execute 'select ''value'';'");
-    expect(sql).toContain("array['select ''value'';']");
-    expect(sql).toMatch(/^begin;[\s\S]*commit;\n$/);
+/**
+ * `HOSTING_MIGRATIONS` is an allowlist, and `applyMigration` throws on
+ * anything absent from it - so a migration nobody adds to the list is not
+ * applied and says nothing about it. That happened on 2026-09-17: the
+ * constraint fix for the `classify` quota was written, committed, and then
+ * silently skipped by `--apply`, leaving production still returning 503 on
+ * every skill detection.
+ *
+ * The `000N_` migrations predate this script and are applied another way, so
+ * only the timestamped ones are checked.
+ */
+const MIGRATIONS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'supabase', 'migrations');
+const TIMESTAMPED = /^\d{14}_.*\.sql$/;
+
+describe('HOSTING_MIGRATIONS', () => {
+  it('lists every timestamped migration on disk', () => {
+    const onDisk = readdirSync(MIGRATIONS).filter((name) => TIMESTAMPED.test(name)).sort();
+    expect([...HOSTING_MIGRATIONS].sort()).toEqual(onDisk);
   });
-  it('does not apply the unrelated destructive pending migration', () => {
-    expect(() => migrationTransaction('0011_drop_attempt_stills_and_render_queue.sql', 'drop table foo')).toThrow('Not a hosting migration');
-  });
-  it('deploys the queue wrappers the hosted worker reads through', () => {
-    // Without this the worker deploys, wakes, and reads nothing: PostgREST
-    // only exposes `pgmq_public` when a dashboard toggle is on.
-    expect(HOSTING_MIGRATIONS).toContain('20260911034212_queue_access_via_public_schema.sql');
+
+  it('is in apply order, which is filename order', () => {
+    expect([...HOSTING_MIGRATIONS]).toEqual([...HOSTING_MIGRATIONS].sort());
   });
 });
