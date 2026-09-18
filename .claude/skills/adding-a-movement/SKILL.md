@@ -126,49 +126,13 @@ in one harvest) and every frame-to-timestamp conversion below needs the real one
 ### 3. Extract and probe the survivors
 
 ```bash
-npm run extract-clip --workspace scripts -- <clip>.mp4 --out <clip>.json
+extractor/.venv/bin/python extractor/extract_poses.py <clip>.mp4 --out <clip>.json
 npm run probe-movement --workspace scripts -- <clip>.json --trace wristCenterHeightImage --step 5
 ```
-
-`extract-clip` runs the **production** extractor - the MediaPipe iOS SDK, via
-`mac-reference-harness/` in the Simulator (ADR 0015). It needs Xcode, `xcodegen` and
-CocoaPods, and costs an Xcode build plus a Simulator cycle, so pass several clips in one call
-where you can. **Do not use `extractor/extract_poses.py`.** It still runs, but it is not the
-software the product ships, so a fixture or a screening verdict produced with it is evidence
-about a different extractor.
 
 `probeMovement.ts` reports detection rate, body continuity, how far the athlete travels, every
 measurement's extrema and the frame each lands on, and an ASCII trace for locating repetitions.
 Below 100% detection, or a travel figure over ~0.15, is a finding to report, not to absorb.
-
-**Footage with more than one body in it is handled for you.** `extract-clip` asks for two poses
-per frame by default and keeps the one that moves, reporting what it did:
-
-```
-[extract] 142 frame(s) held more than one person; kept the one that moves (56/301 frames, path 0.579, vertical 0.187)
-```
-
-Raise it with `--num-poses 3` (or more) for a busy gym. The same selection runs on the phone for
-a real attempt (`app/lib/onDeviceExtraction.ts`, three poses), so reference clips and attempts
-pick their subject the same way.
-
-Why it matters: MediaPipe returns ONE pose by default with no indication that anyone else was in
-frame, which is how two volleyball clips came to be extractions of a bystander - 100% detection,
-no discontinuity, the athlete's jump simply absent. Selection ranks by **per-frame speed**, not
-total distance, which rewards whoever is on screen longest (measured: a shuffling blocker beat
-the hitter 1.023 to 0.680 on total path, and lost 0.0034 to 0.0077 on speed).
-
-To inspect the choice rather than accept it, run the selector directly - it prints every track,
-warns when the margin is not decisive, `--track N` exports a runner-up to look at, and
-`--by vertical` ranks by height change instead, which favours a jump over a walk:
-
-```bash
-npm run select-moving-subject --workspace scripts -- <clip>.json --out <chosen>.json
-```
-
-**When the subject is too small in frame, no setting rescues him** - MediaPipe simply does not
-detect him, and `--num-poses 4` yields zero frames with a second pose. Crop in on him first
-(`cutSegment.ts --crop`), which makes him large enough to detect, then extract again.
 
 ### 4. Verify the right person was tracked - by looking
 
@@ -218,8 +182,6 @@ first - the same trap that already bites `ingest-references-ios`.
 |---|---|
 | `npm run probe-movement --workspace scripts --` | Is this clip usable, and what do its signals do? |
 | `npm run overlay-frames --workspace scripts --` | Is the pipeline tracking the person I think it is? |
-| `npm run extract-clip --workspace scripts --` | Landmarks for a clip, through the production iOS extractor, with the athlete already selected. |
-| `npm run select-moving-subject --workspace scripts --` | Inspect or override that selection - every track, its score, and `--track N` to export a runner-up. |
 | `npm run cut-segment --workspace scripts --` | Cut one repetition, with provenance, without a keyframe shift. |
 
 ## Phase 2 - Ground truth, before you author anything

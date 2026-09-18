@@ -49,12 +49,7 @@ public class PoseExtractorModule: Module {
       PoseExtractorModule.bundledModelURL()?.path
     }
 
-    // `numPoses` above 1 makes every detected person available in each
-    // frame's `poses`, for footage where the athlete is not alone - a gym, a
-    // team practice, anyone filming with people behind them. The caller picks
-    // the athlete with pipeline's `selectMovingTrack`; see
-    // app/lib/onDeviceExtraction.ts.
-    AsyncFunction("extract") { (videoPath: String, modelPath: String, fps: Double, delegate: String, numPoses: Int?) -> String in
+    AsyncFunction("extract") { (videoPath: String, modelPath: String, fps: Double, delegate: String) -> String in
       let resolvedDelegate = ExtractionDelegate(rawValue: delegate) ?? .cpu
       let videoURL = PoseExtractorModule.fileURL(from: videoPath)
       let modelURL = PoseExtractorModule.fileURL(from: modelPath)
@@ -63,7 +58,6 @@ public class PoseExtractorModule: Module {
         fps: fps,
         modelURL: modelURL,
         delegate: resolvedDelegate,
-        numPoses: numPoses ?? 1,
         onProgress: { [weak self] fraction in
           self?.sendEvent(PoseExtractorModule.extractProgressEvent, ["videoPath": videoPath, "fraction": fraction])
         }

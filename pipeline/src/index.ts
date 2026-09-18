@@ -24,7 +24,6 @@ export * from './diff';
 export * from './cameraAngle';
 export * from './validity';
 export * from './renderable';
-export * from './subject';
 export * from './overlay';
 export * from './project';
 export * from './dtw';

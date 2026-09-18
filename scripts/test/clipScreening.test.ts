@@ -138,4 +138,3 @@ describe('parseFrameRate', () => {
     expect(() => parseFrameRate('N/A')).toThrow(/unparseable/);
   });
 });
-

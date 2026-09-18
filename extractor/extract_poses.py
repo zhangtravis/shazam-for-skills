@@ -73,7 +73,7 @@ def probe_video(path: Path) -> VideoInfo:
         capture.release()
 
 
-def _create_landmarker(model_path: Path, num_poses: int = 1) -> vision.PoseLandmarker:
+def _create_landmarker(model_path: Path) -> vision.PoseLandmarker:
     if not Path(model_path).exists():
         raise FileNotFoundError(
             f"pose model not found at {model_path} - run `npm run fetch-model`"
@@ -81,31 +81,14 @@ def _create_landmarker(model_path: Path, num_poses: int = 1) -> vision.PoseLandm
     options = vision.PoseLandmarkerOptions(
         base_options=mp_python.BaseOptions(model_asset_path=str(model_path)),
         running_mode=vision.RunningMode.VIDEO,
-        # Defaults to 1, which is every existing caller's behaviour. Raise it
-        # when the footage has more than one body in frame: MediaPipe returns
-        # ONE pose by default and nothing says which person it picked, so a
-        # clip of a hitter with a setter standing at the net can silently be
-        # an extraction of the setter (measured on JZMumTtAe5s and
-        # CSIhUzuAVAM, 2026-09-06 - both track a stationary bystander and
-        # never register the jump). Emitting every pose lets a caller choose,
-        # which scripts/selectMovingSubject.ts does by motion.
-        num_poses=num_poses,
+        num_poses=1,
     )
     return vision.PoseLandmarker.create_from_options(options)
 
 
 def _serialize_frame(frame_idx: int, timestamp_ms: int, detection: Any) -> dict:
     """Matches extract.html exactly: an undetected frame carries no landmark
-    keys at all, rather than nulls or empty lists.
-
-    `image`/`world` always describe MediaPipe's FIRST pose, so every existing
-    consumer is unchanged. When the landmarker was built for more than one
-    pose and more than one was found, the extras are additionally carried in
-    `poses`, which only a caller that asked for them looks at. MediaPipe
-    assigns no identity to these and their order is not stable across frames -
-    linking them into per-person tracks is the reader's job
-    (scripts/subjectTracking.ts).
-    """
+    keys at all, rather than nulls or empty lists."""
     entry: dict[str, Any] = {
         "frameIdx": frame_idx,
         "timestampMs": timestamp_ms,
@@ -122,14 +105,6 @@ def _serialize_frame(frame_idx: int, timestamp_ms: int, detection: Any) -> dict:
     entry["world"] = [
         [lm.x, lm.y, lm.z] for lm in detection.pose_world_landmarks[0]
     ]
-    if len(detection.pose_landmarks) > 1:
-        entry["poses"] = [
-            {
-                "image": [[lm.x, lm.y, lm.z, lm.visibility] for lm in pose],
-                "world": [[lm.x, lm.y, lm.z] for lm in world],
-            }
-            for pose, world in zip(detection.pose_landmarks, detection.pose_world_landmarks)
-        ]
     return entry
 
 
@@ -137,7 +112,6 @@ def extract_landmarks(
     video_path: Path,
     model_path: Path = DEFAULT_MODEL_PATH,
     fps: float | None = None,
-    num_poses: int = 1,
 ) -> dict:
     """Decode every frame once, run pose on it, emit extract.html's JSON shape.
 
@@ -155,7 +129,7 @@ def extract_landmarks(
 
     results = []
     try:
-        landmarker = _create_landmarker(model_path, num_poses)
+        landmarker = _create_landmarker(model_path)
         try:
             frame_idx = 0
             while True:
@@ -203,16 +177,6 @@ def main(argv: list[str] | None = None) -> int:
         help="override the container's declared frame rate",
     )
     parser.add_argument(
-        "--num-poses",
-        type=int,
-        default=1,
-        help=(
-            "how many people to detect per frame (default 1). Above 1, every "
-            "pose is carried in each frame's `poses` list; pick one with "
-            "scripts/selectMovingSubject.ts"
-        ),
-    )
-    parser.add_argument(
         "--out",
         default=None,
         help="write JSON here and print the path; default is JSON on stdout",
@@ -220,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        result = extract_landmarks(Path(args.video), Path(args.model), args.fps, args.num_poses)
+        result = extract_landmarks(Path(args.video), Path(args.model), args.fps)
     except FileNotFoundError as err:
         # A clean message, not a traceback: the usual causes are a missing
         # model or a mistyped path, and both have an obvious fix the caller

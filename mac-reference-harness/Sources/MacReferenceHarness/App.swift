@@ -93,26 +93,18 @@ private final class HarnessState: ObservableObject {
             // gap, not a bug here. See /ondevice-parity-findings.md's GPU
             // section - needs a physical device to evaluate.
             let delegate = ExtractionDelegate.cpu
-            // `-numPoses N` on the Simulator launch command (passed by
-            // scripts/iosExtraction.ts). Above 1, every detected person is
-            // carried in each frame's `poses` and the TypeScript side picks
-            // the athlete with pipeline's `selectMovingTrack` - reference
-            // footage harvested from YouTube routinely has a coach, a setter
-            // or a defender in shot, and MediaPipe's single-pose default
-            // silently extracts whichever body it happened to find.
-            let numPoses = max(1, UserDefaults.standard.integer(forKey: "numPoses"))
             for videoURL in clipURLs {
                 let label = videoURL.deletingPathExtension().lastPathComponent
                 do {
                     let t0 = Date()
                     let fps = try probeFps(videoURL)
-                    let result = try PoseExtractionHarness.extract(videoURL: videoURL, fps: fps, modelURL: modelURL, delegate: delegate, numPoses: numPoses)
+                    let result = try PoseExtractionHarness.extract(videoURL: videoURL, fps: fps, modelURL: modelURL, delegate: delegate)
                     let elapsed = Date().timeIntervalSince(t0)
                     let detected = result.results.filter(\.detected).count
                     let data = try JSONEncoder().encode(result)
                     let outURL = outDir.appendingPathComponent("\(label).\(delegate.rawValue).landmarks.json")
                     try data.write(to: outURL)
-                    await self.append("OK \(label) [\(delegate.rawValue), numPoses \(numPoses)]: \(detected)/\(result.frameCount) detected @ \(String(format: "%g", fps))fps, \(String(format: "%.1f", elapsed))s -> \(outURL.lastPathComponent)")
+                    await self.append("OK \(label) [\(delegate.rawValue)]: \(detected)/\(result.frameCount) detected @ \(String(format: "%g", fps))fps, \(String(format: "%.1f", elapsed))s -> \(outURL.lastPathComponent)")
                 } catch {
                     await self.append("ERROR \(label) [\(delegate.rawValue)]: \(error)")
                 }

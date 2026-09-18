@@ -117,4 +117,3 @@ export function parseFrameRate(rFrameRate: string): number {
   if (!(fps > 0)) throw new Error(`unparseable r_frame_rate "${rFrameRate}"`);
   return fps;
 }
-

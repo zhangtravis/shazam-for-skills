@@ -64,36 +64,6 @@ frame width per step - under any per-frame threshold loose enough to survive a r
 `scripts/test/clipScreening.test.ts` has a test named for the limitation so nobody "fixes" the
 threshold and trusts the check. **Only `overlayFrames.ts` settles it. Look at the pictures.**
 
-**Multi-pose selection runs in the PRODUCTION extractor, not just the Python one.**
-`PoseExtractionHarness.extract` takes `numPoses` (Swift, shared by the phone module and
-`mac-reference-harness/` via project.yml, not copied), every detected person is carried in each
-frame's `poses`, and the TypeScript side picks the athlete with `pipeline`'s
-`selectMovingTrack`. Verified end to end through the Simulator on a real two-person clip
-(2026-09-15): `142 frame(s) held more than one person; kept the one that moves (56/301 frames,
-path 0.579, vertical 0.187)` - agreeing with the Python extractor's own reading of the same
-clip (0.574 / 0.188) to three decimals, from separate code. Reference clips default to 2 poses
-(`scripts/iosExtraction.ts`), a real attempt on the phone to 3
-(`app/lib/onDeviceExtraction.ts`, where the user films wherever they train).
-
-**`num_poses: 1` hides the problem rather than causing it.** The extractor defaulted to one
-pose, so a clip with a hitter and a setter produced a single confident track and no hint that a
-choice had been made. Re-extracting `JZMumTtAe5s` with `--num-poses 4` found a second body in
-155 of its 301 frames - they were always there. Extract every pose whenever more than one person
-is in shot, then choose (`scripts/selectMovingSubject.ts`).
-
-**Rank candidate people by per-frame SPEED, never by total distance.** On `JZMumTtAe5s` the
-blocker shuffling in the foreground for all 301 frames accumulated a longer path (1.023) than
-the hitter who ran in and jumped during 88 of them (0.680), so a total-distance ranking picked
-exactly the wrong person. Per-frame speed separates them 0.0034 to 0.0077. The coverage floor
-matters too: one repetition is a small share of an instructional clip (the hitter in
-`CSIhUzuAVAM` covers 16% of detected frames), so a 20% floor excluded the athlete being looked
-for. It is 10% now.
-
-**A subject too small in frame is not detected at all, and no extractor setting fixes it.**
-`CSIhUzuAVAM` with `--num-poses 4` produced ZERO frames holding a second pose - the approaching
-hitter is simply too small for the detector. Cropping in on him (`cutSegment.ts --crop`) makes
-him large enough, after which he is detected and selected normally. Crop first, then extract.
-
 **A cross-dissolve looks exactly like an identity switch in the numbers, and is not one.** On
 that same clip the tracked hip drifted 0.582 -> 0.825 and then landed at 0.104, which reads as
 the extraction wandering onto a bystander. Overlaying the frames showed the skeleton locked

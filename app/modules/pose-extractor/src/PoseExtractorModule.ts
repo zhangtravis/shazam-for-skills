@@ -25,15 +25,8 @@ declare class PoseExtractorModule extends NativeModule<PoseExtractorEvents> {
    * docs/ondevice-parity/ already validated, on a local video file. Returns
    * the raw JSON string in extract_poses.py's own shape - callers
    * `JSON.parse` it and hand `.results` to `pipeline`'s `FrameLandmarks[]`
-   * consumers directly (see app/lib/onDeviceExtraction.ts).
-   *
-   * `numPoses` above 1 additionally carries EVERY detected person in each
-   * frame's `poses`, for a video where the athlete is not alone - someone
-   * filming at a gym, a team practice, a bystander walking behind. MediaPipe
-   * returns one pose by default with no indication that anyone else was in
-   * frame, so that default fails silently rather than loudly. Pick the
-   * athlete out of the result with pipeline's `selectMovingTrack`. */
-  extract(videoPath: string, modelPath: string, fps: number, delegate: ExtractionDelegate, numPoses?: number): Promise<string>;
+   * consumers directly (see app/lib/onDeviceExtraction.ts). */
+  extract(videoPath: string, modelPath: string, fps: number, delegate: ExtractionDelegate): Promise<string>;
 
   /** One JPEG per timestamp (ms into the clip), written locally and
    * returned as `file://` paths - never uploads or holds full-video data,
