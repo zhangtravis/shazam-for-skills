@@ -100,13 +100,41 @@ the extraction tracked the right person - a free data point for the multi-pose w
 backup in `output/reanalyze-backup-2026-09-17T16-51-06-852Z.json`), both bands rebuilt (11 and 8
 clips), `verify-reference-phases --fail-on-drift` → **0/39**, `verify-reference-stills` → OK 4/4.
 
-**What this means for you:** the database is ahead of production again, the same way it was for
-the contact fix. The live forehand band carries 4 metrics; the deployed skill definition carries
-2, so a real attempt still shows those phases as unmeasured until `deploy-hosted` runs. That is
-inert rather than wrong - a metric the deployed definition does not declare is simply not
-measured - but it means the feature is not live yet. The classify migration is also still
-unapplied, so **skill detection is still 503ing in production and the app will still hang on
-"Detect my sport"**; picking a sport explicitly in the picker avoids it until then.
+### All of it is deployed now, and one more silent-skip bug on the way there
+
+`hostingMigrations.ts --apply` ran and reported success while applying **six** migrations, not
+seven: `HOSTING_MIGRATIONS` is a hardcoded allowlist rather than a scan of
+`supabase/migrations`, and `applyMigration` throws on anything absent from it, so the new
+constraint migration was skipped in silence and production kept 503ing after a run that looked
+clean. Same failure family as the `features` column above, twice in one session: a list that has
+to be kept in sync by hand, with nothing checking it. `scripts/test/hostingMigrations.test.ts`
+now fails when the allowlist and the timestamped migrations on disk disagree.
+
+After applying: `consume_api_quota` returns true for `classify`, and
+`POST /v1/clip-classification` reaches its own validation (400 on an empty `images` array)
+instead of the edge handler's 503.
+
+Then `npm run deploy-hosted --workspace scripts -- --apply` shipped **`0a97371`** - acceptance
+**17/17**, usage budgets all OK (database 45.5 MB of 350, storage 126.8 MB of 716.8).
+
+Proven end to end on the hosted stack with `replayAttempt.ts` on `forehand-a8749840ad`: all four
+phases measured (`elbowAngleAtTop` 162.35, `stanceWidthAtReady` 1.22, `elbowAngleAtContact`
+112.11, `followThroughHeight` 1.44 - all in band) and real Claude coaching came back as
+
+- `ready` KEEP DOING - "that stance width is locked in... keep setting up this wide before every ball"
+- `backswingTop` KEEP DOING - "that elbow fold is locked in"
+- `contact` WORK ON NEXT - "comfortable but not locked - as you push pace or get rushed, this is the metric that'll drift first"
+- `finish` WORK ON NEXT - "finish high like you're reaching for something above your opposite shoulder"
+
+with no number on any clean phase. Note the replayed clip is itself a reference clip (#39's
+caveat: it contributes to the band it was graded against), so that run proves the plumbing and
+the copy, not the band's calibration.
+
+**What this means for you:** nothing is pending on the server - skill detection works, both
+tennis bands and both deployed skill definitions agree, and a real attempt gets all four phases.
+The phone's native half still needs `eas build` for the Swift extractor changes (PTS timestamps,
+JPEG stills); phase detection and coaching are JavaScript and arrive on a reload. Neither of
+today's features has been seen on a device or in a browser.
 
 ---
 
