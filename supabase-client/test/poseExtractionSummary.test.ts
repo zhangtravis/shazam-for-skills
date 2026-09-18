@@ -86,6 +86,30 @@ describe('summary reads', () => {
     expect(cache.get('extraction-1')).toEqual([{ frameIdx: 0 }]);
   });
 
+  // One query for every row hit a statement timeout on 14 tennis references
+  // with a cold cache: Postgres detoasts and serializes all of them first.
+  it('fetches landmarks in bounded chunks, not one query for everything', async () => {
+    const ids = Array.from({ length: 7 }, (_, i) => `extraction-${i}`);
+    const requested: string[][] = [];
+    const builder: Record<string, unknown> = {
+      select: vi.fn(() => builder),
+      eq: vi.fn(() => builder),
+      order: vi.fn(() => builder),
+      in: vi.fn((_column: string, values: string[]) => { requested.push(values); return builder; }),
+      then: (resolve: (value: unknown) => void) =>
+        resolve({ data: requested.at(-1)!.map((id) => ({ id, landmarks: [{ frameIdx: 0 }] })), error: null }),
+    };
+    const client = { from: vi.fn(() => builder) };
+    const store = storeWith(client);
+
+    const rows = await (store as unknown as { withLandmarks(s: unknown[]): Promise<unknown[]> })
+      .withLandmarks(ids.map((id) => ({ id, clip_id: 'clip-1' })));
+
+    expect(requested.map((chunk) => chunk.length)).toEqual([3, 3, 1]);
+    expect(requested.flat()).toEqual(ids);
+    expect(rows).toHaveLength(7);
+  });
+
   it('a full read downloads no landmarks when the cache already has them', async () => {
     const { calls, client } = fakeClient({ id: 'extraction-1', clip_id: 'clip-1' });
     const cache = memoryCache();

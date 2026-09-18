@@ -56,7 +56,9 @@ describe('pose_extractions egress guards', () => {
   it('landmarks are read in exactly one place, where the cache sits', () => {
     const readsLandmarks = chains.filter((chain) => /select\('[^']*landmarks/.test(chain));
     expect(readsLandmarks).toHaveLength(1);
-    expect(readsLandmarks[0]).toContain("in('id', missing)");
+    // Chunked, never "every id at once": a landmarks response is megabytes
+    // per row and 14 at once timed out the statement (2026-09-17).
+    expect(readsLandmarks[0]).toContain("in('id', chunk)");
   });
 
   it('the submit RPC, which returns the whole row, is projected', () => {

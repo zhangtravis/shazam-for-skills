@@ -48,6 +48,11 @@ const PUBLISHABLE_ENV_VARS = ['SUPABASE_PUBLISHABLE_KEY', 'SUPABASE_ANON_KEY'] a
 export const POSE_EXTRACTION_SUMMARY_COLUMNS =
   'id, clip_id, fps, canonical_yaw_degrees, shooting_side, side_corrected, key_frames, features, dtw_confidence, extraction_source, created_at';
 
+/** How many landmark rows one query may ask for. Three keeps the response
+ * near 3 MB even for long clips, which is comfortably inside the statement
+ * timeout; fourteen at once was not (2026-09-17). */
+const LANDMARK_FETCH_CHUNK = 3;
+
 /** A `pose_extractions` row as the read paths see it - everything except the
  * multi-megabyte `landmarks` array. Deliberately a distinct type from
  * `PoseExtractionRow`: a caller that needs landmarks must not be handed one
@@ -423,7 +428,11 @@ export class SupabaseStore {
   }
 
   /** Attaches landmarks to summaries, downloading only the ones the injected
-   * `landmarksCache` does not already hold - in ONE query. */
+   * `landmarksCache` does not already hold, LANDMARK_FETCH_CHUNK rows per
+   * query. Not one query for all of them: a row is 0.1-3 MB, and asking for
+   * 14 tennis references at once (an empty cache on a fresh checkout) hit
+   * "canceling statement due to statement timeout" - Postgres has to detoast
+   * and serialize every row before any of it is sent. */
   private async withLandmarks(summaries: PoseExtractionSummary[]): Promise<PoseExtractionRow[]> {
     const cache = this.config.landmarksCache;
     const byId = new Map<string, FrameLandmarks[]>();
@@ -433,9 +442,10 @@ export class SupabaseStore {
       if (cached) byId.set(id, cached);
       else missing.push(id);
     }
-    if (missing.length > 0) {
-      const { data, error } = await this.client.from('pose_extractions').select('id, landmarks').in('id', missing);
-      if (error) throw new Error(`withLandmarks(${missing.length} extractions): ${error.message}`);
+    for (let from = 0; from < missing.length; from += LANDMARK_FETCH_CHUNK) {
+      const chunk = missing.slice(from, from + LANDMARK_FETCH_CHUNK);
+      const { data, error } = await this.client.from('pose_extractions').select('id, landmarks').in('id', chunk);
+      if (error) throw new Error(`withLandmarks(${chunk.length} of ${missing.length} extractions): ${error.message}`);
       for (const row of (data ?? []) as Array<{ id: string; landmarks: FrameLandmarks[] }>) {
         byId.set(row.id, row.landmarks);
         cache?.set(row.id, row.landmarks);
