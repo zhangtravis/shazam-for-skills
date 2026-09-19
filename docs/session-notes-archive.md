@@ -6,6 +6,41 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-14 — Travis (agent): tennis reference phases and circle (#52)
+
+**What changed:** Reproduced from latest tennis attempt (Sep 14, 8:39 AM) and
+downloaded primary reference forehand-df27cf8357. Its first half-second contains
+a different player; automatic contact 213 is follow-through. Visually reviewed
+frames 20/50/179/219 show one stroke, including ball on strings at 179.
+
+Added a display-only selection keyed to the exact extraction in
+`skill-registry/src/referencePresentation.ts`. Rendering, API signing, and
+landmark reads use that selection. Stills live under a separate `-review-v1`
+render ID so old servers cannot mix corrected stills with old coordinates.
+Both reference rendering entrypoints and the still verifier respect the review.
+Reference rings now use their image's loaded aspect and disappear on image
+failure or while a replacement image loads.
+
+**What this means for you:** Four reviewed images uploaded; API deployed from
+commit 4028d3c. Reload the app for the JavaScript ring fix. No native rebuild. Scoring, stored extraction analysis and reference bands
+are untouched: this fixes the displayed example, not the automatic detector.
+The existing compilation clip is unsuitable as an uncurated scoring reference;
+replacing/curating the pooled source data remains follow-up work. When revising
+this display review, increment its render version, render/inspect images first,
+then deploy API. A new extraction ID requires a fresh review.
+
+**Verified:** pipeline 328, app 194 (Swift compiler caches redirected to /tmp),
+API 59, registry 42, scripts 115 excluding live row-level security (RLS) tests.
+App/API type checks and Edge bundles pass. Scripts type check still has the
+pre-existing drillRationale fixture and verifyRotationHandling errors.
+`npm run check-state --workspace scripts` → ok. Images manually inspected. Authenticated hosted check passed 4/4:
+landmarks exactly match the reviewed frame indices and downloaded storage images
+are byte-identical to reviewed renders. Latest Sep 14 session opened at 390px in
+local Expo web; reference elbow circle visually centered. The preview had a stale
+localhost:8798 API address, redirected to the local verification API only inside
+the test browser. Physical phone not tested.
+
+
 ## 2026-09-14 — Richard (agent): Supabase egress quota blown - measured the cause, fixed it, deployed
 
 **What changed:** Supabase flagged "Egress Exceeded". The dashboard split was **~90% Storage**

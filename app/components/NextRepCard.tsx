@@ -22,7 +22,7 @@ const TREND_COPY: Partial<Record<Trend, { text: string; good: boolean }>> = {
  * spec. The drill name was cut for the same reason, and measured rather than
  * guessed (results.test.tsx's word-budget test, counted node by node - see
  * its own comment on why a naive `textContent` count undercounts): an
- * an 8-word cue (`PhaseFeedback.cue`'s own ceiling, shown in `ReplayHero`,
+ * 8-word cue (`PhaseFeedback.cue`'s own ceiling, shown in `ReplayHero`,
  * above this card) + the longest trend line here ("Was in range on your
  * last rep", 7 words) + a "Drill: " line here using the longest drill name
  * across content/skills/*.json ("Alignment stick down the spine", so

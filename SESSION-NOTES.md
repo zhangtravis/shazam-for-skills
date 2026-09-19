@@ -7,6 +7,66 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-19 — Travis (agent): the results page leads with a replay and a ghost skeleton — NOT merged, NOT deployed
+
+Built task-by-task (8 tasks, `.superpowers/sdd/2026-09-19-results-feedback-redesign/`) on branch
+`worktree-results-feedback-redesign`, in a separate git worktree at
+`.claude/worktrees/results-feedback-redesign`. This entry is task 8 - the doc pass after tasks
+1-7 implemented and were reviewed (one fix round each). **Nothing in this entry is on `main` or
+deployed.**
+
+### What changed
+
+Even with the next-rep card from the 2026-09-17 redesign, a completed attempt still opened onto
+four phase headlines and up to three labelled beats each - readable, but not something you take
+in standing there about to swing again. The page now opens with `ReplayHero`: the athlete's own
+clip, muted, plays once, slows and freezes near the coach's flagged phase, and the reference
+skeleton fades in as a ghost drawn over the athlete's own body - scaled to their torso, anchored
+at the mid-hip, mirrored on the opposite side (`pipeline/src/ghost.ts`'s `ghostPose`, pure
+coordinate math, no rotation fitting, so a real lean difference stays visible instead of getting
+warped away). One cue of eight words or fewer sits under the freeze (`PhaseFeedback.cue`, new on
+the coach schema, budget enforced in code because `claude-sonnet-5` rejects a non-default
+`temperature`). Phase chips jump to any phase's freeze frame. Everything else - the beats, metric
+numbers, "Coach's take", "Since last session" - moved behind one "See full breakdown" tap.
+First-screen text measures at 19 words (cue 8 + trend 7 + button 4), by a test that walks the
+actual DOM node by node rather than trusting `textContent` (adjacent `Text` elements don't get a
+synthetic space between them in react-native-web, which undercounts if you're not careful - task
+7's report has the full story).
+
+When the athlete's own clip isn't on the phone - which is most attempts you'll ever look back at,
+since only the just-recorded one has local video (ADR 0014) - the hero falls back to a still
+flipbook: the same four framed key-frame stills with the ghost drawn on each, same chips, no
+motion. `docs/decisions/0020-ghost-skeleton-results.md` is the new ADR: why a ghost over your own
+clip beat a synced side-by-side reference video (egress - the free Supabase plan's already been
+exceeded once; history attempts have no video to sync; two camera angles and two body sizes don't
+compare, the same problem the framed stills already fixed once). It also flags where the shipped
+behavior differs from the design spec: a `null` ghost (missing landmarks, degenerate torso) shows
+the athlete's frame with no ghost at all and a `console.warn`, not the reference-ring-pair
+fallback the spec described - that ring pair only survives inside the collapsed breakdown now.
+
+### What this means for you
+
+- **This branch is not on `main` and nothing has deployed.** The hosted `coach-worker` still
+  writes no `cue` field on any row, old or new, until someone merges this and runs
+  `npm run deploy-hosted --workspace scripts`. Until then `phaseCue()` in the app already falls
+  back to the first sentence of `correction ?? workOnNext`, so the page still reads fine against
+  today's production data - it just doesn't get the coach's own compressed line yet.
+- **No native module was added** (the ghost draws with RN `View`s on purpose, not
+  `react-native-svg`), so this needs no new EAS build once it ships - a JS reload is enough for
+  the app half.
+- **A real device check has not been run.** Tests are green everywhere I touched
+  (`npm test --workspace pipeline` 441, `npm test --workspace coach` 120, `npm test --workspace app`
+  324, `npx tsc --noEmit -p app/tsconfig.json` clean) and `npm run check-state --workspace scripts`
+  passes, but `ghostPose`'s anchor/scale math has only been checked against a real-clip fixture in
+  `pipeline/test/ghost.test.ts`, not a live camera frame. The spec's own bar - "the ghost's hips
+  must sit on the athlete's hips" - is unverified. That, plus a left-hander check (mirrored ghost
+  on the athlete's hitting side) and the web smoke test (flipbook mode on a history attempt), are
+  `task-8-brief.md`'s steps 1-3 and are still open. Do those before merging or deploying.
+- If you're picking this up cold: `.superpowers/sdd/2026-09-19-results-feedback-redesign/task-{1..7}-report.md`
+  has what each task built, its TDD evidence and its self-review findings; `implementer-contract.md`
+  in the same folder has the constraints everything was built under (no new egress, no new native
+  module, `pipeline/` stays pure).
+
 ## 2026-09-17 (late) — Travis (agent): the results page tells you what to do next, and stops pointing the wrong way
 
 Built on branch `results-page-ux` in a separate worktree, then merged into `main` and
@@ -831,37 +891,3 @@ Deployed from a clean worktree of `7e17d79` after the Deno runtime check;
 `hostedAcceptance.ts` → **16/16**, including `coaching came from the real provider: source
 claude`. Production storage after deletion: `rendered-frames` 141 objects / 30 MB, `video-clips`
 24 / 63 MB, zero PNGs.
-
-## 2026-09-14 — Travis (agent): tennis reference phases and circle (#52)
-
-**What changed:** Reproduced from latest tennis attempt (Sep 14, 8:39 AM) and
-downloaded primary reference forehand-df27cf8357. Its first half-second contains
-a different player; automatic contact 213 is follow-through. Visually reviewed
-frames 20/50/179/219 show one stroke, including ball on strings at 179.
-
-Added a display-only selection keyed to the exact extraction in
-`skill-registry/src/referencePresentation.ts`. Rendering, API signing, and
-landmark reads use that selection. Stills live under a separate `-review-v1`
-render ID so old servers cannot mix corrected stills with old coordinates.
-Both reference rendering entrypoints and the still verifier respect the review.
-Reference rings now use their image's loaded aspect and disappear on image
-failure or while a replacement image loads.
-
-**What this means for you:** Four reviewed images uploaded; API deployed from
-commit 4028d3c. Reload the app for the JavaScript ring fix. No native rebuild. Scoring, stored extraction analysis and reference bands
-are untouched: this fixes the displayed example, not the automatic detector.
-The existing compilation clip is unsuitable as an uncurated scoring reference;
-replacing/curating the pooled source data remains follow-up work. When revising
-this display review, increment its render version, render/inspect images first,
-then deploy API. A new extraction ID requires a fresh review.
-
-**Verified:** pipeline 328, app 194 (Swift compiler caches redirected to /tmp),
-API 59, registry 42, scripts 115 excluding live row-level security (RLS) tests.
-App/API type checks and Edge bundles pass. Scripts type check still has the
-pre-existing drillRationale fixture and verifyRotationHandling errors.
-`npm run check-state --workspace scripts` → ok. Images manually inspected. Authenticated hosted check passed 4/4:
-landmarks exactly match the reviewed frame indices and downloaded storage images
-are byte-identical to reviewed renders. Latest Sep 14 session opened at 390px in
-local Expo web; reference elbow circle visually centered. The preview had a stale
-localhost:8798 API address, redirected to the local verification API only inside
-the test browser. Physical phone not tested.

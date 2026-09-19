@@ -67,6 +67,47 @@ Three things behind it were wrong, not just unhelpful, and are fixed:
   missed on the side it corrects (`drillTargetsMiss`), on the Claude path and
   the fallback alike.
 
+### The results page now leads with a replay and a ghost skeleton
+
+**Not merged, not deployed** - built on branch `worktree-results-feedback-redesign`
+in a git worktree. See `STATE.md` for exactly what is and isn't verified.
+
+Even with the next-rep card above, a completed attempt still opened onto a
+phase-by-phase wall of text - four headlines, up to three labelled beats
+each, metric rows. `docs/superpowers/specs/2026-09-19-results-feedback-redesign-design.md`
+cut that to what an athlete standing there, about to swing again, actually
+needs in about five seconds: one picture and one short line. The full
+breakdown didn't go away, it moved behind a tap.
+
+The page now opens with `ReplayHero`: the athlete's own clip, muted,
+autoplaying once. It slows and freezes approaching the coach's flagged
+phase, and the reference skeleton fades in as a ghost drawn over the
+athlete's own body - scaled to their torso, anchored at the mid-hip,
+mirrored when the reference is the opposite side (`pipeline/src/ghost.ts`'s
+`ghostPose`, pure coordinate math, no rotation fitting so a real difference
+in torso lean stays visible instead of being warped away). One cue of eight
+words or fewer sits under the freeze frame (`PhaseFeedback.cue`, new on the
+coach output, enforced in code rather than by sampling because
+`claude-sonnet-5` rejects a non-default `temperature`). Phase chips under
+the video jump to any phase's freeze frame, coloured by severity. Below
+that: the trend line and "Record your next rep" (today's trimmed
+`NextRepCard`), then a single "See full breakdown" toggle that reveals the
+phase-by-phase beats, metric numbers, "Coach's take" and "Since last
+session" - all previously always-visible, now all behind one tap.
+
+When the athlete's own clip isn't on the device - any history attempt, a
+reinstall, a failed video load - the hero falls back to a still flipbook:
+the same four framed key-frame stills with the ghost drawn on each, same
+chips, same freeze-per-phase feel, just no motion. This is the common case,
+not an edge case: only the just-recorded attempt ever has local video
+(`docs/decisions/0014-attempt-videos-live-on-device-not-in-the-cloud.md`).
+
+Why a ghost over the athlete's own clip instead of a synced side-by-side
+reference video - the more obvious "video" design - and what shipped
+differently from the spec's original plan (a null ghost currently shows no
+ghost at all, not the reference ring pair the spec described) is recorded
+in `docs/decisions/0020-ghost-skeleton-results.md`.
+
 ### Every tennis phase is measured now, except one
 
 `backswingTop` and `finish` used to render "Not measured for this skill yet": both
