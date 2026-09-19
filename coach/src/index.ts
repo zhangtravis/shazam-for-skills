@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { drillTargetsMiss, groupDiffByPhase } from './contract';
 import type { PhaseDiffGroup } from './contract';
+import { cueWithinBudget } from './cue';
 import { fallbackCoaching } from './fallback';
 import { createStubCoachClient } from './stubClient';
 import { buildSystemPrompt, buildUserPayload } from './prompt';
@@ -110,6 +111,7 @@ function parseResult(
     phase: Phase; headline: string; observation: string;
     whyItMatters: string | null; correction: string | null;
     keepDoing: string | null; workOnNext: string | null; priorityJoint: string | null;
+    cue: string | null;
   }>;
   if (!Array.isArray(rawPhases)) {
     throw new Error('coach tool input missing phases array');
@@ -152,6 +154,7 @@ function parseResult(
       keepDoing: clean ? (p.keepDoing ?? null) : null,
       workOnNext: clean ? (p.workOnNext ?? null) : null,
       priorityJoint: clean ? null : (p.priorityJoint as PhaseFeedback['priorityJoint']),
+      cue: cueWithinBudget(p.cue, p.phase),
     };
   }
 

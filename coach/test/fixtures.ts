@@ -43,13 +43,13 @@ export function makeToolInput(): Record<string, unknown> {
   return {
     phases: [
       { phase: 'setup', headline: 'Elbow starts too closed', observation: 'Elbow at 74° vs a reference 85°.',
-        whyItMatters: 'There is no room left to extend through the ball.', correction: 'Let the elbow open under the ball.', priorityJoint: 'elbow' },
+        whyItMatters: 'There is no room left to extend through the ball.', correction: 'Let the elbow open under the ball.', priorityJoint: 'elbow', cue: 'Let the elbow open under the ball' },
       { phase: 'dip', headline: 'Consistent here', observation: 'Knee bend landed inside the reference range.',
-        whyItMatters: null, correction: null, priorityJoint: null },
+        whyItMatters: null, correction: null, priorityJoint: null, cue: null },
       { phase: 'release', headline: 'Elbow flares at release', observation: 'Elbow flare 12° vs a reference 2°.',
-        whyItMatters: 'The ball leaves across the target line rather than along it.', correction: 'Finish with the forearm stacked over the elbow.', priorityJoint: 'elbow' },
+        whyItMatters: 'The ball leaves across the target line rather than along it.', correction: 'Finish with the forearm stacked over the elbow.', priorityJoint: 'elbow', cue: 'Finish with the forearm stacked over the elbow' },
       { phase: 'followThrough', headline: 'Hand drops early', observation: 'Hold measured 0.1s against a reference 0.4s.',
-        whyItMatters: 'A hand that drops early usually means the release was steered.', correction: 'Hold the finish until the ball lands.', priorityJoint: 'wrist' },
+        whyItMatters: 'A hand that drops early usually means the release was steered.', correction: 'Hold the finish until the ball lands.', priorityJoint: 'wrist', cue: 'Hold the finish until the ball lands' },
     ],
     overallFeedback: 'Biggest fix: elbow flare at release.',
     drillNames: ['Wall form shooting', 'One-hand form shots'],

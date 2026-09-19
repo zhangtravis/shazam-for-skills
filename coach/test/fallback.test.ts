@@ -15,6 +15,13 @@ describe('fallbackCoaching', () => {
     }
   });
 
+  it('gives every phase a null cue - deterministic text has no feel-cue to give', () => {
+    const result = fallbackCoaching(groupDiffByPhase(makeDiff(), makeSkill().phaseOrder), makeSkill());
+    for (const phase of Object.values(result.perPhaseFeedback)) {
+      expect(phase!.cue).toBeNull();
+    }
+  });
+
   it('cites the worst out-of-band metric with measured values', () => {
     const result = fallbackCoaching(groupDiffByPhase(makeDiff(), makeSkill().phaseOrder), makeSkill());
     // release: elbow extension delta (-13) beats elbow flare delta (+10)

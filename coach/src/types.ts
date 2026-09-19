@@ -87,6 +87,11 @@ export interface PhaseFeedback {
    * thing to work on. Null when this phase has no second rankable metric to
    * point at, and absent on pre-existing rows exactly like `keepDoing`. */
   workOnNext?: string | null;
+  /** At most CUE_MAX_WORDS words: the one thing to feel on the next rep in
+   * this phase (the correction, compressed; or workOnNext on a clean phase).
+   * Null when over budget or nothing to cue. Absent on rows written before
+   * 2026-09-19; the app derives one from correction/workOnNext then. */
+  cue?: string | null;
   /** Side-agnostic joint the feedback centers on - rendering resolves
    * left/right via the clip's own laterality resolution. Null on a clean
    * phase, and always null on fallback output (see fallback.ts). */

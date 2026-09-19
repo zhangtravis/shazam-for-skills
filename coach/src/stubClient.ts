@@ -52,6 +52,9 @@ export function createStubCoachClient(): CoachClient {
                   // Cycled rather than fixed so a multi-phase attempt
                   // exercises callout rendering at more than one joint.
                   priorityJoint: JOINTS[i % JOINTS.length],
+                  // Within CUE_MAX_WORDS so parseResult's budget check passes
+                  // through unchanged rather than nulling every stub phase.
+                  cue: `[stub] Cue for ${phase}`,
                 })),
                 overallFeedback: '[stub] Placeholder overall feedback. No Claude call was made.',
                 // Absent together (empty catalog) must stay absent: parseResult

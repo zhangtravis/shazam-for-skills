@@ -34,6 +34,9 @@ export function fallbackCoaching(grouped: PhaseDiffGroup[], skill: SkillConfig):
         correction: null,
         ...cleanPhaseLines(group.diffs, skill),
         priorityJoint: null,
+        // Deterministic text has no feel-cue to give; the app derives one
+        // from correction/workOnNext when this is null.
+        cue: null,
       };
       continue;
     }
@@ -69,6 +72,9 @@ export function fallbackCoaching(grouped: PhaseDiffGroup[], skill: SkillConfig):
       // preposition (e.g., "Hip thrust toward the ball") into a template would
       // produce unreadable double prepositions like "toward...toward".
       priorityJoint: null,
+      // Deterministic text has no feel-cue to give; the app derives one from
+      // `correction`.
+      cue: null,
     };
   }
 

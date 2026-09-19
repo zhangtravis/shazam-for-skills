@@ -58,7 +58,7 @@ describe('generateFeedback — Claude path', () => {
 describe('generateFeedback — widened per-phase shape', () => {
   /** One phase entry in the widened tool-input shape. */
   function phase(over: Record<string, unknown>) {
-    return { headline: 'h', observation: 'o', whyItMatters: 'w', correction: 'c', priorityJoint: 'elbow', ...over };
+    return { headline: 'h', observation: 'o', whyItMatters: 'w', correction: 'c', priorityJoint: 'elbow', cue: 'c', ...over };
   }
 
   function respondWith(phases: Array<Record<string, unknown>>) {
@@ -134,6 +134,18 @@ describe('generateFeedback — widened per-phase shape', () => {
     expect(result.source).toBe('claude');
     expect(result.perPhaseFeedback.release!.headline).toBe('h');
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('release'));
+    warn.mockRestore();
+  });
+
+  it('passes a within-budget cue through and nulls an over-budget one', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const client = respondWith([
+      phase({ phase: 'setup', cue: 'Keep the elbow high' }),
+      phase({ phase: 'release', cue: 'one two three four five six seven eight nine ten eleven twelve' }),
+    ]);
+    const out = await generateFeedback({ ...base, client });
+    expect(out.perPhaseFeedback.setup?.cue).toBe('Keep the elbow high');
+    expect(out.perPhaseFeedback.release?.cue).toBeNull();
     warn.mockRestore();
   });
 });

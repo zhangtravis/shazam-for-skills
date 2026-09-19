@@ -51,8 +51,11 @@ export function buildCoachTool(phases: string[], drillNames: string[]): Record<s
               priorityJoint: {
                 anyOf: [{ type: 'string', enum: JOINTS }, { type: 'null' }],
               },
+              // Nullable, not omitted, for the same `strict: true` reason as
+              // its neighbours: null is how the model says "nothing to cue".
+              cue: { anyOf: [{ type: 'string' }, { type: 'null' }] },
             },
-            required: ['phase', 'headline', 'observation', 'whyItMatters', 'correction', 'keepDoing', 'workOnNext', 'priorityJoint'],
+            required: ['phase', 'headline', 'observation', 'whyItMatters', 'correction', 'keepDoing', 'workOnNext', 'priorityJoint', 'cue'],
             additionalProperties: false,
           },
         },
