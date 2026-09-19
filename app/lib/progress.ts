@@ -1,5 +1,6 @@
 import type { AttemptView, MetricDiff, PhaseFeedback } from './api';
 import { bandSide } from './bandTrack';
+import { phaseCue } from './phaseCue';
 
 /**
  * Everything the results screen derives across a skill's attempts, and the
@@ -25,8 +26,8 @@ export interface NextFocus {
   phase: string;
   metric: string | null;
   side: 'above' | 'below' | null;
-  /** The coach's own line to act on: its correction for a flaw, its
-   * workOnNext for a clean rep. Null when the coach has not written it yet. */
+  /** See phaseCue. Null when the coach has not written it yet or there is
+   * nothing to cue. */
   cue: string | null;
 }
 
@@ -51,11 +52,11 @@ export function nextFocus(
     .sort(([, a], [, b]) => missInBandWidths(b) - missInBandWidths(a))[0];
   if (worst) {
     const [metric, diff] = worst;
-    return { kind: 'fix', phase: diff.phase, metric, side: bandSide(diff), cue: feedback?.[diff.phase]?.correction ?? null };
+    return { kind: 'fix', phase: diff.phase, metric, side: bandSide(diff), cue: phaseCue(feedback?.[diff.phase]) };
   }
   const refinePhase = phaseOrder.find((phase) => !!feedback?.[phase]?.workOnNext);
   if (!refinePhase) return null;
-  return { kind: 'refine', phase: refinePhase, metric: null, side: null, cue: feedback![refinePhase]!.workOnNext ?? null };
+  return { kind: 'refine', phase: refinePhase, metric: null, side: null, cue: phaseCue(feedback![refinePhase]) };
 }
 
 export interface MetricPoint {

@@ -46,6 +46,12 @@ describe('nextFocus', () => {
     expect(nextFocus({ elbow: d(90) }, undefined, order)).toMatchObject({ kind: 'fix', side: 'below', cue: null });
   });
 
+  it('uses the coach cue from phase feedback', () => {
+    const diffs = { elbow: d(160, [100, 150], 'contact') };
+    const focus = nextFocus(diffs, { contact: feedback({ cue: 'Elbow up early', correction: 'Let the elbow give a little.' }) }, order);
+    expect(focus).toEqual({ kind: 'fix', phase: 'contact', metric: 'elbow', side: 'above', cue: 'Elbow up early' });
+  });
+
   it('is null with no diffs, or a clean rep the coach named nothing on', () => {
     expect(nextFocus(null, undefined, order)).toBeNull();
     expect(nextFocus({ elbow: d(120) }, {}, order)).toBeNull();

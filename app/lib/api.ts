@@ -266,6 +266,11 @@ export interface PhaseFeedback {
   keepDoing?: string | null;
   workOnNext?: string | null;
   priorityJoint: string | null;
+  /** At most 8 words: the one thing to feel on the next rep in this phase
+   * (the correction, compressed; or workOnNext on a clean phase). Null when
+   * over budget or nothing to cue. Absent on rows written before 2026-09-19;
+   * the app derives one from correction/workOnNext then. */
+  cue?: string | null;
   /** LEGACY, read-only - see coach/src/types.ts. Rendered only when
    * `observation` is absent. */
   feedback?: string;
