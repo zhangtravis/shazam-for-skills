@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import type { AttemptView, DrillContent, ReferenceFrames, SkillContent } from '../lib/api';
 import { getAttemptFrames, getReferenceFrames } from '../lib/api';
 import { groupDiffByPhase } from '../lib/metricInfo';
@@ -9,6 +9,7 @@ import DrillCard from './DrillCard';
 import NextRepCard, { focusDiffs } from './NextRepCard';
 import PhaseBlock, { PendingRow } from './PhaseBlock';
 import PhaseStrip from './PhaseStrip';
+import ReplayHero from './ReplayHero';
 import { nextFocus, trend } from '../lib/progress';
 import { formatAttemptDate } from '../lib/attemptDate';
 
@@ -56,6 +57,9 @@ export default function AttemptComparisonCard({
 }) {
   const featured = size === 'featured';
   const wide = useWindowDimensions().width >= layout.wideBreakpoint;
+  // Collapsed by default (Task 7): the first screen is the replay hero plus
+  // one cue plus the record button, everything else is a tap away.
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
   const [referenceFrames, setReferenceFrames] = useState<ReferenceFrames | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -133,7 +137,11 @@ export default function AttemptComparisonCard({
   // a focus card with a verdict but no cue is a promise with nothing behind it.
   const focus = attempt.coachOutput ? nextFocus(attempt.diffs, attempt.coachOutput.perPhaseFeedback, phaseOrder) : null;
   const focusPair = focus ? focusDiffs(focus, attempt.diffs, previous?.diffs ?? null) : null;
-  const focusMetric = focus?.metric ? skillContent?.metrics.find((m) => m.name === focus.metric) ?? null : null;
+  // 'left' | 'right' | null, narrowed from ExtractionSummary's plain
+  // `string | null` - ReplayHero only knows how to mirror the ghost for
+  // those two sides. See its own `athleteSide` prop doc.
+  const rawSide = attempt.extraction?.side ?? null;
+  const athleteSide = rawSide === 'left' || rawSide === 'right' ? rawSide : null;
   const stripPhases = attempt.coachOutput
     ? knownPhases.filter(measuresPhase).map((phase) => ({ phase, severity: attempt.coachOutput!.perPhaseFeedback[phase]?.severity ?? null }))
     : [];
@@ -146,74 +154,106 @@ export default function AttemptComparisonCard({
         </View>
       )}
       <View style={styles.cardHeader}><Text style={type.headline}>{skillLabel(attempt.skill)}</Text><Text style={styles.date}>{formatAttemptDate(new Date(attempt.createdAt))}</Text></View>
-      <PhaseStrip phases={stripPhases} />
-      {focus && (
-        <NextRepCard
-          focus={focus}
-          headline={attempt.coachOutput?.perPhaseFeedback[focus.phase]?.headline ?? null}
-          metric={focusMetric}
-          focusTrend={focusPair ? trend(focusPair[0], focusPair[1]) : null}
-          drill={drills[0] ?? null}
-          onRecordNext={onRecordNext}
-        />
-      )}
-      {attempt.coachOutput && <View style={styles.overallQuote}><Text style={styles.coachLabel}>Coach's take</Text><Text style={styles.overallText}>{attempt.coachOutput.overallFeedback}</Text></View>}
-      <View style={[styles.phaseGrid, wide && styles.phaseGridWide]}>
-      {knownPhases.map((phase) => (
-        <PhaseBlock
-          key={phase}
-          phase={phase}
-          skillContent={skillContent}
-          diffs={diffsByPhase.get(phase)}
-          feedback={attempt.coachOutput?.perPhaseFeedback[phase]}
-          youUri={attempt.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null}
-          coachUri={attempt.reference?.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null}
-          referenceLandmarks={referenceFrames?.frames[phase] ?? null}
-          youLandmarks={attemptFrames?.frames[phase] ?? null}
-          // The athlete's own clip's side - synchronous, present at mount
-          // (extraction runs on-device before this screen renders, ADR
-          // 0018). Feeds calloutCaption, which describes the ATHLETE's body.
-          // Do not swap this for referenceFrames?.side: that value is async
-          // and legitimately null on a fetch failure, which would silently
-          // strip the side off every caption forever, not just until the
-          // fetch resolves.
-          side={attempt.extraction?.side ?? null}
-          // The reference clip's side - async, fetched over the network, and
-          // legitimately null while pending or on a 404 (see
-          // getReferenceFrames's own doc comment). Feeds
-          // referenceRingPosition, which indexes into the REFERENCE clip's
-          // landmarks to place the ring.
-          referenceSide={referenceFrames?.side ?? null}
-          size={size}
-          wide={wide}
-          measured={measuresPhase(phase)}
-          failed={failed}
-        />
-      ))}
+
+      {/* The whole first read: the athlete's own clip freezing into the
+          reference ghost, one cue, the trend, and the record button. Everything
+          that used to sit above the fold (verdict chips, "Coach's take", the
+          phase grid) is now one tap away - see the results-feedback-redesign
+          spec's word budget, enforced by results.test.tsx. `key`s ReplayHero
+          per attempt so its freeze/chip-selection state does not leak from a
+          history row into the next one it is reused for. */}
+      <View testID="first-screen" style={styles.firstScreen}>
+        {phaseOrder.length > 0 && (
+          <ReplayHero
+            key={attempt.attemptId}
+            attemptId={attempt.attemptId}
+            phaseOrder={phaseOrder}
+            focusPhase={focus?.phase ?? null}
+            feedback={attempt.coachOutput?.perPhaseFeedback}
+            athleteFrames={attemptFrames}
+            referenceFrames={referenceFrames}
+            athleteSide={athleteSide}
+            stillUrls={attempt.stillUrls}
+            referenceStillUrls={attempt.reference?.stillUrls ?? null}
+          />
+        )}
+        {focus && (
+          <NextRepCard
+            focusTrend={focusPair ? trend(focusPair[0], focusPair[1]) : null}
+            onRecordNext={onRecordNext}
+          />
+        )}
       </View>
 
-      {coachingPending && knownPhases.length > 0 && <PendingRow label="Getting your coaching feedback…" />}
+      <Pressable
+        accessibilityRole="button" aria-expanded={breakdownOpen} accessibilityState={{ expanded: breakdownOpen }}
+        onPress={() => setBreakdownOpen((open) => !open)} style={styles.breakdownToggle}
+      >
+        <Text style={styles.breakdownToggleText}>{breakdownOpen ? 'Hide breakdown' : 'See full breakdown'}</Text>
+      </Pressable>
 
-      {attempt.coachOutput?.progressNote && (
-        <View style={styles.progressNoteCard}>
-          <Text style={styles.progressNoteEyebrow}>Since last session</Text>
-          <Text style={styles.progressNoteText}>{attempt.coachOutput.progressNote}</Text>
-        </View>
-      )}
-
-      {drills.length > 0 && (
-        <View style={styles.drills}>
-          <View style={styles.drillsHeading}>
-            <Text style={styles.drillsEyebrow}>Suggested drills</Text>
-            {/* Optional and nullable on CoachOutput - absent on any row written
-                before this field existed, which must render exactly like null,
-                not like a missing-data error. */}
-            {attempt.coachOutput?.drillRationale && <Text style={styles.drillsRationale}>{attempt.coachOutput.drillRationale}</Text>}
-          </View>
-          {drills.map((drill) => (
-            <DrillCard key={drill.name} drill={drill} />
+      {breakdownOpen && (
+        <>
+          <PhaseStrip phases={stripPhases} />
+          {attempt.coachOutput && <View style={styles.overallQuote}><Text style={styles.coachLabel}>Coach's take</Text><Text style={styles.overallText}>{attempt.coachOutput.overallFeedback}</Text></View>}
+          <View style={[styles.phaseGrid, wide && styles.phaseGridWide]}>
+          {knownPhases.map((phase) => (
+            <PhaseBlock
+              key={phase}
+              phase={phase}
+              skillContent={skillContent}
+              diffs={diffsByPhase.get(phase)}
+              feedback={attempt.coachOutput?.perPhaseFeedback[phase]}
+              youUri={attempt.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null}
+              coachUri={attempt.reference?.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null}
+              referenceLandmarks={referenceFrames?.frames[phase] ?? null}
+              youLandmarks={attemptFrames?.frames[phase] ?? null}
+              // The athlete's own clip's side - synchronous, present at mount
+              // (extraction runs on-device before this screen renders, ADR
+              // 0018). Feeds calloutCaption, which describes the ATHLETE's body.
+              // Do not swap this for referenceFrames?.side: that value is async
+              // and legitimately null on a fetch failure, which would silently
+              // strip the side off every caption forever, not just until the
+              // fetch resolves.
+              side={attempt.extraction?.side ?? null}
+              // The reference clip's side - async, fetched over the network, and
+              // legitimately null while pending or on a 404 (see
+              // getReferenceFrames's own doc comment). Feeds
+              // referenceRingPosition, which indexes into the REFERENCE clip's
+              // landmarks to place the ring.
+              referenceSide={referenceFrames?.side ?? null}
+              size={size}
+              wide={wide}
+              measured={measuresPhase(phase)}
+              failed={failed}
+            />
           ))}
-        </View>
+          </View>
+
+          {coachingPending && knownPhases.length > 0 && <PendingRow label="Getting your coaching feedback…" />}
+
+          {attempt.coachOutput?.progressNote && (
+            <View style={styles.progressNoteCard}>
+              <Text style={styles.progressNoteEyebrow}>Since last session</Text>
+              <Text style={styles.progressNoteText}>{attempt.coachOutput.progressNote}</Text>
+            </View>
+          )}
+
+          {drills.length > 0 && (
+            <View style={styles.drills}>
+              <View style={styles.drillsHeading}>
+                <Text style={styles.drillsEyebrow}>Suggested drills</Text>
+                {/* Optional and nullable on CoachOutput - absent on any row written
+                    before this field existed, which must render exactly like null,
+                    not like a missing-data error. */}
+                {attempt.coachOutput?.drillRationale && <Text style={styles.drillsRationale}>{attempt.coachOutput.drillRationale}</Text>}
+              </View>
+              {drills.map((drill) => (
+                <DrillCard key={drill.name} drill={drill} />
+              ))}
+            </View>
+          )}
+        </>
       )}
     </View>
   );
@@ -232,6 +272,9 @@ const styles = StyleSheet.create({
   mismatchText: { ...type.body, color: colors.slate },
   ribbon: { alignSelf: 'flex-start', backgroundColor: colors.accentSoft, borderRadius: radii.chip, paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
   ribbonText: { ...type.label, color: colors.accent },
+  firstScreen: { gap: spacing.md },
+  breakdownToggle: { alignSelf: 'flex-start', minHeight: layout.minTouchTarget, justifyContent: 'center' },
+  breakdownToggleText: { ...type.label, color: colors.accent, fontSize: 14 },
   phaseGrid: { gap: spacing.xxl },
   phaseGridWide: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', columnGap: spacing.xl },
   overallQuote: { backgroundColor: colors.accentSoft, borderRadius: radii.still, padding: spacing.xl, gap: spacing.sm },

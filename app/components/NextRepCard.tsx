@@ -1,9 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import type { DrillContent, MetricDiff } from '../lib/api';
-import type { MetricInfo } from '../lib/metricInfo';
+import type { MetricDiff } from '../lib/api';
 import type { NextFocus, Trend } from '../lib/progress';
 import { colors, layout, radii, spacing, type } from '../theme';
-import { skillLabel } from './SkillPicker';
 
 /** What a trend means said out loud, for the focus metric only. Null for the
  * trends that are not news on a flaw card (a metric that was in band both
@@ -16,54 +14,34 @@ const TREND_COPY: Partial<Record<Trend, { text: string; good: boolean }>> = {
 };
 
 /**
- * The top of the results: the ONE thing to take into the next rep, and a way
- * to go do it.
- *
- * Why it leads: the card below is a full phase-by-phase breakdown, which is
- * the right reference but the wrong first read - an athlete between reps
- * needs one cue, not four sections. Which cue is arithmetic
- * (lib/progress.ts `nextFocus`); the words are the coach's own correction or
- * workOnNext, quoted, so this can never say something the phase below does not.
+ * The bottom of the first screen: how the focus metric moved, and a way to
+ * go do it again. The phase, the verdict and the cue itself now live in
+ * `ReplayHero` above this card (the ghost skeleton IS the correction), so
+ * repeating a headline/tags/cue block here would just double the word count
+ * for no new information - see the 2026-09-19 results-feedback-redesign
+ * spec. The drill name was cut for the same reason, and measured rather than
+ * guessed: an 8-word cue (the coach's own per-phase budget) plus the
+ * longest trend line ("Was in range on your last rep", 7 words) plus a
+ * "Drill: " line using the longest drill name across content/skills/*.json
+ * ("Alignment stick down the spine") plus the button lands the first-screen
+ * word-budget test (results.test.tsx) at exactly 20/20 - no margin for a
+ * longer cue, a new skill's longer drill name, or a slightly different
+ * layout. Cutting it back to trend + button leaves headroom instead of
+ * shipping a budget that a single future content change would silently
+ * blow. The drill still shows, once, in the "Suggested drills" section
+ * behind "See full breakdown".
  */
 export default function NextRepCard({
-  focus,
-  headline,
-  metric,
   focusTrend,
-  drill,
   onRecordNext,
 }: {
-  focus: NextFocus;
-  /** The focus phase's coaching headline. */
-  headline: string | null;
-  metric: MetricInfo | null;
   focusTrend: Trend | null;
-  drill: DrillContent | null;
   onRecordNext?: () => void;
 }) {
-  const sideLabel = focus.side && metric?.directions?.[focus.side].label;
   const trendCopy = focusTrend ? TREND_COPY[focusTrend] : undefined;
   return (
     <View style={styles.card} accessibilityRole="summary">
-      <Text style={styles.eyebrow}>{focus.kind === 'fix' ? 'Your next rep' : 'Clean rep - your next level'}</Text>
-      <View style={styles.tags}>
-        <Text style={styles.tag}>{skillLabel(focus.phase)}</Text>
-        {sideLabel && <Text style={[styles.tag, styles.tagFlag]}>{sideLabel}</Text>}
-        {metric && !sideLabel && <Text style={styles.tag}>{metric.label}</Text>}
-      </View>
-      {headline && <Text style={styles.headline}>{headline}</Text>}
-      {focus.cue && (
-        <View style={styles.cue}>
-          <Text style={styles.cueLabel}>{focus.kind === 'fix' ? 'What to feel' : 'Work on next'}</Text>
-          <Text style={styles.cueText}>{focus.cue}</Text>
-        </View>
-      )}
       {trendCopy && <Text style={[styles.trend, { color: trendCopy.good ? IMPROVED_ON_INK : colors.mutedOnInk }]}>{trendCopy.good ? '↗ ' : ''}{trendCopy.text}</Text>}
-      {drill && (
-        <Text style={styles.drill}>
-          <Text style={styles.drillLabel}>Drill: </Text>{drill.name}
-        </Text>
-      )}
       {onRecordNext && (
         <Pressable accessibilityRole="button" style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]} onPress={onRecordNext}>
           <Text style={styles.buttonText}>Record your next rep</Text>
@@ -88,17 +66,7 @@ const IMPROVED_ON_INK = '#6FD3A2';
 
 const styles = StyleSheet.create({
   card: { backgroundColor: colors.ink, borderRadius: radii.still, padding: spacing.xl, gap: spacing.md },
-  eyebrow: { ...type.label, color: colors.telestrator, letterSpacing: 0.4, textTransform: 'uppercase', fontSize: 12 },
-  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  tag: { ...type.label, fontSize: 12, color: colors.onInk, backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: radii.chip, paddingHorizontal: spacing.md, paddingVertical: 2, overflow: 'hidden' },
-  tagFlag: { backgroundColor: 'rgba(255, 212, 71, 0.18)', color: colors.telestrator },
-  headline: { ...type.headline, color: colors.onInk, fontSize: 21, lineHeight: 27 },
-  cue: { gap: 2 },
-  cueLabel: { ...type.label, fontSize: 10, letterSpacing: 0.6, color: colors.mutedOnInk, textTransform: 'uppercase' },
-  cueText: { ...type.body, color: colors.onInk, fontSize: 17, lineHeight: 26 },
   trend: { ...type.label, fontSize: 13 },
-  drill: { ...type.body, fontSize: 14, color: colors.mutedOnInk },
-  drillLabel: { fontWeight: '600', color: colors.onInk },
   // Capped so a wide screen gets a button, not a 1000pt bar.
   button: { width: '100%', maxWidth: 420, marginTop: spacing.xs, backgroundColor: colors.accent, borderRadius: radii.button, minHeight: layout.buttonHeight, justifyContent: 'center', alignItems: 'center', paddingHorizontal: spacing.xl },
   buttonPressed: { opacity: 0.85 },

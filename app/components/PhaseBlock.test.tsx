@@ -30,7 +30,7 @@ function renderPhase(feedback: PhaseFeedback | undefined, over: Partial<React.Co
 }
 
 describe('PhaseBlock', () => {
-  it('renders the verdict, headline and all three beats for a flagged phase', () => {
+  it('renders the verdict, headline and all three beats for a flagged phase once "Why?" is pressed', () => {
     renderPhase({ severity: 'major', headline: 'Hips thrusting toward the ball',
       observation: 'Your hips moved 0.19 torso-lengths.', whyItMatters: 'The spine has to stand up.',
       correction: 'Keep your rear pockets back.', priorityJoint: 'hip' });
@@ -39,10 +39,17 @@ describe('PhaseBlock', () => {
     // node under jsdom stays the untransformed label. See severityStyle.ts.
     expect(screen.getByText('Needs work')).toBeTruthy();
     expect(screen.getByText('Hips thrusting toward the ball')).toBeTruthy();
+    expect(screen.getByText('Circled: your right hip')).toBeTruthy();
+    // Beats are collapsed by default (Task 7) - the one-line cue above them
+    // is the phase's first read.
+    expect(screen.queryByText(/torso-lengths/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
     expect(screen.getByText(/torso-lengths/)).toBeTruthy();
     expect(screen.getByText(/stand up/)).toBeTruthy();
-    expect(screen.getByText(/rear pockets/)).toBeTruthy();
-    expect(screen.getByText('Circled: your right hip')).toBeTruthy();
+    // phaseCue derives its text from this same correction sentence when the
+    // coach wrote no separate `cue`, so the correction now shows twice: once
+    // as the always-visible cue, once as the "WHAT TO FEEL" beat.
+    expect(screen.getAllByText(/rear pockets/).length).toBeGreaterThan(0);
   });
 
   it('renders a clean phase without empty mechanism or correction sections', () => {
@@ -55,15 +62,19 @@ describe('PhaseBlock', () => {
     expect(screen.queryByText(/^Circled:/)).toBeNull();
   });
 
-  it('renders the keep/next beats on a clean phase', () => {
+  it('renders the keep/next beats on a clean phase once "Why?" is pressed', () => {
     renderPhase({ severity: 'good', headline: 'Consistent here',
       observation: 'Everything landed inside the reference range.', whyItMatters: null, correction: null,
       keepDoing: 'Your base is the strongest part of this swing.',
       workOnNext: 'Lead wrist is inside the range but at the loose end.', priorityJoint: null });
+    fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
     expect(screen.getByText('KEEP DOING')).toBeTruthy();
     expect(screen.getByText(/strongest part/)).toBeTruthy();
     expect(screen.getByText('WORK ON NEXT')).toBeTruthy();
-    expect(screen.getByText(/loose end/)).toBeTruthy();
+    // phaseCue falls back to workOnNext (no correction on a clean phase), so
+    // this text is also the always-visible cue above - see the flagged-phase
+    // test's comment on the same duplication.
+    expect(screen.getAllByText(/loose end/).length).toBeGreaterThan(0);
   });
 
   it('renders no keep/next labels on a row written before those fields existed', () => {
@@ -71,6 +82,7 @@ describe('PhaseBlock', () => {
     renderPhase({ severity: 'good', headline: 'Consistent here',
       observation: 'Everything landed inside the reference range.', whyItMatters: null,
       correction: null, priorityJoint: null });
+    fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
     expect(screen.queryByText('KEEP DOING')).toBeNull();
     expect(screen.queryByText('WORK ON NEXT')).toBeNull();
   });
@@ -79,13 +91,15 @@ describe('PhaseBlock', () => {
     renderPhase({ severity: 'major', headline: 'Hips thrusting toward the ball',
       observation: 'Your hips moved 0.19 torso-lengths.', whyItMatters: 'The spine has to stand up.',
       correction: 'Keep your rear pockets back.', keepDoing: null, workOnNext: null, priorityJoint: 'hip' });
+    fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
     expect(screen.queryByText('KEEP DOING')).toBeNull();
     expect(screen.queryByText('WORK ON NEXT')).toBeNull();
   });
 
-  it('renders a pre-2026-09-10 row through the legacy feedback branch', () => {
+  it('renders a pre-2026-09-10 row through the legacy feedback branch once "Why?" is pressed', () => {
     // An absent `observation` is the discriminator - see PhaseFeedback.feedback.
     renderPhase({ feedback: 'Elbow flares out at release.', priorityJoint: 'elbow' } as unknown as PhaseFeedback);
+    fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
     expect(screen.getByText('Elbow flares out at release.')).toBeTruthy();
   });
 

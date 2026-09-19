@@ -10,7 +10,23 @@ import golf from '../../content/skills/golf-iron-swing.json';
 
 vi.mock('expo-image', () => ({ Image: ({ source, accessibilityLabel, onError }: { source: { uri: string }; accessibilityLabel: string; onError: () => void }) => <img src={source.uri} alt={accessibilityLabel} onError={onError} /> }));
 vi.mock('../lib/api', () => ({ listSkills: vi.fn().mockResolvedValue([]), getReferenceFrames: vi.fn().mockResolvedValue(null), getAttemptFrames: vi.fn().mockResolvedValue(null) }));
+// AttemptComparisonCard now renders ReplayHero (Task 7), which imports
+// expo-video and the on-device replay index (expo-file-system) - neither
+// works under jsdom. Forcing `readReplay` to null keeps every card on the
+// still-flipbook path. See results.test.tsx's identical mocks.
+vi.mock('expo-video', () => ({
+  useVideoPlayer: () => ({ play: () => {}, pause: () => {}, currentTime: 0, playbackRate: 1, muted: false, timeUpdateEventInterval: 0, videoTrack: null, addListener: () => ({ remove: () => {} }) }),
+  VideoView: () => null,
+}));
+vi.mock('../lib/replayStore', () => ({ readReplay: () => null }));
 afterEach(cleanup);
+
+/** Task 7 moved the phase grid, "Coach's take", progress note and drills
+ * behind "See full breakdown" (collapsed by default) - open it before
+ * asserting on anything that used to be visible immediately. */
+function openBreakdown() {
+  fireEvent.click(screen.getByRole('button', { name: /see full breakdown/i }));
+}
 
 const content = { ...golf, definition: golf } as unknown as SkillContent;
 const attempt: AttemptView = {
@@ -38,9 +54,16 @@ describe('attempt presentation', () => {
   });
   it('renders the declared golf phases, coaching and progress', () => {
     render(<AttemptComparisonCard attempt={attempt} skillContent={content} />);
-    for (const phase of ['Address', 'Top', 'Impact', 'Finish']) expect(screen.getByText(phase)).toBeTruthy();
+    openBreakdown();
+    // Each phase name now also labels a ReplayHero chip above the
+    // breakdown (Task 7), so it appears twice - the chip and the phase
+    // block's own header - hence getAllByText rather than getByText here.
+    for (const phase of ['Address', 'Top', 'Impact', 'Finish']) expect(screen.getAllByText(phase).length).toBeGreaterThan(0);
     expect(screen.getByText('Keep your head centered.')).toBeTruthy();
     expect(screen.getByText('Your posture is more consistent.')).toBeTruthy();
+    // The metric row is a further tap in (PhaseBlock's own "Why?"), behind
+    // `address`'s block - it's the only phase with a diff on this fixture.
+    fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
     // Degrees never render as a number - see MetricRow.tsx - just the verdict.
     expect(screen.queryByText(/°/)).toBeNull();
     expect(screen.getByText('In range')).toBeTruthy();
@@ -48,9 +71,10 @@ describe('attempt presentation', () => {
   it('shows progressive comparisons without falsely saying the attempt finished', () => {
     render(<AttemptComparisonCard attempt={{ ...attempt, status: 'analyzing', diffs: null, coachOutput: null }} skillContent={content} size="featured" />);
     expect(screen.getByText('Your attempt is taking shape')).toBeTruthy();
+    expect(screen.queryByText('Latest attempt')).toBeNull();
+    openBreakdown();
     expect(screen.getAllByText('Comparing to reference…')).toHaveLength(3);
     expect(screen.getByText('Getting your coaching feedback…')).toBeTruthy();
-    expect(screen.queryByText('Latest attempt')).toBeNull();
   });
   // golf's `finish` phase is DETECTED (it has a frame index and a still) but no
   // metric in the skill declares `phase: "finish"` - `finishHold` was deferred for
@@ -64,12 +88,15 @@ describe('attempt presentation', () => {
       headSway: { phase: 'impact', userValue: -0.04, referenceMean: -0.04, referenceRange: [-0.1, 0.02] as [number, number], deltaFromMean: 0, inBand: true },
     };
     render(<AttemptComparisonCard attempt={{ ...attempt, diffs: measured as unknown as AttemptView['diffs'] }} skillContent={content} />);
-    expect(screen.getByText('Finish')).toBeTruthy();
+    openBreakdown();
+    // Also matches its ReplayHero chip - see the previous test's comment.
+    expect(screen.getAllByText('Finish').length).toBeGreaterThan(0);
     expect(screen.queryByText('Comparing to reference…')).toBeNull();
     expect(screen.getByText('Not measured for this skill yet')).toBeTruthy();
   });
   it('still waits on a measured phase whose comparison has not landed', () => {
     render(<AttemptComparisonCard attempt={{ ...attempt, status: 'analyzing', diffs: null, coachOutput: null }} skillContent={content} />);
+    openBreakdown();
     // address / top / impact only - `finish` is excluded because nothing measures it.
     expect(screen.getAllByText('Comparing to reference…')).toHaveLength(3);
   });
@@ -88,6 +115,7 @@ describe('attempt presentation', () => {
   });
   it('renders known drills under one section heading, and skips unresolved names', () => {
     render(<AttemptComparisonCard attempt={{ ...attempt, coachOutput: { ...attempt.coachOutput!, drillNames: ['Steady head', 'unknown'], drillRationale: 'Both target head stability.' } }} skillContent={{ ...content, drillCatalog: [{ name: 'Steady head', why: 'Build consistency.', how: 'Practice slowly.', fixes: [] }] }} />);
+    openBreakdown();
     expect(screen.getByText('Suggested drills')).toBeTruthy();
     expect(screen.getByText('Both target head stability.')).toBeTruthy();
     expect(screen.getByText('Steady head')).toBeTruthy();
@@ -96,6 +124,7 @@ describe('attempt presentation', () => {
   });
   it('renders the drills section with no rationale line when the attempt predates it', () => {
     render(<AttemptComparisonCard attempt={{ ...attempt, coachOutput: { ...attempt.coachOutput!, drillNames: ['Steady head'] } }} skillContent={{ ...content, drillCatalog: [{ name: 'Steady head', why: 'Build consistency.', how: 'Practice slowly.', fixes: [] }] }} />);
+    openBreakdown();
     expect(screen.getByText('Suggested drills')).toBeTruthy();
     expect(screen.getByText('Steady head')).toBeTruthy();
   });

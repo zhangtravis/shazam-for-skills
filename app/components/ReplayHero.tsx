@@ -310,7 +310,7 @@ function PhaseChips({ phases, selected, feedback, onSelect }: {
         // accessibilityState, so without it `expo start --web` loses the state.
         return (
           <Pressable
-            key={phase} accessibilityRole="button" accessibilityState={{ selected: isSelected }} aria-selected={isSelected} onPress={() => onSelect(phase)}
+            key={phase} testID="phase-chip" accessibilityRole="button" accessibilityState={{ selected: isSelected }} aria-selected={isSelected} onPress={() => onSelect(phase)}
             style={[styles.chip, { backgroundColor: tone?.background ?? colors.panel }, isSelected && styles.chipSelected]}
           >
             <Text style={[styles.chipText, { color: tone?.color ?? colors.slate }]}>{skillLabel(phase)}</Text>

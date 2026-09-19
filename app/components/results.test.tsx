@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AttemptView, MetricDiff, SkillContent } from '../lib/api';
 import AttemptComparisonCard from './AttemptComparisonCard';
@@ -16,7 +16,23 @@ vi.mock('expo-image', () => ({
   ),
 }));
 vi.mock('../lib/api', () => ({ listSkills: vi.fn().mockResolvedValue([]), getReferenceFrames: vi.fn().mockResolvedValue(null), getAttemptFrames: vi.fn().mockResolvedValue(null) }));
+// AttemptComparisonCard now renders ReplayHero (Task 7), which imports
+// expo-video and the on-device replay index (expo-file-system) - neither
+// works under jsdom. Forcing `readReplay` to null keeps every card on the
+// still-flipbook path, which is also the path that renders the cue text the
+// word-budget test below counts (see ReplayHero's own doc comment).
+vi.mock('expo-video', () => ({
+  useVideoPlayer: () => ({ play: () => {}, pause: () => {}, currentTime: 0, playbackRate: 1, muted: false, timeUpdateEventInterval: 0, videoTrack: null, addListener: () => ({ remove: () => {} }) }),
+  VideoView: () => null,
+}));
+vi.mock('../lib/replayStore', () => ({ readReplay: () => null }));
 afterEach(cleanup);
+
+/** Whitespace-split word count, the same measure the first-screen word
+ * budget is defined by (docs/superpowers/specs/2026-09-19-results-feedback-redesign-design.md). */
+function wordCount(text: string | null): number {
+  return (text ?? '').trim().split(/\s+/).filter(Boolean).length;
+}
 
 const content = {
   ...forehand,
@@ -53,18 +69,44 @@ function attempt(id: string, createdAt: string, finish: number): AttemptView {
   };
 }
 
+/** `attempt()` with an explicit, within-budget `cue` on its focus phase
+ * (`finish`), so the word-budget test below exercises the coach's own short
+ * cue rather than phaseCue's longer correction-sentence fallback - see
+ * phaseCue.ts's own doc comment for when each path is taken. */
+function attemptWithCoaching(): AttemptView {
+  const a = attempt('now', '2026-09-17T10:00:00Z', 0.91);
+  return {
+    ...a,
+    coachOutput: {
+      ...a.coachOutput!,
+      perPhaseFeedback: {
+        ...a.coachOutput!.perPhaseFeedback,
+        finish: { ...a.coachOutput!.perPhaseFeedback.finish!, cue: 'Drive the elbow up before contact' },
+      },
+    },
+  };
+}
+
 describe('results page - the next rep', () => {
-  it('leads with the one fix: phase, side, the coach correction, the drill, and a way to go record', () => {
+  it('leads with the replay cue and the trend; the drill and verdict tags wait behind the breakdown', () => {
     const onRecordNext = vi.fn();
     render(<AttemptComparisonCard attempt={attempt('now', '2026-09-17T10:00:00Z', 0.91)} previous={attempt('before', '2026-09-16T10:00:00Z', 1.3)} skillContent={content} size="featured" onRecordNext={onRecordNext} />);
-    expect(screen.getByText('Your next rep')).toBeTruthy();
-    expect(screen.getAllByText('Lower finish').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Let the racket keep climbing.').length).toBeGreaterThan(0);
+    // The focus phase's cue now lives once, in ReplayHero - phaseCue falls
+    // back to the correction's first sentence when the coach wrote no
+    // explicit `cue` (this attempt fixture doesn't), so it's the same words
+    // the old NextRepCard used to quote, just not duplicated below it.
+    expect(screen.getByText('Let the racket keep climbing.')).toBeTruthy();
     expect(screen.getByText('Was in range on your last rep')).toBeTruthy();
-    // Once in the focus card, once as the drill card's title below.
-    expect(screen.getAllByText('Catch the racket finish')).toHaveLength(2);
+    // The eyebrow, side tag and drill line are gone from NextRepCard - see
+    // its own doc comment for why (redundant with the button; over budget).
+    expect(screen.queryByText('Your next rep')).toBeNull();
+    expect(screen.queryByText('Lower finish')).toBeNull();
+    expect(screen.queryByText('Catch the racket finish')).toBeNull();
     fireEvent.click(screen.getByText('Record your next rep'));
     expect(onRecordNext).toHaveBeenCalled();
+    // The drill is still here - one tap away, no longer duplicated.
+    fireEvent.click(screen.getByRole('button', { name: /see full breakdown/i }));
+    expect(screen.getByText('Catch the racket finish')).toBeTruthy();
   });
 
   it('waits for the coaching before showing a focus - no verdict without words behind it', () => {
@@ -74,17 +116,45 @@ describe('results page - the next rep', () => {
     expect(screen.queryByText(/phases on reference/)).toBeNull();
   });
 
-  it('on a clean rep, points at what to work on next instead', () => {
-    render(<NextRepCard focus={{ kind: 'refine', phase: 'backswingTop', metric: null, side: null, cue: 'Keep the same fold.' }} headline="Takeback set" metric={null} focusTrend={null} drill={null} />);
-    expect(screen.getByText('Clean rep - your next level')).toBeTruthy();
-    expect(screen.getByText('Keep the same fold.')).toBeTruthy();
-    // No record button without somewhere to go.
+  it('first screen stays within the 20-word budget', () => {
+    // With a `previous` attempt too, so the trend line (the budget's other
+    // variable-length piece besides the cue) is actually exercised here,
+    // not just the cue and the fixed-length button.
+    render(<AttemptComparisonCard attempt={attemptWithCoaching()} previous={attempt('before', '2026-09-16T10:00:00Z', 1.3)} skillContent={content} size="featured" onRecordNext={() => {}} />);
+    const firstScreen = screen.getByTestId('first-screen');
+    // Phase chips are navigation (jump to a phase's frame), not first-screen
+    // prose, and the spec's word budget is explicit that they don't count -
+    // ReplayHero tags each with testID="phase-chip" for exactly this. Their
+    // words are measured and subtracted rather than the region being
+    // skipped outright, so prose added anywhere else in the hero is still
+    // caught by this test.
+    const chipWords = within(firstScreen).getAllByTestId('phase-chip').reduce((sum, chip) => sum + wordCount(chip.textContent), 0);
+    const totalWords = wordCount(firstScreen.textContent);
+    expect(totalWords - chipWords).toBeLessThanOrEqual(20);
+  });
+
+  it('the breakdown is collapsed by default and opens on tap', () => {
+    render(<AttemptComparisonCard attempt={attemptWithCoaching()} skillContent={content} size="featured" />);
+    expect(screen.queryByText('WHAT HAPPENED')).toBeNull();
+    expect(screen.queryByText("Coach's take")).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /see full breakdown/i }));
+    expect(screen.getByText("Coach's take")).toBeTruthy();
+  });
+});
+
+describe('NextRepCard', () => {
+  it('shows the trend line and hides the button when there is nowhere to record', () => {
+    render(<NextRepCard focusTrend="closer" />);
+    expect(screen.getByText(/Closer than your last rep/)).toBeTruthy();
     expect(screen.queryByText('Record your next rep')).toBeNull();
   });
 
-  it('praises real movement toward the range', () => {
-    render(<NextRepCard focus={{ kind: 'fix', phase: 'finish', metric: 'followThroughHeight', side: 'below', cue: null }} headline={null} metric={content.metrics[3]!} focusTrend="closer" drill={null} />);
-    expect(screen.getByText(/Closer than your last rep/)).toBeTruthy();
+  it('renders the record button, without a trend line, when given somewhere to go', () => {
+    const onRecordNext = vi.fn();
+    render(<NextRepCard focusTrend={null} onRecordNext={onRecordNext} />);
+    expect(screen.queryByText(/last rep/)).toBeNull();
+    fireEvent.click(screen.getByText('Record your next rep'));
+    expect(onRecordNext).toHaveBeenCalled();
   });
 });
 

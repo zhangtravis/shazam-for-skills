@@ -1,9 +1,10 @@
 import { Image } from 'expo-image';
 import { stillSource } from '../lib/stillSource';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { MetricDiff, PhaseFeedback, SkillContent } from '../lib/api';
 import { calloutCaption } from '../lib/calloutCaption';
+import { phaseCue } from '../lib/phaseCue';
 import { FALLBACK_STILL_ASPECT, stillAspect } from '../lib/stillAspect';
 import { REFERENCE_RING_SIZE, referenceRingPosition } from '../lib/referenceRing';
 import { bodyCropRect, cropImageStyle, framingScale, pairFramingScale, pairStillSize, PAIR_ASPECT, type CropRect } from '../lib/bodyFrame';
@@ -74,6 +75,16 @@ export default function PhaseBlock({
   // (and therefore no caption at all) whenever no joint was flagged for this
   // phase. See calloutCaption's own doc comment.
   const caption = calloutCaption(feedback?.priorityJoint ?? null, side);
+  // Collapsed by default: the one-line cue above is the phase's first read,
+  // the same as ReplayHero's - the beats and metric rows are the "why",
+  // which belongs behind a tap once "See full breakdown" is already open.
+  const [whyOpen, setWhyOpen] = useState(false);
+  const cue = phaseCue(feedback);
+  // The metric rows only need `diffs` (raw numbers), not `feedback` (the
+  // coach's words) - a phase can have one without the other, e.g. mid-poll,
+  // when diffs have landed but this phase's coaching hasn't yet. Either one
+  // is something to open "Why?" for.
+  const hasWhyContent = !!feedback || !!diffs;
   return (
     <View style={[styles.phaseBlock, wide && styles.phaseBlockWide]}>
       <View style={styles.phaseHeader}>
@@ -83,7 +94,16 @@ export default function PhaseBlock({
       {feedback?.headline && <Text style={styles.headline}>{feedback.headline}</Text>}
       <PhaseStills youUri={youUri} coachUri={coachUri} size={size} youLandmarks={youLandmarks} referenceLandmarks={referenceLandmarks} joint={feedback?.priorityJoint ?? null} referenceSide={referenceSide} wide={wide} />
       {caption && <Text style={styles.caption}>{caption}</Text>}
-      {feedback && (
+      {cue && <Text style={styles.cue}>{cue}</Text>}
+      {hasWhyContent && (
+        <Pressable
+          accessibilityRole="button" aria-expanded={whyOpen} accessibilityState={{ expanded: whyOpen }}
+          onPress={() => setWhyOpen((open) => !open)} style={styles.whyButton}
+        >
+          <Text style={styles.whyButtonText}>{whyOpen ? 'Hide why' : 'Why?'}</Text>
+        </Pressable>
+      )}
+      {whyOpen && feedback && (
         <View style={styles.coaching}>
           {/* `observation` is the discriminator for the widened shape: every
               row written from 2026-09-10 has it, and no row written before
@@ -108,11 +128,13 @@ export default function PhaseBlock({
         </View>
       )}
       {diffs ? (
-        <View style={styles.metrics}>
-          {diffs.map(({ name, diff }) => (
-            <MetricRow key={name} name={name} diff={diff} metrics={skillContent?.metrics ?? []} />
-          ))}
-        </View>
+        whyOpen && (
+          <View style={styles.metrics}>
+            {diffs.map(({ name, diff }) => (
+              <MetricRow key={name} name={name} diff={diff} metrics={skillContent?.metrics ?? []} />
+            ))}
+          </View>
+        )
       ) : !measured ? (
         // A phase can be DETECTED (it has a frame index, so it gets stills and a
         // block here) while the skill measures nothing in it - golf's `finish` is
@@ -121,7 +143,8 @@ export default function PhaseBlock({
         // reference…" below is not "not yet", it is "not ever". `measured` is
         // `true` whenever content predates this field: treat every phase as
         // measured, which is the pre-existing behaviour, rather than labelling them
-        // all unmeasured. See AttemptComparisonCard's `measuresPhase`.
+        // all unmeasured. See AttemptComparisonCard's `measuresPhase`. Pending and
+        // unmeasured are status, not coaching, so they stay outside `whyOpen`.
         <Text style={styles.unmeasuredText}>Not measured for this skill yet</Text>
       ) : (
         !failed && <PendingRow label="Comparing to reference…" />
@@ -305,6 +328,9 @@ const styles = StyleSheet.create({
   phaseTitle: { ...type.headline, fontSize: 19 },
   headline: { ...type.headline, fontSize: 17, color: colors.chalk },
   caption: { ...type.label, fontSize: 12, color: colors.slate },
+  cue: { ...type.body, fontWeight: '600' },
+  whyButton: { alignSelf: 'flex-start', paddingVertical: spacing.xs },
+  whyButtonText: { ...type.label, color: colors.accent },
   coaching: { gap: spacing.md },
   beat: { gap: 2 },
   beatLabel: { ...type.label, fontSize: 10, letterSpacing: 0.6, color: colors.slate },
