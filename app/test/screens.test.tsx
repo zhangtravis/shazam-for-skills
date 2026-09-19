@@ -36,6 +36,7 @@ vi.mock('expo-camera', async () => {
 vi.mock('expo-image-picker', () => ({ requestMediaLibraryPermissionsAsync: mocks.requestLibrary, launchImageLibraryAsync: mocks.pick, VideoExportPreset: { H264_1280x720: 1 } }));
 vi.mock('expo-video', () => ({ useVideoPlayer: () => ({}), VideoView: ({ contentFit }: { contentFit: string }) => <div data-fit={contentFit}>Video preview</div> }));
 vi.mock('../lib/skillPreference', () => ({ readStoredSkill: () => null, resolveInitialSkill: () => 'basketball-free-throw', browsingSkill: () => 'basketball-free-throw', storeSkill: vi.fn() }));
+vi.mock('../lib/replayStore', () => ({ saveReplay: vi.fn() }));
 vi.mock('../lib/localVideoStorage', () => ({ persistRecordingLocally: (uri: string) => uri }));
 vi.mock('../lib/onDeviceExtraction', () => ({ analyzeOnDevice: mocks.analyze, extractOnDevice: mocks.extract, analyzeExtraction: mocks.analyzeExtraction, extractPhaseStills: mocks.stills }));
 // Detection is exercised on its own (lib/skillDetection.test.ts); these
