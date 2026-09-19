@@ -4,6 +4,7 @@ import { focusJointIndex, segmentStyle, toScreen, type Rect } from '../lib/ghost
 import { colors } from '../theme';
 
 const BONE_THICKNESS = 3;
+const ARROW_THICKNESS = 2;
 const MARKER_SIZE = 14;
 
 /**
@@ -17,7 +18,14 @@ export default function GhostSkeleton({ athlete, ghost, rect, focusJoint, side, 
 }) {
   const screenGhost = ghost.map((p) => toScreen(p, rect));
   const focus = focusJointIndex(focusJoint, side);
-  const you = focus !== null && athlete[focus] ? toScreen(athlete[focus], rect) : null;
+  let you: Point2 | null = null;
+  if (focus !== null) {
+    if (athlete[focus]) {
+      you = toScreen(athlete[focus], rect);
+    } else {
+      console.warn(`[GhostSkeleton] athlete landmark missing for joint "${focusJoint}" index ${focus}`);
+    }
+  }
   const target = focus !== null ? screenGhost[focus] : null;
   return (
     <View style={[StyleSheet.absoluteFill, { pointerEvents: 'none' }]}>
@@ -26,7 +34,7 @@ export default function GhostSkeleton({ athlete, ghost, rect, focusJoint, side, 
       ))}
       {you && target && (
         <>
-          <View testID="focus-arrow" style={[styles.arrow, segmentStyle(you, target, 2)]} />
+          <View testID="focus-arrow" style={[styles.arrow, segmentStyle(you, target, ARROW_THICKNESS)]} />
           <View testID="focus-you" style={[styles.marker, { left: you[0] - MARKER_SIZE / 2, top: you[1] - MARKER_SIZE / 2, backgroundColor: severityColor }]} />
           <View testID="focus-target" style={[styles.marker, styles.target, { left: target[0] - MARKER_SIZE / 2, top: target[1] - MARKER_SIZE / 2 }]} />
         </>

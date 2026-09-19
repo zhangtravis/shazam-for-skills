@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { POSE_CONNECTIONS } from 'pipeline';
 import GhostSkeleton from './GhostSkeleton';
 
@@ -18,4 +18,14 @@ it('draws one bar per pose connection plus the focus marker pair and arrow', () 
 it('draws no focus marker on a clean phase', () => {
   render(<GhostSkeleton athlete={pts} ghost={pts} rect={{ x: 0, y: 0, width: 300, height: 400 }} focusJoint={null} side="right" severityColor="#B53D37" />);
   expect(screen.queryByTestId('focus-you')).toBeNull();
+});
+
+it('warns and skips focus marker when athlete landmark is missing', () => {
+  const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const athleteWithoutLandmark = [...pts];
+  athleteWithoutLandmark[14] = undefined as any;
+  render(<GhostSkeleton athlete={athleteWithoutLandmark} ghost={pts} rect={{ x: 0, y: 0, width: 300, height: 400 }} focusJoint="elbow" side="right" severityColor="#B53D37" />);
+  expect(warnSpy).toHaveBeenCalledWith('[GhostSkeleton] athlete landmark missing for joint "elbow" index 14');
+  expect(screen.queryByTestId('focus-you')).toBeNull();
+  warnSpy.mockRestore();
 });
