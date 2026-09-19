@@ -10,7 +10,7 @@ import type { FrameLandmarks, Landmark, WorldLandmark } from './types';
  * mouth, shoulder, elbow, wrist, pinky, index, thumb, hip, knee, ankle,
  * heel, foot_index - the standard, publicly documented ordering.
  */
-export const MIRROR_PAIRS: [number, number][] = [
+const MIRROR_PAIRS: [number, number][] = [
   [1, 4],
   [2, 5],
   [3, 6],
@@ -29,7 +29,7 @@ export const MIRROR_PAIRS: [number, number][] = [
   [31, 32],
 ];
 
-function swapPairs<T>(points: T[]): T[] {
+export function swapPairs<T>(points: T[]): T[] {
   const out = points.slice();
   for (const [a, b] of MIRROR_PAIRS) {
     if (a < out.length && b < out.length) {

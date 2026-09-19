@@ -1,5 +1,5 @@
 import { LEFT_HIP, LEFT_SHOULDER, RIGHT_HIP, RIGHT_SHOULDER } from './landmarks';
-import { MIRROR_PAIRS } from './mirror';
+import { swapPairs } from './mirror';
 
 export type Point2 = [number, number];
 
@@ -50,11 +50,8 @@ function toHeights(points: Point2[], aspect: number): Point2[] {
  * mirrored body's "right wrist" is still labelled right. The axis position
  * is irrelevant: the hip anchor removes any translation. */
 function mirrorPose(points: Point2[]): Point2[] {
-  const out = points.map(([x, y]) => [-x, y] as Point2);
-  for (const [a, b] of MIRROR_PAIRS) {
-    if (a < out.length && b < out.length) [out[a], out[b]] = [out[b], out[a]];
-  }
-  return out;
+  const reflected = points.map(([x, y]) => [-x, y] as Point2);
+  return swapPairs(reflected);
 }
 
 function torso(points: Point2[]): { hip: Point2; length: number } | null {
