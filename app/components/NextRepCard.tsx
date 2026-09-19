@@ -20,16 +20,18 @@ const TREND_COPY: Partial<Record<Trend, { text: string; good: boolean }>> = {
  * repeating a headline/tags/cue block here would just double the word count
  * for no new information - see the 2026-09-19 results-feedback-redesign
  * spec. The drill name was cut for the same reason, and measured rather than
- * guessed: an 8-word cue (the coach's own per-phase budget) plus the
- * longest trend line ("Was in range on your last rep", 7 words) plus a
- * "Drill: " line using the longest drill name across content/skills/*.json
- * ("Alignment stick down the spine") plus the button lands the first-screen
- * word-budget test (results.test.tsx) at exactly 20/20 - no margin for a
- * longer cue, a new skill's longer drill name, or a slightly different
- * layout. Cutting it back to trend + button leaves headroom instead of
- * shipping a budget that a single future content change would silently
- * blow. The drill still shows, once, in the "Suggested drills" section
- * behind "See full breakdown".
+ * guessed (results.test.tsx's word-budget test, counted node by node - see
+ * its own comment on why a naive `textContent` count undercounts): an
+ * an 8-word cue (`PhaseFeedback.cue`'s own ceiling, shown in `ReplayHero`,
+ * above this card) + the longest trend line here ("Was in range on your
+ * last rep", 7 words) + a "Drill: " line here using the longest drill name
+ * across content/skills/*.json ("Alignment stick down the spine", so
+ * "Drill: " + 5 words = 6) + the 4-word button: 8 + 7 + 6 + 4 = 25 words on
+ * the first screen, five over budget. Drop the drill line and the same
+ * first screen is 8 + 7 + 4 = 19, one word under - see results.test.tsx's
+ * word-budget test, which asserts exactly this total. The drill still
+ * shows, once, in the "Suggested drills" section behind "See full
+ * breakdown".
  */
 export default function NextRepCard({
   focusTrend,

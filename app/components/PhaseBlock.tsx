@@ -8,16 +8,17 @@ import { phaseCue } from '../lib/phaseCue';
 import { FALLBACK_STILL_ASPECT, stillAspect } from '../lib/stillAspect';
 import { REFERENCE_RING_SIZE, referenceRingPosition } from '../lib/referenceRing';
 import { bodyCropRect, cropImageStyle, framingScale, pairFramingScale, pairStillSize, PAIR_ASPECT, type CropRect } from '../lib/bodyFrame';
-import { colors, radii, spacing, type } from '../theme';
+import { colors, layout, radii, spacing, type } from '../theme';
 import { skillLabel } from './SkillPicker';
 import MetricRow from './MetricRow';
 import SeverityChip from './SeverityChip';
 
 /**
- * One phase of an attempt comparison: title + verdict chip, headline, the
- * YOU/COACH still pair, the callout caption naming what the ring is around,
- * the three coaching beats, then the raw metric rows (or whichever of
- * unmeasured / pending stands in for them).
+ * One phase of an attempt comparison: title + verdict chip, the YOU/COACH
+ * still pair, the callout caption naming what the ring is around, and the
+ * one-line cue - that's the trimmed view the breakdown shows by default
+ * (Fix round 1, Task 7 review). The headline, the three coaching beats and
+ * the raw metric rows are all behind "Why?".
  *
  * Moved out of `AttemptComparisonCard` (which had grown to ~250 lines of
  * card chrome, phase iteration, stills and aspect math) so that card can
@@ -91,7 +92,6 @@ export default function PhaseBlock({
         <Text style={styles.phaseTitle}>{skillLabel(phase)}</Text>
         {feedback?.severity && <SeverityChip severity={feedback.severity} />}
       </View>
-      {feedback?.headline && <Text style={styles.headline}>{feedback.headline}</Text>}
       <PhaseStills youUri={youUri} coachUri={coachUri} size={size} youLandmarks={youLandmarks} referenceLandmarks={referenceLandmarks} joint={feedback?.priorityJoint ?? null} referenceSide={referenceSide} wide={wide} />
       {caption && <Text style={styles.caption}>{caption}</Text>}
       {cue && <Text style={styles.cue}>{cue}</Text>}
@@ -105,6 +105,12 @@ export default function PhaseBlock({
       )}
       {whyOpen && feedback && (
         <View style={styles.coaching}>
+          {/* The headline lives here now too (Fix round 1, Task 7 review):
+              the breakdown's still pair + cue is the trimmed phase view the
+              spec calls for, so the headline - a second restatement of the
+              same verdict the severity chip already carries - waits behind
+              the tap with the rest of the coach's words. */}
+          {feedback.headline && <Text style={styles.headline}>{feedback.headline}</Text>}
           {/* `observation` is the discriminator for the widened shape: every
               row written from 2026-09-10 has it, and no row written before
               does. See PhaseFeedback.feedback in coach/src/types.ts. */}
@@ -329,7 +335,7 @@ const styles = StyleSheet.create({
   headline: { ...type.headline, fontSize: 17, color: colors.chalk },
   caption: { ...type.label, fontSize: 12, color: colors.slate },
   cue: { ...type.body, fontWeight: '600' },
-  whyButton: { alignSelf: 'flex-start', paddingVertical: spacing.xs },
+  whyButton: { alignSelf: 'flex-start', minHeight: layout.minTouchTarget, justifyContent: 'center' },
   whyButtonText: { ...type.label, color: colors.accent },
   coaching: { gap: spacing.md },
   beat: { gap: 2 },

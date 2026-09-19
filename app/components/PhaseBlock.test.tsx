@@ -30,7 +30,7 @@ function renderPhase(feedback: PhaseFeedback | undefined, over: Partial<React.Co
 }
 
 describe('PhaseBlock', () => {
-  it('renders the verdict, headline and all three beats for a flagged phase once "Why?" is pressed', () => {
+  it('renders the verdict, then the headline and all three beats once "Why?" is pressed', () => {
     renderPhase({ severity: 'major', headline: 'Hips thrusting toward the ball',
       observation: 'Your hips moved 0.19 torso-lengths.', whyItMatters: 'The spine has to stand up.',
       correction: 'Keep your rear pockets back.', priorityJoint: 'hip' });
@@ -38,24 +38,30 @@ describe('PhaseBlock', () => {
     // class, which jsdom does not compute into `textContent` - the DOM text
     // node under jsdom stays the untransformed label. See severityStyle.ts.
     expect(screen.getByText('Needs work')).toBeTruthy();
-    expect(screen.getByText('Hips thrusting toward the ball')).toBeTruthy();
     expect(screen.getByText('Circled: your right hip')).toBeTruthy();
-    // Beats are collapsed by default (Task 7) - the one-line cue above them
-    // is the phase's first read.
+    // The headline and the beats are collapsed by default (Fix round 1, Task
+    // 7 review: the still pair + cue is the trimmed breakdown view) - the
+    // one-line cue above is the phase's first read.
+    expect(screen.queryByText('Hips thrusting toward the ball')).toBeNull();
     expect(screen.queryByText(/torso-lengths/)).toBeNull();
+    // phaseCue derives its text from this same correction sentence when the
+    // coach wrote no separate `cue`, so it's on screen once already, before
+    // "Why?" duplicates it as the "WHAT TO FEEL" beat - asserting the exact
+    // count (not just >0) is what makes this test actually distinguish "the
+    // cue" from "the cue plus the beat".
+    expect(screen.getAllByText(/rear pockets/)).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
+    expect(screen.getByText('Hips thrusting toward the ball')).toBeTruthy();
     expect(screen.getByText(/torso-lengths/)).toBeTruthy();
     expect(screen.getByText(/stand up/)).toBeTruthy();
-    // phaseCue derives its text from this same correction sentence when the
-    // coach wrote no separate `cue`, so the correction now shows twice: once
-    // as the always-visible cue, once as the "WHAT TO FEEL" beat.
-    expect(screen.getAllByText(/rear pockets/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/rear pockets/)).toHaveLength(2);
   });
 
-  it('renders a clean phase without empty mechanism or correction sections', () => {
+  it('renders a clean phase without empty mechanism or correction sections once "Why?" is pressed', () => {
     renderPhase({ severity: 'good', headline: 'Consistent here',
       observation: 'Everything landed inside the reference range.', whyItMatters: null,
       correction: null, priorityJoint: null });
+    fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
     expect(screen.getByText('On reference')).toBeTruthy();
     expect(screen.queryByText('WHY IT MATTERS')).toBeNull();
     expect(screen.queryByText('WHAT TO FEEL')).toBeNull();
@@ -67,14 +73,16 @@ describe('PhaseBlock', () => {
       observation: 'Everything landed inside the reference range.', whyItMatters: null, correction: null,
       keepDoing: 'Your base is the strongest part of this swing.',
       workOnNext: 'Lead wrist is inside the range but at the loose end.', priorityJoint: null });
+    // phaseCue falls back to workOnNext (no correction on a clean phase), so
+    // it's on screen once already, before "Why?" duplicates it as the "WORK
+    // ON NEXT" beat - see the flagged-phase test's comment on the same
+    // pattern, and why the exact count matters here.
+    expect(screen.getAllByText(/loose end/)).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
     expect(screen.getByText('KEEP DOING')).toBeTruthy();
     expect(screen.getByText(/strongest part/)).toBeTruthy();
     expect(screen.getByText('WORK ON NEXT')).toBeTruthy();
-    // phaseCue falls back to workOnNext (no correction on a clean phase), so
-    // this text is also the always-visible cue above - see the flagged-phase
-    // test's comment on the same duplication.
-    expect(screen.getAllByText(/loose end/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/loose end/)).toHaveLength(2);
   });
 
   it('renders no keep/next labels on a row written before those fields existed', () => {

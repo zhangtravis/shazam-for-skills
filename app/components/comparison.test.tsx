@@ -72,9 +72,12 @@ describe('attempt presentation', () => {
     render(<AttemptComparisonCard attempt={{ ...attempt, status: 'analyzing', diffs: null, coachOutput: null }} skillContent={content} size="featured" />);
     expect(screen.getByText('Your attempt is taking shape')).toBeTruthy();
     expect(screen.queryByText('Latest attempt')).toBeNull();
+    // "Getting your coaching feedback…" is status, not coaching (Fix round 1,
+    // Task 7 review) - it sits above "See full breakdown", so this must be
+    // true before any tap, not after.
+    expect(screen.getByText('Getting your coaching feedback…')).toBeTruthy();
     openBreakdown();
     expect(screen.getAllByText('Comparing to reference…')).toHaveLength(3);
-    expect(screen.getByText('Getting your coaching feedback…')).toBeTruthy();
   });
   // golf's `finish` phase is DETECTED (it has a frame index and a still) but no
   // metric in the skill declares `phase: "finish"` - `finishHold` was deferred for
@@ -101,6 +104,9 @@ describe('attempt presentation', () => {
     expect(screen.getAllByText('Comparing to reference…')).toHaveLength(3);
   });
   it('does not pretend failed attempts are still getting coaching', () => {
+    // No `openBreakdown()` - the pending row is above the tap now, so this
+    // is asserting on the actual visible first screen, not a section that
+    // would be null anyway because it's collapsed.
     render(<AttemptComparisonCard attempt={{ ...attempt, status: 'error', diffs: null, coachOutput: null }} skillContent={content} />);
     expect(screen.queryByText('Getting your coaching feedback…')).toBeNull();
   });

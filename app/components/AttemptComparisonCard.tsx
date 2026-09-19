@@ -185,6 +185,14 @@ export default function AttemptComparisonCard({
         )}
       </View>
 
+      {/* Above the fold on purpose (Fix round 1, Task 7 review): "your
+          coaching is still coming" is status the athlete shouldn't have to
+          tap for, the same reason PhaseBlock's own pending/unmeasured rows
+          stay outside its "Why?" gate. Same condition as before the
+          breakdown existed - a failed attempt has no coaching coming, so
+          `coachingPending` is already false for it. */}
+      {coachingPending && knownPhases.length > 0 && <PendingRow label="Getting your coaching feedback…" />}
+
       <Pressable
         accessibilityRole="button" aria-expanded={breakdownOpen} accessibilityState={{ expanded: breakdownOpen }}
         onPress={() => setBreakdownOpen((open) => !open)} style={styles.breakdownToggle}
@@ -229,8 +237,6 @@ export default function AttemptComparisonCard({
             />
           ))}
           </View>
-
-          {coachingPending && knownPhases.length > 0 && <PendingRow label="Getting your coaching feedback…" />}
 
           {attempt.coachOutput?.progressNote && (
             <View style={styles.progressNoteCard}>

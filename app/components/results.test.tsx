@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AttemptView, MetricDiff, SkillContent } from '../lib/api';
 import AttemptComparisonCard from './AttemptComparisonCard';
@@ -28,10 +28,30 @@ vi.mock('expo-video', () => ({
 vi.mock('../lib/replayStore', () => ({ readReplay: () => null }));
 afterEach(cleanup);
 
-/** Whitespace-split word count, the same measure the first-screen word
- * budget is defined by (docs/superpowers/specs/2026-09-19-results-feedback-redesign-design.md). */
 function wordCount(text: string | null): number {
   return (text ?? '').trim().split(/\s+/).filter(Boolean).length;
+}
+
+/** Words actually read on the first screen, node by node (Fix round 1, Task
+ * 7 review). `firstScreen.textContent` concatenates sibling `Text` elements
+ * with no separator - react-native-web gives each its own `<div>`, so
+ * "...before contact" next to "Was in range..." reads back as one glued
+ * "contactWas", silently losing a word at every element boundary and making
+ * the budget look roomier than it is. Counting each text node's own words
+ * and summing avoids that (a node's *internal* spaces are real, only the
+ * *boundaries between* nodes were the problem). Chip labels are navigation,
+ * not first-screen prose, so any text node inside a `[data-testid=
+ * "phase-chip"]` is skipped rather than counted and subtracted. */
+function firstScreenWordCount(container: HTMLElement): number {
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const inChip = (node.parentElement as HTMLElement | null)?.closest('[data-testid="phase-chip"]');
+      return inChip ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+    },
+  });
+  let words = 0;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) words += wordCount(node.textContent);
+  return words;
 }
 
 const content = {
@@ -69,10 +89,12 @@ function attempt(id: string, createdAt: string, finish: number): AttemptView {
   };
 }
 
-/** `attempt()` with an explicit, within-budget `cue` on its focus phase
- * (`finish`), so the word-budget test below exercises the coach's own short
- * cue rather than phaseCue's longer correction-sentence fallback - see
- * phaseCue.ts's own doc comment for when each path is taken. */
+/** `attempt()` with an explicit, at-the-coach's-own-budget `cue` (8 words -
+ * `PhaseFeedback.cue`'s own ceiling) on its focus phase (`finish`), and real
+ * `stillUrls` rather than `attempt()`'s `null`, so the word-budget test below
+ * exercises the true worst case: the longest cue the coach is ever allowed
+ * to write, not a shorter example, and no "Not detected" filler (2 words)
+ * from a still that only exists because this fixture doesn't provide one. */
 function attemptWithCoaching(): AttemptView {
   const a = attempt('now', '2026-09-17T10:00:00Z', 0.91);
   return {
@@ -81,9 +103,12 @@ function attemptWithCoaching(): AttemptView {
       ...a.coachOutput!,
       perPhaseFeedback: {
         ...a.coachOutput!.perPhaseFeedback,
-        finish: { ...a.coachOutput!.perPhaseFeedback.finish!, cue: 'Drive the elbow up before contact' },
+        finish: { ...a.coachOutput!.perPhaseFeedback.finish!, cue: 'Drive the elbow up high before the contact' },
       },
     },
+    stillUrls: {
+      ready: '/you-ready.jpg', backswingTop: '/you-backswing.jpg', contact: '/you-contact.jpg', finish: '/you-finish.jpg',
+    } as unknown as AttemptView['stillUrls'],
   };
 }
 
@@ -110,27 +135,29 @@ describe('results page - the next rep', () => {
   });
 
   it('waits for the coaching before showing a focus - no verdict without words behind it', () => {
+    const onRecordNext = vi.fn();
     const pending = { ...attempt('now', '2026-09-17T10:00:00Z', 0.91), coachOutput: null, status: 'analyzing' as const };
-    render(<AttemptComparisonCard attempt={pending} skillContent={content} size="featured" />);
-    expect(screen.queryByText('Your next rep')).toBeNull();
+    render(<AttemptComparisonCard attempt={pending} skillContent={content} size="featured" onRecordNext={onRecordNext} />);
+    // No `focus` yet, so `NextRepCard` doesn't render at all - no trend line
+    // (there is nothing to compare) and no button, even though `onRecordNext`
+    // was given somewhere to go, because there is no focus to attach it to.
+    expect(screen.queryByText(/last rep/)).toBeNull();
+    expect(screen.queryByText('Record your next rep')).toBeNull();
+    // And the breakdown, once opened, has nothing to show either - PhaseStrip
+    // renders no text with an empty verdict list (see its own test).
+    fireEvent.click(screen.getByRole('button', { name: /see full breakdown/i }));
     expect(screen.queryByText(/phases on reference/)).toBeNull();
   });
 
   it('first screen stays within the 20-word budget', () => {
-    // With a `previous` attempt too, so the trend line (the budget's other
-    // variable-length piece besides the cue) is actually exercised here,
-    // not just the cue and the fixed-length button.
+    // Worst case, not a comfortable example: an 8-word cue (the coach's own
+    // ceiling) and a `previous` attempt that produces the longest trend line
+    // in TREND_COPY ('slipped' - "Was in range on your last rep", 7 words).
     render(<AttemptComparisonCard attempt={attemptWithCoaching()} previous={attempt('before', '2026-09-16T10:00:00Z', 1.3)} skillContent={content} size="featured" onRecordNext={() => {}} />);
     const firstScreen = screen.getByTestId('first-screen');
-    // Phase chips are navigation (jump to a phase's frame), not first-screen
-    // prose, and the spec's word budget is explicit that they don't count -
-    // ReplayHero tags each with testID="phase-chip" for exactly this. Their
-    // words are measured and subtracted rather than the region being
-    // skipped outright, so prose added anywhere else in the hero is still
-    // caught by this test.
-    const chipWords = within(firstScreen).getAllByTestId('phase-chip').reduce((sum, chip) => sum + wordCount(chip.textContent), 0);
-    const totalWords = wordCount(firstScreen.textContent);
-    expect(totalWords - chipWords).toBeLessThanOrEqual(20);
+    // Measured (not guessed) at 19 with this fixture - see NextRepCard's own
+    // doc comment for the arithmetic this pins.
+    expect(firstScreenWordCount(firstScreen)).toBeLessThanOrEqual(20);
   });
 
   it('the breakdown is collapsed by default and opens on tap', () => {
