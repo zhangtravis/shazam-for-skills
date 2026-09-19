@@ -81,8 +81,8 @@ export default function ReplayHero(props: ReplayHeroProps) {
       ) : (
         <FlipbookReplay uri={stillAt(stillUrls, selected)} frame={frame} />
       )}
-      <MeasureStill uri={firstStill(stillUrls, phaseOrder)} onAspect={aspects.setAthleteStill} />
-      <MeasureStill uri={firstStill(referenceStillUrls, phaseOrder)} onAspect={aspects.setReference} />
+      <MeasureStill uri={firstStill(stillUrls, phaseOrder)} whose="athlete" attemptId={attemptId} onAspect={aspects.setAthleteStill} />
+      <MeasureStill uri={firstStill(referenceStillUrls, phaseOrder)} whose="reference" attemptId={attemptId} onAspect={aspects.setReference} />
       <PhaseChips phases={phaseOrder} selected={selected} feedback={feedback} onSelect={selectPhase} />
       {cue && <Text style={styles.cue}>{cue}</Text>}
     </View>
@@ -151,13 +151,21 @@ function firstStill(urls: StillUrls | null, phases: string[]): string | null {
 }
 
 /** Loads a still invisibly only to read its pixel size. */
-function MeasureStill({ uri, onAspect }: { uri: string | null; onAspect: (aspect: number) => void }) {
+function MeasureStill({ uri, whose, attemptId, onAspect }: { uri: string | null; whose: 'athlete' | 'reference'; attemptId: string; onAspect: (aspect: number) => void }) {
+  useEffect(() => {
+    if (!uri) console.warn(`[ReplayHero] no ${whose} still to measure for ${attemptId}; the ghost cannot be placed until one exists`);
+  }, [uri, whose, attemptId]);
   if (!uri) return null;
+  const measure = ({ source }: { source?: { width?: number; height?: number } }) => {
+    const measured = stillAspect(source?.width, source?.height);
+    if (measured === null) console.warn(`[ReplayHero] ${whose} still ${uri} reported no usable size (${source?.width}x${source?.height}); no ghost from it`);
+    else onAspect(measured);
+  };
   return (
     <Image
       source={stillSource(uri)} style={styles.measure} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      onLoad={({ source }) => { const measured = stillAspect(source?.width, source?.height); if (measured !== null) onAspect(measured); }}
-      onError={() => console.warn(`[ReplayHero] could not measure still ${uri}; the ghost waits for another aspect source`)}
+      onLoad={measure}
+      onError={() => console.warn(`[ReplayHero] could not measure ${whose} still ${uri}; the ghost waits for another aspect source`)}
     />
   );
 }
@@ -217,19 +225,25 @@ function useSlowIntoFocus(player: VideoPlayer, focusMs: number | null, frozen: b
   onFrozenRef.current = onFrozen;
   useEffect(() => {
     if (focusMs === null) return;
+    // Coaching can land (via polling) after a few-second clip has already
+    // played past the focus frame; with no listener then, nothing would ever
+    // freeze. Catch up by freezing now instead of waiting for a Replay tap.
+    if (!frozenRef.current && player.currentTime * MS_PER_S >= focusMs) freezeOnFocus();
     const subscription = player.addListener('timeUpdate', ({ currentTime }) => {
       // A chip can seek past the focus frame while paused; that update must
       // not snap the frame back to the focus.
       if (frozenRef.current) return;
       const step = playbackStep(currentTime * MS_PER_S, focusMs);
       player.playbackRate = step.rate;
-      if (!step.freeze) return;
-      player.pause();
-      player.currentTime = focusMs / MS_PER_S;
-      frozenRef.current = true;
-      onFrozenRef.current();
+      if (step.freeze) freezeOnFocus();
     });
     return () => subscription.remove();
+    function freezeOnFocus() {
+      player.pause();
+      player.currentTime = focusMs! / MS_PER_S;
+      frozenRef.current = true;
+      onFrozenRef.current();
+    }
   }, [player, focusMs]);
 }
 

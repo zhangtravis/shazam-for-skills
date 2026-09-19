@@ -27,10 +27,11 @@ vi.mock('expo-video', () => ({
   useVideoPlayer: (_uri: string, setup?: (p: typeof video.player) => void) => { setup?.(video.player); return video.player; },
   VideoView: () => <div data-testid="video" />,
 }));
-// Reports a portrait 9:16 still, the shape of a phone clip, as soon as it mounts.
+// Reports a portrait 9:16 still, the shape of a phone clip, as soon as it
+// mounts; a URI containing "degenerate" reports 0x0.
 vi.mock('expo-image', () => ({
   Image: ({ source, accessibilityLabel, onLoad, testID }: any) => (
-    <img src={source.uri} alt={accessibilityLabel} data-testid={testID} ref={(el) => { if (el) onLoad?.({ source: { width: 1080, height: 1920 } }); }} />
+    <img src={source.uri} alt={accessibilityLabel} data-testid={testID} ref={(el) => { if (el) onLoad?.({ source: source.uri.includes('degenerate') ? { width: 0, height: 0 } : { width: 1080, height: 1920 } }); }} />
   ),
 }));
 vi.mock('../lib/api', () => ({ listSkills: vi.fn().mockResolvedValue([]) }));
@@ -191,7 +192,85 @@ describe('ReplayHero - freeze and cue', () => {
   });
 });
 
+describe('ReplayHero - late focus', () => {
+  it('freezes on the focus frame when coaching lands after the clip has played past it', () => {
+    readReplay.mockReturnValue(replay);
+    const { rerender } = renderHero({ focusPhase: null, feedback: undefined });
+    // The clip ran to its end before any focus existed (no listener yet, so
+    // the fake player's clock is moved by hand, as expo-video's would be).
+    video.player.currentTime = 3;
+    act(() => video.emit('timeUpdate', { currentTime: 3 }));
+    rerender(
+      <ReplayHero
+        attemptId="att-1" phaseOrder={PHASES} focusPhase="release" feedback={feedback}
+        athleteFrames={frames('right')} referenceFrames={frames('right')} athleteSide="right"
+        stillUrls={stills} referenceStillUrls={referenceStills}
+      />,
+    );
+    expect(video.player.currentTime).toBeCloseTo(1.5);
+    expect(screen.getByText('Drive the elbow up')).toBeTruthy();
+  });
+
+  it('does not freeze early when coaching lands before the clip reaches the focus frame', () => {
+    readReplay.mockReturnValue(replay);
+    const { rerender } = renderHero({ focusPhase: null, feedback: undefined });
+    video.player.currentTime = 0.4;
+    rerender(
+      <ReplayHero
+        attemptId="att-1" phaseOrder={PHASES} focusPhase="release" feedback={feedback}
+        athleteFrames={frames('right')} referenceFrames={frames('right')} athleteSide="right"
+        stillUrls={stills} referenceStillUrls={referenceStills}
+      />,
+    );
+    expect(video.player.currentTime).toBeCloseTo(0.4);
+    expect(screen.queryByText('Drive the elbow up')).toBeNull();
+  });
+});
+
+describe('ReplayHero - aspect sources', () => {
+  it('warns when there is no reference still to measure, since the ghost cannot be placed', () => {
+    readReplay.mockReturnValue(null);
+    renderHero({ referenceStillUrls: null });
+    layOut('replay-frame', 300, 400);
+    expect(screen.queryByTestId('ghost-bone')).toBeNull();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no reference still'));
+  });
+
+  it('warns when there is no athlete still to measure', () => {
+    readReplay.mockReturnValue(null);
+    renderHero({ stillUrls: null });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no athlete still'));
+  });
+
+  it('warns when a still reports a degenerate size', () => {
+    readReplay.mockReturnValue(null);
+    renderHero({ referenceStillUrls: { setup: '/degenerate.jpg', dip: null, release: null, followThrough: null } });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no usable size'));
+  });
+
+  it('prefers the upright still over a pre-rotation landscape video track', () => {
+    readReplay.mockReturnValue(replay);
+    video.player.videoTrack = { size: { width: 1920, height: 1080 } };
+    renderHero();
+    act(() => video.emit('timeUpdate', { currentTime: 1.5 }));
+    layOut('replay-frame', 300, 400);
+    // Portrait 9:16 in a 300x400 box paints 225x400 from x=37.5; the athlete's
+    // right elbow (0.5, 0.45) lands at y=180, so the 14pt marker's top is 173.
+    // A landscape aspect would put it at ~184.6.
+    expect((screen.getByTestId('focus-you') as HTMLElement).style.top).toBe('173px');
+  });
+});
+
 describe('ReplayHero - ghost', () => {
+  it('draws the ghost over the frozen video frame', () => {
+    readReplay.mockReturnValue(replay);
+    renderHero();
+    act(() => video.emit('timeUpdate', { currentTime: 1.5 }));
+    layOut('replay-frame', 300, 400);
+    expect(screen.getAllByTestId('ghost-bone')).toHaveLength(POSE_CONNECTIONS.length);
+    expect(screen.getByTestId('focus-you')).toBeTruthy();
+  });
+
   it('draws the ghost over the frozen frame', () => {
     readReplay.mockReturnValue(null);
     renderHero();
