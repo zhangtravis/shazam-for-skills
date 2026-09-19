@@ -30,3 +30,4 @@ export * from './dtw';
 export * from './analyzeReferenceClip';
 export * from './analyzeAttempt';
 export * from './quantize';
+export * from './ghost';

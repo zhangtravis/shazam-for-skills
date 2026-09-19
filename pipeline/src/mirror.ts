@@ -10,7 +10,7 @@ import type { FrameLandmarks, Landmark, WorldLandmark } from './types';
  * mouth, shoulder, elbow, wrist, pinky, index, thumb, hip, knee, ankle,
  * heel, foot_index - the standard, publicly documented ordering.
  */
-const MIRROR_PAIRS: [number, number][] = [
+export const MIRROR_PAIRS: [number, number][] = [
   [1, 4],
   [2, 5],
   [3, 6],
