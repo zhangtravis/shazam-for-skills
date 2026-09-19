@@ -1,0 +1,21 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, expect, it } from 'vitest';
+import { POSE_CONNECTIONS } from 'pipeline';
+import GhostSkeleton from './GhostSkeleton';
+
+afterEach(cleanup);
+const pts = Array.from({ length: 33 }, (_, i) => [0.3 + i / 100, 0.3 + i / 100] as [number, number]);
+
+it('draws one bar per pose connection plus the focus marker pair and arrow', () => {
+  render(<GhostSkeleton athlete={pts} ghost={pts.map(([x, y]) => [x + 0.05, y] as [number, number])} rect={{ x: 0, y: 0, width: 300, height: 400 }} focusJoint="elbow" side="right" severityColor="#B53D37" />);
+  expect(screen.getAllByTestId('ghost-bone')).toHaveLength(POSE_CONNECTIONS.length);
+  expect(screen.getByTestId('focus-you')).toBeTruthy();
+  expect(screen.getByTestId('focus-target')).toBeTruthy();
+  expect(screen.getByTestId('focus-arrow')).toBeTruthy();
+});
+
+it('draws no focus marker on a clean phase', () => {
+  render(<GhostSkeleton athlete={pts} ghost={pts} rect={{ x: 0, y: 0, width: 300, height: 400 }} focusJoint={null} side="right" severityColor="#B53D37" />);
+  expect(screen.queryByTestId('focus-you')).toBeNull();
+});
