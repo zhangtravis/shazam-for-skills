@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Animated, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { AttemptAnalysis, FrameLandmarks, Phase } from 'pipeline';
+import { stillSeekMs, type AttemptAnalysis, type FrameLandmarks, type Phase } from 'pipeline';
 import CaptureGuide from '../components/CaptureGuide';
 import SkillPicker, { skillLabel } from '../components/SkillPicker';
 import { createAttempt, getReferenceBand, getSkillContent, listSkills, submitOnDeviceExtraction } from '../lib/api';
@@ -22,6 +22,7 @@ import { analyzeExtraction, extractOnDevice, extractPhaseStills } from '../lib/o
 import { renderPhaseOverlays } from '../lib/overlayRender';
 import { resolvePass1Inputs, savePendingStills, type PendingPhase } from '../lib/pendingStills';
 import { uploadFile } from '../lib/upload';
+import { saveReplay } from '../lib/replayStore';
 import { colors, layout, radii, spacing, type } from '../theme';
 
 // Capture, preview and processing share one full-screen media surface.
@@ -412,6 +413,13 @@ export default function RecordScreen() {
       // fast enough that checkpointing it would only add complexity for no
       // real saving (unlike `frames`/`analysis` above).
       const localStills = await extractPhaseStills(videoUri, frames, analysis.phases);
+
+      // Index the local clip for the results replay. The same stillSeekMs as
+      // the stills, so the frozen frame is the exact instant the still shows.
+      saveReplay(attemptId, {
+        videoUri,
+        phaseSeekMs: Object.fromEntries(Object.entries(analysis.phases).map(([phase, frameIndex]) => [phase, stillSeekMs(frames, frameIndex)])),
+      });
 
       // `stillUploadUrls`' keys (server, from the just-created extraction's
       // key_frames) and `analysis.phases`/`localStills`' keys (local, from
