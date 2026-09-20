@@ -33,23 +33,17 @@ describe('nextFocus', () => {
       elbow: d(160, [100, 150], 'contact'), // 10 / 50 = 0.2 widths
     };
     const focus = nextFocus(diffs, { contact: feedback({ correction: 'Let the elbow give a little.' }) }, order);
-    expect(focus).toEqual({ kind: 'fix', phase: 'contact', metric: 'elbow', side: 'above', cue: 'Let the elbow give a little.' });
+    expect(focus).toEqual({ kind: 'fix', phase: 'contact', metric: 'elbow', side: 'above' });
   });
 
   it('on a clean rep, points at the first phase whose coach named what to work on next', () => {
     const diffs = { stance: d(1.2, [0.25, 2.45], 'ready'), elbow: d(120) };
     const fb = { finish: feedback({ severity: 'good', workOnNext: 'Finish higher.' }), contact: feedback({ severity: 'good', workOnNext: 'Stay long.' }) };
-    expect(nextFocus(diffs, fb, order)).toEqual({ kind: 'refine', phase: 'contact', metric: null, side: null, cue: 'Stay long.' });
+    expect(nextFocus(diffs, fb, order)).toEqual({ kind: 'refine', phase: 'contact', metric: null, side: null });
   });
 
-  it('still names the fix before the coaching lands, with no cue yet', () => {
-    expect(nextFocus({ elbow: d(90) }, undefined, order)).toMatchObject({ kind: 'fix', side: 'below', cue: null });
-  });
-
-  it('uses the coach cue from phase feedback', () => {
-    const diffs = { elbow: d(160, [100, 150], 'contact') };
-    const focus = nextFocus(diffs, { contact: feedback({ cue: 'Elbow up early', correction: 'Let the elbow give a little.' }) }, order);
-    expect(focus).toEqual({ kind: 'fix', phase: 'contact', metric: 'elbow', side: 'above', cue: 'Elbow up early' });
+  it('still names the fix before the coaching lands', () => {
+    expect(nextFocus({ elbow: d(90) }, undefined, order)).toMatchObject({ kind: 'fix', side: 'below' });
   });
 
   it('is null with no diffs, or a clean rep the coach named nothing on', () => {

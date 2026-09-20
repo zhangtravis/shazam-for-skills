@@ -98,9 +98,24 @@ video:**
   Good enough for a skeleton overlay at phone resolution; would need
   revisiting if the ghost ever needs curves, fills, or anti-aliasing SVG
   gives for free.
+- **The hip anchor makes a hip-flagged phase's focus markers collapse into
+  each other, by design, not by accident.** `GhostSkeleton` draws two dots
+  at the flagged joint - the athlete's own position and the reference
+  target - joined by an arrow, so the gap between them IS the feedback. But
+  `ghostPose` anchors the whole ghost at the athlete's own mid-hip
+  (Decision, above), so when the flagged joint is the hip itself, both dots
+  necessarily land within a couple of pixels of each other: there is no gap
+  to show. A real browser check (390px, real landmark data) caught the
+  visible symptom - two markers ~2px apart and a 3x3px arrow, reading as a
+  broken render rather than a clean rep on that joint - and the fix is in
+  `GhostSkeleton`, not `ghostPose`: markers closer than `MARKER_SIZE` (14px)
+  apart draw only the athlete's dot, no arrow, no target dot. This is a
+  standing limitation of anchoring at the flagged joint's own reference
+  point, not a bug that can be fixed away without a different anchor
+  strategy for hip flaws specifically.
 - **Pixel alignment on a real device is unverified as of this writing.**
   `npm test --workspace pipeline` (441), `npm test --workspace coach` (120),
-  and `npm test --workspace app` (324) all pass, and `npx tsc --noEmit -p
+  and `npm test --workspace app` (327) all pass, and `npx tsc --noEmit -p
   app/tsconfig.json` is clean, but no one has held a phone up to this yet.
   `ghostPose`'s anchor-and-scale math is proven against a real-clip fixture
   in `pipeline/test/ghost.test.ts` (mid-hip anchor, torso length within 5%),

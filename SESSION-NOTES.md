@@ -44,6 +44,17 @@ behavior differs from the design spec: a `null` ghost (missing landmarks, degene
 the athlete's frame with no ghost at all and a `console.warn`, not the reference-ring-pair
 fallback the spec described - that ring pair only survives inside the collapsed breakdown now.
 
+A browser check (Expo web at 390px + Playwright, real landmark data through a local mock API)
+rendered the results page end to end and found two real bugs, both fixed in a follow-up round:
+**D1** - the hero's phase-chip row was `nowrap` with overflow visible, so at 390px the fourth
+chip's right edge landed at 426px with no page scroll; "Finish" was clipped and untappable. It
+wraps now. **D2** - the ghost is anchored at mid-hip, so when the flagged joint IS the hip the two
+focus markers landed about 2px apart and the connecting arrow rendered 3x3px, reading as a
+rendering glitch rather than real feedback. Markers closer than `MARKER_SIZE` (14px) apart now
+draw only the athlete's dot - no arrow, no target dot; `GhostSkeleton.test.tsx` pins the threshold
+on both sides. This is a real consequence of the hip-anchor design, not a one-off bug, and ADR
+0020 now says so.
+
 ### What this means for you
 
 - **This branch is not on `main` and nothing has deployed.** The hosted `coach-worker` still
@@ -56,16 +67,17 @@ fallback the spec described - that ring pair only survives inside the collapsed 
   the app half.
 - **A real device check has not been run.** Tests are green everywhere I touched
   (`npm test --workspace pipeline` 441, `npm test --workspace coach` 120, `npm test --workspace app`
-  324, `npx tsc --noEmit -p app/tsconfig.json` clean) and `npm run check-state --workspace scripts`
+  327, `npx tsc --noEmit -p app/tsconfig.json` clean) and `npm run check-state --workspace scripts`
   passes, but `ghostPose`'s anchor/scale math has only been checked against a real-clip fixture in
   `pipeline/test/ghost.test.ts`, not a live camera frame. The spec's own bar - "the ghost's hips
   must sit on the athlete's hips" - is unverified. That, plus a left-hander check (mirrored ghost
-  on the athlete's hitting side) and the web smoke test (flipbook mode on a history attempt), are
-  `task-8-brief.md`'s steps 1-3 and are still open. Do those before merging or deploying.
-- If you're picking this up cold: `.superpowers/sdd/2026-09-19-results-feedback-redesign/task-{1..7}-report.md`
-  has what each task built, its TDD evidence and its self-review findings; `implementer-contract.md`
-  in the same folder has the constraints everything was built under (no new egress, no new native
-  module, `pipeline/` stays pure).
+  on the athlete's hitting side), are `task-8-brief.md`'s remaining open steps. Do those before
+  merging or deploying; the browser-check bugs above (D1/D2) are closed.
+- If you're picking this up cold: `.superpowers/sdd/2026-09-19-results-feedback-redesign/task-{1..10}-report.md`
+  has what each task built (task 9 is the browser-check fix round above; task 10 is the final
+  review's fix wave, including this doc update), its TDD evidence and its self-review findings;
+  `implementer-contract.md` in the same folder has the constraints everything was built under (no
+  new egress, no new native module, `pipeline/` stays pure).
 
 ## 2026-09-17 (late) — Travis (agent): the results page tells you what to do next, and stops pointing the wrong way
 

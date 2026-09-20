@@ -5,7 +5,9 @@ import { colors } from '../theme';
 
 const BONE_THICKNESS = 3;
 const ARROW_THICKNESS = 2;
-const MARKER_SIZE = 14;
+// Exported so tests can pin the coincidence threshold exactly, instead of
+// duplicating this number and risking drift.
+export const MARKER_SIZE = 14;
 
 /** Calculate Euclidean distance between two points. */
 function distance(a: Point2, b: Point2): number {

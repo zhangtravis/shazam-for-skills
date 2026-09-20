@@ -1,6 +1,5 @@
 import type { AttemptView, MetricDiff, PhaseFeedback } from './api';
 import { bandSide } from './bandTrack';
-import { phaseCue } from './phaseCue';
 
 /**
  * Everything the results screen derives across a skill's attempts, and the
@@ -26,19 +25,21 @@ export interface NextFocus {
   phase: string;
   metric: string | null;
   side: 'above' | 'below' | null;
-  /** See phaseCue. Null when the coach has not written it yet or there is
-   * nothing to cue. */
-  cue: string | null;
 }
 
 /**
  * The one thing to take into the next rep.
  *
  * - Any metric out of band: the one furthest past its edge (in band widths),
- *   with that phase's correction.
+ *   on that phase.
  * - Nothing out of band: the first phase, in the skill's order, whose coach
  *   named a workOnNext - the thing most likely to slip next.
  * - Null when there are no diffs yet, or a clean rep with nothing named.
+ *
+ * `feedback` is read only to find the refine phase (which one named a
+ * workOnNext); the cue text itself is a caller's job - `phaseCue()`, called
+ * directly by ReplayHero and PhaseBlock against the phase this function
+ * names.
  */
 export function nextFocus(
   diffs: Record<string, MetricDiff> | null,
@@ -52,11 +53,11 @@ export function nextFocus(
     .sort(([, a], [, b]) => missInBandWidths(b) - missInBandWidths(a))[0];
   if (worst) {
     const [metric, diff] = worst;
-    return { kind: 'fix', phase: diff.phase, metric, side: bandSide(diff), cue: phaseCue(feedback?.[diff.phase]) };
+    return { kind: 'fix', phase: diff.phase, metric, side: bandSide(diff) };
   }
   const refinePhase = phaseOrder.find((phase) => !!feedback?.[phase]?.workOnNext);
   if (!refinePhase) return null;
-  return { kind: 'refine', phase: refinePhase, metric: null, side: null, cue: phaseCue(feedback![refinePhase]) };
+  return { kind: 'refine', phase: refinePhase, metric: null, side: null };
 }
 
 export interface MetricPoint {
