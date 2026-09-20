@@ -7,6 +7,13 @@ const BONE_THICKNESS = 3;
 const ARROW_THICKNESS = 2;
 const MARKER_SIZE = 14;
 
+/** Calculate Euclidean distance between two points. */
+function distance(a: Point2, b: Point2): number {
+  const dx = a[0] - b[0];
+  const dy = a[1] - b[1];
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
 /**
  * The reference's pose drawn over the athlete: accent-coloured bones, and on
  * a flagged phase two dots at the focus joint (yours in the severity colour,
@@ -27,15 +34,20 @@ export default function GhostSkeleton({ athlete, ghost, rect, focusJoint, side, 
     }
   }
   const target = focus !== null ? screenGhost[focus] : null;
+  // When the athlete and target dots are very close (within MARKER_SIZE), they
+  // visually coincide; render only the athlete dot to avoid a misleading arrow.
+  const gapIsReal = you && target ? distance(you, target) >= MARKER_SIZE : false;
   return (
     <View style={[StyleSheet.absoluteFill, { pointerEvents: 'none' }]}>
       {POSE_CONNECTIONS.map(([a, b]) => (
         <View key={`${a}-${b}`} testID="ghost-bone" style={[styles.bone, segmentStyle(screenGhost[a], screenGhost[b], BONE_THICKNESS)]} />
       ))}
-      {you && target && (
+      {you && (
+        <View testID="focus-you" style={[styles.marker, { left: you[0] - MARKER_SIZE / 2, top: you[1] - MARKER_SIZE / 2, backgroundColor: severityColor }]} />
+      )}
+      {gapIsReal && target && (
         <>
-          <View testID="focus-arrow" style={[styles.arrow, segmentStyle(you, target, ARROW_THICKNESS)]} />
-          <View testID="focus-you" style={[styles.marker, { left: you[0] - MARKER_SIZE / 2, top: you[1] - MARKER_SIZE / 2, backgroundColor: severityColor }]} />
+          <View testID="focus-arrow" style={[styles.arrow, segmentStyle(you!, target, ARROW_THICKNESS)]} />
           <View testID="focus-target" style={[styles.marker, styles.target, { left: target[0] - MARKER_SIZE / 2, top: target[1] - MARKER_SIZE / 2 }]} />
         </>
       )}

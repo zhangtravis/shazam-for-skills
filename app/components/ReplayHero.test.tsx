@@ -132,6 +132,18 @@ describe('ReplayHero - picking video or flipbook', () => {
 });
 
 describe('ReplayHero - chips', () => {
+  it('chips row allows wrapping so all are reachable at phone width', () => {
+    readReplay.mockReturnValue(null);
+    renderHero();
+    // Find the chips container (parent of all phase-chip elements)
+    const chips = screen.getAllByTestId('phase-chip');
+    expect(chips.length).toBe(4); // Four phases
+    const chipsContainer = chips[0].parentElement;
+    const style = window.getComputedStyle(chipsContainer!);
+    expect(style.flexWrap).toBe('wrap');
+    expect(style.flexDirection).toBe('row');
+  });
+
   it('shows one chip per phase, with the focus phase selected, and selects another on press', () => {
     readReplay.mockReturnValue(null);
     renderHero();

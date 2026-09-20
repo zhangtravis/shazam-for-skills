@@ -29,3 +29,22 @@ it('warns and skips focus marker when athlete landmark is missing', () => {
   expect(screen.queryByTestId('focus-you')).toBeNull();
   warnSpy.mockRestore();
 });
+
+it('renders only the athlete dot when markers are coincident', () => {
+  const hipPts = [...pts];
+  // Elbow at index 13; place both athlete and ghost at nearly the same location
+  hipPts[13] = [0.5, 0.5];
+  const ghostPts = [...pts];
+  ghostPts[13] = [0.5, 0.50001]; // < MARKER_SIZE distance
+  render(<GhostSkeleton athlete={hipPts} ghost={ghostPts} rect={{ x: 0, y: 0, width: 300, height: 400 }} focusJoint="elbow" side="right" severityColor="#B53D37" />);
+  expect(screen.getByTestId('focus-you')).toBeTruthy();
+  expect(screen.queryByTestId('focus-target')).toBeNull();
+  expect(screen.queryByTestId('focus-arrow')).toBeNull();
+});
+
+it('renders all three markers when the gap is real', () => {
+  render(<GhostSkeleton athlete={pts} ghost={pts.map(([x, y]) => [x + 0.1, y] as [number, number])} rect={{ x: 0, y: 0, width: 300, height: 400 }} focusJoint="elbow" side="right" severityColor="#B53D37" />);
+  expect(screen.getByTestId('focus-you')).toBeTruthy();
+  expect(screen.getByTestId('focus-target')).toBeTruthy();
+  expect(screen.getByTestId('focus-arrow')).toBeTruthy();
+});

@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView, type VideoPlayer, type VideoTrack } from 'expo-video';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ghostPose, type Point2 } from 'pipeline';
 import type { PhaseFeedback, ReferenceFrames, Severity, StillUrls } from '../lib/api';
 import { containRect } from '../lib/ghostLayout';
@@ -300,7 +300,7 @@ function PhaseChips({ phases, selected, feedback, onSelect }: {
   phases: string[]; selected: string; feedback: Partial<Record<string, PhaseFeedback>> | undefined; onSelect: (phase: string) => void;
 }) {
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+    <View style={[styles.chips, styles.chipsRow]}>
       {phases.map((phase) => {
         const severity = feedback?.[phase]?.severity;
         // No feedback yet: the chip is pending, not "on reference".
@@ -317,7 +317,7 @@ function PhaseChips({ phases, selected, feedback, onSelect }: {
           </Pressable>
         );
       })}
-    </ScrollView>
+    </View>
   );
 }
 
@@ -336,6 +336,7 @@ const styles = StyleSheet.create({
   },
   replayText: { ...type.label, color: colors.onInk },
   chips: { gap: spacing.sm },
+  chipsRow: { flexDirection: 'row', flexWrap: 'wrap' },
   chip: {
     minHeight: layout.minTouchTarget, paddingHorizontal: spacing.lg, borderRadius: radii.chip, justifyContent: 'center',
     borderWidth: 2, borderColor: 'transparent',
