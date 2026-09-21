@@ -134,3 +134,94 @@ EAS build, and views also work on `expo start --web`.
 2. **Ghost skeleton (C)**, not side-by-side reference video. B stays out of scope.
 3. **Metric rows move inside the breakdown's per-phase "Why?"** and stay visible there, not only in
    devtools.
+
+## Second pass: fewer words (2026-09-20)
+
+Travis read the shipped redesign and asked for two more cuts, in his own words:
+
+1. "actually i want the feedback / written part used with less words. I want the words to be
+   useful but definitely less words."
+2. About the metric rows: "no angle numbers, i dont think users will find this information
+   useful."
+
+Three commits answered this: `c7be392` (coach, word budgets + no-numbers rule), `19fa67b` (app,
+`MetricRow` drops every number, `PhaseBlock` reshapes around a clean vs. a flawed phase), `22ca0ec`
+(app, drill `how` behind a per-card toggle). This section records what changed; it does not
+replace the design above, which is still what shipped first.
+
+### The caps (`coach/src/budgets.ts`, `FIELD_BUDGETS`)
+
+Every prose field the model (or the deterministic fallback) writes now has a word cap, enforced in
+code rather than asked for in the prompt alone — the same reasoning the original design already
+used for the 8-word `cue`, generalized to the rest of the output:
+
+| Field | Cap (words) |
+|---|---|
+| `headline` | 6 |
+| `observation` | 14 |
+| `whyItMatters` | 16 |
+| `correction` | 14 |
+| `keepDoing` | 12 |
+| `workOnNext` | 12 |
+| `cue` | 8 (unchanged, own stricter one-line rule) |
+| `overallFeedback` | 20 |
+| `drillRationale` | 12 |
+| `progressNote` | 12 |
+
+An over-budget field trims to its first sentence; if even that sentence is still over budget, the
+field goes `null` and a `console.warn` names the phase, field, word count and the text that was
+dropped. Nothing throws or rejects the response — degrading one field to fallback-derived text
+beats losing the whole reply. `headline`, `observation` and `overallFeedback` are non-nullable in
+the return types, so for those three the last resort is keeping the first sentence anyway rather
+than going null (`requiredProse`), because the renderer requires a value for them.
+
+### No numbers in prose
+
+A companion rule (`withoutMeasuredValues`) strips any digit from every capped field the same way:
+trim to the first sentence if that's clean, else drop to `null` (or, for the three required
+fields, keep the first sentence anyway). This exists because the app half of this pass (below)
+removed every number from the metric rows, so a number surviving in prose would be the only digit
+left on the page with nothing to anchor it — worse than no number at all. `fallbackCoaching`'s
+templates no longer splice a formatted measured value into a sentence; they name the side in words
+using the metric's own authored `directions` labels instead. `whyItMatters` is the one exception:
+it stays quoted verbatim from the skill's authored copy and is not word-capped or number-stripped,
+because there is no model step to compress it and trimming authored mechanism copy to fit a
+budget would be paraphrasing by truncation.
+
+### The app: no numerals, and a clean phase is two lines
+
+`MetricRow` no longer prints a numeric value or a "Reference lo–hi" line for any unit (`deg`
+already hid both; `s` and `ratio` now match it). No unit ever shows a number on the athlete's page
+— only the label, the side verdict in words, the band track, and the direction labels at its ends.
+
+`PhaseBlock` now has two shapes instead of one:
+
+- **A clean phase (`severity: 'good'`)** renders exactly two lines behind the stills — the
+  headline and the cue — with no caption, no coaching beats, no metric rows, and no "Why?" toggle
+  at all. A phase with nothing wrong has nothing behind it worth a tap.
+- **A flawed phase** shows the headline and the cue up front too (moved back out from behind
+  "Why?", where the first fix round had put them), with the still pair and caption. The three
+  coaching beats (WHAT HAPPENED / WHY IT MATTERS / WHAT TO FEEL) and the metric rows stay behind
+  the "Why?" tap.
+
+`DrillCard` now shows the drill's name and why by default, with the step-by-step `how` behind a
+per-card "How" / "Hide" toggle (same disclosure pattern as `PhaseBlock`'s "Why?").
+
+### Measured, not estimated
+
+The redesign's own first-screen budget was always measured (19 words at the first pass, per ADR
+0020). The **old, pre-redesign page's "about 400 words"** figure that motivated this whole effort
+was never measured — it was an estimate derived from the earlier per-field prompt guidance
+("1–2 sentences" × up to 8 fields × 4 phases), not a count taken from a rendered screen.
+
+This second pass **was** measured in a real browser at 390px (Expo web against a local mock API
+serving real fixture landmarks), after all three commits:
+
+- **28 words** on the first screen (the app's own budget test asserts ≤ 20 for the first-screen
+  region excluding phase chips; the 28-word figure includes surrounding card chrome the test
+  region excludes).
+- **172 words** with the breakdown open.
+- **227 words** with every phase's "Why?" and every drill's "How" expanded.
+
+The only digits left anywhere on the athlete's page after this pass are the attempt timestamp and
+the phase strip's "3 of 4 phases on reference" — neither is a measured value from a metric.

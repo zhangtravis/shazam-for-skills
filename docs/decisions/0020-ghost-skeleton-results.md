@@ -32,8 +32,56 @@ athlete's own body - scaled and anchored to their torso, mirrored when the
 reference is the opposite side. One cue of eight words or fewer
 (`PhaseFeedback.cue`, enforced in code since `claude-sonnet-5` rejects a
 non-default `temperature`) sits under the freeze. The full phase-by-phase
-breakdown - beats, metric numbers, "Coach's take", "Since last session" -
-moves behind a single "See full breakdown" tap.
+breakdown - beats, "Coach's take", "Since last session" - moves behind a
+single "See full breakdown" tap.
+
+**Second pass, 2026-09-20 (word count and numerals):** Travis read the
+shipped page and asked for two more cuts - "less words... useful but
+definitely less" on every prose field, and "no angle numbers, i dont think
+users will find this information useful" on the metric rows. Full detail
+and the caps table are in
+`docs/superpowers/specs/2026-09-19-results-feedback-redesign-design.md`
+§ "Second pass: fewer words"; the two lines below are what changed in what
+the athlete actually reads and sees.
+
+- **What the athlete reads is now word-capped everywhere, not just the
+  cue.** Every prose field (`headline`, `observation`, `whyItMatters`,
+  `correction`, `keepDoing`, `workOnNext`, `overallFeedback`,
+  `drillRationale`, `progressNote`) has its own word cap
+  (`coach/src/budgets.ts`, `FIELD_BUDGETS`), trimmed to its first sentence
+  over budget and dropped to `null` if even that overruns - the same
+  never-reject, always-degrade approach the original `cue` budget used, now
+  applied to the whole output. A `PhaseBlock` also changed shape: a clean
+  phase (`severity: 'good'`) now shows only its headline and cue, nothing
+  else, not even a "Why?" toggle; a flawed phase shows headline and cue up
+  front too, with the three beats and the metric rows still behind "Why?".
+  Measured in a real browser at 390px: **28 words** on the first screen,
+  **172** with the breakdown open, **227** with every "Why?" and drill
+  "How" expanded.
+- **No numerals anywhere on the athlete's page.** `MetricRow` no longer
+  prints a numeric value or a "Reference lo-hi" line for any unit - the
+  band track and the side-verdict words (plus the direction labels at the
+  band's ends) now carry the *entire* comparison for every metric, where
+  before only `deg` units hid their numbers and `s`/`ratio` still showed
+  them. Prose is backstopped the same way: any field that cites a digit is
+  trimmed to a number-free first sentence or dropped, and
+  `fallbackCoaching`'s templates no longer splice a formatted measured
+  value into a sentence - they name the side in words from the metric's own
+  `directions` labels. **Devtools keeps its own independent numeric table**
+  (`app/lib/metricInfo.ts`'s `roundForUnit`/`UNIT_SUFFIX` were deleted as
+  dead code from the athlete-facing components, but devtools never
+  depended on them) - this is an athlete-facing decision only, not a claim
+  that the numbers are gone from the system. The only digits left anywhere
+  on the athlete's page are the attempt timestamp and the phase strip's "3
+  of 4 phases on reference".
+
+The consequence worth flagging: a metric that is out of band but whose
+direction label is generic (no authored `directions` copy for that side)
+now leans entirely on the band track's visual position to communicate
+"how far off" - there is no longer a number anywhere, even in the
+breakdown, to fall back on if the track reads ambiguously at a glance.
+Nothing measured this risk directly; it is a plausible cost of the
+decision, not a proven one.
 
 **Why the ghost over the athlete's own clip, not side-by-side reference
 video:**
@@ -71,7 +119,10 @@ video:**
   not `react-native-svg`, so it also renders under `expo start --web`.
 - First-screen text is measured, not guessed, at 19 words (cue 8 + trend 7 +
   button 4), confirmed by a DOM-walking word-count test in
-  `app/components/results.test.tsx` rather than hand arithmetic.
+  `app/components/results.test.tsx` rather than hand arithmetic. (This was
+  the first pass's number; the second pass above cut the rest of the page's
+  prose further and measured the whole card, including chrome the test
+  region excludes, at 28 words.)
 
 **Bad, and worth being honest about**
 

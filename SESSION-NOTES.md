@@ -7,6 +7,86 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-20 — Travis (agent): second pass on the results feedback — far fewer words, no numerals — NOT merged, NOT deployed
+
+Same branch and worktree as yesterday's entry below (`worktree-results-feedback-redesign`,
+`.claude/worktrees/results-feedback-redesign`). This is a separate session's work on top of
+2026-09-19's ghost-skeleton redesign, not part of it - Travis read the shipped page and asked for
+two more cuts, in his own words: "actually i want the feedback / written part used with less
+words. I want the words to be useful but definitely less words," and about the metric rows, "no
+angle numbers, i dont think users will find this information useful." To make room under
+SESSION-NOTES.md's 15-entry cap, the oldest entry (2026-09-15, Richard, "closed the remaining
+Supabase bill leaks; coaching timeout fixed") rotated into `docs/session-notes-archive.md`.
+
+### What changed
+
+Three commits, coach half then app half: `c7be392`, `19fa67b`, `22ca0ec`.
+
+Every prose field the coach writes (headline, observation, whyItMatters, correction, keepDoing,
+workOnNext, overallFeedback, drillRationale, progressNote - cue already had this) now has its own
+word cap enforced in code, not just asked for in the prompt (`coach/src/budgets.ts`,
+`FIELD_BUDGETS`: headline 6, observation 14, whyItMatters 16, correction 14, keepDoing/workOnNext
+12, overallFeedback 20, drillRationale/progressNote 12). Over budget trims to the first sentence,
+then to null if even that's too long - never rejected, same reasoning the cue budget already used.
+A companion rule strips any digit from prose the same way, because the app half of this session
+removed every number from the metric rows, so a number surviving in a sentence would be the only
+one left on the page with nothing to anchor it. `fallbackCoaching`'s templates no longer splice a
+formatted measured value into a sentence; they name the side in words from the metric's own
+authored `directions` labels instead.
+
+On the app side, `MetricRow` no longer prints a numeric value or a "Reference lo-hi" line for any
+unit - `deg` already hid both, `s` and `ratio` now match it. No unit shows a number anywhere on the
+athlete's page any more; the band track and the side-verdict words carry the whole comparison.
+`PhaseBlock` now has two shapes: a clean phase (severity `good`) renders only its headline and cue
+and nothing else - no caption, no beats, no metric rows, no "Why?" toggle at all, because a phase
+with nothing wrong has nothing behind it worth a tap. A flawed phase shows headline and cue up
+front too (moved back out from behind "Why?", where the first fix round had put them), with the
+three coaching beats and the metric rows staying behind the tap. `DrillCard` now shows the drill's
+name and why by default, with the step-by-step `how` behind a per-card "How"/"Hide" toggle, same
+pattern as "Why?".
+
+### Measured, not estimated
+
+The "about 400 words" figure that first motivated this whole redesign was always an ESTIMATE,
+derived from the old per-field prompt guidance ("1-2 sentences" x up to 8 fields x 4 phases) - the
+old page was never actually measured. This session's result was measured, in a real browser at
+390px (Expo web against a local mock API serving real fixture landmarks): **28 words** on the
+first screen (the app's own budget test asserts <= 20 for the first-screen region excluding phase
+chips - the 28-word figure includes surrounding card chrome that test region excludes), **172
+words** with the breakdown open, **227 words** with every phase's "Why?" and every drill's "How"
+expanded. The only digits left anywhere on the athlete's page now are the attempt timestamp and
+the phase strip's "3 of 4 phases on reference."
+
+### Docs
+
+`docs/superpowers/specs/2026-09-19-results-feedback-redesign-design.md` gained a "Second pass:
+fewer words (2026-09-20)" section (appended, original design untouched) with the caps table, the
+no-numbers rule, the clean-phase shape, the drill toggle, and the measured counts.
+`docs/decisions/0020-ghost-skeleton-results.md` gained a matching update describing what the
+athlete now reads and sees, plus the no-numerals consequence: the band track and direction words
+now carry the entire comparison for every unit, and devtools keeps its own independent numeric
+table, unaffected.
+
+### What this means for you
+
+- **Still not merged, still not deployed, still no real-device check** - same as yesterday's
+  entry. Nothing about this session changed that.
+- **The hosted `coach-worker` still writes no `cue` and no capped, number-free prose until this
+  deploys.** Every row today, old or new, falls back in the app to the first sentence of
+  `correction ?? workOnNext` - the page still reads sensibly against today's production data, it
+  just doesn't get the coach's own short, number-free line yet. This was already true before this
+  session (the `cue` field itself was never deployed); it's still true now that the rest of the
+  fields are capped too.
+- **Verified, run on this tree just now:** `npm test --workspace pipeline` -> **441 passing**,
+  `npm test --workspace coach` -> **146 passing**, `npm test --workspace app` -> **332 passing**
+  (43 files - up from the 327/42 the app commit's own message reported; nothing in the working
+  tree differs from that commit, so take the 332 as the current count, not a contradiction to chase
+  down), `npx tsc --noEmit -p app/tsconfig.json` -> clean, `npm run check-state --workspace scripts`
+  -> ok.
+- **Docs only, this pass** - no source or test changes came out of this particular session; the
+  three commits above already carried their own tests (see each commit's message for its own
+  verified counts at the time).
+
 ## 2026-09-19 — Travis (agent): the results page leads with a replay and a ghost skeleton — NOT merged, NOT deployed
 
 Built task-by-task (8 tasks, `.superpowers/sdd/2026-09-19-results-feedback-redesign/`) on branch
@@ -858,48 +938,3 @@ mislocates; two-handed backhands are rejected; basketball clips that were record
 4 new fixtures, `basketballShot.test.ts`, `golfOrganic.test.ts`), skill-registry 42, api 59, app
 200, workers 21, coach 68, reference-bands 18. Every expected frame in those tests was read off
 the rendered video, not a signal trace.
-
-## 2026-09-15 — Richard (agent): closed the remaining Supabase bill leaks; coaching timeout fixed
-
-**What changed:** Follow-up to yesterday's egress entry, below. Measured production first
-(read-only SQL), then fixed:
-
-- **Dead storage deleted (655 MB → 93 MB).** 289 PNG stills (384 MB) that `renderedFramePath`
-  can no longer reach since the `.jpg` switch, 4 stills whose extraction row was gone, and 23
-  attempt videos (178 MB) nothing reads - mostly devtools/review live runs. Reference clips and
-  live `.jpg` stills untouched. Deleted through the Storage API, not by deleting rows.
-- **`cron.job_run_details` never shrank.** The 10s coach wake-up logs 8,640 rows a day (6 MB in
-  four days, ~550 MB a year against a 500 MB free database). Migration `20260915120000` schedules
-  an hourly purge that keeps one day.
-- **Attempt views stop signing videos.** Every `GET /v1/attempts/:id` poll signed the attempt's
-  video (never uploaded since ADR 0015, so always a failing Storage call) and the reference video
-  (the app never plays it). `videoUrl` is gone from `AttemptView` in `api/` and `app/`;
-  `/v1/reference-clips` still signs its video.
-- **One poll loop per attempt.** `session.tsx` and the root `CalloutRenderer` each polled the same
-  attempt every 2s; `useAttemptPolling` now shares one loop between watchers.
-- **Local `coach-worker` backs off while idle** (2s doubling to 16s): 306,589 empty queue reads
-  in `pg_stat_statements`.
-- **Hosted coaching was falling back to canned text.** Not a code regression: the same call
-  measured 12.8-14.9s today through the production code path, but 44.7-44.8s in yesterday's slow
-  window, against a 45s cap. `COACH_TIMEOUT_MS` is now 70s (`workers/src/evaluateJob.ts`), still
-  inside the 90s job deadline.
-- **Cleanup:** `getStorageObjectVersions` throws like every other store method (the
-  pre-migration fallback is gone); media helpers only exported where used; `drillRationale`
-  added to stale fixtures; `verifyRotationHandling.ts` typechecks and no longer leaks its temp
-  dir on failure; root `.expo/` untracked and `.gradle/` ignored.
-
-**What this means for you:** Deployed - reload the app, no EAS build. `AttemptView` no longer has
-`videoUrl`/`reference.videoUrl`; nothing in the app read them. Rebased onto your `4028d3c`
-(reference presentation): `loadReferenceMedia` keeps your `referencePresentation` mapping without
-the video signing. Devtools live runs still upload their clip to `video-clips`, so that bucket
-grows again with heavy devtools use. Still open: stills render at full video resolution at JPEG
-q=0.9 (`OverlayRenderer.swift`); capping them needs an EAS build.
-
-**Verified:** pipeline 326, app 200 (+6 shared-polling tests), api 59, workers 21 (+1 backoff
-test), supabase-client 49, skill-registry 42, scripts 115; `tsc` clean in every package;
-`check-state` ok. Purge migration's SQL run in PGlite first; its first production run (07:17 UTC)
-succeeded with `DELETE 27504`, leaving 8,624 rows, oldest exactly one day old.
-Deployed from a clean worktree of `7e17d79` after the Deno runtime check;
-`hostedAcceptance.ts` → **16/16**, including `coaching came from the real provider: source
-claude`. Production storage after deletion: `rendered-frames` 141 objects / 30 MB, `video-clips`
-24 / 63 MB, zero PNGs.

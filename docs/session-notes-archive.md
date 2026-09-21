@@ -6,6 +6,51 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-15 — Richard (agent): closed the remaining Supabase bill leaks; coaching timeout fixed
+
+**What changed:** Follow-up to yesterday's egress entry, below. Measured production first
+(read-only SQL), then fixed:
+
+- **Dead storage deleted (655 MB → 93 MB).** 289 PNG stills (384 MB) that `renderedFramePath`
+  can no longer reach since the `.jpg` switch, 4 stills whose extraction row was gone, and 23
+  attempt videos (178 MB) nothing reads - mostly devtools/review live runs. Reference clips and
+  live `.jpg` stills untouched. Deleted through the Storage API, not by deleting rows.
+- **`cron.job_run_details` never shrank.** The 10s coach wake-up logs 8,640 rows a day (6 MB in
+  four days, ~550 MB a year against a 500 MB free database). Migration `20260915120000` schedules
+  an hourly purge that keeps one day.
+- **Attempt views stop signing videos.** Every `GET /v1/attempts/:id` poll signed the attempt's
+  video (never uploaded since ADR 0015, so always a failing Storage call) and the reference video
+  (the app never plays it). `videoUrl` is gone from `AttemptView` in `api/` and `app/`;
+  `/v1/reference-clips` still signs its video.
+- **One poll loop per attempt.** `session.tsx` and the root `CalloutRenderer` each polled the same
+  attempt every 2s; `useAttemptPolling` now shares one loop between watchers.
+- **Local `coach-worker` backs off while idle** (2s doubling to 16s): 306,589 empty queue reads
+  in `pg_stat_statements`.
+- **Hosted coaching was falling back to canned text.** Not a code regression: the same call
+  measured 12.8-14.9s today through the production code path, but 44.7-44.8s in yesterday's slow
+  window, against a 45s cap. `COACH_TIMEOUT_MS` is now 70s (`workers/src/evaluateJob.ts`), still
+  inside the 90s job deadline.
+- **Cleanup:** `getStorageObjectVersions` throws like every other store method (the
+  pre-migration fallback is gone); media helpers only exported where used; `drillRationale`
+  added to stale fixtures; `verifyRotationHandling.ts` typechecks and no longer leaks its temp
+  dir on failure; root `.expo/` untracked and `.gradle/` ignored.
+
+**What this means for you:** Deployed - reload the app, no EAS build. `AttemptView` no longer has
+`videoUrl`/`reference.videoUrl`; nothing in the app read them. Rebased onto your `4028d3c`
+(reference presentation): `loadReferenceMedia` keeps your `referencePresentation` mapping without
+the video signing. Devtools live runs still upload their clip to `video-clips`, so that bucket
+grows again with heavy devtools use. Still open: stills render at full video resolution at JPEG
+q=0.9 (`OverlayRenderer.swift`); capping them needs an EAS build.
+
+**Verified:** pipeline 326, app 200 (+6 shared-polling tests), api 59, workers 21 (+1 backoff
+test), supabase-client 49, skill-registry 42, scripts 115; `tsc` clean in every package;
+`check-state` ok. Purge migration's SQL run in PGlite first; its first production run (07:17 UTC)
+succeeded with `DELETE 27504`, leaving 8,624 rows, oldest exactly one day old.
+Deployed from a clean worktree of `7e17d79` after the Deno runtime check;
+`hostedAcceptance.ts` → **16/16**, including `coaching came from the real provider: source
+claude`. Production storage after deletion: `rendered-frames` 141 objects / 30 MB, `video-clips`
+24 / 63 MB, zero PNGs.
+
 ## 2026-09-14 — Travis (agent): tennis reference phases and circle (#52)
 
 **What changed:** Reproduced from latest tennis attempt (Sep 14, 8:39 AM) and
