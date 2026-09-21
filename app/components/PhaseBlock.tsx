@@ -14,11 +14,17 @@ import MetricRow from './MetricRow';
 import SeverityChip from './SeverityChip';
 
 /**
- * One phase of an attempt comparison: title + verdict chip, the YOU/COACH
- * still pair, the callout caption naming what the ring is around, and the
- * one-line cue - that's the trimmed view the breakdown shows by default
- * (Fix round 1, Task 7 review). The headline, the three coaching beats and
- * the raw metric rows are all behind "Why?".
+ * One phase of an attempt comparison. Two shapes (word-cut round 2):
+ *
+ * A CLEAN phase (severity 'good') is two lines and nothing else: title +
+ * verdict chip, the YOU/COACH still pair, the coach's headline, and the
+ * one-line cue. No caption, no beats, no metric rows, no "Why?" - a phase
+ * with nothing wrong has nothing behind it worth a tap.
+ *
+ * A FLAWED phase shows the same still pair, the callout caption naming what
+ * the ring is around, the headline and the cue, all without a tap. The three
+ * coaching beats (WHAT HAPPENED / WHY IT MATTERS / WHAT TO FEEL) and the raw
+ * metric rows stay behind "Why?".
  *
  * Moved out of `AttemptComparisonCard` (which had grown to ~250 lines of
  * card chrome, phase iteration, stills and aspect math) so that card can
@@ -81,11 +87,17 @@ export default function PhaseBlock({
   // which belongs behind a tap once "See full breakdown" is already open.
   const [whyOpen, setWhyOpen] = useState(false);
   const cue = phaseCue(feedback);
+  // A phase with nothing wrong (severity 'good') has nothing behind it worth
+  // a tap (word-cut round 2, Travis's own shape): title + chip, stills,
+  // headline, cue - full stop. No observation, no keepDoing/workOnNext, no
+  // metric rows, and therefore no "Why?" button at all.
+  const isClean = feedback?.severity === 'good';
   // The metric rows only need `diffs` (raw numbers), not `feedback` (the
   // coach's words) - a phase can have one without the other, e.g. mid-poll,
   // when diffs have landed but this phase's coaching hasn't yet. Either one
-  // is something to open "Why?" for.
-  const hasWhyContent = !!feedback || !!diffs;
+  // is something to open "Why?" for - unless the phase is clean, which never
+  // gets a "Why?" regardless of what's in diffs or feedback.
+  const hasWhyContent = !isClean && (!!feedback || !!diffs);
   return (
     <View style={[styles.phaseBlock, wide && styles.phaseBlockWide]}>
       <View style={styles.phaseHeader}>
@@ -94,6 +106,12 @@ export default function PhaseBlock({
       </View>
       <PhaseStills youUri={youUri} coachUri={coachUri} size={size} youLandmarks={youLandmarks} referenceLandmarks={referenceLandmarks} joint={feedback?.priorityJoint ?? null} referenceSide={referenceSide} wide={wide} />
       {caption && <Text style={styles.caption}>{caption}</Text>}
+      {/* The headline sits with the cue now, outside "Why?", for every phase
+          that has one - clean or flawed (word-cut round 2). It is the
+          verdict Travis wants visible without a tap, not a restatement to
+          hide behind one; the severity chip above is a colour, not a
+          sentence, so this is the only place the verdict is actually said. */}
+      {feedback?.headline && <Text style={styles.headline}>{feedback.headline}</Text>}
       {cue && <Text style={styles.cue}>{cue}</Text>}
       {hasWhyContent && (
         <Pressable
@@ -103,14 +121,13 @@ export default function PhaseBlock({
           <Text style={styles.whyButtonText}>{whyOpen ? 'Hide why' : 'Why?'}</Text>
         </Pressable>
       )}
-      {whyOpen && feedback && (
+      {/* A clean phase (isClean) never opens - hasWhyContent is already false
+          for it, so whyOpen can never become true, but the guard is repeated
+          here too since this block would otherwise read feedback fields
+          (whyItMatters, correction, keepDoing, workOnNext) that a clean
+          phase's shape doesn't put on screen at all any more. */}
+      {!isClean && whyOpen && feedback && (
         <View style={styles.coaching}>
-          {/* The headline lives here now too (Fix round 1, Task 7 review):
-              the breakdown's still pair + cue is the trimmed phase view the
-              spec calls for, so the headline - a second restatement of the
-              same verdict the severity chip already carries - waits behind
-              the tap with the rest of the coach's words. */}
-          {feedback.headline && <Text style={styles.headline}>{feedback.headline}</Text>}
           {/* `observation` is the discriminator for the widened shape: every
               row written from 2026-09-10 has it, and no row written before
               does. See PhaseFeedback.feedback in coach/src/types.ts. */}
@@ -121,39 +138,40 @@ export default function PhaseBlock({
               <Beat label="WHAT HAPPENED" text={feedback.observation} />
               <Beat label="WHY IT MATTERS" text={feedback.whyItMatters} />
               <Beat label="WHAT TO FEEL" text={feedback.correction} />
-              {/* The clean-phase pair. Mutually exclusive with the two beats
-                  above by construction (coach/src/index.ts nulls whichever
-                  pair does not apply), so a phase never shows four beats -
-                  and a phase with nothing wrong is no longer a phase with
-                  nothing to say. Absent on pre-2026-09-17 rows; Beat renders
-                  nothing for a null or an undefined alike. */}
+              {/* keepDoing/workOnNext are only ever populated on a clean
+                  phase (coach/src/types.ts), which never reaches this block -
+                  so these are dead in practice and kept only so a legacy row
+                  that somehow carries both shapes still renders safely rather
+                  than dropping data silently. */}
               <Beat label="KEEP DOING" text={feedback.keepDoing ?? null} />
               <Beat label="WORK ON NEXT" text={feedback.workOnNext ?? null} />
             </>
           )}
         </View>
       )}
-      {diffs ? (
-        whyOpen && (
-          <View style={styles.metrics}>
-            {diffs.map(({ name, diff }) => (
-              <MetricRow key={name} name={name} diff={diff} metrics={skillContent?.metrics ?? []} />
-            ))}
-          </View>
+      {!isClean && (
+        diffs ? (
+          whyOpen && (
+            <View style={styles.metrics}>
+              {diffs.map(({ name, diff }) => (
+                <MetricRow key={name} name={name} diff={diff} metrics={skillContent?.metrics ?? []} />
+              ))}
+            </View>
+          )
+        ) : !measured ? (
+          // A phase can be DETECTED (it has a frame index, so it gets stills and a
+          // block here) while the skill measures nothing in it - golf's `finish` is
+          // exactly that, since `finishHold` was deferred for want of ground truth to
+          // tune `dropMargin`. Such a phase never receives a diff, so "Comparing to
+          // reference…" below is not "not yet", it is "not ever". `measured` is
+          // `true` whenever content predates this field: treat every phase as
+          // measured, which is the pre-existing behaviour, rather than labelling them
+          // all unmeasured. See AttemptComparisonCard's `measuresPhase`. Pending and
+          // unmeasured are status, not coaching, so they stay outside `whyOpen`.
+          <Text style={styles.unmeasuredText}>Not measured for this skill yet</Text>
+        ) : (
+          !failed && <PendingRow label="Comparing to reference…" />
         )
-      ) : !measured ? (
-        // A phase can be DETECTED (it has a frame index, so it gets stills and a
-        // block here) while the skill measures nothing in it - golf's `finish` is
-        // exactly that, since `finishHold` was deferred for want of ground truth to
-        // tune `dropMargin`. Such a phase never receives a diff, so "Comparing to
-        // reference…" below is not "not yet", it is "not ever". `measured` is
-        // `true` whenever content predates this field: treat every phase as
-        // measured, which is the pre-existing behaviour, rather than labelling them
-        // all unmeasured. See AttemptComparisonCard's `measuresPhase`. Pending and
-        // unmeasured are status, not coaching, so they stay outside `whyOpen`.
-        <Text style={styles.unmeasuredText}>Not measured for this skill yet</Text>
-      ) : (
-        !failed && <PendingRow label="Comparing to reference…" />
       )}
     </View>
   );

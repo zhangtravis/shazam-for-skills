@@ -152,11 +152,35 @@ describe('measurements and processing', () => {
     expect(screen.getByText('← More bent arm')).toBeTruthy();
     expect(screen.queryByText('Focus here')).toBeNull();
   });
-  it('uses words as well as color for an out-of-range non-degree metric, and formats a single target', () => {
+  it('uses words, not a number, for an out-of-range non-degree metric, and still draws the track', () => {
     const headSway = { phase: 'impact', userValue: -0.04, referenceMean: -0.04, referenceRange: [-0.1, -0.1] as [number, number], deltaFromMean: 0, inBand: false };
     render(<MetricRow name="headSway" metrics={content.metrics} diff={headSway} />);
-    expect(screen.getByText('Reference -0.1')).toBeTruthy();
+    // No "Reference -0.1" and no bare value any more (word-cut round 2) -
+    // ratio units used to print both; now no unit ever prints a number here.
+    expect(screen.queryByText(/Reference/)).toBeNull();
     expect(screen.getByText('Above the range')).toBeTruthy();
+    expect(screen.getByTestId('band-track')).toBeTruthy();
+  });
+  it('renders no digits at all, for deg, s and ratio units, while still drawing the band track and both direction labels', () => {
+    // One metric per unit, each authoring `directions` - golf's own metrics
+    // don't (they fall back to "Above/Below the range", covered above), so
+    // this uses synthetic metrics the same way the body-terms test above does.
+    const degMetric = [{ name: 'elbowAngleAtContact', label: 'Elbow extension at contact', unit: 'deg' as const, directions: { above: { label: 'Straighter arm' }, below: { label: 'More bent arm' } } }];
+    const secondsMetric = [{ name: 'holdTime', label: 'Hold time', unit: 's' as const, directions: { above: { label: 'Held too long' }, below: { label: 'Released too early' } } }];
+    const ratioMetric = [{ name: 'stanceRatio', label: 'Stance width', unit: 'ratio' as const, directions: { above: { label: 'Wider stance' }, below: { label: 'Narrower stance' } } }];
+    const cases = [
+      { metrics: degMetric, name: 'elbowAngleAtContact', diff: { phase: 'contact', userValue: 152, referenceMean: 126, referenceRange: [101, 151] as [number, number], deltaFromMean: 26, inBand: false } },
+      { metrics: secondsMetric, name: 'holdTime', diff: { phase: 'finish', userValue: 1.4, referenceMean: 0.7, referenceRange: [0.5, 0.9] as [number, number], deltaFromMean: 0.7, inBand: false } },
+      { metrics: ratioMetric, name: 'stanceRatio', diff: { phase: 'address', userValue: 1.6, referenceMean: 1.1, referenceRange: [0.9, 1.3] as [number, number], deltaFromMean: 0.5, inBand: false } },
+    ];
+    for (const { metrics, name, diff } of cases) {
+      cleanup();
+      const { container } = render(<MetricRow name={name} metrics={metrics} diff={diff} />);
+      expect(container.textContent).not.toMatch(/\d/);
+      expect(screen.getByTestId('band-track')).toBeTruthy();
+      expect(screen.getByText(/^←/)).toBeTruthy();
+      expect(screen.getByText(/→$/)).toBeTruthy();
+    }
   });
   it.each(['pending', 'processing', 'analyzing', 'complete'] as const)('renders the real %s stage', (status) => {
     render(<ProcessingBar status={status} />);

@@ -30,12 +30,6 @@ export function metricInfoFor(metrics: MetricInfo[], name: string): MetricInfo {
   return info;
 }
 
-export const UNIT_SUFFIX: Record<MetricUnit, string> = { deg: '°', s: 's', ratio: '' };
-
-export function roundForUnit(value: number, unit: MetricUnit): number {
-  return unit === 'deg' ? Math.round(value) : Math.round(value * 100) / 100;
-}
-
 export interface PhaseDiffGroup {
   phase: string;
   diffs: Array<{ name: string; diff: MetricDiff }>;

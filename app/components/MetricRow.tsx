@@ -1,7 +1,7 @@
 import { StyleSheet, Text, View } from 'react-native';
 import type { MetricDiff } from '../lib/api';
 import { bandSide, bandTrack } from '../lib/bandTrack';
-import { metricInfoFor, UNIT_SUFFIX, roundForUnit, type MetricInfo } from '../lib/metricInfo';
+import { metricInfoFor, type MetricInfo } from '../lib/metricInfo';
 import { colors, radii, spacing, type } from '../theme';
 
 /**
@@ -10,8 +10,10 @@ import { colors, radii, spacing, type } from '../theme';
  *
  * The verdict names the SIDE ("Straighter arm") rather than "Focus here",
  * because a flag with no direction cannot be acted on - and the side is the
- * whole correction. The track shows the distance past the band's edge, so a
- * 1-degree miss reads as the near-miss it is.
+ * whole correction. No unit ever prints a number on this screen - an
+ * athlete does not reason in "108°" any more than in "0.7s" or a stance-
+ * width ratio. The track carries direction and distance instead, for every
+ * unit, so a near-miss still reads as the near-miss it is.
  */
 export default function MetricRow({ name, diff, metrics }: { name: string; diff: MetricDiff; metrics: MetricInfo[] }) {
   const info = metricInfoFor(metrics, name);
@@ -22,27 +24,11 @@ export default function MetricRow({ name, diff, metrics }: { name: string; diff:
     : 'In range';
   const track = bandTrack(diff);
 
-  // Degrees are a measurement an athlete never reasons in - "108°" means
-  // nothing without knowing what's anatomically normal for this joint at
-  // this phase. The track carries direction and distance instead of the
-  // number. Seconds and ratios stay numeric - "held it 0.7s" and a
-  // stance-width ratio are both intuitive on their own.
-  const numeric = info.unit !== 'deg';
-  const suffix = UNIT_SUFFIX[info.unit];
-  const [lo, hi] = diff.referenceRange;
-  const target = lo === hi ? `${roundForUnit(lo, info.unit)}${suffix}` : `${roundForUnit(lo, info.unit)}–${roundForUnit(hi, info.unit)}${suffix}`;
-
   return (
     <View style={styles.row} accessible accessibilityLabel={`${info.label}: ${statusText}`}>
       <View style={styles.header}>
-        <View style={styles.description}>
-          <Text style={styles.label}>{info.label}</Text>
-          {numeric && <Text style={styles.target}>Reference {target}</Text>}
-        </View>
-        <View style={styles.result}>
-          {numeric && <Text style={[styles.value, { color: tone }]}>{roundForUnit(diff.userValue, info.unit)}{suffix}</Text>}
-          <Text style={[numeric ? styles.status : styles.statusStandalone, { color: tone }]}>{statusText}</Text>
-        </View>
+        <Text style={styles.label}>{info.label}</Text>
+        <Text style={[styles.status, { color: tone }]}>{statusText}</Text>
       </View>
       {track && (
         <View style={styles.trackBlock}>
@@ -69,13 +55,8 @@ const TRACK_HEIGHT = 8;
 const styles = StyleSheet.create({
   row: { gap: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.line, paddingVertical: spacing.md },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm },
-  description: { flex: 1, gap: 2 },
-  label: { ...type.label, color: colors.chalk },
-  target: { ...type.data, fontSize: 12, color: colors.slate },
-  result: { alignItems: 'flex-end', flexShrink: 0, maxWidth: '50%' },
-  value: { ...type.data, fontSize: 20, lineHeight: 27, textAlign: 'right' },
-  status: { ...type.label, fontSize: 11, textAlign: 'right' },
-  statusStandalone: { ...type.label, fontSize: 14, textAlign: 'right' },
+  label: { ...type.label, color: colors.chalk, flex: 1 },
+  status: { ...type.label, fontSize: 14, textAlign: 'right', flexShrink: 0, maxWidth: '50%' },
   trackBlock: { gap: spacing.xs },
   track: { height: DOT_SIZE, justifyContent: 'center' },
   band: { position: 'absolute', height: TRACK_HEIGHT, borderRadius: radii.chip, backgroundColor: colors.improvedSoft, borderWidth: 1, borderColor: colors.improved },

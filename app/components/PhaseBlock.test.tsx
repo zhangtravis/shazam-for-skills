@@ -30,7 +30,7 @@ function renderPhase(feedback: PhaseFeedback | undefined, over: Partial<React.Co
 }
 
 describe('PhaseBlock', () => {
-  it('renders the verdict, then the headline and all three beats once "Why?" is pressed', () => {
+  it('shows the verdict, headline and cue up front, and reveals the three beats only on "Why?"', () => {
     renderPhase({ severity: 'major', headline: 'Hips thrusting toward the ball',
       observation: 'Your hips moved 0.19 torso-lengths.', whyItMatters: 'The spine has to stand up.',
       correction: 'Keep your rear pockets back.', priorityJoint: 'hip' });
@@ -39,10 +39,10 @@ describe('PhaseBlock', () => {
     // node under jsdom stays the untransformed label. See severityStyle.ts.
     expect(screen.getByText('Needs work')).toBeTruthy();
     expect(screen.getByText('Circled: your right hip')).toBeTruthy();
-    // The headline and the beats are collapsed by default (Fix round 1, Task
-    // 7 review: the still pair + cue is the trimmed breakdown view) - the
-    // one-line cue above is the phase's first read.
-    expect(screen.queryByText('Hips thrusting toward the ball')).toBeNull();
+    // The headline is visible up front now (word-cut round 2): it is the
+    // verdict, not a restatement to hide behind a tap.
+    expect(screen.getByText('Hips thrusting toward the ball')).toBeTruthy();
+    // The three beats stay behind "Why?".
     expect(screen.queryByText(/torso-lengths/)).toBeNull();
     // phaseCue derives its text from this same correction sentence when the
     // coach wrote no separate `cue`, so it's on screen once already, before
@@ -51,46 +51,44 @@ describe('PhaseBlock', () => {
     // cue" from "the cue plus the beat".
     expect(screen.getAllByText(/rear pockets/)).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
-    expect(screen.getByText('Hips thrusting toward the ball')).toBeTruthy();
+    // The headline does not duplicate once "Why?" opens - it was already on
+    // screen, and nothing re-renders it inside the coaching block.
+    expect(screen.getAllByText('Hips thrusting toward the ball')).toHaveLength(1);
     expect(screen.getByText(/torso-lengths/)).toBeTruthy();
     expect(screen.getByText(/stand up/)).toBeTruthy();
     expect(screen.getAllByText(/rear pockets/)).toHaveLength(2);
   });
 
-  it('renders a clean phase without empty mechanism or correction sections once "Why?" is pressed', () => {
-    renderPhase({ severity: 'good', headline: 'Consistent here',
-      observation: 'Everything landed inside the reference range.', whyItMatters: null,
-      correction: null, priorityJoint: null });
-    fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
-    expect(screen.getByText('On reference')).toBeTruthy();
-    expect(screen.queryByText('WHY IT MATTERS')).toBeNull();
-    expect(screen.queryByText('WHAT TO FEEL')).toBeNull();
+  it('renders a clean phase as headline + cue only, with no "Why?" button, no beats and no metric rows', () => {
+    renderPhase(
+      { severity: 'good', headline: 'Consistent here',
+        observation: 'Everything landed inside the reference range.', whyItMatters: null,
+        correction: null, keepDoing: 'Your base is the strongest part of this swing.',
+        workOnNext: 'Lead wrist is inside the range but at the loose end.', priorityJoint: null },
+    );
+    // Headline and cue are on screen without a tap.
+    expect(screen.getByText('Consistent here')).toBeTruthy();
+    // phaseCue falls back to workOnNext (no correction on a clean phase).
+    expect(screen.getByText(/loose end/)).toBeTruthy();
+    // Nothing else - no "Why?" button, no beats, no observation, no caption
+    // (there is no flagged joint on a clean phase), and no metric rows even
+    // though this fixture supplies diffs (renderPhase's own default).
+    expect(screen.queryByRole('button', { name: 'Why?' })).toBeNull();
     expect(screen.queryByText(/^Circled:/)).toBeNull();
-  });
-
-  it('renders the keep/next beats on a clean phase once "Why?" is pressed', () => {
-    renderPhase({ severity: 'good', headline: 'Consistent here',
-      observation: 'Everything landed inside the reference range.', whyItMatters: null, correction: null,
-      keepDoing: 'Your base is the strongest part of this swing.',
-      workOnNext: 'Lead wrist is inside the range but at the loose end.', priorityJoint: null });
-    // phaseCue falls back to workOnNext (no correction on a clean phase), so
-    // it's on screen once already, before "Why?" duplicates it as the "WORK
-    // ON NEXT" beat - see the flagged-phase test's comment on the same
-    // pattern, and why the exact count matters here.
-    expect(screen.getAllByText(/loose end/)).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
-    expect(screen.getByText('KEEP DOING')).toBeTruthy();
-    expect(screen.getByText(/strongest part/)).toBeTruthy();
-    expect(screen.getByText('WORK ON NEXT')).toBeTruthy();
-    expect(screen.getAllByText(/loose end/)).toHaveLength(2);
+    expect(screen.queryByText('Everything landed inside the reference range.')).toBeNull();
+    expect(screen.queryByText('KEEP DOING')).toBeNull();
+    expect(screen.queryByText(/strongest part/)).toBeNull();
+    expect(screen.queryByText('WORK ON NEXT')).toBeNull();
+    expect(screen.queryByTestId('band-track')).toBeNull();
   });
 
   it('renders no keep/next labels on a row written before those fields existed', () => {
-    // Absent, not null - an empty labelled section reads as a load failure.
+    // Absent, not null - and, on a clean phase, not rendered at all any more
+    // regardless, since a clean phase now shows headline + cue only.
     renderPhase({ severity: 'good', headline: 'Consistent here',
       observation: 'Everything landed inside the reference range.', whyItMatters: null,
       correction: null, priorityJoint: null });
-    fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
+    expect(screen.queryByRole('button', { name: 'Why?' })).toBeNull();
     expect(screen.queryByText('KEEP DOING')).toBeNull();
     expect(screen.queryByText('WORK ON NEXT')).toBeNull();
   });
