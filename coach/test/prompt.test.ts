@@ -37,6 +37,25 @@ describe('buildSystemPrompt', () => {
     const withoutDrills = buildSystemPrompt({ ...makeSkill(), drills: [] });
     expect(withoutDrills).not.toMatch(/drillRationale/);
   });
+
+  it('tells the model never to cite a measured value, range or unit in prose', () => {
+    const prompt = buildSystemPrompt(makeSkill());
+    expect(prompt).toMatch(/never cite a measured value/i);
+    expect(prompt).not.toMatch(/cite the measured value against the reference/i);
+  });
+
+  // Hardcoded, not derived from FIELD_BUDGETS: this is the tripwire that
+  // forces a cap change (coach/src/budgets.ts) to be reflected here too,
+  // even though the prompt string itself already picks the number up live
+  // via template interpolation.
+  it('states each field cap as a word count the model can read', () => {
+    const prompt = buildSystemPrompt(makeSkill());
+    expect(prompt).toContain('headline: at most 6 words');
+    expect(prompt).toContain('observation: one sentence, at most 14 words');
+    expect(prompt).toContain('correction: one sentence, at most 14 words');
+    expect(prompt).toContain('at most 20 words');
+    expect(prompt).toMatch(/cue: at most 8 words/);
+  });
 });
 
 describe('buildUserPayload', () => {

@@ -1,8 +1,27 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DiffResult } from 'pipeline';
+import { FIELD_BUDGETS } from '../src/budgets';
 import { groupDiffByPhase, metricInfoFor } from '../src/contract';
 import { fallbackCoaching } from '../src/fallback';
 import { makeDiff, makeSkill } from './fixtures';
+
+function wordCount(text: string): number {
+  return text.trim().split(/\s+/).filter(Boolean).length;
+}
+
+// makeDiff()'s fixture flags five metrics with real-length labels, which
+// legitimately overruns FIELD_BUDGETS.drillRationale on every call that
+// doesn't narrow the diff down first - see the two drillRationale tests
+// below. That is an EXPECTED warn on most tests in this file, not a bug to
+// silence individually each time; spy on it here so a real, unexpected warn
+// still shows up as a spy call a test can assert on, but doesn't spam stderr.
+let warnSpy: ReturnType<typeof vi.spyOn>;
+beforeEach(() => {
+  warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+afterEach(() => {
+  warnSpy.mockRestore();
+});
 
 describe('fallbackCoaching', () => {
   it('produces feedback for every phase with no priority joints', () => {
@@ -22,11 +41,11 @@ describe('fallbackCoaching', () => {
     }
   });
 
-  it('cites the worst out-of-band metric with measured values', () => {
+  it('names the worst out-of-band metric by name and side, never by value', () => {
     const result = fallbackCoaching(groupDiffByPhase(makeDiff(), makeSkill().phaseOrder), makeSkill());
     // release: elbow extension delta (-13) beats elbow flare delta (+10)
     expect(result.perPhaseFeedback.release!.observation).toContain('Elbow extension');
-    expect(result.perPhaseFeedback.release!.observation).toContain('158');
+    expect(result.perPhaseFeedback.release!.observation).not.toMatch(/\d/);
   });
 
   it('praises in-band phases instead of inventing flaws', () => {
@@ -45,8 +64,9 @@ describe('fallbackCoaching', () => {
     expect(dip.severity).toBe('good');
     expect(dip.keepDoing).toContain('Knee bend');
     expect(dip.workOnNext).toContain('Elbow flare from vertical');
-    // The authored mechanism copy carries the why, same as the flawed path.
-    expect(dip.workOnNext).toContain(metricInfoFor(makeSkill(), 'elbowFlare').whyItMatters);
+    // Short by design (see FIELD_BUDGETS.workOnNext) - no appended mechanism
+    // copy the way the flawed path's whyItMatters still carries one.
+    expect(dip.workOnNext).not.toMatch(/\d/);
   });
 
   it('states no number on a clean phase', () => {
@@ -110,11 +130,24 @@ describe('fallbackCoaching', () => {
     expect(result.progressNote).toBeNull();
   });
 
-  it('names the actual flagged metrics in the drill rationale', () => {
+  it('names the actual flagged metrics in the drill rationale when the list fits the cap', () => {
+    const diff = makeDiff();
+    // Only elbowFlare out of band; everything else pulled in band so the
+    // rationale's metric list stays short enough to survive FIELD_BUDGETS.drillRationale.
+    diff.elbowAngle = { ...diff.elbowAngle!, inBand: true, deltaFromMean: 0 };
+    diff.stanceWidthRatio = { ...diff.stanceWidthRatio!, inBand: true, deltaFromMean: 0 };
+    diff.releaseElbowExtension = { ...diff.releaseElbowExtension!, inBand: true, deltaFromMean: 0 };
+    diff.followThroughHold = { ...diff.followThroughHold!, inBand: true, deltaFromMean: 0, referenceRange: [0.1, 0.5] };
+    const result = fallbackCoaching(groupDiffByPhase(diff, makeSkill().phaseOrder), makeSkill());
+    expect(result.drillRationale).toContain('Elbow flare from vertical');
+  });
+
+  it('nulls the drill rationale, warned, when the flagged list runs past its cap', () => {
+    // makeDiff() flags elbowAngle, stanceWidthRatio, elbowFlare, releaseElbowExtension, followThroughHold -
+    // five labels is more than FIELD_BUDGETS.drillRationale (12 words) can name in one sentence.
     const result = fallbackCoaching(groupDiffByPhase(makeDiff(), makeSkill().phaseOrder), makeSkill());
-    // makeDiff() flags elbowAngle, stanceWidthRatio, elbowFlare, releaseElbowExtension, followThroughHold.
-    expect(result.drillRationale).toContain('Elbow angle');
-    expect(result.drillRationale).toContain('Follow-through hold');
+    expect(result.drillRationale).toBeNull();
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('drillRationale'));
   });
 
   it('handles an all-in-band attempt gracefully', () => {
@@ -142,7 +175,8 @@ describe('fallbackCoaching', () => {
     const release = result.perPhaseFeedback.release!;
     expect(release.severity).toBe('major');
     expect(release.headline).toContain('Elbow extension');
-    expect(release.observation).toContain('158');
+    expect(release.observation).toContain('Elbow extension');
+    expect(release.observation).not.toMatch(/\d/);
     expect(release.whyItMatters).toBe(metricInfoFor(skill, 'releaseElbowExtension').whyItMatters);
     // correction is direction-aware: releaseElbowExtension delta (-13) is below, so should say "up"
     expect(release.correction).toContain('up');
@@ -158,5 +192,49 @@ describe('fallbackCoaching', () => {
     expect(dip.observation).toMatch(/within the reference range/i);
     expect(dip.whyItMatters).toBeNull();
     expect(dip.correction).toBeNull();
+  });
+
+  it('never emits a digit anywhere in prose, flawed or clean', () => {
+    const flawed = fallbackCoaching(groupDiffByPhase(makeDiff(), makeSkill().phaseOrder), makeSkill());
+    const allGood = Object.fromEntries(
+      Object.entries(makeDiff()).map(([k, v]) => [k, { ...v, inBand: true }]),
+    ) as DiffResult;
+    const clean = fallbackCoaching(groupDiffByPhase(allGood, makeSkill().phaseOrder), makeSkill());
+    for (const result of [flawed, clean]) {
+      for (const phase of Object.values(result.perPhaseFeedback)) {
+        for (const text of [phase!.headline, phase!.observation, phase!.correction, phase!.keepDoing, phase!.workOnNext]) {
+          expect(text ?? '').not.toMatch(/\d/);
+        }
+      }
+      expect(result.overallFeedback).not.toMatch(/\d/);
+      expect(result.drillRationale ?? '').not.toMatch(/\d/);
+    }
+  });
+
+  it('keeps every generated field within its word cap (whyItMatters excepted - quoted verbatim, see fallback.ts)', () => {
+    const result = fallbackCoaching(groupDiffByPhase(makeDiff(), makeSkill().phaseOrder), makeSkill());
+    for (const phase of Object.values(result.perPhaseFeedback)) {
+      expect(wordCount(phase!.headline)).toBeLessThanOrEqual(FIELD_BUDGETS.headline);
+      expect(wordCount(phase!.observation)).toBeLessThanOrEqual(FIELD_BUDGETS.observation);
+      if (phase!.correction) expect(wordCount(phase!.correction)).toBeLessThanOrEqual(FIELD_BUDGETS.correction);
+      if (phase!.keepDoing) expect(wordCount(phase!.keepDoing)).toBeLessThanOrEqual(FIELD_BUDGETS.keepDoing);
+      if (phase!.workOnNext) expect(wordCount(phase!.workOnNext)).toBeLessThanOrEqual(FIELD_BUDGETS.workOnNext);
+    }
+    expect(wordCount(result.overallFeedback)).toBeLessThanOrEqual(FIELD_BUDGETS.overallFeedback);
+    if (result.drillRationale) expect(wordCount(result.drillRationale)).toBeLessThanOrEqual(FIELD_BUDGETS.drillRationale);
+  });
+
+  it('trims a long metric label to a standalone first sentence rather than nulling the field', () => {
+    // Real content has labels this long - golf's earlyExtension is "Hip
+    // thrust toward the ball" (5 words), which blows the keepDoing template's
+    // full two-sentence form (14 words) but fits its first sentence alone.
+    const longLabelSkill = {
+      ...makeSkill(),
+      metrics: makeSkill().metrics.map((m) => (m.name === 'kneeBend' ? { ...m, label: 'Hip thrust toward the ball' } : m)),
+    };
+    const dip = fallbackCoaching(groupDiffByPhase(makeDiff(), longLabelSkill.phaseOrder), longLabelSkill).perPhaseFeedback.dip!;
+    expect(dip.keepDoing).toContain('Hip thrust toward the ball');
+    expect(dip.keepDoing).not.toMatch(/Keep doing it/);
+    expect(wordCount(dip.keepDoing!)).toBeLessThanOrEqual(FIELD_BUDGETS.keepDoing);
   });
 });

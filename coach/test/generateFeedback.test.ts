@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateFeedback } from '../src/index';
 import { fakeClient, makeDiff, makeSkill, makeToolInput, throwingClient, toolUseResponse } from './fixtures';
 
@@ -35,9 +35,14 @@ describe('generateFeedback — Claude path', () => {
   });
 
   it('rejects an invented drill name (degrades to fallback)', async () => {
+    // The fallback path this degrades to also warns (makeDiff()'s flagged
+    // list overruns FIELD_BUDGETS.drillRationale - see fallback.test.ts);
+    // expected here, not what this test is about, so keep it quiet.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const input = { ...makeToolInput(), drillNames: ['Made-up drill'] };
     const result = await generateFeedback({ ...base, client: fakeClient(toolUseResponse(input)) });
     expect(result.source).toBe('fallback');
+    warn.mockRestore();
   });
 
   it('forces progressNote to null on a first session even if the model wrote one', async () => {
@@ -148,9 +153,81 @@ describe('generateFeedback — widened per-phase shape', () => {
     expect(out.perPhaseFeedback.release?.cue).toBeNull();
     warn.mockRestore();
   });
+
+  it('applies each field\'s cap - trims an over-budget field to its first sentence', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const client = respondWith([
+      phase({
+        phase: 'release',
+        headline: 'h',
+        observation: 'This is the first sentence of the observation. This second sentence pushes the whole field well past its fourteen word cap on its own.',
+        whyItMatters: 'This mechanism sentence is short. This trailing sentence is only here to push the combined text past the sixteen word cap for this field.',
+        correction: 'Punch the elbow through on the next rep. This trailing sentence exists only to push the field past its fourteen word cap.',
+      }),
+    ]);
+    const out = await generateFeedback({ ...base, client });
+    const release = out.perPhaseFeedback.release!;
+    expect(release.observation).toBe('This is the first sentence of the observation.');
+    expect(release.whyItMatters).toBe('This mechanism sentence is short.');
+    expect(release.correction).toBe('Punch the elbow through on the next rep.');
+    warn.mockRestore();
+  });
+
+  it('keeps observation\'s first sentence rather than nulling it when even that stays over budget', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const overrun =
+      'This single run-on observation sentence has no internal punctuation at all so trimming to its first sentence cannot bring it back under the fourteen word cap.';
+    const client = respondWith([phase({ phase: 'release', observation: overrun })]);
+    const out = await generateFeedback({ ...base, client });
+    // Required field: never null, even though it stayed over budget.
+    expect(out.perPhaseFeedback.release!.observation).toBe(overrun);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('required field'));
+    warn.mockRestore();
+  });
+
+  it('strips a digit from a per-phase prose field the same way it trims for length', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const client = respondWith([
+      phase({ phase: 'release', correction: 'Bring the elbow up. It should read about 171 degrees at release.' }),
+    ]);
+    const out = await generateFeedback({ ...base, client });
+    expect(out.perPhaseFeedback.release!.correction).toBe('Bring the elbow up.');
+    warn.mockRestore();
+  });
+
+  it('applies the caps to the top-level fields too: overallFeedback, drillRationale, progressNote', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const input = {
+      ...makeToolInput(),
+      overallFeedback:
+        'The single biggest fix is the elbow at release. This second sentence exists purely to push the field well past its twenty word cap for this attempt.',
+      drillRationale:
+        'Wall form shooting locks the elbow path first. This second sentence exists only to push the field past its twelve word cap here.',
+    };
+    const out = await generateFeedback({
+      ...base,
+      priorFlaws: ['Elbow flare at release'],
+      client: fakeClient(toolUseResponse({ ...input, progressNote: 'Cleaner already. This trailing sentence pushes it well past the twelve word progress note cap.' })),
+    });
+    expect(out.overallFeedback).toBe('The single biggest fix is the elbow at release.');
+    expect(out.drillRationale).toBe('Wall form shooting locks the elbow path first.');
+    expect(out.progressNote).toBe('Cleaner already.');
+    warn.mockRestore();
+  });
 });
 
 describe('generateFeedback — fallback path', () => {
+  // Every test here lands in fallbackCoaching(makeDiff()...), whose flagged
+  // list overruns FIELD_BUDGETS.drillRationale by design (see
+  // fallback.test.ts) - an expected warn, not what these tests are about.
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    warn.mockRestore();
+  });
+
   it('falls back on API failure with source "fallback" and no priority joints', async () => {
     const result = await generateFeedback({ ...base, client: throwingClient() });
     expect(result.source).toBe('fallback');

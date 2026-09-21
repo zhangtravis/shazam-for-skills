@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { drillTargetsMiss, groupDiffByPhase } from './contract';
 import type { PhaseDiffGroup } from './contract';
-import { cueWithinBudget } from './cue';
+import { applyFieldBudget, cueWithinBudget, requiredProse } from './budgets';
 import { fallbackCoaching } from './fallback';
 import { createStubCoachClient } from './stubClient';
 import { buildSystemPrompt, buildUserPayload } from './prompt';
@@ -143,16 +143,19 @@ function parseResult(
     }
     perPhaseFeedback[p.phase] = {
       severity,
-      headline: p.headline,
-      observation: p.observation,
-      whyItMatters: clean ? null : p.whyItMatters,
-      correction: clean ? null : p.correction,
+      // headline and observation are non-nullable (PhaseFeedback), so unlike
+      // every other field below they cannot simply go null when they break
+      // the word budget or the no-numbers rule - see requiredProse.
+      headline: requiredProse(p.headline, 'headline', p.phase),
+      observation: requiredProse(p.observation, 'observation', p.phase),
+      whyItMatters: clean ? null : applyFieldBudget(p.whyItMatters, 'whyItMatters', p.phase),
+      correction: clean ? null : applyFieldBudget(p.correction, 'correction', p.phase),
       // The mirror of the two above, and forced the same way: a "keep doing"
       // line on a phase whose metric rows read "Focus here" is the same
       // self-contradicting card severity.ts exists to prevent, just pointed
       // the other way.
-      keepDoing: clean ? (p.keepDoing ?? null) : null,
-      workOnNext: clean ? (p.workOnNext ?? null) : null,
+      keepDoing: clean ? applyFieldBudget(p.keepDoing, 'keepDoing', p.phase) : null,
+      workOnNext: clean ? applyFieldBudget(p.workOnNext, 'workOnNext', p.phase) : null,
       priorityJoint: clean ? null : (p.priorityJoint as PhaseFeedback['priorityJoint']),
       cue: cueWithinBudget(p.cue, p.phase),
     };
@@ -178,13 +181,21 @@ function parseResult(
   return {
     source: 'claude',
     perPhaseFeedback,
-    overallFeedback: String(input.overallFeedback ?? ''),
+    // Non-nullable in CoachOutput, same reasoning as headline/observation
+    // above - see requiredProse. "overall" stands in for a per-phase name in
+    // the warn text since this field has no phase of its own.
+    overallFeedback: requiredProse(String(input.overallFeedback ?? ''), 'overallFeedback', 'overall'),
     drillNames,
     // Forced null on zero drills regardless of what the model said, same
     // reasoning as a clean phase's whyItMatters/correction above: a
     // rationale for nothing picked isn't a rationale, it's an invented line.
-    drillRationale: drillNames.length > 0 && rationaleStillTrue ? ((input.drillRationale as string | null | undefined) ?? null) : null,
+    drillRationale:
+      drillNames.length > 0 && rationaleStillTrue
+        ? applyFieldBudget((input.drillRationale as string | null | undefined) ?? null, 'drillRationale', 'overall')
+        : null,
     // null on the user's first session, whatever the model said.
-    progressNote: priorFlaws ? ((input.progressNote as string | null) ?? null) : null,
+    progressNote: priorFlaws
+      ? applyFieldBudget((input.progressNote as string | null | undefined) ?? null, 'progressNote', 'overall')
+      : null,
   };
 }

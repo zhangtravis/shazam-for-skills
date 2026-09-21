@@ -39,21 +39,28 @@ export function makeSkill(): SkillConfig {
   };
 }
 
+/** Every field here is deliberately within its FIELD_BUDGETS cap and free of
+ * digits - what a compliant model call returns, post-redesign. Tests that
+ * need an over-budget or numeric value to exercise the enforcement path
+ * build their own phase object (see generateFeedback.test.ts's `phase()`
+ * helper) rather than mutating this one, so this fixture can be asserted on
+ * by exact equality without every caller needing to know it now goes through
+ * `applyFieldBudget` first. */
 export function makeToolInput(): Record<string, unknown> {
   return {
     phases: [
-      { phase: 'setup', headline: 'Elbow starts too closed', observation: 'Elbow at 74° vs a reference 85°.',
+      { phase: 'setup', headline: 'Elbow starts too closed', observation: 'Elbow angle is tighter than the reference at setup.',
         whyItMatters: 'There is no room left to extend through the ball.', correction: 'Let the elbow open under the ball.', priorityJoint: 'elbow', cue: 'Let the elbow open under the ball' },
       { phase: 'dip', headline: 'Consistent here', observation: 'Knee bend landed inside the reference range.',
         whyItMatters: null, correction: null, priorityJoint: null, cue: null },
-      { phase: 'release', headline: 'Elbow flares at release', observation: 'Elbow flare 12° vs a reference 2°.',
+      { phase: 'release', headline: 'Elbow flares at release', observation: 'Elbow flare is wider than the reference at release.',
         whyItMatters: 'The ball leaves across the target line rather than along it.', correction: 'Finish with the forearm stacked over the elbow.', priorityJoint: 'elbow', cue: 'Finish with the forearm stacked over the elbow' },
-      { phase: 'followThrough', headline: 'Hand drops early', observation: 'Hold measured 0.1s against a reference 0.4s.',
+      { phase: 'followThrough', headline: 'Hand drops early', observation: 'Follow-through hold is shorter than the reference.',
         whyItMatters: 'A hand that drops early usually means the release was steered.', correction: 'Hold the finish until the ball lands.', priorityJoint: 'wrist', cue: 'Hold the finish until the ball lands' },
     ],
     overallFeedback: 'Biggest fix: elbow flare at release.',
     drillNames: ['Wall form shooting', 'One-hand form shots'],
-    drillRationale: 'Wall form shooting locks the elbow path first; one-hand shots then prove it holds without the guide hand.',
+    drillRationale: 'Wall form shooting locks the elbow path before the finish.',
     progressNote: 'model wrote this unprompted',
   };
 }

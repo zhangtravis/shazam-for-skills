@@ -117,11 +117,16 @@ describe('coach payload - which side the athlete missed on', () => {
 
 describe('fallback coaching - same side rule without a model', () => {
   it("quotes the straight-arm copy and names the side in the headline", () => {
+    // The 'ready' phase's clean-phase keepDoing line trims to its first
+    // sentence for this fixture's label length (expected, see
+    // fallback.test.ts) - not what this test is about.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const output = fallbackCoaching(groupDiffByPhase(diff(152), forehand().phaseOrder), forehand());
     const contact = output.perPhaseFeedback.contact!;
     expect(contact.whyItMatters).toBe(STRAIGHT_SIDE);
     expect(contact.headline).toBe('Straighter arm than the reference');
     expect(contact.correction).toMatch(/bring it down/);
+    warn.mockRestore();
   });
 });
 
@@ -165,8 +170,11 @@ describe('drill relevance - no drill for a flaw the athlete does not have', () =
   });
 
   it('the fallback picks only the matching drill on a flaw, and pads only on a clean rep', () => {
+    // Same incidental clean-phase warn as above on 'ready' - expected here too.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect(fallbackCoaching(groupDiffByPhase(diff(152), ['ready', 'contact']), skillWithDrills).drillNames).toEqual(['Soft-elbow contact freezes']);
     expect(fallbackCoaching(groupDiffByPhase(diff(130), ['ready', 'contact']), skillWithDrills).drillNames).toHaveLength(2);
+    warn.mockRestore();
   });
 
   it('shows the model what each drill fixes, and on which side', () => {

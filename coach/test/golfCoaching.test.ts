@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { groupDiffByPhase } from '../src/contract';
 import { fallbackCoaching } from '../src/fallback';
 import { generateFeedback } from '../src/index';
@@ -46,6 +46,19 @@ function golfDiff(): DiffResult {
 }
 
 describe('golf produces real coaching', () => {
+  // Golf's real metric labels are long ("Hip thrust toward the ball", "Spine
+  // tilt at address") and the fallback templates splice them in, so trimming
+  // to a first sentence (and here, a required headline staying over budget)
+  // is expected on this fixture - see fallback.test.ts's own coverage of
+  // that mechanism. Not what these tests are about.
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    warn.mockRestore();
+  });
+
   it('groups golf diffs into golf phases', () => {
     const groups = groupDiffByPhase(golfDiff(), golfSkill().phaseOrder);
     // `finish` has no metric declared, so it is absent - that is correct,

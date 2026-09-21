@@ -111,6 +111,10 @@ describe('generateFeedback with stub: true', () => {
       messages: { create: vi.fn().mockResolvedValue({ stop_reason: 'tool_use', content: [] }) },
     };
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // The fallback path this degrades to also warns (makeDiff()'s flagged
+    // list overruns FIELD_BUDGETS.drillRationale - see fallback.test.ts);
+    // expected here, not what this test is about.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     // No tool_use block -> the real path throws -> deterministic fallback.
     const result = await generateFeedback({ diff: makeDiff(), skill: makeSkill(), stub: true, client });
@@ -118,6 +122,7 @@ describe('generateFeedback with stub: true', () => {
     expect(client.messages.create).toHaveBeenCalledOnce();
     expect(result.source).toBe('fallback');
     errors.mockRestore();
+    warn.mockRestore();
   });
 });
 
