@@ -125,6 +125,8 @@ describe('attempt presentation', () => {
     expect(screen.getByText('Suggested drills')).toBeTruthy();
     expect(screen.getByText('Both target head stability.')).toBeTruthy();
     expect(screen.getByText('Steady head')).toBeTruthy();
+    // The "how" text is behind a toggle - open it first
+    fireEvent.click(screen.getByRole('button', { name: 'How' }));
     expect(screen.getByText('Practice slowly.')).toBeTruthy();
     expect(screen.queryByText('unknown')).toBeNull();
   });
