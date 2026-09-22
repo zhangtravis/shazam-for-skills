@@ -7,6 +7,37 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-22 — Travis (agent): approved comparison UI integrated into main
+
+### What changed
+Travis approved the UI and explicitly requested merging it into main.
+Fast-forwarded current origin/main `9b17b25` to the reviewed results branch `3cc3081`
+in clean integration checkout `/private/tmp/shazam-results-main-merge`.
+This includes the comparison UI, concise coaching, clean-media API, reference renderer,
+and clean-image account deletion already deployed from `00871f6`.
+Updated current README, STATE and deployment notes to remove the unmerged-source warning.
+No additional production deployment or app binary/update was performed.
+
+### Verification
+Fresh tests on the integrated tree:
+`npm test --workspace pipeline --workspace coach --workspace api --workspace workers --workspace supabase-client --workspace skill-registry --workspace reference-bands`
+→ pipeline 441, coach 146, API 86, workers 21, storage 55, registry 45, reference bands 19 passed.
+`SWIFT_MODULECACHE_PATH=/private/tmp/results-swift-cache CLANG_MODULE_CACHE_PATH=/private/tmp/results-clang-cache npm test --workspace app` → 351 passed.
+`npm test --workspace scripts -- --exclude test/rlsIsolation.test.ts` → 171 passed / 3 skipped.
+The live row-level-security suite is intentionally excluded from merge verification.
+`npm run check-state --workspace scripts` and `git diff --check` are the final push gates.
+Travis's UI approval is user validation; this merge adds no native-device automation proof.
+
+### What this means for you
+Main now includes the backend source currently in production, so routine deployments retain it.
+The primary local checkout still has unrelated staged and unstaged work: it was not stashed,
+reset, advanced or committed. Its local main remains at `9b17b25`; reconcile those in-progress
+edits before updating that checkout to the new origin/main. The original results worktree
+is preserved for local testing. Oldest session entry moved to the session-notes archive.
+
+---
+
+
 ## 2026-09-21 — Travis (agent): worktree backend deployed to production
 
 ### What changed
@@ -863,43 +894,3 @@ each other today (this one rebuilt basketball/golf at 17:50, the other re-analys
 **Verified:** scripts 148, supabase-client 54, api 60, workers 21, app 203, pipeline 398; `tsc`
 clean; `check-state` ok. Live: usage report stale reference stills 96 → 0 after re-render,
 `verify-reference-stills` OK 4/4, `verify-reference-phases --fail-on-drift` 0/24 at `b99f91f`.
-
-## 2026-09-15 — Richard (agent): robustness pass on the real clips; band membership decided by the code
-
-**What changed:**
-
-- **Reference clips only contribute metrics read at moments they contain** (`19e2222`,
-  `analyzeReferenceClip`). With `validity.orderedPhases`, a phase the detector collapsed onto its
-  successor is missing from the clip and its metrics are dropped; with `validity.facingCamera`, a
-  clip filmed from behind contributes nothing. That is the curation call for the stale bands, made
-  by rule instead of by deleting rows: forehand `d54a04d42b` (takeback only) and `df27cf8357`
-  (from behind) contribute nothing, `40b8531a4f` and `49f8db055e` keep contact but lose the
-  ready stance, `nadal` keeps both.
-- **Worse recordings of the same real clips** (`b99f91f`): every verified
-  clip re-run at half and 3x frame rate, with dropped detections, dropout bursts, jitter, mirrored
-  and spliced twice - 32/138 checks failed first. Fixed: laterality segment bridges scattered
-  dropouts; golf handedness reads the whole clip; golf/tennis edit detection divides jumps by
-  frames spanned; golf downswing is the fastest whole descent, not the steepest single step;
-  `wrist_bend` needs 30 paired frames, not 100; tennis ready is the end of the ready stance.
-  `pipeline/test/robustness.test.ts` pins it. All 12 organic golf clips unchanged frame for frame.
-
-**Band preview (read-only, current code, synthetic-source clips as the live bands use):**
-basketball `kneeBend` moves from [126, 176] - standing legs, the mid-dribble dip - to [108, 128];
-golf within 0.2 on every metric; forehand `elbowAngleAtContact` [137, 164] from 3 clips,
-`stanceWidthAtReady` from `nadal` alone (confidence low, hand-authored tolerance applies);
-backhand `elbowAngleAtContact` [128, 144] from 3 clips.
-
-**What this means for you:** **Production is consistent again.** Run 2026-09-15 with Richard's
-go-ahead: `reanalyze-references --apply` (8 tennis rows written; basketball and golf were already
-current; backup `scripts/output/reanalyze-backup-2026-09-15T17-52-08-099Z.json`, bands backed up
-to `scripts/output/reference-bands-backup-*.json`), `rebuild-band` for all four skills (values
-as previewed above), `verify-reference-phases --fail-on-drift` → **0/24 drift**, then
-`deploy-hosted --apply` deployed `95572e7` → hostedAcceptance **16/16** incl. real Claude
-coaching. `e673625` then stops a clip with no metrics counting toward a band (forehand now says 3
-clips, not 5; values unchanged) and the forehand band was rebuilt with it. Reload the app - the
-on-device analysis uses these detectors too. The deploy's usage report flagged "landmarks per
-attempt (newest 5) 665 KB > 400 KB" - those attempts predate the quantization change.
-
-**Verified:** pipeline 398 (incl. 35 robustness checks), reference-bands 18; laterality 109/115
-across 23 tennis clips x {original, half, third frame rate, mirrored, first 40%}, the 3
-confidently wrong all first-40% copies with no stroke in them.

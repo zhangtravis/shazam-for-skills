@@ -17,8 +17,8 @@ At Travis's explicit request, `codex/results-ui-brainstorm` backend commit `0087
 was deployed directly from its clean committed checkout: API v22, coach-worker v21.
 It adds clean comparison media, clean-file deletion, and the earlier concise coaching.
 Sixteen clean display-reference images were uploaded without replacing annotated stills.
-**This source is not merged into main.** Before the next routine main-based deploy,
-incorporate these changes or it will revert this backend rollout.
+This source and the approved comparison UI were integrated into main on 2026-09-22.
+Routine main-based deployments now include these changes.
 See the latest `SESSION-NOTES.md` entry for hosted verification.
 
 ## Runtime and data flow

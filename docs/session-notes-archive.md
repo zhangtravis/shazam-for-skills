@@ -4656,3 +4656,43 @@ skill-registry 42, reference-bands 18; `tsc` clean in every package; `check-stat
 `deploy-hosted --apply` of `8a2b618`: all gates in the worktree, migrations, functions,
 `hostedAcceptance.ts` **16/16** (real Claude coaching), usage report all OK except landmarks per
 attempt (665 KB: the newest 5 rows predate quantization; clears as new attempts land).
+
+## 2026-09-15 — Richard (agent): robustness pass on the real clips; band membership decided by the code
+
+**What changed:**
+
+- **Reference clips only contribute metrics read at moments they contain** (`19e2222`,
+  `analyzeReferenceClip`). With `validity.orderedPhases`, a phase the detector collapsed onto its
+  successor is missing from the clip and its metrics are dropped; with `validity.facingCamera`, a
+  clip filmed from behind contributes nothing. That is the curation call for the stale bands, made
+  by rule instead of by deleting rows: forehand `d54a04d42b` (takeback only) and `df27cf8357`
+  (from behind) contribute nothing, `40b8531a4f` and `49f8db055e` keep contact but lose the
+  ready stance, `nadal` keeps both.
+- **Worse recordings of the same real clips** (`b99f91f`): every verified
+  clip re-run at half and 3x frame rate, with dropped detections, dropout bursts, jitter, mirrored
+  and spliced twice - 32/138 checks failed first. Fixed: laterality segment bridges scattered
+  dropouts; golf handedness reads the whole clip; golf/tennis edit detection divides jumps by
+  frames spanned; golf downswing is the fastest whole descent, not the steepest single step;
+  `wrist_bend` needs 30 paired frames, not 100; tennis ready is the end of the ready stance.
+  `pipeline/test/robustness.test.ts` pins it. All 12 organic golf clips unchanged frame for frame.
+
+**Band preview (read-only, current code, synthetic-source clips as the live bands use):**
+basketball `kneeBend` moves from [126, 176] - standing legs, the mid-dribble dip - to [108, 128];
+golf within 0.2 on every metric; forehand `elbowAngleAtContact` [137, 164] from 3 clips,
+`stanceWidthAtReady` from `nadal` alone (confidence low, hand-authored tolerance applies);
+backhand `elbowAngleAtContact` [128, 144] from 3 clips.
+
+**What this means for you:** **Production is consistent again.** Run 2026-09-15 with Richard's
+go-ahead: `reanalyze-references --apply` (8 tennis rows written; basketball and golf were already
+current; backup `scripts/output/reanalyze-backup-2026-09-15T17-52-08-099Z.json`, bands backed up
+to `scripts/output/reference-bands-backup-*.json`), `rebuild-band` for all four skills (values
+as previewed above), `verify-reference-phases --fail-on-drift` → **0/24 drift**, then
+`deploy-hosted --apply` deployed `95572e7` → hostedAcceptance **16/16** incl. real Claude
+coaching. `e673625` then stops a clip with no metrics counting toward a band (forehand now says 3
+clips, not 5; values unchanged) and the forehand band was rebuilt with it. Reload the app - the
+on-device analysis uses these detectors too. The deploy's usage report flagged "landmarks per
+attempt (newest 5) 665 KB > 400 KB" - those attempts predate the quantization change.
+
+**Verified:** pipeline 398 (incl. 35 robustness checks), reference-bands 18; laterality 109/115
+across 23 tennis clips x {original, half, third frame rate, mirrored, first 40%}, the 3
+confidently wrong all first-40% copies with no stroke in them.

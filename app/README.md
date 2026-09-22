@@ -163,7 +163,7 @@ are in [`docs/PRIVACY.md`](../docs/PRIVACY.md).
 - Camera controls reuse navy `#12243E` and white `#FFFFFF` (15.6:1 contrast);
   a dark scrim protects lower controls over bright footage. System text scales
   normally; help adds no animation or blur dependency.
-- **Comparison-first results (2026-09-21, isolated `codex/results-ui-brainstorm` worktree).**
+- **Comparison-first results (2026-09-21, approved on `codex/results-ui-brainstorm`, integrated into main on 2026-09-22).**
   `AttemptComparisonCard` leads with `ComparisonHero`: paired athlete/reference photos,
   each person's own pose, a circle on the coach-selected joint, and the actual phase cue.
   Phase selection controls the images, cue and deeper measurements together.

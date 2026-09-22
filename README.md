@@ -588,9 +588,9 @@ The app formats hyphenated and camel-case phase names for display rather than
 maintaining a basketball-only label map. `PhaseDecl` still has no custom
 `label` field. See [app/README.md](app/README.md) for the presentation structure.
 
-### Comparison-first results (isolated worktree)
+### Comparison-first results
 
-Implemented on `codex/results-ui-brainstorm`, following the approved
+Integrated into `main` after review on `codex/results-ui-brainstorm`, following the approved
 [comparison and pose-overlay design](docs/design/results-ui/brainstorm.md).
 The results card pairs athlete/reference photos, shows each person's own skeleton and
 a coach-selected joint circle, supports **Show pose**, phase selection and enlargement,
@@ -611,6 +611,6 @@ Local visual check (real media, sample coaching; no cloud access):
 The earlier [interactive concepts](docs/design/results-ui/layout-comparison.html) and
 [real-footage prototype](docs/design/results-ui/real-footage-browser.html) remain design
 artifacts. The backend from commit `00871f6` is deployed to production (API v22, coach-worker v21), with
-16 clean display-reference images. The UI remains in this worktree and needs Expo or an app
-release. Main is not merged; physical-phone verification remains pending. A future deployment
-from main must first incorporate these backend changes to avoid reverting them.
+16 clean display-reference images. The approved UI and backend source are now integrated
+into main. The UI needs Expo or an app release; no app binary/update was shipped by this merge.
+Travis approved the UI; native capture, upload and playback have no new automated device proof.

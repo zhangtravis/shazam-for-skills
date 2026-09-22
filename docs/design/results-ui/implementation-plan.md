@@ -84,3 +84,10 @@ Final hosted acceptance and storage checks are recorded in the newest SESSION-NO
 
 The app still requires the worktree UI through Expo. Historical coaching is not regenerated.
 Main remains unchanged; integrate the backend commits before the next main-based deployment.
+
+## Integration — 2026-09-22
+
+Travis approved the UI and requested merging into main. Prepared a fast-forward integration
+in a separate clean worktree to preserve unrelated staged/unstaged work in the main checkout.
+This supersedes the main-not-merged rollout status above. No new deployment or app release
+is part of the merge. The original results worktree remains available for local testing.
