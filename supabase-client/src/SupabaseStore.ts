@@ -2,7 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { quantizeLandmarks, type FrameLandmarks, type Landmark, type Phase, type Phases, type Side, type ToleranceProfile, type ContractMetrics, type DiffResult } from 'pipeline';
 import type { CoachOutput } from 'coach';
 import type { AttemptEvaluationRow, ClipRole, ClipSource, DtwConfidence, ExtractionSource, GenerationMetadata, PoseExtractionRow, ProcessingStatus, ReferenceBandRow, SkillId, VideoClipRow } from './types';
-import { RENDERED_FRAMES_BUCKET, renderedFramePath } from './paths';
+import { RENDERED_FRAMES_BUCKET, renderedFramePath, cleanFramePath } from './paths';
 
 export type SupabaseRole = 'anon' | 'service';
 
@@ -907,7 +907,7 @@ export class SupabaseStore {
       const skill = skillByClip.get(ext.clip_id);
       if (!skill || !ext.key_frames) continue;
       for (const phase of Object.keys(ext.key_frames)) {
-        stillPaths.push(renderedFramePath(skill, ext.id, phase as Phase));
+        stillPaths.push(renderedFramePath(skill, ext.id, phase as Phase), cleanFramePath(skill, ext.id, phase));
       }
     }
     if (stillPaths.length > 0) {

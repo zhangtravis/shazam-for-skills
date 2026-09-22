@@ -28,7 +28,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import type { FrameLandmarks } from 'pipeline';
-import { SupabaseStore } from 'supabase-client';
+import { SupabaseStore, cleanFramePath, RENDERED_FRAMES_BUCKET } from 'supabase-client';
 
 /** A denial is any of these: which one depends on whether the route checks the
  * token or the row first, and both are correct isolation. A 200 is a leak. */
@@ -139,7 +139,7 @@ export function comparisonImages(body: unknown): string[] {
   return phases.map(phase => data!.cleanStillUrls![phase]!);
 }
 
-async function checkComparisonMedia(baseUrl: string, attemptId: string, token: string, intruder: string, checks: Check[]) {
+async function checkComparisonMedia(baseUrl: string, attemptId: string, extractionId: string, token: string, intruder: string, checks: Check[]) {
   const path = `/v1/attempts/${attemptId}`;
   const upload = await callApi(baseUrl, `${path}/still-upload-urls?clean=1`, { method: 'POST', token });
   const urls = (upload.body as { cleanStillUploadUrls?: Record<string, string> }).cleanStillUploadUrls;
@@ -157,6 +157,7 @@ async function checkComparisonMedia(baseUrl: string, attemptId: string, token: s
   }
   const blocked = await callApi(baseUrl, `${path}/frames?comparison=1`, { token: intruder });
   checks.push(check('comparison media stays owner-scoped', denied(blocked.status), String(blocked.status)));
+  return Object.keys(urls).map(phase => cleanFramePath(ACCEPTANCE_SKILL, extractionId, phase));
 }
 
 async function pollUntilTerminal(baseUrl: string, attemptId: string, token: string): Promise<AttemptView> {
@@ -298,7 +299,7 @@ async function run(baseUrl: string, checks: Check[]): Promise<void> {
     `${referenceFrames.status}, ${referenceBytes} bytes`,
   ));
 
-  await checkComparisonMedia(baseUrl, attemptId, owner.access_token, intruder.access_token, checks);
+  const cleanPaths = await checkComparisonMedia(baseUrl, attemptId, submission.extractionId!, owner.access_token, intruder.access_token, checks);
 
   // Delete-my-data (docs/PRIVACY.md), run last and against the owner
   // session's real attempt above - the strongest available proof it deletes
@@ -323,6 +324,10 @@ async function run(baseUrl: string, checks: Check[]): Promise<void> {
     denied(afterDelete.status),
     `GET /v1/attempts/:id -> ${afterDelete.status}`,
   ));
+
+  dotenv.config({ path: path.join(path.dirname(fileURLToPath(import.meta.url)), '.env') });
+  const remainingClean = await new SupabaseStore('service').getStorageObjectVersions(RENDERED_FRAMES_BUCKET, cleanPaths);
+  checks.push(check('delete-my-data removes clean companion files', remainingClean.size === 0, `${remainingClean.size} remaining`));
 
   // This run signed in twice against the live project. Left behind, those
   // accounts pile up as monthly-active users forever - a test that mutates

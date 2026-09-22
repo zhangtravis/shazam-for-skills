@@ -69,8 +69,11 @@ describe('deleteAllDataForUser', () => {
     expect(f.inFn).toHaveBeenCalledWith('clip_id', ['clip-1', 'clip-2']);
     expect(f.remove).toHaveBeenCalledWith([
       'tennis-forehand/ext-1/ready.jpg',
+      'tennis-forehand/ext-1/ready.clean.jpg',
       'tennis-forehand/ext-1/contact.jpg',
+      'tennis-forehand/ext-1/contact.clean.jpg',
       'golf-iron-swing/ext-2/address.jpg',
+      'golf-iron-swing/ext-2/address.clean.jpg',
     ]);
     expect(f.deleteEq).toHaveBeenCalledWith('user_id', owner);
   });

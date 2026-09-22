@@ -598,7 +598,7 @@ and puts the selected phase's explanation and local video replay behind **Explor
 Production copy comes from the actual coaching response.
 
 Clean companion images make the pose toggle possible. Capture and retry upload original
-phase images; reference rendering writes clean companions before annotation. Older annotated
+phase images; reference rendering writes clean companions before annotation. Delete-my-data removes both image versions. Older annotated
 images remain supported with an explicit embedded-pose notice. No database migration or new
 native dependency is required. See [implementation and rollout notes](docs/design/results-ui/implementation-plan.md).
 
