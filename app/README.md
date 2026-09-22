@@ -163,40 +163,27 @@ are in [`docs/PRIVACY.md`](../docs/PRIVACY.md).
 - Camera controls reuse navy `#12243E` and white `#FFFFFF` (15.6:1 contrast);
   a dark scrim protects lower controls over bright footage. System text scales
   normally; help adds no animation or blur dependency.
-- **(2026-09-19, `worktree-results-feedback-redesign` branch, not merged - see
-  `STATE.md`) `AttemptComparisonCard` now reads top-down as: `ReplayHero`,
-  the trimmed `NextRepCard`, then a single "See full breakdown" toggle
-  (collapsed by default) that reveals `PhaseStrip`, the coach's take, the
-  phase-by-phase breakdown and drills.** First-screen text is capped at 20
-  words (cue up to 8 + trend up to 7 + the button's 4), measured node-by-node
-  in `results.test.tsx`, not guessed.
-  - `ReplayHero` plays the athlete's own clip muted, slows and freezes near
-    the coach's flagged phase, and draws the reference skeleton as a ghost
-    over the athlete's body (`pipeline/src/ghost.ts` `ghostPose`, scaled and
-    anchored to the torso, mirrored on opposite sides) with one cue
-    (`PhaseFeedback.cue`, ≤ 8 words) underneath. Phase chips jump to any
-    phase's freeze frame. When the local clip is missing (any history
-    attempt, a reinstall, a failed load - the common case, not an edge case:
-    only the just-recorded attempt has video, see ADR 0014) it falls back to
-    a still flipbook of the same four framed key frames with the ghost drawn
-    on each. `docs/decisions/0020-ghost-skeleton-results.md` covers why a
-    ghost over the athlete's own clip was chosen over a synced side-by-side
-    reference video, and where the shipped fallback behaviour (no ghost, not
-    the reference ring pair) differs from the design spec.
-  - `NextRepCard` now shows only the trend line and **Record your next
-    rep** - the phase, verdict and cue itself moved into `ReplayHero` above
-    it, so repeating them here would just double the word count.
-  - Which metric the focus names is still arithmetic (`lib/progress.ts`
-    `nextFocus`: furthest past its band edge, in band widths), not model
-    choice, so it cannot disagree with the chips.
-- Each phase's YOU/Reference stills (inside the collapsed breakdown) are
-  **framed around the athlete at one shared scale** (`lib/bodyFrame.ts`),
-  side by side at 3:4, so the two bodies are the same height and can be read
-  joint for joint. The athlete's key-frame landmarks come from
-  `GET /v1/attempts/:id/frames`; without them (older rows, a failed fetch)
-  the stills show whole, as before. Each phase also has its own "Why?" tap
-  that reveals the labelled beats and metric numbers; the headline and
-  metric rows appear nowhere on the page outside it.
+- **Comparison-first results (2026-09-21, isolated `codex/results-ui-brainstorm` worktree).**
+  `AttemptComparisonCard` leads with `ComparisonHero`: paired athlete/reference photos,
+  each person's own pose, a circle on the coach-selected joint, and the actual phase cue.
+  Phase selection controls the images, cue and deeper measurements together.
+  The shared `bodyFrame` crop keeps both bodies at a comparable scale; `comparisonPose`
+  applies that same transform to confidence-filtered landmarks.
+  **Show pose** is available when both clean companion images and pose data are present.
+  Older annotated images are labelled explicitly because their pose cannot be hidden.
+  Tap either photo to enlarge it; small phones use two rows of phase tabs.
+- **Explore breakdown** reveals only the selected phase's explanation and measurements,
+  plus the overall coaching, progress note, drills and optional local video replay.
+  `NextRepCard` keeps the trend and record button. First-screen coaching/action prose
+  has a 26-word test budget, excluding image labels, phase tabs and controls.
+  `ReplayHero` and its ghost geometry remain available as prior implementation code;
+  the default results card uses `ComparisonHero` and `LocalReplay`.
+- Clean stills use `cleanFramePath` in the existing storage bucket. Frame endpoints add
+  clean signed URLs and per-joint visibility only with `comparison=1`; legacy responses
+  stay compatible. The application programming interface (API) signs fresh reference URLs,
+  and app frame caches expire after five minutes. See the root README for preview commands
+  and rollout notes.
+
 - `MetricRow` names the side of a miss in body terms ("Straighter arm", from
   the skill's `directions`) instead of "Focus here", and draws a band track -
   reference range, mean tick, your dot - so a degree metric shows direction

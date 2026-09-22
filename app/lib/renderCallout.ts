@@ -1,3 +1,4 @@
+import { uploadCleanStills } from './cleanStills';
 // Pass 2 of docs/PIPELINE.md §11's two-pass rendering, on device: re-draw
 // each phase's still with a circle around the joint the coach flagged, and
 // overwrite the base skeleton already in `rendered-frames`.
@@ -38,7 +39,8 @@ export async function renderCallout(attemptId: string, coachOutput: CoachOutput)
   const pending = readPendingStills(attemptId);
   if (!pending) return;
 
-  const { stillUploadUrls } = await getStillUploadUrls(attemptId);
+  const { stillUploadUrls, cleanStillUploadUrls } = await getStillUploadUrls(attemptId, true);
+  await uploadCleanStills(pending.phases, cleanStillUploadUrls);
 
   const rendered = await renderPhaseOverlays(
     attemptId,

@@ -587,3 +587,27 @@ reported `processing_status='complete'`. That is what phase 7 exists to catch.
 The app formats hyphenated and camel-case phase names for display rather than
 maintaining a basketball-only label map. `PhaseDecl` still has no custom
 `label` field. See [app/README.md](app/README.md) for the presentation structure.
+
+### Comparison-first results (isolated worktree)
+
+Implemented on `codex/results-ui-brainstorm`, following the approved
+[comparison and pose-overlay design](docs/design/results-ui/brainstorm.md).
+The results card pairs athlete/reference photos, shows each person's own skeleton and
+a coach-selected joint circle, supports **Show pose**, phase selection and enlargement,
+and puts the selected phase's explanation and local video replay behind **Explore breakdown**.
+Production copy comes from the actual coaching response.
+
+Clean companion images make the pose toggle possible. Capture and retry upload original
+phase images; reference rendering writes clean companions before annotation. Older annotated
+images remain supported with an explicit embedded-pose notice. No database migration or new
+native dependency is required. See [implementation and rollout notes](docs/design/results-ui/implementation-plan.md).
+
+Local visual check (real media, sample coaching; no cloud access):
+1. `node docs/design/results-ui/app-preview-fixture.cjs`
+2. From `app/`: `EXPO_PUBLIC_API_URL=http://127.0.0.1:8799 EXPO_OFFLINE=1 npx expo start --web --port 8091`
+3. Open `http://localhost:8091/session?skill=tennis-forehand&justSubmittedAttemptId=comparison-preview`.
+4. From the root: `node --test docs/design/results-ui/app-preview.test.cjs`.
+
+The earlier [interactive concepts](docs/design/results-ui/layout-comparison.html) and
+[real-footage prototype](docs/design/results-ui/real-footage-browser.html) remain design
+artifacts. This work has not been merged, deployed, or verified on a physical phone.

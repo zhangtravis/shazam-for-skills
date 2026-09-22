@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Phases } from 'pipeline';
 import { referencePresentation } from 'skill-registry';
-import { RENDERED_FRAMES_BUCKET, VIDEO_CLIPS_BUCKET, renderedFramePath } from 'supabase-client';
+import { RENDERED_FRAMES_BUCKET, VIDEO_CLIPS_BUCKET, renderedFramePath, cleanFramePath } from 'supabase-client';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -104,7 +104,10 @@ export function servedStillPaths(servedExtractions: StorageInventory['servedExtr
   const paths = new Set<string>();
   for (const { id, skill, keyFrames } of servedExtractions) {
     const { renderId, phases } = referencePresentation(id, keyFrames ?? {});
-    for (const phase of Object.keys(phases)) paths.add(renderedFramePath(skill, renderId, phase));
+    for (const phase of Object.keys(phases)) {
+      paths.add(renderedFramePath(skill, renderId, phase));
+      paths.add(cleanFramePath(skill, renderId, phase));
+    }
   }
   return paths;
 }
@@ -122,7 +125,10 @@ export function staleReferenceStills(inventory: StorageInventory): Array<{ name:
   for (const { id, skill, role, keyFrames } of inventory.servedExtractions) {
     if (role !== 'reference') continue;
     const { renderId, phases } = referencePresentation(id, keyFrames ?? {});
-    for (const [phase, frame] of Object.entries(phases)) expected.set(renderedFramePath(skill, renderId, phase), frame);
+    for (const [phase, frame] of Object.entries(phases)) {
+      expected.set(renderedFramePath(skill, renderId, phase), frame);
+      expected.set(cleanFramePath(skill, renderId, phase), frame);
+    }
   }
   return inventory.stills.flatMap(({ name, frame }) => {
     const keyFrame = expected.get(name);

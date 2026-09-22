@@ -18,7 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { FrameLandmarks, Phase, Phases, Side } from 'pipeline';
-import { SupabaseStore, RENDERED_FRAMES_BUCKET, renderedFramePath, type SkillId } from 'supabase-client';
+import { SupabaseStore, RENDERED_FRAMES_BUCKET, renderedFramePath, cleanFramePath, type SkillId } from 'supabase-client';
 import { renderAnnotatedFrame, type StillSource } from './renderAnnotatedFrame';
 
 export interface RenderKeyFrameStillsInput {
@@ -108,16 +108,19 @@ export async function renderKeyFrameStills({
       }
       const stillSource = sourceFor(source, frameIdx);
       const stillLocal = path.join(workDir, `${extractionId}_${phase}.jpg`);
+      const cleanLocal = path.join(workDir, `${extractionId}_${phase}.clean.jpg`);
       await renderAnnotatedFrame({
         source: stillSource,
         imageLandmarks: fl.image,
         side,
         priorityJoint: priorityJointFor?.(phase) ?? null,
         outPath: stillLocal,
+        cleanOutPath: cleanLocal,
       });
       const remotePath = renderedFramePath(skill, extractionId, phase);
       await store.uploadObject(RENDERED_FRAMES_BUCKET, remotePath, fs.readFileSync(stillLocal), 'image/jpeg', { frame: String(frameIdx) });
-      console.log(`  uploaded ${remotePath}`);
+      await store.uploadObject(RENDERED_FRAMES_BUCKET, cleanFramePath(skill, extractionId, phase), fs.readFileSync(cleanLocal), 'image/jpeg', { frame: String(frameIdx) });
+      console.log(`  uploaded ${remotePath} and clean companion`);
     }),
   );
 

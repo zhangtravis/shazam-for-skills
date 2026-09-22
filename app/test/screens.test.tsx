@@ -8,7 +8,7 @@ import { appUpdateRequiredError } from '../lib/appUpdateRequired';
 const mocks = vi.hoisted(() => ({
   push: vi.fn(), dismissTo: vi.fn(), blur: () => {}, permission: { granted: false, status: 'denied' }, requestCamera: vi.fn(),
   requestLibrary: vi.fn(), pick: vi.fn(), listSkills: vi.fn(), getSkillContent: vi.fn(), listAttempts: vi.fn(),
-  record: vi.fn(), stopRecording: vi.fn(),
+  cleanUrls: vi.fn(), record: vi.fn(), stopRecording: vi.fn(),
   analyze: vi.fn(), getReferenceBand: vi.fn(), createAttempt: vi.fn(), submitExtraction: vi.fn(), stills: vi.fn(), upload: vi.fn(),
   savePendingStills: vi.fn(), renderPhaseOverlays: vi.fn(),
   extract: vi.fn(), analyzeExtraction: vi.fn(), decideSkill: vi.fn(),
@@ -52,7 +52,7 @@ vi.mock('../lib/pendingStills', () => ({
   resolvePass1Inputs: (_phases: string[], _saved: unknown, fallback: unknown) => fallback,
 }));
 vi.mock('../lib/useAttemptPolling', () => ({ useAttemptPolling: () => ({ attempt: null }) }));
-vi.mock('../lib/api', () => ({ listSkills: mocks.listSkills, getSkillContent: mocks.getSkillContent, listAttempts: mocks.listAttempts, getReferenceBand: mocks.getReferenceBand, createAttempt: mocks.createAttempt, submitOnDeviceExtraction: mocks.submitExtraction }));
+vi.mock('../lib/api', () => ({ getStillUploadUrls: mocks.cleanUrls, listSkills: mocks.listSkills, getSkillContent: mocks.getSkillContent, listAttempts: mocks.listAttempts, getReferenceBand: mocks.getReferenceBand, createAttempt: mocks.createAttempt, submitOnDeviceExtraction: mocks.submitExtraction }));
 vi.mock('expo-image', () => ({ Image: () => <div>Phase frame</div> }));
 
 beforeEach(() => {
@@ -72,6 +72,7 @@ beforeEach(() => {
   mocks.analyzeExtraction.mockReturnValue({ valid: true, validity: { valid: true }, phases: { setup: 0 }, fps: 30, side: 'right' });
   mocks.createAttempt.mockResolvedValue({ attemptId: 'new-attempt' });
   mocks.submitExtraction.mockResolvedValue({ extractionId: 'new-extraction', stillUploadUrls: { setup: 'https://upload.example/frame' } });
+  mocks.cleanUrls.mockResolvedValue({ stillUploadUrls: {} });
   mocks.stills.mockResolvedValue({ setup: 'file:///frame.jpg' });
   // null = persisted nothing, so pass 1 renders from the pre-move temp paths.
   mocks.savePendingStills.mockReturnValue(null);
@@ -196,6 +197,16 @@ describe('capture flow', () => {
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.queryByText('Video preview')).toBeNull();
   });
+  it('uploads clean originals before rendering annotated stills', async () => {
+    mocks.cleanUrls.mockResolvedValue({ cleanStillUploadUrls: { setup: 'https://upload.example/clean' } });
+    render(<RecordScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
+    await waitFor(() => expect(mocks.push).toHaveBeenCalled());
+    expect(mocks.cleanUrls).toHaveBeenCalledWith('new-attempt', true);
+    expect(mocks.upload.mock.calls[0].slice(0, 2)).toEqual(['file:///frame.jpg', 'https://upload.example/clean']);
+    expect(mocks.upload.mock.invocationCallOrder[0]).toBeLessThan(mocks.renderPhaseOverlays.mock.invocationCallOrder[0]);
+  });
   it('runs the existing extraction, still upload and session navigation sequence', async () => {
     render(<RecordScreen />);
     fireEvent.click(screen.getByRole('button', { name: 'Library' }));
@@ -206,7 +217,7 @@ describe('capture flow', () => {
     expect(mocks.decideSkill).toHaveBeenCalledWith('file:///attempt.mov', expect.anything(), 'auto');
     expect(mocks.analyzeExtraction).toHaveBeenCalledWith(expect.anything(), { metrics: {} }, {}, {});
     // The phone draws the skeleton itself and uploads a finished PNG (ADR 0018) -
-    // the raw JPEG never leaves the device, and there is no submitAttempt call to
+    // clean companions are uploaded separately, and there is no submitAttempt call to
     // kick off a server-side render any more.
     expect(mocks.renderPhaseOverlays).toHaveBeenCalledWith(
       'new-attempt',

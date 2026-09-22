@@ -4555,3 +4555,48 @@ tennis-backhand-one-handed's `ready` phase (`#51`), and basketball's 2-clip
 band (`#45`) are all exactly where the last two entries left them.
 
 ---
+
+## 2026-09-15 — Richard (agent): key events that match the video for golf, tennis and basketball
+
+**What changed:** Every enabled skill's key events were rendered onto the real video frames
+(skeleton drawn on) for all the real clips we have - 19 golf, 31 tennis, 21 basketball, plus
+every user attempt in the database - and fixed until they matched what the video shows.
+
+- **Golf (`pipeline/src/swing.ts`, committed 2026-09-14):** address/top/impact/finish from one
+  pass anchored on the downswing; editing cuts split out; left-handed golfers supported via
+  `stance_handedness` (hand orbit direction, 19/19 real clips; about half are left-handed).
+  Rear-view posture metrics are omitted, not scored (`measurableWhen`). A clip that starts
+  mid-swing is rejected as `incomplete_motion` (`validity.orderedPhases`). Closes #50.
+- **Tennis (`pipeline/src/stroke.ts`, pushed as `6cf26f5`):** the old chain put `ready` on
+  `backswingTop` on 13/31 clips and `contact` in the follow-through on most. Contact is now a
+  posture checked against frames with the ball on the strings (forehand: wrist rising through
+  0.4 torso lengths above the hips; one-handed backhand: 1.0 shoulder widths out along the
+  shoulder line) - within 3 frames of the ball on 6 of 7 verified clips. Racket arm from
+  `excursion` + new `wrist_bend` (24/24, 0 confidently wrong; the old config picked the wrong arm
+  on band clips `dimitrov-rep1` and `federer-b`). Tennis attempts filmed from behind are rejected
+  (`filmed_from_behind`, new `validity.facingCamera`); instructions now say film from in front.
+- **Basketball (`pipeline/src/shot.ts`, this commit):** `setup`/`dip` were landing mid-dribble
+  (ball on the floor) on every shooter who bounces first. `dip` is now the deepest knee bend
+  inside the shot's own rise, `setup` the last straight-legged frame before it. `release` and
+  `followThrough` unchanged. Closes #41. `golden-basketball.json` regenerated (only setup/dip
+  and the metrics read there changed); `PROTECTED_TEST_DEFAULT_PHASES` deliberately keeps the old
+  chain - `strategies.test.ts` now pins exactly that difference. `docs/PIPELINE.md` §6.4 (the
+  "ball on the floor is not a bug" advice) is superseded, §6.6 added.
+
+**What this means for you:** Travis - your #52 display review of `forehand-df27cf8357` still
+stands and agrees with this work (ball on strings at ~179-180). That clip is filmed from behind;
+the detector now gets its contact wrong (143) and a live attempt like it would be rejected, so it
+should not stay in the scoring band. **Nothing is re-analysed or deployed yet** - all four skills'
+stored reference phases/metrics are stale against this code (dry runs:
+`reanalyze-references` changes 5/5 forehand, 3/3 backhand, and the golf set) and the hosted api
+still runs the old detectors. Of the 5 forehand band clips, only `nadal` is a complete stroke
+from in front: `dimitrov-rep1` is a takeback with no contact, `dimitrov-rep2` and
+`federer-front` start mid-backswing, `df27cf8357` is from behind. Richard to decide re-analyse +
+band rebuild + redeploy. Known residual limits: a tiny distant player (`wawrinka_15-35`) still
+mislocates; two-handed backhands are rejected; basketball clips that were recorded rotated
+(attempts `30871b51`, `9ac63f30`) pass validity with unusable poses.
+
+**Verified:** pipeline 330 (new `tennisForehandSkill`/`tennisBackhandSkill` real-clip suites on
+4 new fixtures, `basketballShot.test.ts`, `golfOrganic.test.ts`), skill-registry 42, api 59, app
+200, workers 21, coach 68, reference-bands 18. Every expected frame in those tests was read off
+the rendered video, not a signal trace.

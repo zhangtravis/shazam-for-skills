@@ -269,3 +269,17 @@ describe('the skill-declared display reference clip', () => {
     await app.close();
   });
 });
+
+it('signs fresh clean URLs on memo hits without re-reading full pose data', async () => {
+ clearReferenceFrameMemo();
+ const path='golf-iron-swing/extraction-1/impact.clean.jpg';
+ let version='v1';
+ const store=makeStore({getStorageObjectVersions:vi.fn(async()=>new Map([[path,version]])),createSignedUrls:vi.fn(async()=>new Map([[path,`signed-${version}`]]))});
+ const app=buildServer(store,queue);
+ const url='/v1/skills/golf-iron-swing/reference-frames?comparison=1';
+ const first=(await app.inject({method:'GET',url})).json();
+ expect(first.visibility.impact).toEqual([1,1]);expect(first.cleanStillUrls.impact).toBe('signed-v1#v=v1');
+ version='v2';const second=(await app.inject({method:'GET',url})).json();
+ expect(second.cleanStillUrls.impact).toBe('signed-v2#v=v2');expect(store.getImageLandmarksAtFrames).toHaveBeenCalledTimes(1);
+ const legacy=(await app.inject({method:'GET',url:'/v1/skills/golf-iron-swing/reference-frames'})).json();expect(legacy.visibility).toBeUndefined();expect(legacy.cleanStillUrls).toBeUndefined();await app.close();
+});

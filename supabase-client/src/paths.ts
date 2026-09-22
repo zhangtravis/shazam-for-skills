@@ -53,3 +53,9 @@ export function videoClipPath(skill: SkillId, role: ClipRole, filename: string):
 export function renderedFramePath(skill: SkillId, poseExtractionId: string, phase: Phase): string {
   return `${skill}/${poseExtractionId}/${phase}.jpg`;
 }
+
+/** Unannotated companion image; keeps the extraction-scoped read policy and
+ * preserves baked-in overlays for older clients. */
+export function cleanFramePath(skill: SkillId, poseExtractionId: string, phase: Phase): string {
+  return `${skill}/${poseExtractionId}/${phase}.clean.jpg`;
+}

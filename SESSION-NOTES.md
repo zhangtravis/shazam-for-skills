@@ -7,6 +7,37 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-21 — Travis (agent): comparison-first results with circles and pose overlays — worktree only
+
+### What changed
+Built the approved paired-photo design in `/private/tmp/shazam-results-ui-brainstorm`,
+branch `codex/results-ui-brainstorm`, based on the earlier feedback-redesign branch.
+Each body has its own pose; the selected coaching phase supplies the cue and priority joint.
+The pose toggle, enlargement and selected-phase breakdown work together. Local video replay
+is optional inside the breakdown. Desktop cards are capped; smallest phones use two rows of tabs.
+
+Clean companion images are uploaded during capture and persisted retry, and reference rendering
+saves a clean JPEG before drawing annotations. Opt-in application programming interface (API)
+responses supply clean signed URLs and joint confidence; legacy responses remain compatible.
+Storage cleanup retains both versions. README and the implementation plan document rollout.
+
+### Verification
+Pipeline 441, app 351 (including Swift checks), API 86, storage client 55, focused scripts 35
+passed. App/API/scripts TypeScript passed. Real photos and landmarks rendered in the actual Expo
+screen through a local fixture API: browser interactions passed and screenshots were inspected
+at 320/390/768/1280px. Fixture coaching is sample copy, not a new assessment.
+Commands and rollout limitations: `docs/design/results-ui/implementation-plan.md`.
+
+### What this means for you
+Nothing changes on main or production. No merge, push, cloud write or deployment was performed.
+Before release, deploy the compatible API, render clean reference companions, and ship the app.
+Old annotated attempts remain viewable but cannot hide baked-in pose. Physical iOS capture,
+upload and playback remain unverified. No issue number was supplied; issue lookup was unavailable.
+The oldest session entry was moved to `docs/session-notes-archive.md` to retain the 15-entry cap.
+
+---
+
+
 ## 2026-09-20 — Travis (agent): second pass on the results feedback — far fewer words, no numerals — NOT merged, NOT deployed
 
 Same branch and worktree as yesterday's entry below (`worktree-results-feedback-redesign`,
@@ -893,48 +924,3 @@ skill-registry 42, reference-bands 18; `tsc` clean in every package; `check-stat
 `deploy-hosted --apply` of `8a2b618`: all gates in the worktree, migrations, functions,
 `hostedAcceptance.ts` **16/16** (real Claude coaching), usage report all OK except landmarks per
 attempt (665 KB: the newest 5 rows predate quantization; clears as new attempts land).
-
-## 2026-09-15 — Richard (agent): key events that match the video for golf, tennis and basketball
-
-**What changed:** Every enabled skill's key events were rendered onto the real video frames
-(skeleton drawn on) for all the real clips we have - 19 golf, 31 tennis, 21 basketball, plus
-every user attempt in the database - and fixed until they matched what the video shows.
-
-- **Golf (`pipeline/src/swing.ts`, committed 2026-09-14):** address/top/impact/finish from one
-  pass anchored on the downswing; editing cuts split out; left-handed golfers supported via
-  `stance_handedness` (hand orbit direction, 19/19 real clips; about half are left-handed).
-  Rear-view posture metrics are omitted, not scored (`measurableWhen`). A clip that starts
-  mid-swing is rejected as `incomplete_motion` (`validity.orderedPhases`). Closes #50.
-- **Tennis (`pipeline/src/stroke.ts`, pushed as `6cf26f5`):** the old chain put `ready` on
-  `backswingTop` on 13/31 clips and `contact` in the follow-through on most. Contact is now a
-  posture checked against frames with the ball on the strings (forehand: wrist rising through
-  0.4 torso lengths above the hips; one-handed backhand: 1.0 shoulder widths out along the
-  shoulder line) - within 3 frames of the ball on 6 of 7 verified clips. Racket arm from
-  `excursion` + new `wrist_bend` (24/24, 0 confidently wrong; the old config picked the wrong arm
-  on band clips `dimitrov-rep1` and `federer-b`). Tennis attempts filmed from behind are rejected
-  (`filmed_from_behind`, new `validity.facingCamera`); instructions now say film from in front.
-- **Basketball (`pipeline/src/shot.ts`, this commit):** `setup`/`dip` were landing mid-dribble
-  (ball on the floor) on every shooter who bounces first. `dip` is now the deepest knee bend
-  inside the shot's own rise, `setup` the last straight-legged frame before it. `release` and
-  `followThrough` unchanged. Closes #41. `golden-basketball.json` regenerated (only setup/dip
-  and the metrics read there changed); `PROTECTED_TEST_DEFAULT_PHASES` deliberately keeps the old
-  chain - `strategies.test.ts` now pins exactly that difference. `docs/PIPELINE.md` §6.4 (the
-  "ball on the floor is not a bug" advice) is superseded, §6.6 added.
-
-**What this means for you:** Travis - your #52 display review of `forehand-df27cf8357` still
-stands and agrees with this work (ball on strings at ~179-180). That clip is filmed from behind;
-the detector now gets its contact wrong (143) and a live attempt like it would be rejected, so it
-should not stay in the scoring band. **Nothing is re-analysed or deployed yet** - all four skills'
-stored reference phases/metrics are stale against this code (dry runs:
-`reanalyze-references` changes 5/5 forehand, 3/3 backhand, and the golf set) and the hosted api
-still runs the old detectors. Of the 5 forehand band clips, only `nadal` is a complete stroke
-from in front: `dimitrov-rep1` is a takeback with no contact, `dimitrov-rep2` and
-`federer-front` start mid-backswing, `df27cf8357` is from behind. Richard to decide re-analyse +
-band rebuild + redeploy. Known residual limits: a tiny distant player (`wawrinka_15-35`) still
-mislocates; two-handed backhands are rejected; basketball clips that were recorded rotated
-(attempts `30871b51`, `9ac63f30`) pass validity with unusable poses.
-
-**Verified:** pipeline 330 (new `tennisForehandSkill`/`tennisBackhandSkill` real-clip suites on
-4 new fixtures, `basketballShot.test.ts`, `golfOrganic.test.ts`), skill-registry 42, api 59, app
-200, workers 21, coach 68, reference-bands 18. Every expected frame in those tests was read off
-the rendered video, not a signal trace.

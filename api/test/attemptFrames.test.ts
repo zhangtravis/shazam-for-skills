@@ -87,3 +87,18 @@ describe('GET /v1/attempts/:id/frames', () => {
     expect((await noSide.inject({ method: 'GET', url: '/v1/attempts/attempt-1/frames' })).statusCode).toBe(404);
   });
 });
+
+it('opt-in comparison adds clean URLs and visibility after the ownership lookup', async () => {
+  const path='tennis-forehand/extraction-9/contact.clean.jpg';
+  const store=makeStore({getStorageObjectVersions:vi.fn(async()=>new Map([[path,'version']])),createSignedUrls:vi.fn(async()=>new Map([[path,'signed']]))});
+  const app=buildServer(store,queue);
+  const result=await app.inject({method:'GET',url:'/v1/attempts/attempt-1/frames?comparison=1'});
+  expect(result.statusCode).toBe(200);
+  expect(result.json().visibility).toEqual({ready:[1,.9],contact:[1]});
+  expect(result.json().cleanStillUrls).toEqual({ready:null,contact:'signed#v=version'});
+  await app.close();
+});
+it('never signs clean images when the attempt is inaccessible', async () => {
+ const sign=vi.fn();const store=makeStore({getVideoClipById:vi.fn(async()=>null),createSignedUrls:sign});
+ const app=buildServer(store,queue);expect((await app.inject({method:'GET',url:'/v1/attempts/attempt-1/frames?comparison=1'})).statusCode).toBe(404);expect(sign).not.toHaveBeenCalled();await app.close();
+});

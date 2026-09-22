@@ -1,0 +1,11 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const directory = __dirname;
+const original = fs.readFileSync(path.join(directory, 'layout-comparison.html'), 'utf8');
+const baseStyle = original.match(/<style>[\s\S]*?<\/style>/)[0].replaceAll('#results-layouts', '#real-results');
+const template = fs.readFileSync(path.join(directory, 'real-ui-template.html'), 'utf8');
+const assets = fs.readFileSync(path.join(directory, 'real-frame-data.json'), 'utf8');
+const fragment = baseStyle + '\n' + template.replace('__REAL_FRAME_ASSETS__', assets).replace('__POSE_OVERLAY_HELPERS__', fs.readFileSync(path.join(directory, 'pose-overlay.cjs'), 'utf8'));
+fs.writeFileSync(path.join(directory, 'real-footage-comparison.html'), fragment);
+fs.writeFileSync(path.join(directory, 'real-footage-browser.html'), '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Real footage — comparison first</title><style>html{color-scheme:light}body{margin:0;padding:24px 12px;background:#fff}</style></head><body>' + fragment + '</body></html>');
+console.log('Real-footage preview generated:', Buffer.byteLength(fragment), 'bytes');

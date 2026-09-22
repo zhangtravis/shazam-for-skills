@@ -25,7 +25,7 @@ afterEach(cleanup);
  * behind "See full breakdown" (collapsed by default) - open it before
  * asserting on anything that used to be visible immediately. */
 function openBreakdown() {
-  fireEvent.click(screen.getByRole('button', { name: /see full breakdown/i }));
+  fireEvent.click(screen.getByRole('button', { name: /explore breakdown/i }));
 }
 
 const content = { ...golf, definition: golf } as unknown as SkillContent;
@@ -63,7 +63,7 @@ describe('attempt presentation', () => {
     expect(screen.getByText('Your posture is more consistent.')).toBeTruthy();
     // The metric row is a further tap in (PhaseBlock's own "Why?"), behind
     // `address`'s block - it's the only phase with a diff on this fixture.
-    fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
+
     // Degrees never render as a number - see MetricRow.tsx - just the verdict.
     expect(screen.queryByText(/°/)).toBeNull();
     expect(screen.getByText('In range')).toBeTruthy();
@@ -77,7 +77,7 @@ describe('attempt presentation', () => {
     // true before any tap, not after.
     expect(screen.getByText('Getting your coaching feedback…')).toBeTruthy();
     openBreakdown();
-    expect(screen.getAllByText('Comparing to reference…')).toHaveLength(3);
+    expect(screen.getByText('Coaching is on its way')).toBeTruthy();
   });
   // golf's `finish` phase is DETECTED (it has a frame index and a still) but no
   // metric in the skill declares `phase: "finish"` - `finishHold` was deferred for
@@ -95,13 +95,14 @@ describe('attempt presentation', () => {
     // Also matches its ReplayHero chip - see the previous test's comment.
     expect(screen.getAllByText('Finish').length).toBeGreaterThan(0);
     expect(screen.queryByText('Comparing to reference…')).toBeNull();
-    expect(screen.getByText('Not measured for this skill yet')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Finish,/ }));
+    expect(screen.getAllByText('Not measured for this skill yet').length).toBeGreaterThan(0);
   });
   it('still waits on a measured phase whose comparison has not landed', () => {
     render(<AttemptComparisonCard attempt={{ ...attempt, status: 'analyzing', diffs: null, coachOutput: null }} skillContent={content} />);
     openBreakdown();
     // address / top / impact only - `finish` is excluded because nothing measures it.
-    expect(screen.getAllByText('Comparing to reference…')).toHaveLength(3);
+    expect(screen.getByText('Coaching is on its way')).toBeTruthy();
   });
   it('does not pretend failed attempts are still getting coaching', () => {
     // No `openBreakdown()` - the pending row is above the tap now, so this

@@ -393,8 +393,8 @@ export async function createAttempt(skill: string, extension: string): Promise<{
 /** A FRESH set of signed upload URLs for the flaw-callout pass. Separate
  * from submit-extraction's set because a Supabase signed upload token is
  * single-use, and pass 2 runs ~15s later, after coaching (issue #44). */
-export async function getStillUploadUrls(attemptId: string): Promise<{ stillUploadUrls: Record<Phase, string> }> {
-  return request(`/v1/attempts/${attemptId}/still-upload-urls`, { method: 'POST' });
+export async function getStillUploadUrls(attemptId: string, clean = false): Promise<{ stillUploadUrls: Record<Phase, string>; cleanStillUploadUrls?: Record<Phase, string> }> {
+  return request(`/v1/attempts/${attemptId}/still-upload-urls${clean ? '?clean=1' : ''}`, { method: 'POST' });
 }
 
 /** ADR 0015: submits the landmarks the app already extracted on-device. The
@@ -426,20 +426,26 @@ export function listAttempts(skill: string, limit = 50): Promise<AttemptView[]> 
 export interface ReferenceFrames {
   side: string;
   frames: Record<string, Array<[number, number]>>;
+  visibility?: Record<string, number[]>;
+  cleanStillUrls?: Record<string, string | null>;
 }
 
 // One skill's reference frames are identical for every attempt of that skill
-// and never change at runtime (references are ingested offline), so this is
-// fetched once per skill per app launch rather than once per attempt render.
+// share a short cache. Clean-image URLs are signed, so new mounts refresh
+// after five minutes rather than reusing expired URLs for the app lifetime.
+const FRAME_CACHE_TTL_MS = 5 * 60 * 1000;
+const frameCacheExpiry = new Map<string, number>();
+
 const referenceFrameCache = new Map<string, Promise<ReferenceFrames | null>>();
 
 /** Null rather than throwing: the reference ring is an enhancement to a card
  * that must still render without it. A skill with no reference extraction
  * 404s here and the phase block simply shows no ring on the reference side. */
 export function getReferenceFrames(skill: string): Promise<ReferenceFrames | null> {
+  if ((frameCacheExpiry.get(`ref:${skill}`) ?? 0) < Date.now()) referenceFrameCache.delete(skill);
   const cached = referenceFrameCache.get(skill);
   if (cached) return cached;
-  const pending = request<ReferenceFrames>(`/v1/skills/${encodeURIComponent(skill)}/reference-frames`)
+  const pending = request<ReferenceFrames>(`/v1/skills/${encodeURIComponent(skill)}/reference-frames?comparison=1`)
     .catch((err) => {
       console.warn(`[api] could not load reference frames for ${skill}:`, err);
       // Dropped from the cache so a transient failure is retried on the next
@@ -447,18 +453,20 @@ export function getReferenceFrames(skill: string): Promise<ReferenceFrames | nul
       referenceFrameCache.delete(skill);
       return null;
     });
+  frameCacheExpiry.set(`ref:${skill}`, Date.now() + FRAME_CACHE_TTL_MS);
   referenceFrameCache.set(skill, pending);
   return pending;
 }
 
-/** Test seam only - the cache is app-lifetime by design. */
+/** Test seam: clear both frame caches and signed-URL expiration times. */
 export function clearReferenceFrameCache(): void {
+  frameCacheExpiry.clear();
   referenceFrameCache.clear();
   attemptFrameCache.clear();
 }
 
 // An attempt's key frames never change once extraction has landed, so one
-// fetch per attempt per launch. Keyed by attempt id; history cards and the
+// fetch within the signed-URL cache interval. Keyed by attempt id; history cards and the
 // review modal for the same attempt share it.
 const attemptFrameCache = new Map<string, Promise<ReferenceFrames | null>>();
 
@@ -467,14 +475,16 @@ const attemptFrameCache = new Map<string, Promise<ReferenceFrames | null>>();
  * scale (lib/bodyFrame.ts). Null rather than throwing, like
  * getReferenceFrames: without them the stills show whole, as they always did. */
 export function getAttemptFrames(attemptId: string): Promise<ReferenceFrames | null> {
+  if ((frameCacheExpiry.get(`attempt:${attemptId}`) ?? 0) < Date.now()) attemptFrameCache.delete(attemptId);
   const cached = attemptFrameCache.get(attemptId);
   if (cached) return cached;
-  const pending = request<ReferenceFrames>(`/v1/attempts/${encodeURIComponent(attemptId)}/frames`)
+  const pending = request<ReferenceFrames>(`/v1/attempts/${encodeURIComponent(attemptId)}/frames?comparison=1`)
     .catch((err) => {
       console.warn(`[api] could not load attempt frames for ${attemptId}:`, err);
       attemptFrameCache.delete(attemptId);
       return null;
     });
+  frameCacheExpiry.set(`attempt:${attemptId}`, Date.now() + FRAME_CACHE_TTL_MS);
   attemptFrameCache.set(attemptId, pending);
   return pending;
 }

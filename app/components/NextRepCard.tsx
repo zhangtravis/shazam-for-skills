@@ -43,7 +43,7 @@ export default function NextRepCard({
   const trendCopy = focusTrend ? TREND_COPY[focusTrend] : undefined;
   return (
     <View style={styles.card} accessibilityRole="summary">
-      {trendCopy && <Text style={[styles.trend, { color: trendCopy.good ? IMPROVED_ON_INK : colors.mutedOnInk }]}>{trendCopy.good ? '↗ ' : ''}{trendCopy.text}</Text>}
+      {trendCopy && <Text style={[styles.trend, { color: trendCopy.good ? colors.improved : colors.slate }]}>{trendCopy.good ? '↗ ' : ''}{trendCopy.text}</Text>}
       {onRecordNext && (
         <Pressable accessibilityRole="button" style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]} onPress={onRecordNext}>
           <Text style={styles.buttonText}>Record your next rep</Text>
@@ -62,12 +62,8 @@ export function focusDiffs(focus: NextFocus, latest: Record<string, MetricDiff> 
   return now && before ? [before, now] : null;
 }
 
-/** `colors.improved` is tuned for light cards; on `colors.ink` it drops
- * below readable contrast, so the dark card uses a lighter green. */
-const IMPROVED_ON_INK = '#6FD3A2';
-
 const styles = StyleSheet.create({
-  card: { backgroundColor: colors.ink, borderRadius: radii.still, padding: spacing.xl, gap: spacing.md },
+  card: { gap: spacing.sm },
   trend: { ...type.label, fontSize: 13 },
   // Capped so a wide screen gets a button, not a 1000pt bar.
   button: { width: '100%', maxWidth: 420, marginTop: spacing.xs, backgroundColor: colors.accent, borderRadius: radii.button, minHeight: layout.buttonHeight, justifyContent: 'center', alignItems: 'center', paddingHorizontal: spacing.xl },

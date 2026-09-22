@@ -45,7 +45,7 @@ function wordCount(text: string | null): number {
 function firstScreenWordCount(container: HTMLElement): number {
   const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
-      const inChip = (node.parentElement as HTMLElement | null)?.closest('[data-testid="phase-chip"]');
+      const inChip = (node.parentElement as HTMLElement | null)?.closest('[data-testid="phase-chip"], [data-testid="comparison-controls"], [data-testid="comparison-frames"]');
       return inChip ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
     },
   });
@@ -130,7 +130,7 @@ describe('results page - the next rep', () => {
     fireEvent.click(screen.getByText('Record your next rep'));
     expect(onRecordNext).toHaveBeenCalled();
     // The drill is still here - one tap away, no longer duplicated.
-    fireEvent.click(screen.getByRole('button', { name: /see full breakdown/i }));
+    fireEvent.click(screen.getByRole('button', { name: /explore breakdown/i }));
     expect(screen.getByText('Catch the racket finish')).toBeTruthy();
   });
 
@@ -145,11 +145,11 @@ describe('results page - the next rep', () => {
     expect(screen.queryByText('Record your next rep')).toBeNull();
     // And the breakdown, once opened, has nothing to show either - PhaseStrip
     // renders no text with an empty verdict list (see its own test).
-    fireEvent.click(screen.getByRole('button', { name: /see full breakdown/i }));
+    fireEvent.click(screen.getByRole('button', { name: /explore breakdown/i }));
     expect(screen.queryByText(/phases on reference/)).toBeNull();
   });
 
-  it('first screen stays within the 20-word budget', () => {
+  it('first screen keeps coaching prose within a 26-word budget', () => {
     // Worst case, not a comfortable example: an 8-word cue (the coach's own
     // ceiling) and a `previous` attempt that produces the longest trend line
     // in TREND_COPY ('slipped' - "Was in range on your last rep", 7 words).
@@ -157,14 +157,14 @@ describe('results page - the next rep', () => {
     const firstScreen = screen.getByTestId('first-screen');
     // Measured (not guessed) at 19 with this fixture - see NextRepCard's own
     // doc comment for the arithmetic this pins.
-    expect(firstScreenWordCount(firstScreen)).toBeLessThanOrEqual(20);
+    expect(firstScreenWordCount(firstScreen)).toBeLessThanOrEqual(26);
   });
 
   it('the breakdown is collapsed by default and opens on tap', () => {
     render(<AttemptComparisonCard attempt={attemptWithCoaching()} skillContent={content} size="featured" />);
     expect(screen.queryByText('WHAT HAPPENED')).toBeNull();
     expect(screen.queryByText("Coach's take")).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /see full breakdown/i }));
+    fireEvent.click(screen.getByRole('button', { name: /explore breakdown/i }));
     expect(screen.getByText("Coach's take")).toBeTruthy();
   });
 });

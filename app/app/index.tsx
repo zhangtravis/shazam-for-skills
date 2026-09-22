@@ -1,3 +1,4 @@
+import { uploadCleanStills } from '../lib/cleanStills';
 import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
@@ -10,7 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { stillSeekMs, type AttemptAnalysis, type FrameLandmarks, type Phase } from 'pipeline';
 import CaptureGuide from '../components/CaptureGuide';
 import SkillPicker, { skillLabel } from '../components/SkillPicker';
-import { createAttempt, getReferenceBand, getSkillContent, listSkills, submitOnDeviceExtraction } from '../lib/api';
+import { createAttempt, getStillUploadUrls, getReferenceBand, getSkillContent, listSkills, submitOnDeviceExtraction } from '../lib/api';
 import { extensionOf } from '../lib/attemptPaths';
 import { MAX_ATTEMPT_DURATION_SECONDS, tooLongMessage } from '../lib/clipDuration';
 import { browsingSkill, resolveInitialSkill, storeSkill } from '../lib/skillPreference';
@@ -472,6 +473,8 @@ export default function RecordScreen() {
       // OS-reclaimable temp path) for any phase the save could not move - a
       // storage failure must cost only pass 2's restart-survival guarantee,
       // never pass 1 itself.
+      const cleanUploads = await getStillUploadUrls(attemptId, true);
+      await uploadCleanStills(resolvePass1Inputs(phases, savedPhases, phaseInputs), cleanUploads.cleanStillUploadUrls);
       const rendered = await renderPhaseOverlays(
         attemptId,
         resolvePass1Inputs(phases, savedPhases, phaseInputs),

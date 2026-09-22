@@ -682,3 +682,11 @@ it('signs reviewed forehand stills from the same versioned presentation as its l
   }
   await app.close();
 });
+
+it('mints clean companion uploads only for the owned extraction and resolved phases',async()=>{
+ const store=makeStore({getVideoClipById:vi.fn().mockResolvedValue(makeClip()),getLatestPoseExtractionSummary:vi.fn().mockResolvedValue({...extractionFixture('extraction-1','clip-1'),key_frames:{setup:0,release:2}})});
+ const app=buildServer(store,makeQueue());
+ const result=await app.inject({method:'POST',url:'/v1/attempts/clip-1/still-upload-urls?clean=1'});
+ expect(result.statusCode).toBe(200);expect(Object.keys(result.json().cleanStillUploadUrls)).toEqual(['setup','release']);
+ expect(store.createSignedUploadUrl).toHaveBeenCalledWith('rendered-frames','basketball-free-throw/extraction-1/release.clean.jpg',{upsert:true});await app.close();
+});

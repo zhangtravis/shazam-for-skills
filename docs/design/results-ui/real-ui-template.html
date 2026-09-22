@@ -1,0 +1,70 @@
+<style>
+#real-results{max-width:390px;margin:0 auto}#real-results .visual{height:auto;aspect-ratio:3/2;background:#171d1b}#real-results .frames{height:100%;grid-template-columns:1fr 1fr;gap:3px}#real-results .frame{padding:0;border:0;border-radius:0;background:#171d1b;position:relative;height:100%;text-align:left;cursor:zoom-in}#real-results .frame.reference{display:block}#real-results .photo{position:absolute;max-width:none;display:block}#real-results .frame-label{pointer-events:none;top:8px;left:8px;padding:2px 6px}#real-results .view-tools{display:flex;align-items:center;justify-content:space-between;padding:8px 16px 0;gap:8px}#real-results .view-tools span{font-size:12px;color:var(--muted)}#real-results .view-tools button{background:none;border:0;color:var(--orange);font-size:12px;min-height:44px;padding:4px}#real-results .cue{font-size:22px}#real-results .feedback{min-height:105px;padding-top:16px}#real-results .top{padding-top:18px}#real-results .heading{padding-bottom:14px}#real-results .visual.expanded{aspect-ratio:3/4}#real-results .visual.expanded .frames{grid-template-columns:1fr}#real-results .visual.expanded .frame{cursor:zoom-out}#real-results .phase-nav{padding-top:8px}#real-results .photo-failure{color:#fff;position:absolute;inset:40% 12px auto;font-size:14px;line-height:21px}#real-results .preview-label{font-size:12px;color:var(--muted);text-align:center;margin:0 0 12px}#real-results .capture-note{margin-top:0}
+#real-results .pose-overlay{position:absolute;inset:0;pointer-events:none;filter:drop-shadow(0 1px 1px #0009)}#real-results .pose-overlay svg{display:block;width:100%;height:100%}#real-results .pose-bone{stroke:#fff;stroke-opacity:.58;stroke-width:1.2;stroke-linecap:round}#real-results .focus-bone{stroke:#ffd447;stroke-width:2.6;stroke-linecap:round}#real-results .focus-ring{fill:none;stroke:#ffd447;stroke-width:2}#real-results .focus-dot{fill:#ffd447}#real-results .pose-controls{padding:0 16px;display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12px;color:var(--muted)}#real-results .pose-switch{display:flex;gap:8px;align-items:center;min-height:44px;cursor:pointer;color:var(--text);font-size:13px}#real-results .pose-switch input{width:18px;height:18px;accent-color:var(--orange)}#real-results .overlay-legend{font-size:12px}
+</style>
+<div id="real-results">
+ <p class="preview-label">Comparison-first · real footage preview</p>
+ <div class="phone">
+  <div class="top"><span>‹ Session</span><strong>Your results</strong><span>Forehand</span></div>
+  <div class="heading"><h3>See the difference.</h3><p>Your attempt alongside the reference</p></div>
+  <div class="visual"><div class="frames">
+   <button class="frame" data-role="0" aria-label="Enlarge your frame"><span class="frame-label">You ⤢</span><img class="photo" alt="Your forehand at contact"><span class="pose-overlay"></span><span class="photo-failure" hidden>Frame unavailable. Choose another phase.</span></button>
+   <button class="frame reference" data-role="1" aria-label="Enlarge reference frame"><span class="frame-label ref">Reference ⤢</span><img class="photo" alt="Reference forehand at contact"><span class="pose-overlay"></span><span class="photo-failure" hidden>Frame unavailable. Choose another phase.</span></button>
+  </div></div>
+  <div class="view-tools"><span class="view-label">Same phase · different camera angles</span><button class="back" hidden>Back to comparison</button><span class="tap-hint">Tap to enlarge</span></div>
+  <div class="pose-controls"><label class="pose-switch"><input type="checkbox" class="pose-toggle" checked>Show pose</label><span class="overlay-legend">Circle: hitting elbow</span></div>
+  <div class="phase-nav" aria-label="Movement phases">
+   <button class="phase" data-phase="0" aria-pressed="false">Setup</button><button class="phase" data-phase="1" aria-pressed="false">Load</button><button class="phase" data-phase="2" aria-pressed="true">Contact</button><button class="phase" data-phase="3" aria-pressed="false">Finish</button>
+  </div>
+  <div class="feedback" aria-live="polite"><p class="focus-label">Look closer · Contact</p><p class="cue">Look at your arm at contact.</p><p class="support">Compare the elbow bend in both frames.</p></div>
+  <button class="primary">Record next rep</button><p class="capture-note" hidden>In the app, this opens the camera. This preview does not record.</p>
+  <details><summary>Explore breakdown</summary><p class="detail-heading">What to compare</p><p class="detail-copy explanation"></p><p class="detail-heading">About this comparison</p><p class="detail-copy">Frames come from your IMG_1015 clip and the stored Alcaraz reference. Phases were selected by the existing detector. Camera angles differ; visible differences alone are not a diagnosis.</p></details>
+  <div class="homebar"></div>
+ </div>
+ <p class="demo-note">Pose lines use each person’s own detected joints. Elbow circles demonstrate the focus treatment, not an identified error. Coaching text remains placeholder.</p>
+</div>
+<script>
+(()=>{
+const root=document.getElementById('real-results');
+const assets=__REAL_FRAME_ASSETS__;
+__POSE_OVERLAY_HELPERS__
+const phases=[
+ {name:'Setup',cue:'Start with the stance.',hint:'Compare your base before the swing.',why:'Look at foot spacing and where the body sits over the feet. Compare the whole stance rather than copying a single point.'},
+ {name:'Load',cue:'Watch how the swing prepares.',hint:'Compare the shoulder turn and racket position.',why:'This phase shows the takeback. The camera views differ, so shoulder rotation cannot be judged from image width alone.'},
+ {name:'Contact',cue:'Look at your arm at contact.',hint:'Compare the elbow bend in both frames.',why:'These are the detector-selected contact frames. At this speed, a single frame can noticeably change arm position. Use this comparison to inspect the moment, not as proof that every visible difference is an error.'},
+ {name:'Finish',cue:'Follow the arm through the finish.',hint:'Compare where your hand finishes.',why:'Look at the hand relative to the shoulder and how the arm continues across the body. Camera perspective and individual style still affect what you see.'}
+];
+let selected=2;
+let focused=null;
+let showPose=true;
+const frames=Array.from(root.querySelectorAll('.frame'));
+function render(){
+ const phase=phases[selected];
+ root.querySelector('.overlay-legend').textContent=showPose?(selected===2?'Circle: hitting elbow':'Body pose'):'';
+ frames.forEach((frame,role)=>{
+  const asset=assets[selected][role];const img=frame.querySelector('img');
+  const overlay=frame.querySelector('.pose-overlay');overlay.innerHTML=poseMarkup(asset,selected===2);overlay.hidden=!showPose;
+  frame.hidden=focused!==null&&focused!==role;
+  frame.setAttribute('aria-label',focused===role?'Return to comparison':`Enlarge ${role===0?'your':'reference'} frame`);
+  frame.querySelector('.photo-failure').hidden=true;
+  img.hidden=false;img.src=asset.image;img.alt=`${role===0?'Your':'Reference'} forehand — ${phase.name.toLowerCase()}`;
+  for(const key of ['width','height','left','top'])img.style[key]=`${asset.style[key]}%`;
+ });
+ root.querySelector('.visual').classList.toggle('expanded',focused!==null);
+ root.querySelector('.back').hidden=focused===null;root.querySelector('.tap-hint').hidden=focused!==null;
+ root.querySelector('.view-label').textContent=focused===null?'Same phase · different camera angles':focused===0?'Your attempt':'Alcaraz reference';
+ root.querySelectorAll('.phase').forEach(button=>button.setAttribute('aria-pressed',String(Number(button.dataset.phase)===selected)));
+ root.querySelector('.focus-label').textContent=`Look closer · ${phase.name}`;
+ root.querySelector('.cue').textContent=phase.cue;root.querySelector('.support').textContent=phase.hint;root.querySelector('.explanation').textContent=phase.why;
+}
+frames.forEach((frame,role)=>{
+ frame.addEventListener('click',()=>{focused=focused===role?null:role;render()});
+ frame.querySelector('img').addEventListener('error',()=>{frame.querySelector('img').hidden=true;frame.querySelector('.pose-overlay').hidden=true;frame.querySelector('.photo-failure').hidden=false;console.error('Preview frame failed to load',role,selected)});
+});
+root.querySelectorAll('.phase').forEach(button=>button.addEventListener('click',()=>{selected=Number(button.dataset.phase);render()}));
+root.querySelector('.pose-toggle').addEventListener('change',event=>{showPose=event.target.checked;render()});
+root.querySelector('.back').addEventListener('click',()=>{focused=null;render()});
+root.querySelector('.primary').addEventListener('click',()=>{root.querySelector('.capture-note').hidden=!root.querySelector('.capture-note').hidden});
+render();
+})();
+</script>

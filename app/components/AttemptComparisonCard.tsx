@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { AttemptView, DrillContent, ReferenceFrames, SkillContent } from '../lib/api';
 import { getAttemptFrames, getReferenceFrames } from '../lib/api';
 import { groupDiffByPhase } from '../lib/metricInfo';
@@ -7,9 +7,12 @@ import { colors, layout, radii, spacing, type } from '../theme';
 import { skillLabel } from './SkillPicker';
 import DrillCard from './DrillCard';
 import NextRepCard, { focusDiffs } from './NextRepCard';
-import PhaseBlock, { PendingRow } from './PhaseBlock';
+import { PendingRow } from './PhaseBlock';
+import ComparisonHero from './ComparisonHero';
+import SelectedPhaseDetails from './SelectedPhaseDetails';
 import PhaseStrip from './PhaseStrip';
-import ReplayHero from './ReplayHero';
+import LocalReplay from './LocalReplay';
+
 import { nextFocus, trend } from '../lib/progress';
 import { formatAttemptDate } from '../lib/attemptDate';
 
@@ -56,15 +59,15 @@ export default function AttemptComparisonCard({
   onRecordNext?: () => void;
 }) {
   const featured = size === 'featured';
-  const wide = useWindowDimensions().width >= layout.wideBreakpoint;
-  // Collapsed by default (Task 7): the first screen is the replay hero plus
+  // Collapsed by default: the first screen is the paired comparison plus
   // one cue plus the record button, everything else is a tap away.
   const [breakdownOpen, setBreakdownOpen] = useState(false);
+  const [pickedPhase, setPickedPhase] = useState<{ attemptId: string; phase: string } | null>(null);
   const [referenceFrames, setReferenceFrames] = useState<ReferenceFrames | null>(null);
   useEffect(() => {
     let cancelled = false;
     // getReferenceFrames caches per skill and resolves null on failure, so
-    // this never throws and never refetches across cards of the same skill.
+    // concurrent cards share the request; signed URLs have a bounded cache.
     getReferenceFrames(attempt.skill).then((frames) => { if (!cancelled) setReferenceFrames(frames); });
     return () => { cancelled = true; };
   }, [attempt.skill]);
@@ -136,6 +139,7 @@ export default function AttemptComparisonCard({
   // Waits for the coaching: before it lands there are no words to quote, and
   // a focus card with a verdict but no cue is a promise with nothing behind it.
   const focus = attempt.coachOutput ? nextFocus(attempt.diffs, attempt.coachOutput.perPhaseFeedback, phaseOrder) : null;
+  const selectedPhase = pickedPhase?.attemptId === attempt.attemptId && phaseOrder.includes(pickedPhase.phase) ? pickedPhase.phase : focus?.phase ?? phaseOrder[0];
   const focusPair = focus ? focusDiffs(focus, attempt.diffs, previous?.diffs ?? null) : null;
   // 'left' | 'right' | null, narrowed from ExtractionSummary's plain
   // `string | null` - ReplayHero only knows how to mirror the ghost for
@@ -155,20 +159,16 @@ export default function AttemptComparisonCard({
       )}
       <View style={styles.cardHeader}><Text style={type.headline}>{skillLabel(attempt.skill)}</Text><Text style={styles.date}>{formatAttemptDate(new Date(attempt.createdAt))}</Text></View>
 
-      {/* The whole first read: the athlete's own clip freezing into the
-          reference ghost, one cue, the trend, and the record button. Everything
-          that used to sit above the fold (verdict chips, "Coach's take", the
-          phase grid) is now one tap away - see the results-feedback-redesign
-          spec's word budget, enforced by results.test.tsx. `key`s ReplayHero
-          per attempt so its freeze/chip-selection state does not leak from a
-          history row into the next one it is reused for. */}
+      {/* Phase selection drives both the comparison and its deeper measurements. */}
       <View testID="first-screen" style={styles.firstScreen}>
         {phaseOrder.length > 0 && (
-          <ReplayHero
+          <ComparisonHero
             key={attempt.attemptId}
-            attemptId={attempt.attemptId}
             phaseOrder={phaseOrder}
-            focusPhase={focus?.phase ?? null}
+            selected={selectedPhase}
+            onSelect={phase => setPickedPhase({ attemptId: attempt.attemptId, phase })}
+            measured={measuresPhase(selectedPhase)}
+            failed={failed}
             feedback={attempt.coachOutput?.perPhaseFeedback}
             athleteFrames={attemptFrames}
             referenceFrames={referenceFrames}
@@ -197,46 +197,16 @@ export default function AttemptComparisonCard({
         accessibilityRole="button" aria-expanded={breakdownOpen} accessibilityState={{ expanded: breakdownOpen }}
         onPress={() => setBreakdownOpen((open) => !open)} style={styles.breakdownToggle}
       >
-        <Text style={styles.breakdownToggleText}>{breakdownOpen ? 'Hide breakdown' : 'See full breakdown'}</Text>
+        <Text style={styles.breakdownToggleText}>{breakdownOpen ? 'Hide breakdown' : 'Explore breakdown'}</Text>
       </Pressable>
 
       {breakdownOpen && (
         <>
+          <LocalReplay key={attempt.attemptId} attemptId={attempt.attemptId} />
           <PhaseStrip phases={stripPhases} />
           {attempt.coachOutput && <View style={styles.overallQuote}><Text style={styles.coachLabel}>Coach's take</Text><Text style={styles.overallText}>{attempt.coachOutput.overallFeedback}</Text></View>}
-          <View style={[styles.phaseGrid, wide && styles.phaseGridWide]}>
-          {knownPhases.map((phase) => (
-            <PhaseBlock
-              key={phase}
-              phase={phase}
-              skillContent={skillContent}
-              diffs={diffsByPhase.get(phase)}
-              feedback={attempt.coachOutput?.perPhaseFeedback[phase]}
-              youUri={attempt.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null}
-              coachUri={attempt.reference?.stillUrls?.[phase as keyof typeof attempt.stillUrls] ?? null}
-              referenceLandmarks={referenceFrames?.frames[phase] ?? null}
-              youLandmarks={attemptFrames?.frames[phase] ?? null}
-              // The athlete's own clip's side - synchronous, present at mount
-              // (extraction runs on-device before this screen renders, ADR
-              // 0018). Feeds calloutCaption, which describes the ATHLETE's body.
-              // Do not swap this for referenceFrames?.side: that value is async
-              // and legitimately null on a fetch failure, which would silently
-              // strip the side off every caption forever, not just until the
-              // fetch resolves.
-              side={attempt.extraction?.side ?? null}
-              // The reference clip's side - async, fetched over the network, and
-              // legitimately null while pending or on a 404 (see
-              // getReferenceFrames's own doc comment). Feeds
-              // referenceRingPosition, which indexes into the REFERENCE clip's
-              // landmarks to place the ring.
-              referenceSide={referenceFrames?.side ?? null}
-              size={size}
-              wide={wide}
-              measured={measuresPhase(phase)}
-              failed={failed}
-            />
-          ))}
-          </View>
+          {selectedPhase && <SelectedPhaseDetails phase={selectedPhase} feedback={attempt.coachOutput?.perPhaseFeedback[selectedPhase]}
+            diffs={diffsByPhase.get(selectedPhase)} skillContent={skillContent} measured={measuresPhase(selectedPhase)} />}
 
           {attempt.coachOutput?.progressNote && (
             <View style={styles.progressNoteCard}>
@@ -271,7 +241,7 @@ function resolveDrills(drillNames: string[], skillContent: SkillContent | null):
 }
 
 const styles = StyleSheet.create({
-  card: { backgroundColor: colors.panel, borderRadius: radii.card, padding: layout.cardPadding, gap: spacing.xl, borderWidth: 1, borderColor: colors.line },
+  card: { width: '100%', maxWidth: 640, alignSelf: 'center', backgroundColor: colors.panel, borderRadius: radii.card, padding: spacing.lg, gap: spacing.lg, borderWidth: 1, borderColor: colors.line },
   cardFeatured: { borderColor: colors.line },
   cardHeader: { gap: spacing.xs },
   date: { ...type.data, fontSize: 12, color: colors.slate },
@@ -281,8 +251,6 @@ const styles = StyleSheet.create({
   firstScreen: { gap: spacing.md },
   breakdownToggle: { alignSelf: 'flex-start', minHeight: layout.minTouchTarget, justifyContent: 'center' },
   breakdownToggleText: { ...type.label, color: colors.accent, fontSize: 14 },
-  phaseGrid: { gap: spacing.xxl },
-  phaseGridWide: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', columnGap: spacing.xl },
   overallQuote: { backgroundColor: colors.accentSoft, borderRadius: radii.still, padding: spacing.xl, gap: spacing.sm },
   coachLabel: { ...type.label, color: colors.accent },
   overallText: { ...type.body, fontSize: 17, lineHeight: 28, color: colors.chalk, maxWidth: 850 },

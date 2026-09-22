@@ -52,6 +52,8 @@ export interface RenderAnnotatedFrameInput {
   side: Side;
   priorityJoint: string | null;
   outPath: string;
+  /** Optional clean companion, saved before any overlay is drawn. */
+  cleanOutPath?: string;
 }
 
 export async function renderAnnotatedFrame({
@@ -60,6 +62,7 @@ export async function renderAnnotatedFrame({
   side,
   priorityJoint,
   outPath,
+  cleanOutPath,
 }: RenderAnnotatedFrameInput): Promise<string> {
   // Random, not derived from outPath alone: renderKeyFrameStills.ts runs
   // every phase concurrently, and a retried/re-queued job can call this
@@ -83,6 +86,8 @@ export async function renderAnnotatedFrame({
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d');
   ctx.drawImage(image, 0, 0, width, height);
+
+  if (cleanOutPath) fs.writeFileSync(cleanOutPath, canvas.toBuffer('image/jpeg', { quality: STILL_JPEG_QUALITY }));
 
   const plan = buildOverlayPlan(imageLandmarks, side, priorityJoint);
   const px = (point: [number, number]): [number, number] => [point[0] * width, point[1] * height];

@@ -66,8 +66,9 @@ describe('renderKeyFrameStills phase coverage', () => {
 
     await renderKeyFrameStills(input);
 
-    expect(input.store.uploadObject).toHaveBeenCalledTimes(4);
-    const uploadedPaths = vi.mocked(input.store.uploadObject).mock.calls.map((call) => call[1]);
+    expect(input.store.uploadObject).toHaveBeenCalledTimes(8);
+    const uploadedPaths = vi.mocked(input.store.uploadObject).mock.calls.map((call) => call[1]).filter(path => !path.endsWith('.clean.jpg'));
+    expect(input.store.uploadObject).toHaveBeenCalledWith('rendered-frames', expect.stringMatching(/\.clean\.jpg$/), expect.any(Buffer), 'image/jpeg', expect.any(Object));
     expect(uploadedPaths.sort()).toEqual([
       'golf-iron-swing/extraction-1/address.jpg',
       'golf-iron-swing/extraction-1/finish.jpg',
@@ -81,7 +82,7 @@ describe('renderKeyFrameStills phase coverage', () => {
 
     await renderKeyFrameStills(input);
 
-    const uploadedPaths = vi.mocked(input.store.uploadObject).mock.calls.map((call) => call[1]);
+    const uploadedPaths = vi.mocked(input.store.uploadObject).mock.calls.map((call) => call[1]).filter(path => !path.endsWith('.clean.jpg'));
     expect(uploadedPaths.sort()).toEqual([
       'basketball-free-throw/extraction-1/dip.jpg',
       'basketball-free-throw/extraction-1/followThrough.jpg',

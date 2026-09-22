@@ -230,3 +230,13 @@ describe('renderAnnotatedFrame', () => {
     expect(circleStroke.dash).toEqual([]);
   });
 });
+
+it('writes the clean companion before drawing any pose strokes',async()=>{
+ const fs=(await import('node:fs')).default;
+ let strokesAtCleanWrite=-1;
+ vi.mocked(fs.writeFileSync).mockImplementation((file)=>{if(file==='/clean.jpg')strokesAtCleanWrite=ctx.stroke.mock.calls.length;});
+ ctx.stroke.mockClear();
+ await renderAnnotatedFrame({source:{kind:'fromVideo',videoPath:'/video.mp4',frameIndex:0},imageLandmarks:Array.from({length:33},()=>[.5,.5,0,1]),side:'right',priorityJoint:'elbow',outPath:'/annotated.jpg',cleanOutPath:'/clean.jpg'});
+ expect(strokesAtCleanWrite).toBe(0);expect(ctx.stroke).toHaveBeenCalled();
+ expect(fs.writeFileSync).toHaveBeenCalledWith('/clean.jpg',expect.any(Buffer));
+});

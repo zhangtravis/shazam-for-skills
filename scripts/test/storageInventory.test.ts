@@ -141,3 +141,9 @@ describe('parseLinkedQueryOutput', () => {
     expect(() => parseLinkedQueryOutput('Initialising login role...\n<html>502</html>')).toThrow(/not JSON|502/);
   });
 });
+
+it('preserves clean companion images for attempts and reviewed references during pruning',()=>{
+ const paths=[`golf-iron-swing/${ATTEMPT}/top.clean.jpg`,`tennis-forehand/${REVIEWED}-review-v1/contact.clean.jpg`];
+ expect(deadObjects(inventory(paths)).stills).toEqual([]);
+ expect([...presentServedStills(inventory(paths))]).toEqual(paths);
+});

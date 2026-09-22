@@ -1,6 +1,6 @@
 import { displayReferenceClip, referencePresentation } from 'skill-registry';
 import type { FastifyInstance } from 'fastify';
-import { SupabaseStore, QueueStore, RENDERED_FRAMES_BUCKET, videoClipPath, renderedFramePath, type AttemptEvaluationRow, type PoseExtractionSummary, type VideoClipRow } from 'supabase-client';
+import { SupabaseStore, QueueStore, RENDERED_FRAMES_BUCKET, videoClipPath, renderedFramePath, cleanFramePath, type AttemptEvaluationRow, type PoseExtractionSummary, type VideoClipRow } from 'supabase-client';
 import { analyzeAttempt, quantizeLandmarks, type FrameLandmarks, type LateralityConfig, type Phase, type Phases } from 'pipeline';
 import { loadSkill, listSkillIds } from 'skill-registry';
 import { stillUrlsFor, stillUrlsForMany } from '../media.js';
@@ -39,7 +39,7 @@ const SUBMIT_EXTRACTION_BODY_LIMIT_BYTES = 16 * 1024 * 1024;
  * iterates the KEYS of what this returns to decide what to render and
  * upload, and GET /v1/attempts signs by the extraction's own key_frames, so
  * a phase vocabulary invented here would break both ends at once. */
-async function mintStillUploadUrls(store: SupabaseStore, skill: string, extractionId: string, phases: Phases): Promise<Record<Phase, string>> {
+async function mintStillUploadUrls(store: SupabaseStore, skill: string, extractionId: string, phases: Phases, clean = false): Promise<Record<Phase, string>> {
   // No ensureBucket here: it listed every bucket on each submit and each
   // still-upload-urls call, and it let a request path create buckets. The
   // bucket is created by ingest/seed tooling (scripts/*.ts call ensureBucket)
@@ -48,7 +48,7 @@ async function mintStillUploadUrls(store: SupabaseStore, skill: string, extracti
   const entries = await Promise.all(
     Object.keys(phases).map(
       async (phase) =>
-        [phase, await store.createSignedUploadUrl(RENDERED_FRAMES_BUCKET, renderedFramePath(skill, extractionId, phase), { upsert: true })] as const,
+        [phase, await store.createSignedUploadUrl(RENDERED_FRAMES_BUCKET, (clean ? cleanFramePath : renderedFramePath)(skill, extractionId, phase), { upsert: true })] as const,
     ),
   );
   return Object.fromEntries(entries) as Record<Phase, string>;
@@ -284,7 +284,9 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
     if (!extraction) return reply.code(404).send({ error: 'no extraction for this attempt yet' });
 
     const stillUploadUrls = await mintStillUploadUrls(store, clip.skill, extraction.id, extraction.key_frames);
-    return reply.send({ stillUploadUrls });
+    const cleanStillUploadUrls = (req.query as { clean?: string }).clean === '1'
+      ? await mintStillUploadUrls(store, clip.skill, extraction.id, extraction.key_frames, true) : undefined;
+    return reply.send({ stillUploadUrls, ...(cleanStillUploadUrls ? { cleanStillUploadUrls } : {}) });
   });
 
   // What the app polls every ~2s until status is complete/invalid/error.

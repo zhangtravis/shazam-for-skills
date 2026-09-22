@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { check, denied, historyIds, isTerminalStatus, report } from '../hostedAcceptance.js';
+import { comparisonImages, check, denied, historyIds, isTerminalStatus, report } from '../hostedAcceptance.js';
 
 describe('denied', () => {
   it('accepts every denial the routes can legitimately return', () => {
@@ -65,5 +65,19 @@ describe('report', () => {
     // An empty check list means the run aborted before proving anything.
     expect(report([]).exitCode).toBe(1);
     expect(report([]).text).toContain('0/0 checks passed');
+  });
+});
+
+describe('comparisonImages', () => {
+  const valid = { frames: { setup: [[0.5, 0.5]] }, visibility: { setup: [1] }, cleanStillUrls: { setup: 'https://example.com/clean.jpg' } };
+  it('requires clean media and matching confidence for every phase', () => {
+    expect(comparisonImages(valid)).toEqual(['https://example.com/clean.jpg']);
+    expect(comparisonImages({ ...valid, visibility: { setup: [] } })).toEqual([]);
+    expect(comparisonImages({ ...valid, cleanStillUrls: { setup: null } })).toEqual([]);
+  });
+  it('rejects empty or legacy responses', () => {
+    expect(comparisonImages(null)).toEqual([]);
+    expect(comparisonImages({ frames: valid.frames })).toEqual([]);
+    expect(comparisonImages({ frames: {} })).toEqual([]);
   });
 });

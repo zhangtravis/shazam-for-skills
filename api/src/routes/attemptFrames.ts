@@ -1,3 +1,4 @@
+import { cleanStillUrls, phaseVisibility } from '../comparisonMedia.js';
 import type { FastifyInstance } from 'fastify';
 import type { SupabaseStore } from 'supabase-client';
 import type { ReferenceFrames } from './referenceFrames.js';
@@ -45,6 +46,10 @@ export function registerAttemptFrameRoutes(app: FastifyInstance, store: Supabase
       }
       frames[phase] = image.map(([x, y]) => [x, y] as [number, number]);
     }
-    return reply.send({ side: summary.shooting_side, frames } satisfies AttemptFrames);
+    const comparison = (req.query as { comparison?: string }).comparison === '1' ? {
+      cleanStillUrls: await cleanStillUrls(store, clip.skill, summary.id, summary.key_frames),
+      visibility: phaseVisibility(imageByPhase),
+    } : {};
+    return reply.send({ side: summary.shooting_side, frames, ...comparison } satisfies AttemptFrames);
   });
 }

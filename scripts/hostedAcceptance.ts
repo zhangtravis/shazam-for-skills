@@ -131,6 +131,34 @@ async function uploadStills(urls: Record<string, string>): Promise<string> {
   return `${results.length} stills uploaded`;
 }
 
+export function comparisonImages(body: unknown): string[] {
+  const data = body as { frames?: Record<string, unknown[]>; visibility?: Record<string, number[]>; cleanStillUrls?: Record<string, string | null> } | null;
+  const phases = Object.keys(data?.frames ?? {});
+  if (!phases.length) return [];
+  if (phases.some(phase => !data?.cleanStillUrls?.[phase] || data.visibility?.[phase]?.length !== data.frames?.[phase]?.length)) return [];
+  return phases.map(phase => data!.cleanStillUrls![phase]!);
+}
+
+async function checkComparisonMedia(baseUrl: string, attemptId: string, token: string, intruder: string, checks: Check[]) {
+  const path = `/v1/attempts/${attemptId}`;
+  const upload = await callApi(baseUrl, `${path}/still-upload-urls?clean=1`, { method: 'POST', token });
+  const urls = (upload.body as { cleanStillUploadUrls?: Record<string, string> }).cleanStillUploadUrls;
+  if (upload.status !== 200 || !urls || !Object.keys(urls).length) throw new Error('clean still upload URLs unavailable');
+  checks.push(check('clean companion uploads', true, await uploadStills(urls)));
+  for (const route of [`${path}/frames?comparison=1`, `/v1/skills/${ACCEPTANCE_SKILL}/reference-frames?comparison=1`]) {
+    const response = await callApi(baseUrl, route, { token });
+    const images = comparisonImages(response.body);
+    const readable = await Promise.all(images.map(async url => {
+      const image = await fetch(url);
+      return image.ok && (await image.arrayBuffer()).byteLength > 0;
+    }));
+    checks.push(check('clean comparison images and confidence: ' + route,
+      response.status === 200 && images.length > 0 && readable.every(Boolean), `${images.length} readable phase images`));
+  }
+  const blocked = await callApi(baseUrl, `${path}/frames?comparison=1`, { token: intruder });
+  checks.push(check('comparison media stays owner-scoped', denied(blocked.status), String(blocked.status)));
+}
+
 async function pollUntilTerminal(baseUrl: string, attemptId: string, token: string): Promise<AttemptView> {
   const deadline = Date.now() + POLL_TIMEOUT_MS;
   for (;;) {
@@ -269,6 +297,8 @@ async function run(baseUrl: string, checks: Check[]): Promise<void> {
     referenceFrames.status === 200 && Object.keys((referenceFrames.body as { frames?: object }).frames ?? {}).length > 0 && referenceBytes < 50_000,
     `${referenceFrames.status}, ${referenceBytes} bytes`,
   ));
+
+  await checkComparisonMedia(baseUrl, attemptId, owner.access_token, intruder.access_token, checks);
 
   // Delete-my-data (docs/PRIVACY.md), run last and against the owner
   // session's real attempt above - the strongest available proof it deletes

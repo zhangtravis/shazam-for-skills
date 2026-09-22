@@ -120,3 +120,12 @@ describe('renderCallout', () => {
     warnSpy.mockRestore();
   });
 });
+
+it('keeps raw inputs for retry when the clean companion cannot upload', async () => {
+ vi.mocked(readPendingStills).mockReturnValue(PENDING);
+ vi.mocked(getStillUploadUrls).mockResolvedValue({stillUploadUrls:{setup:'annotated'},cleanStillUploadUrls:{setup:'clean-setup',release:'clean-release'}});
+ vi.mocked(uploadFile).mockRejectedValue(new Error('clean upload failed'));
+ vi.mocked(clearPendingStills).mockClear();
+ await expect(renderCallout('attempt-clean',COACH)).rejects.toThrow('clean upload failed');
+ expect(clearPendingStills).not.toHaveBeenCalled();
+});

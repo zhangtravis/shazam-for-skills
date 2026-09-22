@@ -1,3 +1,4 @@
+import { cleanStillUrls, phaseVisibility } from '../comparisonMedia.js';
 import { referencePresentation } from 'skill-registry';
 import type { FastifyInstance } from 'fastify';
 import type { SupabaseStore } from 'supabase-client';
@@ -8,6 +9,8 @@ export interface ReferenceFrames {
   /** Phase to that key frame's landmarks, as [x, y] pairs. Already
    * normalized to [0,1] - see pipeline/src/types.ts. Never converted here. */
   frames: Record<string, Array<[number, number]>>;
+  visibility?: Record<string, number[]>;
+  cleanStillUrls?: Record<string, string | null>;
 }
 
 /**
@@ -57,7 +60,11 @@ export function registerReferenceFrameRoutes(app: FastifyInstance, store: Supaba
     const presentation = referencePresentation(summary.id, summary.key_frames);
     const memoKey = JSON.stringify([presentation.renderId, presentation.phases]);
     const cached = memo.get(memoKey);
-    if (cached) return reply.send(cached);
+    const comparison = (req.query as { comparison?: string }).comparison === '1';
+    if (cached) {
+      if (!comparison) { const { visibility, ...legacy } = cached; return reply.send(legacy); }
+      return reply.send({ ...cached, cleanStillUrls: await cleanStillUrls(store, skill, presentation.renderId, presentation.phases) });
+    }
 
     // shooting_side is nullable on the row (side detection can fail) - same
     // gap scripts/renderExtractionStills.ts already guards against. Never
@@ -87,9 +94,11 @@ export function registerReferenceFrameRoutes(app: FastifyInstance, store: Supaba
       frames[phase] = image.map(([x, y]) => [x, y] as [number, number]);
     }
 
-    const body: ReferenceFrames = { side: summary.shooting_side, frames };
+    const body: ReferenceFrames = { side: summary.shooting_side, frames, visibility: phaseVisibility(imageByPhase) };
     memo.set(memoKey, body);
-    return reply.send(body);
+    if (comparison) return reply.send({ ...body, cleanStillUrls: await cleanStillUrls(store, skill, presentation.renderId, presentation.phases) });
+    const { visibility, ...legacy } = body;
+    return reply.send(legacy);
   });
 }
 
