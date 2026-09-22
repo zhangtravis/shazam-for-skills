@@ -610,4 +610,7 @@ Local visual check (real media, sample coaching; no cloud access):
 
 The earlier [interactive concepts](docs/design/results-ui/layout-comparison.html) and
 [real-footage prototype](docs/design/results-ui/real-footage-browser.html) remain design
-artifacts. This work has not been merged, deployed, or verified on a physical phone.
+artifacts. The backend from commit `00871f6` is deployed to production (API v22, coach-worker v21), with
+16 clean display-reference images. The UI remains in this worktree and needs Expo or an app
+release. Main is not merged; physical-phone verification remains pending. A future deployment
+from main must first incorporate these backend changes to avoid reverting them.

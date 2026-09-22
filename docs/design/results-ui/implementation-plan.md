@@ -60,3 +60,27 @@ embedded pose unless their original pending local inputs are still available for
 New attempts upload clean images before annotation. Storage retention recognizes both
 clean and annotated paths. A physical iOS capture/upload/replay check remains necessary;
 browser fixtures and mocked capture tests do not prove native playback or live storage.
+
+## Production rollout — 2026-09-21
+
+User subsequently requested stopping local runs and deploying this worktree's backend.
+Source commits: `f2911b4`, then deletion fix `00871f6`. API v22 and coach-worker v21
+are ACTIVE on `oshmuikxslystkvdomff`. No schema/config/secrets changes were needed.
+Deployed the committed isolated checkout directly with `supabase functions deploy api
+coach-worker --project-ref oshmuikxslystkvdomff --use-api`; the standard deploy-hosted
+wrapper targets origin/main and would not include the requested worktree changes.
+Compared backend source to current main before deployment; no newer backend fixes were lost.
+Downloaded previous API v20 / worker v19 to
+`/private/tmp/shazam-production-backup-20260921` before publishing.
+
+Generated only clean companions for the four actual display references (16 JPEGs), using
+stored/reviewed frame indices and the original local videos; annotated images were preserved.
+Stored phase gate: 0/39 drift. Existing reference still gate: all four skills 4/4.
+Pipeline 441, API 86, worker 21, coach 146, storage 55, registry 45 tests passed;
+scripts 171 passed / 3 skipped (live row-level-security suite excluded); Deno checks passed.
+The live acceptance run reproduced a missing clean-file deletion path; fixed with a failing
+then passing storage unit test, removed exactly its four orphaned test files, and redeployed.
+Final hosted acceptance and storage checks are recorded in the newest SESSION-NOTES entry.
+
+The app still requires the worktree UI through Expo. Historical coaching is not regenerated.
+Main remains unchanged; integrate the backend commits before the next main-based deployment.
