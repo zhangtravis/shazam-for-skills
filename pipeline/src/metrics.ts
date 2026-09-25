@@ -50,6 +50,22 @@ function bestVisibleFrameNear(
   return bestIdx;
 }
 
+/** Median of `signal` over the frames within `radius` of `center` whose
+ * `visibility` clears MIN_VISIBILITY - see MetricDecl.sampleRadiusSeconds.
+ * `center` itself is always a candidate (bestVisibleFrameNear already chose
+ * it as the best-tracked frame nearby), so the median is never empty. */
+function medianAround(features: (FrameFeatures | null)[], center: number, radius: number, signal: string, visibility: string): number {
+  const values: number[] = [features[center]!.values[signal]!];
+  for (let k = center - radius; k <= center + radius; k++) {
+    const f = features[k];
+    if (k === center || !f || f.values[visibility]! < MIN_VISIBILITY) continue;
+    values.push(f.values[signal]!);
+  }
+  values.sort((a, b) => a - b);
+  const mid = Math.floor(values.length / 2);
+  return values.length % 2 ? values[mid]! : (values[mid - 1]! + values[mid]!) / 2;
+}
+
 /** Approximate: seconds the wrist stays within dropMargin (normalized
  * image-y) of its release-frame height before dropping below that. `signal`
  * names which declared frame signal carries wrist height - the metric's own
@@ -204,7 +220,10 @@ export function computePhaseMetrics(
     if (!features[idx]) {
       throw new Error(`computePhaseMetrics: phase "${m.phase}" (frame ${phaseFrame}) has no detected landmarks within ${VISIBILITY_SEARCH_RADIUS} frames`);
     }
-    result[m.name] = { phase: m.phase, value: features[idx]!.values[m.signal] };
+    const value = m.sampleRadiusSeconds === undefined
+      ? features[idx]!.values[m.signal]!
+      : medianAround(features, idx, Math.max(1, Math.round(m.sampleRadiusSeconds * fps)), m.signal, m.visibility!);
+    result[m.name] = { phase: m.phase, value };
   }
 
   return result;

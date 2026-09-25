@@ -542,6 +542,10 @@ export const STRATEGIES: Record<string, StrategyFn> = {
    * forehand), and the contact posture: `contactSignal` ("height" or
    * "along") and `contactAt`. Like the swing_* strategies, all four share one pass.
    */
+  stroke_ready_v2: (args) => strokeEventFrame('stroke_ready_v2', 'ready', args),
+  stroke_backswing_top_v2: (args) => strokeEventFrame('stroke_backswing_top_v2', 'backswingTop', args),
+  stroke_contact_v2: (args) => strokeEventFrame('stroke_contact_v2', 'contact', args),
+  stroke_finish_v2: (args) => strokeEventFrame('stroke_finish_v2', 'finish', args),
   stroke_ready: (args) => strokeEventFrame('stroke_ready', 'ready', args),
   stroke_backswing_top: (args) => strokeEventFrame('stroke_backswing_top', 'backswingTop', args),
   stroke_contact: (args) => strokeEventFrame('stroke_contact', 'contact', args),
@@ -639,7 +643,9 @@ function strokeEventFrame(strategy: string, event: 'ready' | 'backswingTop' | 'c
   if ((contactSignal !== 'height' && contactSignal !== 'along') || levels.length !== 1 || typeof levels[0] !== 'number') {
     throw new Error(`phase strategy "${strategy}": needs "contactSignal" ("height" or "along") and exactly one numeric "contactAt" or "contactAtFraction", got ${JSON.stringify(contactSignal)} / ${JSON.stringify(contactAt)} / ${JSON.stringify(contactAtFraction)}`);
   }
-  const names = STROKE_SIGNALS.map((key) => {
+  const fixedShoulderLine = strategy.endsWith('_v2');
+  const signals = fixedShoulderLine ? [...STROKE_SIGNALS, 'forward', 'shoulderYaw'] : STROKE_SIGNALS;
+  const names = signals.map((key) => {
     const v = params[key];
     if (typeof v !== 'string') {
       throw new Error(`phase strategy "${strategy}": "${key}" must name a declared frame signal, got ${JSON.stringify(v)}`);
@@ -661,12 +667,12 @@ function strokeEventFrame(strategy: string, event: 'ready' | 'backswingTop' | 'c
       }
       return value;
     });
-    const [height, x, along, bodyJump, visibility] = names.map(read) as [number[], number[], number[], number[], number[]];
+    const [height, x, along, bodyJump, visibility, forward, shoulderYaw] = names.map(read) as [number[], number[], number[], number[], number[], number[], number[]];
     // bodyJump is measured against the previous DETECTED frame; per frame, so
     // a jump across missed detections is not read as an edit.
     const perFrameJump = bodyJump.map((jump, k) => (k === 0 ? jump : jump / Math.max(1, idxs[k]! - idxs[k - 1]!)));
     events = detectStroke(
-      { height, x, along, bodyJump: perFrameJump, visibility },
+      { height, x, along, forward, shoulderYaw, bodyJump: perFrameJump, visibility },
       direction as StrokeDirection,
       { signal: contactSignal, at: contactAt, atFraction: contactAtFraction } as StrokeContact,
     );

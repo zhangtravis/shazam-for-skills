@@ -21,7 +21,7 @@ const FRAME_SIGNAL_KEYS: Record<keyof FrameSignalDecl, true> = { name: true, fn:
 const PHASE_KEYS: Record<keyof PhaseDecl, true> = { name: true, strategy: true, params: true };
 const METRIC_KEYS: Record<keyof MetricDecl, true> = {
   name: true, label: true, unit: true, whyItMatters: true, directions: true, phase: true, signal: true, visibility: true,
-  baselinePhase: true, measurableWhen: true, normalizeBy: true, holdFrom: true, holdDirection: true, tolerance: true,
+  baselinePhase: true, measurableWhen: true, normalizeBy: true, holdFrom: true, holdDirection: true, sampleRadiusSeconds: true, tolerance: true,
 };
 const VALIDITY_KEYS: Record<keyof ValidityConfig, true> = { armRaiseSignal: true, orderedPhases: true, facingCamera: true };
 const LATERALITY_KEYS: Record<keyof LateralityConfig | LateralityAnnotationKey, true> = {

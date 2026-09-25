@@ -254,6 +254,21 @@ feature is computed - `pipeline/src/canonicalize.ts` and
 and `docs/decisions/0003-laterality-model.md` for the full decisions; this
 section is the implementation-level detail.
 
+### 4.0 One-frame pose glitches are dropped first
+
+Before either stage, `dropPoseGlitches` (`pipeline/src/poseGlitches.ts`) marks
+undetected any frame whose whole body sits 0.3+ torso lengths from BOTH
+neighbours while the neighbours agree with each other. That is MediaPipe
+folding the skeleton into a vertical line (hips at the knees) for one frame,
+usually at the top of a follow-through: 6 of 23 phone tennis clips carry one
+(measured 0.58-2.07 torso lengths away and back). It read as an editing cut to
+`stroke.ts` and as a real pose to any phase landing on it. An editing cut jumps
+and stays, a left/right label swap is read mirrored (as `bodyJumpImage` does),
+and neither is dropped; across 7,000+ fixture frames nothing else matches.
+Both `analyzeAttempt` and `deriveRenderableClip` run it, so a reference and an
+attempt are cleaned the same way. Frames are marked, not removed, so indices
+and timestamps stay put.
+
 ### 4.1 Canonicalization
 
 MediaPipe's world-space landmarks are camera-relative: the x-z plane's axes
@@ -733,6 +748,23 @@ each file's header for the numbers.
     `tennisForehandSkill.test.ts` pins all eight. Derivative cues were measured
     and rejected: max wrist speed is 20-32 frames off, "the hand path turns
     upward" 6-15.
+  - **Phone footage (2026-09-18, Travis's 15 forehands in `test_vids/forehand`,
+    iPhone 4K portrait, 30fps real time).** Contact lands within 1 frame of the
+    ball on every clip with a visible ball, but 1 frame EARLY on 4 of 7: a
+    real-time amateur swing rises 0.2-0.4 of its whole range per frame, so the
+    ball falls between frames at 0.42-1.0 of the rise where the pros sit at
+    0.24-0.35. Raising the level was not done: it would move the flat-path
+    `nadal` contact several frames late. At 30fps, 1 frame is the resolution
+    floor for this cue.
+  - **"Across the body" is measured against the shoulder line at the bottom of
+    the swing, not each frame's own (`MIN_ACROSS_BODY`).** A forehand carries
+    the wrist across largely by turning the trunk; a shoulder line that turns
+    with the arm cancels that travel. Phone IMG_1015 swept 3.2 torso lengths
+    across the image and read 0.49 shoulder widths along its own turning line,
+    under the old 0.5 floor, so its only stroke was refused. Held fixed (two
+    extra world signals, `wristForwardOfShoulders` and `shoulderYawWorld`, let
+    stroke.ts rotate each frame's wrist onto the bottom-of-swing line): real
+    strokes 0.80-2.90, rises that are not strokes 0.00-0.49, floor 0.65.
 - **Basketball, `shot_setup`/`shot_dip` (`shot.ts`):** anchored on `release`
   (unchanged); see §6.4.
 
@@ -743,7 +775,13 @@ declared phases don't land on strictly increasing frames as
 neighbour precisely so this gate catches it. Tennis also declares
 `validity.facingCamera`: a player filmed from behind is rejected as
 `filmed_from_behind` (image shoulder order; the body hides the racket arm at
-contact, and a real back-view forehand came out 37 frames early). Golf's
+contact, and a real back-view forehand came out 37 frames early). The shoulder
+order is judged over the MOTION - first to last ordered phase
+(`motionFrames`) - not the whole clip: phone IMG_1039 is a front-view stroke
+followed by the player turning and walking away for two thirds of the clip,
+and the whole-clip median refused it as "from behind". The same rule decides
+which reference clips feed the band, which is how the front-view Djokovic
+clip `forehand-fb823fce9b` stopped being excluded. Golf's
 posture metrics declare `measurableWhen` (a phase signal minimum) and are
 omitted, not scored, on a rear-view clip where forward bend is invisible.
 

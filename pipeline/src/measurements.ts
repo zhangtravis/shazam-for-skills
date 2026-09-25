@@ -43,12 +43,12 @@ function legIdxs(side: Side): [number, number, number] {
 // fixed MediaPipe Pose index, same provenance as every other index in L.
 const NOSE = 0;
 
-function mirrorLandmark(j: number): number {
+export function mirrorLandmark(j: number): number {
   // MediaPipe pairs left/right landmarks as (odd, even) from 1 to 32; 0 is the nose.
   return j === 0 ? 0 : j % 2 === 1 ? j + 1 : j - 1;
 }
 
-const BODY_JUMP_LANDMARKS = [
+export const BODY_JUMP_LANDMARKS = [
   NOSE, L.LEFT_SHOULDER, L.RIGHT_SHOULDER, L.LEFT_ELBOW, L.RIGHT_ELBOW, L.LEFT_WRIST, L.RIGHT_WRIST,
   L.LEFT_HIP, L.RIGHT_HIP, L.LEFT_KNEE, L.RIGHT_KNEE, L.LEFT_ANKLE, L.RIGHT_ANKLE,
 ];
@@ -150,6 +150,46 @@ export const MEASUREMENTS: Record<string, MeasurementFn> = {
     const mx = (world[s]![0] + world[o]![0]) / 2;
     const mz = (world[s]![2] + world[o]![2]) / 2;
     return ((world[w]![0] - mx) * ax + (world[w]![2] - mz) * az) / widthSquared;
+  },
+  // The racket wrist's height above the hip centre in WORLD space, in torso
+  // lengths (hip centre to shoulder centre, 3D). The reported counterpart of
+  // `wristHeightAboveHipsTorso`, which is image-plane and so only fit for
+  // locating phases (docs/PIPELINE.md 5.1): measured at the forehand finish
+  // (2026-09-18), the image version read ~0.1 higher than this on the
+  // elevated broadcast reference clips and the same on eye-level phone
+  // clips - a camera offset worth a quarter of the band's width, in the
+  // comparison between exactly those two. MediaPipe world y points down.
+  wristHeightAboveHipsWorld: ({ world, side }) => {
+    const hx = (world[L.LEFT_HIP]![0] + world[L.RIGHT_HIP]![0]) / 2;
+    const hy = (world[L.LEFT_HIP]![1] + world[L.RIGHT_HIP]![1]) / 2;
+    const hz = (world[L.LEFT_HIP]![2] + world[L.RIGHT_HIP]![2]) / 2;
+    const sx = (world[L.LEFT_SHOULDER]![0] + world[L.RIGHT_SHOULDER]![0]) / 2;
+    const sy = (world[L.LEFT_SHOULDER]![1] + world[L.RIGHT_SHOULDER]![1]) / 2;
+    const sz = (world[L.LEFT_SHOULDER]![2] + world[L.RIGHT_SHOULDER]![2]) / 2;
+    return (hy - world[armIdxs(side)[2]]![1]) / (Math.hypot(sx - hx, sy - hy, sz - hz) || 1e-6);
+  },
+  // The other two numbers stroke.ts needs to re-express `wristAlongShoulders`
+  // against the shoulder line of ANOTHER frame: the direction that line
+  // points in the horizontal plane (radians, world space, from the other
+  // shoulder to the racket shoulder), and the wrist's offset perpendicular to
+  // it (shoulder widths, positive 90 degrees counter-clockwise from the
+  // line). Why a fixed line matters: a forehand carries the wrist across the
+  // body largely by turning the trunk, and a shoulder line that turns with
+  // the arm cancels that travel out - see stroke.ts `MIN_ACROSS_BODY`.
+  shoulderYawWorld: ({ world, side }) => {
+    const [s] = armIdxs(side);
+    const o = side === 'right' ? L.LEFT_SHOULDER : L.RIGHT_SHOULDER;
+    return Math.atan2(world[s]![2] - world[o]![2], world[s]![0] - world[o]![0]);
+  },
+  wristForwardOfShoulders: ({ world, side }) => {
+    const [s, , w] = armIdxs(side);
+    const o = side === 'right' ? L.LEFT_SHOULDER : L.RIGHT_SHOULDER;
+    const ax = world[s]![0] - world[o]![0];
+    const az = world[s]![2] - world[o]![2];
+    const widthSquared = ax * ax + az * az || 1e-6;
+    const mx = (world[s]![0] + world[o]![0]) / 2;
+    const mz = (world[s]![2] + world[o]![2]) / 2;
+    return ((world[w]![0] - mx) * -az + (world[w]![2] - mz) * ax) / widthSquared;
   },
   // How far the body jumped in the image since the previous detected frame:
   // the median displacement of 13 body landmarks, in torso lengths. A real

@@ -76,11 +76,22 @@ const EXTREMUM_TOLERANCE = 0.25;
  * reach it without also failing `MIN_ACROSS_BODY`. */
 const MIN_RISE = 0.6;
 
-/** ...and carries the wrist at least this far (shoulder widths) along the
- * shoulder line in the stroke's forward direction. Real strokes: 0.55-2.13.
- * Racket lifts that are not strokes: 0.00-0.47 (dimitrov-rep1's takeback
- * 0.05; attempt f1d9c53e, someone handling the phone, 0.47). */
-const MIN_ACROSS_BODY = 0.5;
+/** ...and carries the wrist at least this far (shoulder widths) in the
+ * stroke's forward direction, measured along the shoulder line AS IT WAS AT
+ * THE BOTTOM OF THE SWING, not each frame's own. A forehand carries the wrist
+ * across the body largely by turning the trunk; measured against a shoulder
+ * line that turns with it, that travel cancels out. On a phone forehand
+ * (IMG_1015, 2026-09-18) the wrist swept 3.2 torso lengths across the image
+ * and read 0.49 against the turning line - under the old 0.5 floor, so the
+ * clip's only stroke was refused. Against the fixed line (2026-09-18, every
+ * tennis fixture): real strokes 0.80-2.90 (forehands 1.37-2.90, the lowest
+ * a one-handed backhand), rises that are not strokes 0.00-0.49 (takebacks,
+ * racket lifts between points, a wind-up read as its own rise). The turning
+ * line put those two groups at 0.49-2.4 against 0.00-0.47. 0.65 sits in the
+ * gap. */
+const MIN_ACROSS_BODY = 0.65;
+// Production v1 measured travel against the moving shoulder line.
+const LEGACY_MIN_ACROSS_BODY = 0.5;
 
 /** The backswing-top walk along the shoulder line stops once the wrist has
  * come forward this far (shoulder widths) from the furthest-back point. */
@@ -156,6 +167,13 @@ export interface StrokeSamples {
   /** Racket wrist position along the shoulder line, world space, shoulder
    * widths, positive toward the racket-arm shoulder. */
   along: number[];
+  /** Racket wrist offset perpendicular to the shoulder line, world space,
+   * shoulder widths (measurements.ts `wristForwardOfShoulders`). */
+  forward?: number[];
+  /** Direction of the shoulder line in the horizontal plane, radians, world
+   * space (measurements.ts `shoulderYawWorld`). With `along` and `forward`
+   * it re-expresses the wrist against another frame's shoulder line. */
+  shoulderYaw?: number[];
   /** Body jump since the previous sample, torso lengths - for cut detection. */
   bodyJump: number[];
   /** Racket wrist landmark visibility. */
@@ -260,6 +278,23 @@ function strokesInRun(samples: StrokeSamples, direction: StrokeDirection, contac
   }), radius);
   const speed = speedAt(1, 2);
 
+  // Wrist position along the shoulder line of sample `from`, for every
+  // sample - see MIN_ACROSS_BODY for why the line is held fixed. Signed like
+  // `along` (positive in the stroke's forward direction) and median-filtered
+  // the same way.
+  const rawAlong = kept.map((p) => samples.along[p]!);
+  const rawForward = samples.forward;
+  const yaw = samples.shoulderYaw;
+  const acrossBodyFrom = (low: number, contact: number, high: number): number => {
+    // Legacy definitions use the moving shoulder line and its original floor.
+    if (!rawForward || !yaw) return Math.max(...along.slice(contact, high + 1)) - Math.min(...along.slice(low, contact + 1));
+    const fixed = medianFilter(rawAlong.map((a, k) => {
+      const turn = yaw[kept[k]!]! - yaw[kept[low]!]!;
+      return sign * (a * Math.cos(turn) - rawForward[kept[k]!]! * Math.sin(turn));
+    }), 2);
+    return Math.max(...fixed.slice(contact, high + 1)) - Math.min(...fixed.slice(low, contact + 1));
+  };
+
   const candidates: { contact: number; low: number; high: number; score: number }[] = [];
   const cue = contactCue.signal === 'height' ? h : along;
   // Every rise of the wrist that could be a forward swing, enumerated WITHOUT
@@ -281,8 +316,8 @@ function strokesInRun(samples: StrokeSamples, direction: StrokeDirection, contac
     if (rise < MIN_RISE) continue;
     const contact = contactWithin(cue, low, high, contactCue);
     if (contact === null) continue;
-    const acrossBody = Math.max(...along.slice(contact, high + 1)) - Math.min(...along.slice(low, contact + 1));
-    if (acrossBody < MIN_ACROSS_BODY) continue;
+    const acrossBody = acrossBodyFrom(low, contact, high);
+    if (acrossBody < (samples.forward ? MIN_ACROSS_BODY : LEGACY_MIN_ACROSS_BODY)) continue;
     candidates.push({ contact, low, high, score: rise * Math.max(...speed.slice(low, high + 1)) });
   }
 

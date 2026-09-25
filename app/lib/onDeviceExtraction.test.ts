@@ -6,7 +6,7 @@ import { analyzeAttempt } from 'pipeline';
 // does not exist off-device - mocked with a factory so importing the module
 // under test never loads it at all.
 vi.mock('../modules/pose-extractor/src/PoseExtractorModule', () => ({
-  default: { extractStills: vi.fn(), extract: vi.fn(), probeFps: vi.fn(), bundledModelPath: vi.fn(), addListener: vi.fn() },
+  default: { extractStills: vi.fn(), extract: vi.fn(), extractMulti: vi.fn(), probeFps: vi.fn(), bundledModelPath: vi.fn(), addListener: vi.fn() },
 }));
 
 // Only analyzeAttempt is stubbed: these tests are about WHAT gets handed to
@@ -53,6 +53,23 @@ describe('analyzeOnDevice', () => {
       progressListener = listener;
       return { remove: removeListener };
     }) as never);
+  });
+
+  it('works with the original four-argument binary, without multi-person support', async () => {
+    const multi = PoseExtractor.extractMulti;
+    Object.assign(PoseExtractor, { extractMulti: undefined });
+    try {
+      await expect(analyzeOnDevice('file:///swing.mov', BAND, LATERALITY, GOLF_DEFINITION)).resolves.toBeDefined();
+      expect(PoseExtractor.extract).toHaveBeenCalledWith('file:///swing.mov', 'file:///model.task', 30, 'cpu');
+    } finally {
+      Object.assign(PoseExtractor, { extractMulti: multi });
+    }
+  });
+
+  it('uses the smoothed single-person extraction path for phone attempts', async () => {
+    await analyzeOnDevice('file:///swing.mov', BAND, LATERALITY, GOLF_DEFINITION);
+    expect(PoseExtractor.extract).toHaveBeenCalledWith('file:///swing.mov', 'file:///model.task', 30, 'cpu');
+    expect(PoseExtractor.extractMulti).not.toHaveBeenCalled();
   });
 
   it("hands the skill it was given straight to analyzeAttempt, so golf is measured as golf", async () => {
@@ -104,7 +121,7 @@ describe('analyzeOnDevice', () => {
     expect(isAppUpdateRequired(failure)).toBe(true);
     expect((failure as Error).message).toContain('frameSignals["contactHeight"].fn "wristHeightAboveRacketTorso"');
     expect(appUpdateRequiredMessage(failure)).toMatch(/update the app/i);
-    expect(PoseExtractor.extract).not.toHaveBeenCalled();
+    expect(PoseExtractor.extractMulti).not.toHaveBeenCalled();
     expect(analyzeAttempt).not.toHaveBeenCalled();
   });
 

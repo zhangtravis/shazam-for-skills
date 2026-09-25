@@ -10,7 +10,7 @@ export function changedPhases(recomputed: Phases, stored: Phases | null): string
   if (!stored) return Object.keys(recomputed);
   const s = stored as unknown as Record<string, number>;
   const r = recomputed as unknown as Record<string, number>;
-  return Object.keys(r).filter((name) => s[name] !== r[name]).map((name) => `${name} ${s[name]}->${r[name]}`);
+  return [...new Set([...Object.keys(s), ...Object.keys(r)])].filter((name) => s[name] !== r[name]).map((name) => `${name} ${s[name]}->${r[name]}`);
 }
 
 /** Recomputed values that round-trip identically are equal; this only exists
@@ -41,9 +41,20 @@ export function changedMetrics(recomputed: Record<string, unknown>, stored: unkn
     const has = after[name];
     if (had === undefined) changes.push(`+${name}`);
     else if (has === undefined) changes.push(`-${name}`);
-    else if (Math.abs((had.value ?? NaN) - (has.value ?? NaN)) > METRIC_EPSILON) {
-      changes.push(`${name} ${had.value?.toFixed(2)}->${has.value?.toFixed(2)}`);
+    else if (!Number.isFinite(had?.value) || !Number.isFinite(has?.value) || Math.abs(had.value! - has.value!) > METRIC_EPSILON) {
+      changes.push(`${name} ${had?.value?.toFixed(2)}->${has?.value?.toFixed(2)}`);
     }
   }
   return changes;
+}
+
+/** Both calibrating values and phase timestamps must match before release. */
+export function referenceChanges(
+  recomputed: { phases: Phases; metrics: Record<string, unknown> },
+  stored: { key_frames: Phases | null; features: unknown },
+): string[] {
+  return [
+    ...changedPhases(recomputed.phases, stored.key_frames),
+    ...changedMetrics(recomputed.metrics, stored.features),
+  ];
 }

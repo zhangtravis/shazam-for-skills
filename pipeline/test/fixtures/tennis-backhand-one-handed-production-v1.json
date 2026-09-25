@@ -1,0 +1,209 @@
+{
+  "id": "tennis-backhand-one-handed",
+  "name": "Tennis one-handed backhand groundstroke",
+  "estimator": "body",
+  "referenceView": "coronal",
+  "displayReferenceLabel": "backhand-one-handed-3fbc633860",
+  "laterality": {
+    "model": "dominant_limb",
+    "limbSet": "arms",
+    "signal": "excursion",
+    "landmark": "wrist",
+    "signals": [
+      "excursion",
+      "wrist_bend"
+    ],
+    "minMarginRatio": 0.1
+  },
+  "frameSignals": [
+    {
+      "name": "wristHeight",
+      "fn": "wristYImage"
+    },
+    {
+      "name": "elbowAngle",
+      "fn": "elbowAngle"
+    },
+    {
+      "name": "elbowFlare",
+      "fn": "elbowFlare"
+    },
+    {
+      "name": "kneeAngle",
+      "fn": "kneeAngle"
+    },
+    {
+      "name": "stanceWidthRatio",
+      "fn": "stanceWidthRatio"
+    },
+    {
+      "name": "armVisibility",
+      "fn": "armVisibility"
+    },
+    {
+      "name": "legVisibility",
+      "fn": "legVisibility"
+    },
+    {
+      "name": "stanceVisibility",
+      "fn": "stanceVisibility"
+    },
+    {
+      "name": "strokeWristHeight",
+      "fn": "wristHeightAboveHipsTorso"
+    },
+    {
+      "name": "strokeWristX",
+      "fn": "wristXFromHipsTorso"
+    },
+    {
+      "name": "strokeWristAlong",
+      "fn": "wristAlongShoulders"
+    },
+    {
+      "name": "bodyJump",
+      "fn": "bodyJumpImage"
+    },
+    {
+      "name": "wristVisibility",
+      "fn": "wristVisibility"
+    }
+  ],
+  "phases": [
+    {
+      "name": "ready",
+      "strategy": "stroke_ready",
+      "params": {
+        "height": "strokeWristHeight",
+        "x": "strokeWristX",
+        "along": "strokeWristAlong",
+        "bodyJump": "bodyJump",
+        "visibility": "wristVisibility",
+        "direction": "toward_racket_side",
+        "contactSignal": "along",
+        "contactAt": 1
+      }
+    },
+    {
+      "name": "backswingTop",
+      "strategy": "stroke_backswing_top",
+      "params": {
+        "height": "strokeWristHeight",
+        "x": "strokeWristX",
+        "along": "strokeWristAlong",
+        "bodyJump": "bodyJump",
+        "visibility": "wristVisibility",
+        "direction": "toward_racket_side",
+        "contactSignal": "along",
+        "contactAt": 1
+      }
+    },
+    {
+      "name": "contact",
+      "strategy": "stroke_contact",
+      "params": {
+        "height": "strokeWristHeight",
+        "x": "strokeWristX",
+        "along": "strokeWristAlong",
+        "bodyJump": "bodyJump",
+        "visibility": "wristVisibility",
+        "direction": "toward_racket_side",
+        "contactSignal": "along",
+        "contactAt": 1
+      }
+    },
+    {
+      "name": "finish",
+      "strategy": "stroke_finish",
+      "params": {
+        "height": "strokeWristHeight",
+        "x": "strokeWristX",
+        "along": "strokeWristAlong",
+        "bodyJump": "bodyJump",
+        "visibility": "wristVisibility",
+        "direction": "toward_racket_side",
+        "contactSignal": "along",
+        "contactAt": 1
+      }
+    }
+  ],
+  "phaseOrder": [
+    "ready",
+    "backswingTop",
+    "contact",
+    "finish"
+  ],
+  "metrics": [
+    {
+      "name": "elbowAngleAtContact",
+      "label": "Elbow extension at contact",
+      "unit": "deg",
+      "whyItMatters": "A one-handed backhand relies on a firm, extended arm to transfer the racket's speed into the ball - an elbow that is still noticeably bent at contact absorbs that speed instead, which is what turns a driving groundstroke into a weak, floating shot.",
+      "directions": {
+        "above": {
+          "label": "Straighter arm",
+          "whyItMatters": "An arm straighter at contact than the reference means the ball is being met at the very end of your reach, with no give left in the elbow to adjust when a ball comes in late, low or with extra pace."
+        },
+        "below": {
+          "label": "More bent arm",
+          "whyItMatters": "A one-handed backhand relies on a firm, extended arm to transfer the racket's speed into the ball - an elbow that is still noticeably bent at contact absorbs that speed instead, which is what turns a driving groundstroke into a weak, floating shot."
+        }
+      },
+      "phase": "contact",
+      "signal": "elbowAngle",
+      "visibility": "armVisibility",
+      "tolerance": {
+        "tolerance": 22,
+        "ceiling": 32,
+        "min": 0,
+        "max": 180
+      }
+    },
+    {
+      "name": "elbowAngleAtFinish",
+      "label": "Elbow extension at the finish",
+      "unit": "deg",
+      "whyItMatters": "The one-handed backhand finishes with the arm long and the racket high - that extension is the evidence the swing went through the ball rather than at it. An elbow still bent at the finish means the hitting arm pulled in early, which is what turns a drive into a push.",
+      "directions": {
+        "above": {
+          "label": "Straighter arm",
+          "whyItMatters": "An arm straighter at the finish than the reference usually means the arm kept reaching after the ball instead of the shoulders turning the racket up and through, so the finish is carried by the arm rather than the body."
+        },
+        "below": {
+          "label": "More bent arm",
+          "whyItMatters": "An elbow still bent at the finish means the hitting arm pulled in early rather than extending through the ball, which is what turns a drive into a push."
+        }
+      },
+      "phase": "finish",
+      "signal": "elbowAngle",
+      "visibility": "armVisibility",
+      "tolerance": {
+        "tolerance": 16,
+        "ceiling": 25,
+        "min": 0,
+        "max": 180
+      }
+    }
+  ],
+  "alignmentSignal": [
+    "wristHeight",
+    "elbowAngle"
+  ],
+  "instructions": [
+    "One-handed backhand only - a two-handed backhand is a different motion (a second hand sharing the grip changes the arm/racket relationship this skill measures) and is not supported here.",
+    "Film from in front of the player, roughly along the court's length (from across the net, or standing in front of them) - NOT side-on, and NOT from behind: from behind, the body hides the racket arm at contact, so those clips are rejected. This skill's reference clips are all filmed this way (confirmed against their measured camera angle - see SESSION-NOTES.md); a side-on attempt would be compared against a band built from a different camera angle, which reads as form error that isn't real (see issue tracking this class of risk). Camera at about chest height, far enough back that the whole body and a fully extended racket stay in frame throughout the swing.",
+    "One backhand per clip. Start the clip with the player already in a still ready position, racket in front of the body, before any backswing begins. Keep recording until the follow-through has finished.",
+    "Keep the player roughly in one place in the frame - a groundstroke hit while running across the court will trip the pipeline's degenerate-motion checks, which assume the athlete stays put.",
+    "Right-handed and left-handed players are both supported - the working arm is resolved per clip, not assumed."
+  ],
+  "drillCatalog": [],
+  "validity": {
+    "facingCamera": true,
+    "orderedPhases": [
+      "ready",
+      "backswingTop",
+      "contact",
+      "finish"
+    ]
+  }
+}

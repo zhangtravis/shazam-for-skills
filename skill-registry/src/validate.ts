@@ -128,6 +128,20 @@ export function validateSkill(skill: SkillDefinition): SkillDefinition {
           `claim of occlusion-aware frame selection. Remove "visibility" from this metric.`,
       );
     }
+    // sampleRadiusSeconds only changes the single-frame read (metrics.ts
+    // `medianAround`). On a hold ("s") or a baselinePhase difference it would
+    // be another decorative field, for the same reason as visibility above.
+    if (metric.sampleRadiusSeconds !== undefined) {
+      if (metric.unit === 's' || metric.baselinePhase !== undefined) {
+        throw new Error(
+          `${label}: metric "${metric.name}" declares sampleRadiusSeconds, which only applies to a single-frame ` +
+            `reading - not to a hold (unit "s") or a baselinePhase difference. Remove it.`,
+        );
+      }
+      if (!(metric.sampleRadiusSeconds > 0)) {
+        throw new Error(`${label}: metric "${metric.name}" sampleRadiusSeconds must be a positive number of seconds, got ${metric.sampleRadiusSeconds}`);
+      }
+    }
     // Carried from Task 5's review: computePhaseMetrics (pipeline/src/metrics.ts)
     // reads visibility with a non-null assertion for every metric that is
     // neither unit "s" nor a baselinePhase difference - an invariant nothing

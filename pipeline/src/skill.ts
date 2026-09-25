@@ -91,6 +91,13 @@ export interface MetricDecl {
   // down-positive wristYImage. 'below' ends it when the signal falls, which
   // is what an up-positive height signal needs.
   holdDirection?: 'above' | 'below';
+  // Read the metric as the MEDIAN of its signal over every well-tracked frame
+  // within this many seconds either side of the phase frame, instead of the
+  // one frame. Seconds, not frames, so slow motion covers the same moment.
+  // For single-frame readings that motion blur makes noisy: on phone
+  // forehands the elbow angle at contact jumps 30-45 degrees between frames
+  // 33ms apart (148, 105, 126 on IMG_1015), which no arm does.
+  sampleRadiusSeconds?: number;
   tolerance: { tolerance: number; ceiling: number; min: number; max?: number };
 }
 

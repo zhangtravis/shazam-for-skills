@@ -164,6 +164,7 @@ enum PoseExtractionHarness {
         fps: Double,
         modelURL: URL,
         delegate: ExtractionDelegate,
+        numPoses: Int = 1,
         onProgress: ((Double) -> Void)? = nil
     ) throws -> ExtractionResultJSON {
         let asset = AVURLAsset(url: videoURL)
@@ -217,7 +218,15 @@ enum PoseExtractionHarness {
         options.baseOptions.modelAssetPath = modelURL.path
         options.baseOptions.delegate = delegate == .gpu ? .GPU : .CPU
         options.runningMode = .video
-        options.numPoses = 1
+        // 1 by default, which is every caller's historical behaviour. Above 1,
+        // every detected person is carried in each frame's `poses` and the
+        // reader picks the athlete (`pipeline/src/subject.ts`). This matters
+        // because MediaPipe returns ONE pose with no indication that anyone
+        // else was in frame: measured on real volleyball footage, a clip of a
+        // hitter with a blocker standing at the net extracted cleanly - 100%
+        // detection, no discontinuity - as an extraction OF THE BLOCKER, with
+        // the hitter's jump absent from the data entirely.
+        options.numPoses = max(1, numPoses)
 
         let poseLandmarker = try PoseLandmarker(options: options)
 
@@ -250,16 +259,25 @@ enum PoseExtractionHarness {
                     // landmarks are display-space as they stand.
                     let image = imageLandmarks.map { [Double($0.x), Double($0.y), Double($0.z), Double($0.visibility ?? 0)] }
                     let world = worldLandmarks.map { [Double($0.x), Double($0.y), Double($0.z)] }
-                    results.append(FrameResult(frameIdx: frameIdx, timestampMs: timestampMs, detected: true, image: image, world: world))
+                    // `zip` rather than indexing: the two arrays are parallel
+                    // per the SDK, and a truncating zip cannot crash if a
+                    // future SDK version ever returns them ragged.
+                    let poses = zip(result.landmarks, result.worldLandmarks).map { landmarks, worlds in
+                        PoseResult(
+                            image: landmarks.map { [Double($0.x), Double($0.y), Double($0.z), Double($0.visibility ?? 0)] },
+                            world: worlds.map { [Double($0.x), Double($0.y), Double($0.z)] }
+                        )
+                    }
+                    results.append(FrameResult(frameIdx: frameIdx, timestampMs: timestampMs, detected: true, image: image, world: world, poses: poses))
                 } else {
-                    results.append(FrameResult(frameIdx: frameIdx, timestampMs: timestampMs, detected: false, image: nil, world: nil))
+                    results.append(FrameResult(frameIdx: frameIdx, timestampMs: timestampMs, detected: false, image: nil, world: nil, poses: nil))
                 }
             } catch {
                 // A detect() failure on one frame shouldn't abort the whole
                 // clip - matches extract_poses.py's own per-frame tolerance
                 // (an undetected frame is a normal, expected outcome, not an
                 // error to propagate).
-                results.append(FrameResult(frameIdx: frameIdx, timestampMs: timestampMs, detected: false, image: nil, world: nil))
+                results.append(FrameResult(frameIdx: frameIdx, timestampMs: timestampMs, detected: false, image: nil, world: nil, poses: nil))
             }
             frameIdx += 1
             if let onProgress, let fraction = progress.fractionToReport(afterFrames: frameIdx) {

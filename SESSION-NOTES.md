@@ -7,6 +7,134 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-25 — Travis (agent): hosted replay of IMG_1021 (approved)
+
+### What changed
+With Travis's approval, replayed the restored single-person extraction of IMG_1021
+against the hosted API with `scripts/replayAttempt.ts`. Accepted on the phone-side
+checks and on the server: attempt b3897c61-11eb-4edf-9b62-a0829ad840bc completed,
+right-handed, phases ready 24 / backswingTop 37 / contact 50 / finish 55. Three of
+four metrics in band; followThroughHeight 1.83 is above [1.07, 1.47]. Real Claude
+coaching: "bring that finish down and out toward the net instead of up." The
+comparison sheet shows the right person and matching phase stills.
+Also added `/mac-reference-harness/Resources/` to .gitignore: it is the staging
+folder iosExtraction.ts wipes every run and held 235 MB of untracked raw clips.
+
+### Verification
+Replay output above; pipeline 484 and app 355 tests pass; check-state ok.
+This ran against the legacy v1 production definitions and bands, so it proves the
+restored phone path, not the pending v2 tennis calibration.
+
+### What this means for you
+One anonymous attempt now exists in production. Nothing deployed or committed.
+Still outstanding: physical iPhone check, commit, then the v2 calibration release
+in docs/tennis-tracking-release.md.
+
+---
+
+
+## 2026-09-25 — Travis (agent): restore stable phone extraction for forehands
+
+### What changed
+Travis reported existing forehands rejected in the new development build. Compared
+18 committed tennis fixtures through the old/current pipeline with production v1
+definitions: no newly rejected accepted fixture. Then freshly extracted all 15
+phone forehands twice with the same full model and iOS harness, changing only
+numPoses 1 vs 3. IMG_1021 is accepted with 1 and rejected as incomplete_motion with
+3. MediaPipe's graph enables smoothing only for one pose; asking for more people
+changes the measurements even if only one person appears.
+Restored phone uploads to the stable four-argument `extract` method. Multi-person
+native methods and supervised tooling remain, but automatic phone selection is
+deferred until its measurements are validated. No validity threshold changed.
+Removed the now-unnecessary requirement that a phone binary expose extractMulti.
+
+### Verification
+Added paired real iOS data in extraction-tennis-forehand-1021.json and a phone-path
+regression test: failed before the fix, passes afterward. App 355; pipeline 484 tests
+passed; app TypeScript passed. One concurrent pipeline run hit its existing 5-second
+Nadal stress-test timeout; rerunning without other test workloads passed normally.
+IMG_1045 remains ambiguous_laterality with both extraction modes, so this does not
+claim every rejected clip is now accepted. Hosted replay was NOT run: automatic
+approval review requires explicit permission to upload this private clip's pose data
+and phase images. Approval requested separately. No new production data was created.
+Local diagnostic runs are in /private/tmp/tennis-rejection-{one,three}; prior harness
+media/results were backed up before extraction. No development server was restarted.
+
+### What this means for you
+Reload the development app and reselect the video to clear cached extraction; no
+new native build or backend deploy is needed for this correction. The successful
+September 24 development binary already has the four-argument method. The planned
+v2 tennis/reference-band rollout is still separate and undeployed. Changes are local
+and uncommitted. See docs/tennis-tracking-release.md for the updated release scope.
+
+---
+
+
+## 2026-09-24 — Travis (agent): tracking/tennis release compatibility
+
+### What changed
+Preserved the native four-argument `extract` bridge; new multi-person callers use
+`extractMulti` and fail before decoding if the installed native binary lacks it.
+Preserved original `stroke_*` behavior and gave the fixed-shoulder-line detector
+explicit `stroke_*_v2` names. Saved production v1 declarations as regression fixtures;
+real Nadal/Federer clips reproduce their original phase indices. Missing v2 signals
+still fail loudly. The reference deployment gate now compares metrics as well as
+phases and treats unreadable/missing calibration as blocking.
+
+### Verification
+Pipeline 484; app 353; API 86; skill registry 48; reference bands 19; coach 146; workers 21;
+Supabase client 55 tests passed. Scripts 186 passed (excluding live row-level-security tests). App/scripts/pipeline TypeScript
+checks passed. Edge bundles built and the Deno runtime smoke check passed.
+Hosted read-only reanalysis: 19/39 changed metric rows, zero moved phase rows;
+the strengthened deploy gate correctly refuses this stale calibration. In-memory
+band preview: forehand 12 qualifying clips, backhand 8. Stored preview and old bands
+in ignored `scripts/output/tennis-release-preview-20260924.json`.
+Local native compile stopped in ExpoModulesJSI: Swift tools 6.2 required, selected
+Xcode 16.2 supplies Swift 6.0. Cloud development build a26c933f-8e49-4248-8790-76cd9d06a550 FINISHED successfully
+using the cloud toolchain. Physical iPhone validation remains outstanding.
+
+### What this means for you
+These edits are local and uncommitted; existing staged work was preserved. Nothing
+was pushed or deployed and production reference data was not modified. This includes
+shared tracking first explored on volleyball, not a volleyball movement definition.
+Use `docs/tennis-tracking-release.md` for native build and calibration rollout order.
+Old native installations need a rebuilt app; old apps will request an update when
+new tennis definitions are deployed. Do not deploy against the current stale bands.
+
+---
+
+
+## 2026-09-22 — Travis (agent): local main pulled; unfinished work restored
+
+### What changed
+At Travis's request, pulled local main from `9b17b25` to `a59a0b7`.
+Backed up all 67 changed/untracked files plus both patches and index-file snapshots at
+`/private/tmp/shazam-before-main-pull-20260922`; retained the named pre-pull stash.
+Restored all pre-existing work and the exact list of 14 staged files. The pipeline index
+keeps the newly merged ghost export, staged subject export and unstaged poseGlitches export.
+Resolved STATE and session/archive conflicts by preserving both histories and distinguishing
+deployed results code from uncommitted phone-footage analysis changes.
+The two formerly untracked design documents were older drafts; current committed versions
+are retained, with both old drafts preserved in the backup. Other source/media files match
+their pre-pull bytes, apart from the intentionally combined pipeline export file.
+
+### Verification
+`npm test --workspace pipeline` → 480 passed on the combined local tree.
+App (with isolated Swift module caches) → 351, API → 86, skill registry → 48,
+scripts (excluding the live row-level-security suite) → 179 passed.
+Staged file list matches the backup; no unmerged paths or conflict markers remain.
+README describes the local build implications. STATE was compacted to retain its line cap.
+
+### What this means for you
+Local main is now current with origin/main, but still includes the unfinished work it had
+before pulling. No local edits were committed or pushed and nothing was deployed.
+EAS builds from this folder include those local changes; a clean main checkout builds only
+the approved release. The phone-footage work's existing reference-reanalysis/band-rebuild
+requirement remains in STATE. This supersedes the prior note that local main was behind.
+
+---
+
+
 ## 2026-09-22 — Travis (agent): approved comparison UI integrated into main
 
 ### What changed
@@ -36,7 +164,6 @@ edits before updating that checkout to the new origin/main. The original results
 is preserved for local testing. Oldest session entry moved to the session-notes archive.
 
 ---
-
 
 ## 2026-09-21 — Travis (agent): worktree backend deployed to production
 
@@ -72,7 +199,6 @@ The deployment plan and root README describe the rollout. Oldest session entry a
 
 ---
 
-
 ## 2026-09-21 — Travis (agent): comparison-first results with circles and pose overlays — worktree only
 
 ### What changed
@@ -102,7 +228,6 @@ upload and playback remain unverified. No issue number was supplied; issue looku
 The oldest session entry was moved to `docs/session-notes-archive.md` to retain the 15-entry cap.
 
 ---
-
 
 ## 2026-09-20 — Travis (agent): second pass on the results feedback — far fewer words, no numerals — NOT merged, NOT deployed
 
@@ -184,6 +309,8 @@ table, unaffected.
   three commits above already carried their own tests (see each commit's message for its own
   verified counts at the time).
 
+---
+
 ## 2026-09-19 — Travis (agent): the results page leads with a replay and a ghost skeleton — NOT merged, NOT deployed
 
 Built task-by-task (8 tasks, `.superpowers/sdd/2026-09-19-results-feedback-redesign/`) on branch
@@ -256,6 +383,83 @@ on both sides. This is a real consequence of the hip-anchor design, not a one-of
   `implementer-contract.md` in the same folder has the constraints everything was built under (no
   new egress, no new native module, `pipeline/` stays pure).
 
+---
+
+## 2026-09-18 — Travis (agent): phone footage measured the way the reference is
+
+Not committed, not deployed. The goal was pose accuracy, like-for-like comparisons, and
+phases that land on the moment they are named for.
+
+### How I looked at it
+
+Extracted all 15 phone forehands and 8 phone backhands in `test_vids/` with the production iOS
+extractor (`npm run extract-clip --workspace scripts`). I ran each through `analyzeAttempt` and
+then checked every refusal and every phase against the video: contact sheets, skeleton overlays
+with left and right coloured differently, and per-clip frame strips around contact.
+
+### What was wrong, and what changed (all in `pipeline/`)
+
+1. **"Filmed from behind" read the whole clip.** IMG_1039 is a front-view stroke, then the player
+   turns and walks away for two thirds of the clip. The facing check now runs over the motion,
+   first to last ordered phase (`motionFrames`, `validity.ts`), after phase detection. The
+   reference band applies the same rule, which is how the front-view Djokovic clip
+   `forehand-fb823fce9b` stopped being excluded.
+2. **Across-body travel cancelled itself out.** A forehand moves the wrist across mostly by turning
+   the trunk, and `stroke.ts` measured along each frame's own shoulder line, which turns too.
+   IMG_1015 swept 3.2 torso lengths across the image and read 0.49 shoulder widths, under the 0.5
+   floor, so its only stroke was refused. It now measures against the shoulder line at the bottom
+   of the swing, using two new world signals (`wristForwardOfShoulders`, `shoulderYawWorld`).
+   Across every tennis fixture, real strokes read 0.80-2.90 and non-strokes 0.00-0.49, so the
+   floor is now 0.65.
+3. **One-frame MediaPipe glitches.** 6 of 23 phone clips have exactly one frame where the
+   skeleton folds into a vertical line, hips at the knees, usually at the top of the finish.
+   `stroke.ts` read it as an editing cut. `dropPoseGlitches` marks it undetected in both
+   `analyzeAttempt` and `deriveRenderableClip`. It matches 0 of 7,221 fixture frames.
+4. **Comparisons with a noisy or camera-dependent instrument.** At contact on phone footage the
+   elbow angle jumps 30-45° between frames 33ms apart (148, 105, 126). Tennis elbow metrics now
+   read the median over ±1/30 s (`sampleRadiusSeconds`, a new optional metric field that the
+   registry validates). `followThroughHeight` was image-space, which §5.1 of `docs/PIPELINE.md`
+   forbids for reported numbers. It read ~0.1 higher on the elevated broadcast references and the
+   same on eye-level phone clips, so it moved to world space (`wristHeightAboveHipsWorld`).
+
+Result: 7/15 phone forehands accepted before, 8/15 after. The other 7 genuinely open or end
+mid-stroke (checked by eye), and each now gives that reason. `verify-reference-phases` shows
+**0/39 drift**.
+
+### Measured and deliberately not changed
+
+- **MediaPipe `heavy` instead of `full`.** Same 15 clips: ~15% less foot jitter, but no better
+  decisions (4 fixed, 2 newly broken, `ready` placed on mid-takeback frames) and ~3x slower on a
+  phone. It would also mean re-extracting every reference. Staying on `full`.
+- **Contact is 1 frame early on 4 of 7 phone clips** (within 1 on all). A real-time amateur swing
+  covers 0.2-0.4 of its rise per frame, so 30fps is the floor. Raising the 0.35 level moves the
+  flat-path `nadal` contact late. The fixed-shoulder-line signal was tried as a contact cue and
+  is worse.
+- **`followThroughHeight` is out of band on 6 of 8 phone forehands.** That's real: these finishes
+  end with the arm straight up, and the pros wrap over the shoulder. World space made the gap
+  larger, not smaller.
+- **The "one-handed backhands" in `test_vids/backhand` are two-handed.** No skill covers that
+  yet, so every one is refused, but some of the messages say "filmed from behind" instead of
+  naming the stroke.
+
+### What this means for you
+
+- **Deploy needs a band rebuild in the same sitting.** Run `deploy-hosted`, then
+  `reanalyze-references --apply` and `rebuild-band` for both tennis skills. Until then the live
+  bands hold single-frame elbows and image-space follow-through. Phases did not move, so the
+  drift gate passes either way, and it will not catch a skipped rebuild. Would-be bands, computed
+  read-only: forehand contact [100.9, 150.9] → [105.7, 155.7], n 11 → 12; follow-through
+  [1.07, 1.47] → [0.97, 1.37]; backhand within 0.1.
+- **Deploy the API before any app reload.** An older app meeting the new definition says
+  "Update the app" for tennis (new measurement names). A newer app meeting an old API throws
+  after extraction.
+- **Basketball and golf are untouched.** No `facingCamera`, no new fields, same phases.
+- Two new real-phone fixtures: `real-clip-tennis-forehand-phone-1015.json` and `-1039.json`.
+- The staged subject-selection work is still uncommitted and shares `pipeline/src/index.ts` with
+  this change.
+
+---
+
 ## 2026-09-17 (late) — Travis (agent): the results page tells you what to do next, and stops pointing the wrong way
 
 Built on branch `results-page-ux` in a separate worktree, then merged into `main` and
@@ -313,6 +517,7 @@ rep**. Metric rows name the side ("Straighter arm") and draw the band with your 
   uncommitted edits on `main`, so I left it alone.
 - Nothing here is a schema change or a migration. Not seen on a real phone.
 
+---
 
 ## 2026-09-17 (late) — Travis (agent): "Detect my sport" could only ever ask
 
@@ -357,6 +562,8 @@ Fastify was the only gate. Nothing changes on the phone.
   cut upload and Claude tokens by about 4x. It needs a Swift change and an EAS build, and nothing
   here depends on it.
 
+---
+
 ## 2026-09-17 — Richard (agent): stills render at one capped size; a cold-cache landmark read no longer times out
 
 **What changed:**
@@ -389,6 +596,8 @@ commit - the test pins them together.
 Swift tests under `swiftc`; `tsc` clean in pipeline/app/scripts/supabase-client; `check-state` ok.
 Live: usage report all OK (database 45.8 MB, storage 125.6 MB, 0 unreachable, 0 stale stills,
 landmark decimals 4).
+
+---
 
 ## 2026-09-17 — Travis (agent): tennis measures every phase but one; the app hang was a quota constraint
 
@@ -588,309 +797,3 @@ already queued in STATE.md's "Blocked", and the app half needs a JS reload, not 
 Also unverified on a phone or in a browser: the two new beats are covered by component tests only.
 
 ---
-
-## 2026-09-17 — Travis (agent): the forehand contact frame was not the ball
-
-**The report:** "the contact phase of the tennis forehand is slightly off, it doesn't happen when
-the player racket hits the ball."
-
-**What was wrong:** `contact` was the first frame where the racket wrist rose through a *fixed*
-height — 0.4 torso lengths above the hip centre, declared as `contactAt` in
-`content/skills/tennis-forehand.json`. Pose cannot see the ball, so a posture is the only thing
-available, but that particular height is not the same posture on every player. Reading the ball
-off the video on all eight forehand clips that have a hand-read impact frame (four already in the
-tests, four I read this session off `scripts/downloads/`), the wrist sits anywhere from **0.36 to
-0.84** torso lengths above the hips at the moment the ball is on the strings. Where a player's
-wrist climbs through 0.4 slowly or noisily, the crossing fires well before the racket gets there:
-
-- `nadal` swings on a flat path — the wrist stays between 0.36 and 0.47 for the twelve frames
-  *before* the ball (173–184) — so the crossing landed at 178, **six frames early**.
-- `forehand-90f633f4a3`: contact at 156, ball on the strings at 162, **six frames early**.
-- `forehand-930a917375`: the wrist bumps to 0.61 at frame 204 and settles back to 0.46 by the ball
-  at 208, so the crossing fired **four frames early**.
-
-The suite passed the whole time because `nadal`'s assertion allowed ±6 frames.
-
-**The fix:** the level is now declared as `contactAtFraction` — a share (0.35) of the cue's own
-range across that swing's rise, exactly the amplitude-relative treatment `ready` already got for
-the same reason. Two supporting changes: candidate forward swings are now enumerated from the
-wrist's rises (`EXTREMUM_TOLERANCE` walks, deduped by their bottom/top pair) rather than from
-crossings of the cue, so the cue no longer does double duty — it was having to stay loose enough
-to fire on every real stroke, which is what made it fire early — and `strategies.ts` now requires
-exactly one of `contactAt` or `contactAtFraction`, throwing if a skill declares both or neither.
-
-The one-handed backhand deliberately keeps its absolute `contactAt`: its cue is the wrist's
-position along the shoulder line, which reads 0.95–1.18 shoulder widths at the ball on every clip
-measured, and an absolute level fits that. Its band came back byte-identical.
-
-Errors against the hand-read impact frame, all eight forehand clips:
-before `[-6, 0, +1, +1, -1, +1, +1, -4]`, after `[-3, +2, +1, +1, 0, +1, +3, +2]`.
-
-Derivative cues were measured and rejected before settling on this: the wrist's maximum speed is
-20–32 frames off the ball, maximum rise rate 8–20, and "the hand path turns upward" 6–15. The
-posture crossing is the right shape of cue; it just needed to be relative.
-
-**Reference data (applied to production):** 11 of 39 reference extractions re-derived to different
-phases and were written (backup: `scripts/output/reanalyze-backup-2026-09-17T03-43-47-074Z.json`,
-landmarks untouched). Both tennis bands rebuilt, both skills' stills re-rendered.
-`verify-reference-phases --fail-on-drift` → **0/39** (it was 16/39). `verify-reference-stills` →
-OK 4/4. The forehand band moved: `elbowAngleAtContact` **[100.89, 150.89]** (was [111.4, 161.4]),
-`stanceWidthAtReady` [0.25, 2.45] (was [0.30, 2.50]) — contact moved, and that metric is measured
-at contact.
-
-**Tests:** pipeline **435** on this tree, up 4 from Richard's 431: one assertion per front-view
-reference clip pinning contact within 3 frames of the ball, plus `nadal` tightened from ±6 to ±3.
-Every other suite was run too, but in the working tree before the rebase onto Richard's four
-commits (scripts 176, app 209, api 63, coach 68, skill-registry 42, supabase-client 54, workers 21,
-reference-bands 19) - this change is pipeline-only plus one skill JSON, and skill-registry and api
-both read that JSON and passed with it.
-
-**What this means for you:**
-
-1. **Don't trust a hosted tennis attempt until this deploys.** The re-analysed references and both
-   rebuilt bands are live in the database, but production (`95572e7`) still places contact at the
-   old fixed height. So a hosted attempt is measured at the old contact frame against a band built
-   at the new one — the same two-instruments trap as the `ready` drift, on `elbowAngleAtContact`
-   this time, and the band moved about 10 degrees. Local `replayAttempt.ts` against a local `api`
-   is accurate; hosted is not.
-2. **Still needs deploying, and your unmetered-classify migration goes first.** Run
-   `npx tsx scripts/hostingMigrations.ts --apply`, then
-   `npm run deploy-hosted --workspace scripts -- --apply` — no `--allow-reference-drift` needed,
-   drift is 0/39. Then a new EAS build for the on-device half.
-3. **If you add a movement with a racket-stroke-shaped contact**, prefer `contactAtFraction` unless
-   you have measured the cue reading the same absolute value on every clip you have.
-   `.claude/skills/adding-a-movement/references/vocabulary.md` says so now.
-4. Nothing changed for golf or basketball — different detectors, and their reference rows did not
-   move.
-
-## 2026-09-15 — Richard (agent): the overlay is drawn on the frame it was measured on; the app works out the sport itself
-
-**What changed:**
-
-- **The skeleton was drawn on the wrong frame, by up to two frames, and it showed.** Three
-  screenshots of a left-handed golfer had the drawn arms visibly off the real arms. Root cause,
-  proven not guessed: phase stills were seeked at `frameIndex / fps`, where `fps` was inferred
-  from timestamps rounded to whole milliseconds - a 30fps clip reports 30.303, so the error grows
-  with the frame index and passes 1 frame by index ~33 and 2 frames by ~66. Impact and finish are
-  late in a swing, so they were always the worst. Two fixes, both in the scaffolding rather than
-  per-clip: stills now seek at **the frame's own recorded timestamp plus half a frame**
-  (`stillSeekMs` in `pipeline/src/renderable.ts` - AVFoundation returns the frame CONTAINING a
-  time with zero tolerance, ffmpeg returns the first frame AT OR AFTER it, so the midpoint is the
-  only value both agree on), and the iOS extractor now records **real presentation timestamps**
-  from `AVAssetReader` instead of a synthesised frame clock (`PoseExtractionHarness.swift`,
-  `preferredTimescale: 90_000`). Checked by eye on the 7
-  organic golf clips that have landmark fixtures, both handednesses: on the 6 that produce a
-  swing, the drawn joints sit on the grip, elbows and feet at every phase opened, `finish` at
-  frame 204 included. The 7th (IMG_9724) is a 1.03-second fragment and is refused as
-  `incomplete_motion`, which is the right answer, not a miss. That covers the node renderer;
-  the phone's half is the Swift change and cannot be verified without an EAS build.
-- **A clip is no longer silently measured as whatever skill the picker was left on.** A golf
-  swing was being scored against basketball free-throw because free-throw is the default. The
-  picker now defaults to **"Detect my sport"**: after extraction the app sends 4 evenly spaced
-  frames to `POST /v1/clip-classification` (new route → `coach/src/classify.ts` → Sonnet with a
-  forced tool call) and analyses as whatever comes back.
-- **The classifier decides the sport and deliberately refuses to decide the tennis stroke.**
-  Measured on 60 labelled real clips: sport was right **60/60** (golf, basketball and tennis are
-  never confused), forehand vs one-handed backhand was **53/60 and confidently wrong every time
-  it missed**; sampling frames at the strike and describing each stroke made it worse (18/26).
-  So it returns `tennis` as a family and the app asks one question - "Which one was that?" - with
-  the two strokes as buttons. Pose-only features were tried first and cannot do this at all: golf
-  and basketball both read as "two hands, big vertical hand travel".
-- **Nothing guesses on failure.** Offline, a model timeout, a refusal, or a clip with nobody in
-  it all end at the same question with every available skill offered. Analysis resumes from the
-  already-extracted frames, so answering costs no second extraction.
-
-**Verified:** pipeline 431, app 217, coach 73, api 70, scripts 160 (live `rlsIsolation` excepted),
-workers 21, reference-bands 19, skill-registry 42, supabase-client 54; `tsc` clean in every package; `check-state` ok. The
-overlay fix was verified by LOOKING at rendered frames, which is the only check that could have
-caught it - every test passed while it was broken. Detection was verified against the DEPLOYED
-route on 33 organic clips: golf 12/12 (including IMG_9735, the left-handed clip in Richard's
-screenshots), tennis 10/10 as a family, free throw 11/11 - every one `confidence: high`.
-
-**Two things of yours I had to adapt, both merge-clean but semantically conflicting:**
-`scripts/replayAttempt.ts` rendered its stills with `{ timestampSeconds }`, which no longer
-exists - `renderAnnotatedFrame` now takes `{ frameIndex }` and ffmpeg selects that exact frame
-(`select=eq(n\,N)`), which is the node-side version of the fix above. And
-`findUnsupportedSkillFeatures` moved from `analyzeOnDevice` into a shared `assertSkillSupported`
-called by both entry points: the detection path does not know the skill until after extraction,
-so checking only before extraction would have skipped it exactly there. `analyzeOnDevice` still
-checks first, so your "fails in a second, not minutes" property is unchanged for callers that
-know the skill up front.
-
-**One thing is committed but NOT applied, and the order matters.** The classification route
-spends a Claude call without writing a row, so no existing quota touches it - an account could
-loop it. `supabase/migrations/20260916120000_classify_quota.sql` adds a `classify` action
-(40/hour, alongside attempt's 20 and submit's 60) and `edgeHandler` now charges it. Applying
-migrations was refused by this session's permission classifier, so it is still unapplied:
-`npx tsx scripts/hostingMigrations.ts --apply` FIRST, then `npm run deploy-hosted -- --apply`.
-Deploying the mapping against a database that does not know the action turns every detection
-into a 500. Until then the deployed route (`0738cc9`) is authenticated but unmetered.
-
-**What this means for you:** Two things need a rebuild, not a reload: the real-PTS extraction is
-**Swift, so it needs an EAS build** - without one the phone still mis-seeks stills. The skill
-detection is JS plus a deployed route, so a reload is enough once the API is deployed.
-`docs/PRIVACY.md` has a row that is now out of date on purpose and flagged: **frames of an
-attempt now leave the phone** (to us, then to Anthropic, unstored) whenever detection runs, which
-is the default path. The published policy artifact says "only measurements reach Claude, never
-images" and must be republished before the next TestFlight build. Coaching itself is unchanged -
-still measurements only.
-
-## 2026-09-16 — Richard (agent): the leftover cost items, closed and measured
-
-**What changed:**
-
-- **Landmarks already in the database were still full-precision** (68 of 92 MB). A new
-  `backfill-quantized-landmarks` (dry run by default) rounds them, re-deriving each row before and
-  after and REFUSING any row whose phases or side move - 85 rows written, 0 refused, which is also
-  the strongest evidence yet that 4 decimals changes nothing. With a `vacuum full`: **database
-  101 MB → 47 MB, `pose_extractions` 81 → 27 MB.** Roughly 2,000 attempts of headroom now.
-- **The landmark budget checks stored DECIMALS, not bytes.** A long clip stores more bytes without
-  storing more precision; only a write path skipping `quantizeLandmarks` stores more decimals.
-- **Supabase Auth's sign-in 429 is now retryable, and named.** The edge function mints anonymous
-  sessions server-side, so Auth's per-IP limit effectively applies to every install at once. The
-  app retries, then says "Too many sign-ins right now" instead of blaming the connection; the
-  hourly attempt quota keeps its own message and stays non-retryable (retrying it is pointless).
-- **`hostedAcceptance` deletes the two anonymous accounts it creates** (and their quota rows) via a
-  new `deleteUserAccount`; they were accumulating as monthly actives. Two leaked by an earlier
-  failed run were removed by hand. Acceptance is now 17/17.
-- **Stills encode at JPEG 0.8** in both rasterizers - measured 83 KB against 122 KB on a real
-  720x1280 frame with no visible difference (I compared them). Reference stills are re-rendered;
-  the phone's `OverlayRenderer.swift` half needs an EAS build. Stills are ~1.8 MB per attempt, the
-  biggest thing an attempt writes, so the usage report now prints it. Capping pixel size would
-  save more and is deliberately NOT done: the overlay plan's stroke widths are absolute pixels
-  shared with the node-canvas renderer, so both would have to scale together and it needs a device
-  to judge.
-- **`mintStillUploadUrls` no longer calls `ensureBucket`** - it listed every bucket on each submit
-  and let a request path create buckets. Ingest tooling owns bucket creation.
-
-**What this means for you:** Reload the app for the auth-error handling. **The deploy gate is
-blocking on tennis**: 16 of 39 reference extractions recompute a different `ready` than they
-store, all of them the 15 tennis clips ingested 2026-09-15 18:11 PDT, whose bands were rebuilt at
-18:24 - and the detector commit `b99f91f` predates that ingest by hours, so ingest and
-`analyzeReferenceClip` disagree about `ready` on those clips. Worth diagnosing before ingesting
-more; until then a deploy needs `--allow-reference-drift tennis-forehand,tennis-backhand-one-handed`
-(today's did; basketball and golf stayed gated at 0 drift). Then `reanalyze-references --apply`,
-`rebuild-band`, `render-frames` for both tennis skills.
-
-**Verified:** pipeline 398, app 206, scripts 153, supabase-client 54, api 60, workers 21, coach 68,
-skill-registry 42, reference-bands 19; `tsc` clean; `check-state` ok. `deploy-hosted --apply`
-shipped `a300935` after all gates: acceptance **17/17** (incl. the account cleanup and real Claude
-coaching), every usage budget OK, stale reference stills 0.
-
-## 2026-09-15 — Travis (agent): the tennis comparison, end to end
-
-**What changed:** Travis asked for tennis uploads to produce a proper comparison. I replayed a
-real 18s Nadal forehand through the live hosted API the way the phone does it, looked at the
-results card it produced, and fixed what was wrong with it.
-
-- **New tool: `scripts/replayAttempt.ts`.** Replays the app's whole upload path against any API
-  (hosted or local `npm run start --workspace api`) from a clip + its landmarks: served skill
-  definition, the app-side gates, submit-extraction, real overlay stills rendered and PUT to the
-  signed URLs, poll, coaching - then writes the results card as one image, phase by phase, with
-  the diff. This is how every claim below was checked without a phone. It MUTATES the target
-  (one anonymous account, one attempt, one Claude call).
-- **The reference clip the app displays is now a content decision.** `getPrimaryReferenceClip`
-  returns the oldest reference row; for tennis-forehand that was `df27cf8357`, filmed from
-  behind - the exact footage the pipeline refuses when a user submits it. So every forehand
-  comparison paired a front-view attempt with a back-view coach. A skill now declares
-  `displayReferenceLabel`; `displayReferenceClip` (skill-registry, structurally typed so it
-  needs no supabase-client dependency) resolves it for `api/` and `verify-reference-stills`. A
-  declared label with no clip serves NO reference rather than silently a different one, and the
-  verifier fails on it. Forehand → `forehand-a8749840ad` (Alcaraz, front, all four phases checked
-  against the video), backhand → `backhand-one-handed-3fbc633860`.
-- **`ready` on a modern loop takeback** (`pipeline/src/stroke.ts`). On the 2010 Nadal front-view
-  clip it landed at frame 336, racket already up and back; the stance is ~120-185. The search ran
-  along the shoulder line, and in a loop takeback the wrist passes further forward along that line
-  (-0.04 shoulder widths at 330) than it ever sits in the stance (-0.19). It now runs on the
-  wrist's distance OUT FROM THE BODY, which is monotone through that takeback; picks the LAST
-  stance before the takeback rather than the first quiet moment in an 18s clip; and scales both
-  its tolerances to the takeback's own amplitude, so a stance with the racket already held out
-  (nadal, 0.29 torso lengths of travel) and one with the hands at the waist (nadal-2010, 0.83)
-  need no separate numbers. `readyFound` no longer tests stillness against the stroke's peak
-  speed - that clause moved `ready` from 3 to 74 between a clip and a half-frame-rate copy of it.
-- **The band flagged professionals.** Forehand was 3 clips whose contact elbow angles all sat
-  high, with an 8-degree tolerance: [137, 164], and 18 of 27 pro forehands measured off real
-  footage fell outside it. The live coaching told Nadal his arm stops short at contact and his
-  stance is too wide. Fixed by measurement, not by taste: **15 new front-view reference clips**
-  (9 forehand, 6 backhand - Alcaraz, Djokovic, Musetti, Shelton, Nadal, Thiem, Dimitrov,
-  Shapovalov), each cut around one stroke and checked frame by frame for a single continuous
-  shot, one player, front view and a complete ready→finish stroke; then tolerances set from the
-  measured spread (27 pro forehands: mean 127, SD 19, p10-p90 101-151; 13 backhands: mean 143,
-  SD 11).
-- **`findUnsupportedSkillFeatures`** (`pipeline/src/skillCompatibility.ts`): the app checks the
-  served skill definition against its own pipeline BEFORE extracting, and says "Update the app"
-  instead of dying on `unknown measurement function` after a full extraction. That was the
-  failure Travis hit this morning, from a TestFlight build older than `6cf26f5`.
-- **Smaller ones:** `extractClipsLandmarksIOS` extracts a batch in one harness build, and a pid +
-  timestamp lock file stops two sessions clobbering each other's Resources/ (that happened
-  mid-run today); the `ambiguous_laterality` message no longer tells tennis players to film from
-  the side, which contradicts the skill's own instructions; `queryLinked`
-  (`scripts/storageInventory.ts`) reads the CLI's error payload instead of `.rows[0]` of
-  `undefined` and retries once when the temp login role fails auth - running
-  `verify-reference-stills` during a deploy crashed with `Cannot read properties of undefined
-  (reading '0')`, which named nothing. It also accepts both of the CLI's success shapes: piped it
-  wraps rows in an anti-injection envelope (`{boundary, rows, warning}`), in a terminal it prints
-  the bare array, so the same command worked from a script and failed by hand.
-
-**The tennis reference drift in the entry above is this change.** `verify-reference-phases`
-compares stored `ready` against what the CURRENT code derives, and these 15 clips were ingested
-with the `stroke.ts` ready fix still uncommitted - so against `origin/main` all 15 (plus the two
-older display clips I re-analysed) drift, which is what made the 2026-09-16 deploy need
-`--allow-reference-drift`. With the change in the tree it reads **0/39**. So the fix is to land
-this commit and deploy, NOT to re-analyse: re-analysing against `origin/main` would write the old
-mid-takeback `ready` back into every clip. Sorry for the flag, Richard - ingesting reference data
-computed by uncommitted code was my mistake.
-
-**What this means for you:** **None of the code is deployed.** Production is `95572e7`, so the
-hosted API still picks the reference clip by "oldest row" and re-derives attempts with the old
-`ready`. The DATA is live: 15 new reference clips, both tennis bands rebuilt, `reanalyze-references
---apply` run for both tennis skills (only the two display clips moved: forehand-37b5da304a ready
-17→0, backhand 3fbc633860 ready 8→12), stills re-rendered. `verify-reference-phases
---fail-on-drift` → 0/39 and `verify-reference-stills` → OK 4/4, so the deploy gates pass. After
-deploying, the on-device half still needs a new EAS build. The 15 clips were curated by an agent,
-not a human - `docs/GENERATING-REFERENCE-CLIPS.md` says that call is yours; the `.txt` beside each
-clip in `scripts/reference-inbox/` records the source URL, the segment and what was checked. They
-carry `source=synthetic` because `ingestReferencesIOS` hardcodes it; they are real footage, as are
-the tennis clips that were already in the band.
-
-**Verified:** pipeline 451 (incl. `tennisBandCoverage.test.ts`, leave-one-out over 11 real clips,
-and the new nadal-front-2010 fixture), app 206, scripts 165, api 63, reference-bands 19,
-skill-registry 42, supabase-client 54, workers 21, coach 68; `tsc` clean; `check-state` ok.
-Out-of-band on 40 pro strokes measured from real footage: forehand elbow 18→5, forehand stance
-14→2, backhand elbow 7→0. `replayAttempt.ts` against a local api+coach-worker: Shelton's forehand
-→ both metrics in band, Claude says "clean rep"; `fh-13` → one real flaw, explained; a back-view
-backhand → refused before upload with the re-record message. Not verified: anything hosted, and
-anything on a phone.
-
-
-## 2026-09-15 — Richard (agent): deploy gates for reference drift and stale stills; tennis backhand stills fixed
-
-**What changed:**
-
-- **Tennis backhand's reference stills were wrong in production.** The re-analysis moved its key
-  frames (contact 48→25 and others) but the stills were rendered on 2026-09-13 at the old frames,
-  so the app showed old images with the flaw ring placed from the new frames' landmarks. Nothing
-  noticed: `verify-reference-stills` only checked the files existed. Renders now stamp the frame
-  they were drawn from into `storage.objects.user_metadata.frame` (`renderKeyFrameStills.ts`);
-  `staleReferenceStills` (`scripts/storageInventory.ts`) compares that to the current key frame
-  (through `referencePresentation`, so reviewed renders are checked against reviewed frames).
-  `verify-reference-stills` fails on a mismatch, the usage report budgets it at 0, and
-  `reanalyze-references` now prints the re-render step. First run found 96 unstamped/stale
-  stills; all 24 reference extractions re-rendered → 0, `verify-reference-stills` OK 4/4.
-- **`deploy-hosted` gates, in order, before production:** tests, build, Deno check,
-  `verify-reference-phases --fail-on-drift` (exempt skills only by name:
-  `--allow-reference-drift tennis-forehand`; a typo is an error), `verify-reference-stills`. The
-  idempotent migration step retries twice - its CLI temp login role failed auth once when two
-  sessions ran the CLI at the same moment.
-
-**What this means for you:** After any phase-detection change the sequence is
-`reanalyze-references --apply` → `rebuild-band` → `download-references` + `render-frames` →
-`deploy-hosted --apply`; the deploy refuses to run if the re-analysis or the re-render was
-skipped. Nothing here changes the api or app at runtime, so no redeploy was needed (production is
-`95572e7`, deployed by the other session). Two sessions wrote reference data within minutes of
-each other today (this one rebuilt basketball/golf at 17:50, the other re-analysed tennis at
-17:52) - results were consistent, but coordinate before running `--apply` scripts.
-
-**Verified:** scripts 148, supabase-client 54, api 60, workers 21, app 203, pipeline 398; `tsc`
-clean; `check-state` ok. Live: usage report stale reference stills 96 → 0 after re-render,
-`verify-reference-stills` OK 4/4, `verify-reference-phases --fail-on-drift` 0/24 at `b99f91f`.

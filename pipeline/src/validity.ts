@@ -445,6 +445,29 @@ export function shoulderOrderImage(frames: FrameLandmarks[]): number {
 }
 
 /**
+ * The frames that decide which way the player faces: the motion itself, from
+ * the first to the last of `orderedPhases` (positions into `frames`), when
+ * detection found them in order. Otherwise the whole clip, because there is
+ * no motion to narrow to.
+ *
+ * Measured on a phone forehand (IMG_1039, 2026-09-18): a front-view stroke in
+ * the first ~30 frames, then the player turns and walks away from the camera
+ * for the remaining two thirds. The whole-clip median read "from behind" and
+ * refused a stroke that was filmed exactly as the app asks.
+ */
+export function motionFrames(
+  frames: FrameLandmarks[],
+  phases: Record<string, number> | undefined,
+  orderedPhases: string[] | undefined,
+): FrameLandmarks[] {
+  if (!phases || !orderedPhases?.length) return frames;
+  const first = phases[orderedPhases[0]!];
+  const last = phases[orderedPhases[orderedPhases.length - 1]!];
+  if (first === undefined || last === undefined || last <= first) return frames;
+  return frames.slice(first, last + 1);
+}
+
+/**
  * Rejects a clip filmed from behind the player, for skills that declare
  * `validity.facingCamera`. Tennis does: from behind, the racket arm is hidden
  * by the body through contact, and on the clips available the stroke's key

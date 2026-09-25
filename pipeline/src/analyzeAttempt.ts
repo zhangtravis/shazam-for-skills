@@ -1,7 +1,8 @@
 import type { FrameLandmarks, ContractMetrics, Side, Phases, FrameFeatures, DiffResult, ToleranceProfile } from './types';
+import { dropPoseGlitches } from './poseGlitches';
 import { canonicalizeFrames } from './canonicalize';
 import { resolveLaterality, type LateralityConfig } from './laterality';
-import { checkAttemptValidity, checkReleaseIsRaise, checkLateralityConfidence, checkPhaseOrder, checkFacingCamera, lateralitySegmentFor, type ValidityResult } from './validity';
+import { checkAttemptValidity, checkReleaseIsRaise, checkLateralityConfidence, checkPhaseOrder, checkFacingCamera, motionFrames, lateralitySegmentFor, type ValidityResult } from './validity';
 import { extractFeatureSeries } from './features';
 import { detectPhases } from './keyEvents';
 import { computePhaseMetrics } from './metrics';
@@ -71,7 +72,8 @@ export function analyzeAttempt(
   lateralityConfig: LateralityConfig,
   skill?: Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics' | 'validity'>,
 ): AttemptAnalysis | InvalidAttempt {
-  const { frames: canonicalFrames, yawDegrees } = canonicalizeFrames(frames);
+  // Same glitch cleaning as deriveRenderableClip (poseGlitches.ts).
+  const { frames: canonicalFrames, yawDegrees } = canonicalizeFrames(dropPoseGlitches(frames));
   const laterality = resolveLaterality(lateralitySegmentFor(canonicalFrames, lateralityConfig), lateralityConfig);
   const { side } = laterality;
 
@@ -81,14 +83,18 @@ export function analyzeAttempt(
   const lateralityCheck = checkLateralityConfidence(laterality);
   if (!lateralityCheck.valid) return { valid: false, validity: lateralityCheck };
 
-  if (skill?.validity?.facingCamera) {
-    const facingCheck = checkFacingCamera(canonicalFrames);
-    if (!facingCheck.valid) return { valid: false, validity: facingCheck };
-  }
-
   const fps = inferFpsFromFrames(canonicalFrames);
   const features = extractFeatureSeries(canonicalFrames, side, skill);
   const phases = detectPhases(features, fps, skill);
+
+  // Which way the player faces is judged over the motion the phases span,
+  // not the whole clip - so it runs after phase detection (motionFrames).
+  // Still before the phase-order gate: a clip filmed from behind should hear
+  // that, not "incomplete motion", when its phases also collapse.
+  if (skill?.validity?.facingCamera) {
+    const facingCheck = checkFacingCamera(motionFrames(canonicalFrames, phases, skill.validity.orderedPhases));
+    if (!facingCheck.valid) return { valid: false, validity: facingCheck };
+  }
 
   // checkReleaseIsRaise's wrist-height signal name is skill-declared, not
   // hardcoded, and the gate itself is opt-in per skill via three cases:

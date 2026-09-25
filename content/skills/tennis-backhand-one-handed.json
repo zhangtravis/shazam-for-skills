@@ -61,6 +61,14 @@
       "fn": "wristAlongShoulders"
     },
     {
+      "name": "strokeWristForward",
+      "fn": "wristForwardOfShoulders"
+    },
+    {
+      "name": "strokeShoulderYaw",
+      "fn": "shoulderYawWorld"
+    },
+    {
       "name": "bodyJump",
       "fn": "bodyJumpImage"
     },
@@ -72,11 +80,13 @@
   "phases": [
     {
       "name": "ready",
-      "strategy": "stroke_ready",
+      "strategy": "stroke_ready_v2",
       "params": {
         "height": "strokeWristHeight",
         "x": "strokeWristX",
         "along": "strokeWristAlong",
+        "forward": "strokeWristForward",
+        "shoulderYaw": "strokeShoulderYaw",
         "bodyJump": "bodyJump",
         "visibility": "wristVisibility",
         "direction": "toward_racket_side",
@@ -86,11 +96,13 @@
     },
     {
       "name": "backswingTop",
-      "strategy": "stroke_backswing_top",
+      "strategy": "stroke_backswing_top_v2",
       "params": {
         "height": "strokeWristHeight",
         "x": "strokeWristX",
         "along": "strokeWristAlong",
+        "forward": "strokeWristForward",
+        "shoulderYaw": "strokeShoulderYaw",
         "bodyJump": "bodyJump",
         "visibility": "wristVisibility",
         "direction": "toward_racket_side",
@@ -100,11 +112,13 @@
     },
     {
       "name": "contact",
-      "strategy": "stroke_contact",
+      "strategy": "stroke_contact_v2",
       "params": {
         "height": "strokeWristHeight",
         "x": "strokeWristX",
         "along": "strokeWristAlong",
+        "forward": "strokeWristForward",
+        "shoulderYaw": "strokeShoulderYaw",
         "bodyJump": "bodyJump",
         "visibility": "wristVisibility",
         "direction": "toward_racket_side",
@@ -114,11 +128,13 @@
     },
     {
       "name": "finish",
-      "strategy": "stroke_finish",
+      "strategy": "stroke_finish_v2",
       "params": {
         "height": "strokeWristHeight",
         "x": "strokeWristX",
         "along": "strokeWristAlong",
+        "forward": "strokeWristForward",
+        "shoulderYaw": "strokeShoulderYaw",
         "bodyJump": "bodyJump",
         "visibility": "wristVisibility",
         "direction": "toward_racket_side",
@@ -152,6 +168,7 @@
       "phase": "contact",
       "signal": "elbowAngle",
       "visibility": "armVisibility",
+      "sampleRadiusSeconds": 0.0333,
       "tolerance": {
         "tolerance": 22,
         "ceiling": 32,
@@ -177,6 +194,7 @@
       "phase": "finish",
       "signal": "elbowAngle",
       "visibility": "armVisibility",
+      "sampleRadiusSeconds": 0.0333,
       "tolerance": {
         "tolerance": 16,
         "ceiling": 25,

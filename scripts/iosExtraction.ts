@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseExtractionOutputJson } from './extractionOutputJson';
-import type { FrameLandmarks } from 'pipeline';
+import { chooseAthleteFrames, quantizeLandmarks, type FrameLandmarks } from 'pipeline';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.join(HERE, '..');
@@ -35,6 +35,49 @@ export interface IOSExtractionResult {
 
 export interface IOSExtractOptions {
   onDiagnostic?: (line: string) => void;
+  /** How many people to detect per frame. Above 1, the athlete is selected
+   * out of the detected bodies by movement (pipeline's `selectMovingTrack`)
+   * instead of taking whichever person MediaPipe happened to return.
+   *
+   * Defaults to 2 rather than 1: harvested reference footage routinely has a
+   * coach, a setter or a defender in shot, and the single-pose default fails
+   * SILENTLY there - a clip of a hitter with a blocker at the net extracts at
+   * 100% detection, with no discontinuity, as an extraction of the blocker.
+   * Detecting a second body costs a little time per frame on an occasional,
+   * human-supervised job and removes a whole class of invisible wrong data.
+   * Pass 1 explicitly for footage you know holds exactly one person. */
+  numPoses?: number;
+}
+
+/** The athlete's frames, chosen out of however many people were detected.
+ * A single-pose extraction passes through untouched: `selectMovingTrack`
+ * over one body per frame returns that body. */
+export function selectAthleteFrames(
+  parsed: { frames: FrameLandmarks[]; multiPoseFrames: Parameters<typeof chooseAthleteFrames>[0] },
+  onDiagnostic?: (line: string) => void,
+): FrameLandmarks[] {
+  const result = chooseAthleteFrames(parsed.multiPoseFrames);
+  // `parsed.frames` is already quantized (extractionOutputJson.ts); a chosen
+  // track comes out of the RAW multi-pose frames, so it is quantized here to
+  // land on the same numbers either way.
+  if (!result.selected) return parsed.frames;
+  const kept = result.frames.filter((f) => f.detected).length;
+  onDiagnostic?.(
+    `${(result.multiPoseFraction * 100).toFixed(0)}% of detected frames held more than one person; ` +
+      `kept the one that moves (${kept}/${result.frames.length} frames, path ${result.track!.pathLength.toFixed(3)}, ` +
+      `vertical ${result.track!.verticalRange.toFixed(3)})`,
+  );
+  // Low retention on a SINGLE-SHOT clip means the athlete's own track broke
+  // apart, not that the clip is crowded - worth looking at before trusting
+  // the result. On footage with hidden cuts it is expected, and means the
+  // clip fails the "one continuous shot" rule anyway.
+  if (result.retention < 0.8) {
+    onDiagnostic?.(
+      `  WARNING: only ${(result.retention * 100).toFixed(0)}% of detected frames survived selection. ` +
+        `If this clip is one continuous shot, the track fragmented - check it with overlayFrames.ts.`,
+    );
+  }
+  return quantizeLandmarks(result.frames);
 }
 
 function sh(cmd: string, args: string[], cwd?: string): string {
@@ -163,12 +206,6 @@ export async function extractClipsLandmarksIOS(mp4Paths: string[], options: IOSE
 
 const LOCK_PATH = path.join(HARNESS_DIR, '.extraction.lock');
 
-/** A lock older than this is reclaimed even if its pid is alive: pids get
- * recycled, and a dead owner whose pid now belongs to an unrelated process
- * would otherwise block every later run forever. Far above any real batch
- * (84 clips took ~25 minutes on 2026-09-15). */
-const LOCK_STALE_MS = 6 * 60 * 60 * 1000;
-
 function isProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -178,6 +215,12 @@ function isProcessAlive(pid: number): boolean {
     return (err as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
+
+/** A lock older than this is reclaimed even if its pid is alive: pids get
+ * recycled, and a dead owner whose pid now belongs to an unrelated process
+ * would otherwise block every later run forever. Far above any real batch
+ * (84 clips took ~25 minutes on 2026-09-15). */
+const LOCK_STALE_MS = 6 * 60 * 60 * 1000;
 
 /** One harness run at a time, across processes. Every run wipes Resources/
  * and rebuilds the app, so two concurrent runs (two sessions ingesting at
@@ -248,7 +291,9 @@ async function extractWhileLocked(mp4Paths: string[], options: IOSExtractOptions
   const outPaths = labels.map((label) => path.join(docsDir, `${label}.${DELEGATE}.landmarks.json`));
   for (const outPath of outPaths) fs.rmSync(outPath, { force: true });
 
-  sh('xcrun', ['simctl', 'launch', udid, BUNDLE_ID]);
+  // `-numPoses N` reaches the harness as a UserDefaults key - the standard
+  // way to pass an argument to an app the Simulator launches for you.
+  sh('xcrun', ['simctl', 'launch', udid, BUNDLE_ID, '-numPoses', String(options.numPoses ?? 2)]);
 
   options.onDiagnostic?.('waiting for extraction to finish...');
   // Scales with the batch: the harness works through clips one at a time.
@@ -268,6 +313,7 @@ async function extractWhileLocked(mp4Paths: string[], options: IOSExtractOptions
 
   return outPaths.map((outPath) => {
     const parsed = parseExtractionOutputJson(fs.readFileSync(outPath, 'utf8'));
-    return { frames: parsed.frames, width: parsed.width, height: parsed.height, fps: parsed.fps };
+    const frames = selectAthleteFrames(parsed, options.onDiagnostic);
+    return { frames, width: parsed.width, height: parsed.height, fps: parsed.fps };
   });
 }

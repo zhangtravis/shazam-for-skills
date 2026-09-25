@@ -139,6 +139,28 @@ describe('skill registry', () => {
     })).toThrow(/metric "x" declares both baselinePhase "setup" and visibility "armVisibility".*Remove "visibility" from this metric/);
   });
 
+  describe('sampleRadiusSeconds', () => {
+    const metric = (extra: Record<string, unknown>) => ({
+      ...loadSkill('basketball-free-throw'),
+      metrics: [{ name: 'x', label: 'X', unit: 'deg', whyItMatters: 'test', phase: 'release', signal: 'elbowAngle',
+                  visibility: 'armVisibility', tolerance: { tolerance: 1, ceiling: 2, min: 0 }, ...extra }],
+    });
+
+    it('accepts a positive window on a single-frame metric', () => {
+      expect(() => validateSkill(metric({ sampleRadiusSeconds: 1 / 30 }) as any)).not.toThrow();
+    });
+
+    it('rejects zero or a negative window', () => {
+      expect(() => validateSkill(metric({ sampleRadiusSeconds: 0 }) as any)).toThrow(/sampleRadiusSeconds must be a positive/);
+      expect(() => validateSkill(metric({ sampleRadiusSeconds: -0.1 }) as any)).toThrow(/sampleRadiusSeconds must be a positive/);
+    });
+
+    it('rejects it on a baselinePhase difference, where it would do nothing', () => {
+      expect(() => validateSkill(metric({ sampleRadiusSeconds: 0.03, baselinePhase: 'setup', visibility: undefined }) as any))
+        .toThrow(/declares sampleRadiusSeconds, which only applies to a single-frame reading/);
+    });
+  });
+
   it('rejects a referenceView that is neither coronal nor sagittal', () => {
     expect(() => validateSkill({
       ...loadSkill('basketball-free-throw'),

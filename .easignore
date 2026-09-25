@@ -12,6 +12,11 @@
 #    `rsync -a --dry-run --stats --exclude-from=.easignore ./ /tmp/probe/`:
 #    1.73 GB across 3788 files -> 22 MB across 272 files (9 MB of which is the
 #    pose model), on an upload that is pure wall-clock cost on every build.
+#    Re-measured 2026-09-17, after /test_vids/ and the rest of .gitignore's
+#    entries were added below: 439 MB across 539 files -> 40 MB across 461.
+#    Of what remains, 9 MB is the pose model and ~25 MB is
+#    pipeline/test/fixtures/ - landmark JSON that no iOS build reads, and the
+#    obvious next cut if upload time starts mattering.
 #
 # What must NOT be dropped: any npm workspace's package.json (root
 # package.json's `workspaces` array - npm install on EAS's worker fails on a
@@ -41,6 +46,17 @@ node_modules/
 # Absent from this file until now, so both were being uploaded in full.
 /scripts/harvest-inbox/*/
 /scripts/harvest-clips/*/
+# Phone-shot clips for hand-testing the app - 353 MB of .MOV, and the largest
+# single tree outside the harvest dirs.
+/test_vids/
+/scripts/preview.png
+/scripts/golf-review/
+/scripts/quality-audit/
+/scripts/.cache/
+.gradle/
+# One-off task briefs, kept local (see .gitignore).
+/fix-reference-stills-silent-success.md
+/rename-macbook-and-verify.md
 
 /extractor/.venv/
 /youtube-harvest/.venv/

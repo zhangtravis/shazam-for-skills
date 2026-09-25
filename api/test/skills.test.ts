@@ -76,8 +76,14 @@ describe('GET /v1/skills/:id/content - the on-device analysis definition', () =>
     const body = (await app.inject({ method: 'GET', url: '/v1/skills/tennis-forehand/content' })).json();
     const contact = body.metrics.find((m: { name: string }) => m.name === 'elbowAngleAtContact');
     expect(contact.directions).toEqual({ above: { label: 'Straighter arm' }, below: { label: 'More bent arm' } });
+    // Display-only keys (`directions`) must never reach the definition, or an
+    // installed app refuses the skill over a field it does not need.
+    // `sampleRadiusSeconds` (2026-09-18) is different: it changes the
+    // analysis, so it IS served, and a build that predates it is told to
+    // update - as it already is by the tennis measurement names added the
+    // same day.
     const PRE_DIRECTIONS_METRIC_KEYS = new Set(['name', 'label', 'unit', 'whyItMatters', 'phase', 'signal', 'visibility',
-      'baselinePhase', 'measurableWhen', 'normalizeBy', 'holdFrom', 'holdDirection', 'tolerance']);
+      'baselinePhase', 'measurableWhen', 'normalizeBy', 'holdFrom', 'holdDirection', 'sampleRadiusSeconds', 'tolerance']);
     for (const metric of body.definition.metrics) {
       for (const key of Object.keys(metric)) expect(PRE_DIRECTIONS_METRIC_KEYS, `definition key "${key}"`).toContain(key);
     }

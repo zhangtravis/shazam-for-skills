@@ -3,7 +3,7 @@ import { deriveRenderableClip } from './renderable';
 import { computePhaseMetrics } from './metrics';
 import type { LateralityConfig, LateralityMargin } from './laterality';
 import type { SkillDefinition } from './skill';
-import { shoulderOrderImage } from './validity';
+import { motionFrames, shoulderOrderImage } from './validity';
 
 /**
  * Everything derived from ONE curated reference clip. Every reference clip
@@ -79,7 +79,7 @@ function measurableOnly(
   skill?: Partial<Pick<SkillDefinition, 'validity' | 'metrics'>>,
 ): ContractMetrics {
   if (!skill?.validity) return metrics;
-  if (skill.validity.facingCamera && shoulderOrderImage(frames) > 0) return {} as ContractMetrics;
+  if (skill.validity.facingCamera && shoulderOrderImage(motionFrames(frames, phases, skill.validity.orderedPhases)) > 0) return {} as ContractMetrics;
   const ordered = skill.validity.orderedPhases;
   if (!ordered) return metrics;
   const missing = new Set<string>();

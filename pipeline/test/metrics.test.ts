@@ -200,6 +200,38 @@ describe('two-phase displacement metrics', () => {
   });
 });
 
+describe('sampleRadiusSeconds: a metric read as the median around its phase frame', () => {
+  const elbow = (extra: Partial<MetricDecl> = {}) => ({ metrics: [{
+    name: 'elbow', label: 'Elbow', unit: 'deg' as const, phase: 'contact', signal: 'e', visibility: 'v',
+    tolerance: { tolerance: 10, ceiling: 20, min: 0 }, ...extra,
+  }] });
+
+  it('rejects a one-frame outlier: median of the phase frame and its neighbours', () => {
+    // Measured on a phone forehand (IMG_1015): the elbow read 148, 105, 126
+    // across three frames 33ms apart at contact - motion blur, not an arm.
+    const features = makeFeatures({ 9: { e: 148, v: 1 }, 10: { e: 105, v: 1 }, 11: { e: 126, v: 1 } });
+    expect(computePhaseMetrics(features, { contact: 10 }, 30, elbow()).elbow!.value).toBe(105);
+    expect(computePhaseMetrics(features, { contact: 10 }, 30, elbow({ sampleRadiusSeconds: 1 / 30 })).elbow!.value).toBe(126);
+  });
+
+  it('scales the window with frame rate, so slow motion covers the same moment', () => {
+    // 120fps: 1/30s either side is 4 frames each side.
+    const at: Record<number, Record<string, number>> = {};
+    for (let k = 0; k <= 20; k++) at[k] = { e: k === 10 ? 10 : 100 + k, v: 1 };
+    const features = makeFeatures(at);
+    // Window 6..14: 106, 107, 108, 109, [10], 111, 112, 113, 114 - the
+    // outlier sorts to the bottom and the median is the fifth value, 109.
+    const value = computePhaseMetrics(features, { contact: 10 }, 120, elbow({ sampleRadiusSeconds: 1 / 30 })).elbow!.value;
+    expect(value).toBe(109);
+  });
+
+  it('skips poorly tracked and undetected frames in the window', () => {
+    const features = makeFeatures({ 9: { e: 60, v: 0.1 }, 10: { e: 120, v: 1 }, 12: { e: 124, v: 1 } });
+    // Frame 11 is undetected, frame 9 badly tracked: only 120 counts.
+    expect(computePhaseMetrics(features, { contact: 10 }, 30, elbow({ sampleRadiusSeconds: 1 / 30 })).elbow!.value).toBe(120);
+  });
+});
+
 describe('hold metrics are not hardcoded to release', () => {
   it('throws rather than silently reading undefined when holdFrom is missing on a unit-s metric', () => {
     const features = makeFeatures({ 10: { wristY: 0.4 } });

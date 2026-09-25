@@ -16,6 +16,9 @@ import refAlcaraz from './fixtures/real-clip-tennis-forehand-ref-a8749840ad.json
 import refMusetti from './fixtures/real-clip-tennis-forehand-ref-7894e06f13.json';
 import ref0a52 from './fixtures/real-clip-tennis-forehand-ref-0a52c4f9e0.json';
 import ref930a from './fixtures/real-clip-tennis-forehand-ref-930a917375.json';
+import phone1015 from './fixtures/real-clip-tennis-forehand-phone-1015.json';
+import phone1039 from './fixtures/real-clip-tennis-forehand-phone-1039.json';
+import { shoulderOrderImage } from '../src/validity';
 
 const forehand = JSON.parse(readFileSync(new URL('../../content/skills/tennis-forehand.json', import.meta.url), 'utf8')) as SkillDefinition;
 const lateralityConfig = forehand.laterality as LateralityConfig;
@@ -136,6 +139,43 @@ describe('tennis-forehand key events on real clips', () => {
     const result = attempt(framesOf(backview));
     expect(result.valid).toBe(false);
     if (!result.valid) expect(result.validity.failure).toBe('filmed_from_behind');
+  });
+
+  // Real phone recordings (test_vids/forehand, iPhone 4K portrait at 30fps,
+  // the player filling about a fifth of the frame), extracted with the
+  // production iOS extractor. Both were refused before 2026-09-18. Frames
+  // were read off the video.
+  it('phone IMG_1015: a stroke carried across the body by the trunk turn is found', () => {
+    // Racket held in front at frame 0, furthest back at ~27-30, ball on the
+    // strings at ~45-46, wrist highest at ~49-50. The wrist sweeps 3.2 torso
+    // lengths across the image, but most of that is the trunk turning, so
+    // along each frame's own (turning) shoulder line it read 0.49 shoulder
+    // widths, under the floor, and the clip's only stroke was refused as
+    // "incomplete motion". stroke.ts now measures against the shoulder line
+    // at the bottom of the swing (MIN_ACROSS_BODY).
+    const a = analyzeReferenceClip(framesOf(phone1015), lateralityConfig, forehand);
+    expect(a.side).toBe('right');
+    // Both hands on the racket in front through frame 6; at 7 the free hand
+    // leaves the throat and the unit turn starts. `ready` is the END of the
+    // stance, so 5-8 is right.
+    expect(a.phases.ready).toBeGreaterThanOrEqual(5);
+    expect(a.phases.ready).toBeLessThanOrEqual(8);
+    expect(Math.abs(a.phases.backswingTop - 28)).toBeLessThanOrEqual(6);
+    expect(Math.abs(a.phases.contact - 45)).toBeLessThanOrEqual(3);
+    expect(Math.abs(a.phases.finish - 50)).toBeLessThanOrEqual(3);
+    expect(attempt(framesOf(phone1015)).valid).toBe(true);
+  });
+
+  it('phone IMG_1039: filmed from in front, then the player turns and walks away - not "filmed from behind"', () => {
+    // The stroke is in the first ~30 frames, facing the camera. Then he
+    // turns his back and walks off for the rest of the clip, which is most
+    // of its frames. Judged over the whole clip, the shoulders read "from
+    // behind". Only the stroke matters. The clip opens mid-takeback,
+    // so there is no ready stance to find, and that is the honest refusal.
+    expect(shoulderOrderImage(framesOf(phone1039))).toBeGreaterThan(0);
+    const result = attempt(framesOf(phone1039));
+    expect(result.valid).toBe(false);
+    if (!result.valid) expect(result.validity.failure).toBe('incomplete_motion');
   });
 
   it('a mirrored copy of nadal reads right-handed with the same key events', () => {

@@ -1,5 +1,5 @@
 // Recomputes every reference clip's phases from its STORED landmarks and
-// compares them against the `key_frames` stored alongside. READ-ONLY: it
+// compares phases AND measured metrics against stored calibration. READ-ONLY: it
 // writes nothing, to the database or anywhere else.
 //
 //   npm run verify-reference-phases --workspace scripts
@@ -31,16 +31,9 @@ import { analyzeReferenceClip, type LateralityConfig, type FrameLandmarks } from
 import { loadSkill, listSkillIds } from 'skill-registry';
 import { SupabaseStore } from 'supabase-client';
 import { diskLandmarksCache } from './landmarksCache';
+import { referenceChanges } from './referenceDrift';
 
 type Phases = Record<string, number>;
-
-/** Phase names whose recomputed index differs from the stored one. */
-function movedPhases(recomputed: Phases, stored: Phases | null): string[] {
-  if (!stored) return [];
-  return Object.keys(recomputed)
-    .filter((name) => stored[name] !== undefined && stored[name] !== recomputed[name])
-    .map((name) => `${name} ${stored[name]}->${recomputed[name]}`);
-}
 
 /** Phases sharing a frame with another phase - the anchor-collapse symptom.
  *  Not always a bug: docs/PIPELINE.md §6.4 documents motions with no distinct
@@ -78,24 +71,27 @@ async function main() {
     console.log(`\n### ${skillId} - ${rows.length} reference extraction(s)`);
 
     for (const row of rows) {
-      const r = row as unknown as { landmarks: FrameLandmarks[]; key_frames: Phases | null; clip?: { label?: string; id?: string } };
+      const r = row as unknown as { landmarks: FrameLandmarks[]; key_frames: Phases | null; features: unknown; clip?: { label?: string; id?: string } };
       const label = r.clip?.label ?? r.clip?.id ?? (row as { id: string }).id;
       total++;
 
-      if (!Array.isArray(r.landmarks)) {
+      if (!Array.isArray(r.landmarks) || r.landmarks.length === 0) {
         console.log(`  ${String(label).padEnd(32)} NO LANDMARKS - cannot recompute`);
+        blockingDrift++;
         continue;
       }
 
-      let phases: Phases;
+      let analysis: ReturnType<typeof analyzeReferenceClip>;
       try {
-        phases = analyzeReferenceClip(r.landmarks, skill.laterality as LateralityConfig, skill).phases as Phases;
+        analysis = analyzeReferenceClip(r.landmarks, skill.laterality as LateralityConfig, skill);
       } catch (e) {
         console.log(`  ${String(label).padEnd(32)} ERROR ${(e as Error).message.slice(0, 90)}`);
+        blockingDrift++;
         continue;
       }
 
-      const moved = movedPhases(phases, r.key_frames);
+      const phases = analysis.phases;
+      const moved = referenceChanges(analysis, r);
       const collapses = collapsed(phases);
       if (moved.length > 0) {
         drifted++;
@@ -109,7 +105,7 @@ async function main() {
     }
   }
 
-  console.log(`\n${drifted}/${total} reference extraction(s) recompute to different phases than are stored.`);
+  console.log(`\n${drifted}/${total} reference extraction(s) recompute to different phases or metrics than are stored.`);
   // `--fail-on-drift` is the deploy gate (scripts/deployHosted.ts): shipping
   // phase-detection code whose reference bands were built from different
   // phases scores every live attempt against the wrong instrument.

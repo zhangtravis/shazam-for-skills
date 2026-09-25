@@ -49,24 +49,15 @@ public class PoseExtractorModule: Module {
       PoseExtractorModule.bundledModelURL()?.path
     }
 
+    // Keep the original four-argument bridge callable by older JavaScript.
     AsyncFunction("extract") { (videoPath: String, modelPath: String, fps: Double, delegate: String) -> String in
-      let resolvedDelegate = ExtractionDelegate(rawValue: delegate) ?? .cpu
-      let videoURL = PoseExtractorModule.fileURL(from: videoPath)
-      let modelURL = PoseExtractorModule.fileURL(from: modelPath)
-      let result = try PoseExtractionHarness.extract(
-        videoURL: videoURL,
-        fps: fps,
-        modelURL: modelURL,
-        delegate: resolvedDelegate,
-        onProgress: { [weak self] fraction in
-          self?.sendEvent(PoseExtractorModule.extractProgressEvent, ["videoPath": videoPath, "fraction": fraction])
-        }
-      )
-      let data = try JSONEncoder().encode(result)
-      guard let json = String(data: data, encoding: .utf8) else {
-        throw NSError(domain: "PoseExtractorModule", code: 2, userInfo: [NSLocalizedDescriptionKey: "failed to encode result as UTF-8 JSON"])
-      }
-      return json
+      try self.extractJSON(videoPath: videoPath, modelPath: modelPath, fps: fps, delegate: delegate, numPoses: 1)
+    }
+
+    // A separate method is capability-detectable before crossing the bridge.
+    // Adding an optional Swift argument to `extract` still changes Expo's arity.
+    AsyncFunction("extractMulti") { (videoPath: String, modelPath: String, fps: Double, delegate: String, numPoses: Int) -> String in
+      try self.extractJSON(videoPath: videoPath, modelPath: modelPath, fps: fps, delegate: delegate, numPoses: numPoses)
     }
 
     // ADR 0015's "on-device overlay rendering" follow-up: grabs the exact
@@ -92,6 +83,24 @@ public class PoseExtractorModule: Module {
         outURL: PoseExtractorModule.fileURL(from: outPath)
       )
     }
+  }
+
+  private func extractJSON(videoPath: String, modelPath: String, fps: Double, delegate: String, numPoses: Int) throws -> String {
+    let result = try PoseExtractionHarness.extract(
+      videoURL: PoseExtractorModule.fileURL(from: videoPath),
+      fps: fps,
+      modelURL: PoseExtractorModule.fileURL(from: modelPath),
+      delegate: ExtractionDelegate(rawValue: delegate) ?? .cpu,
+      numPoses: numPoses,
+      onProgress: { [weak self] fraction in
+        self?.sendEvent(PoseExtractorModule.extractProgressEvent, ["videoPath": videoPath, "fraction": fraction])
+      }
+    )
+    let data = try JSONEncoder().encode(result)
+    guard let json = String(data: data, encoding: .utf8) else {
+      throw NSError(domain: "PoseExtractorModule", code: 2, userInfo: [NSLocalizedDescriptionKey: "failed to encode result as UTF-8 JSON"])
+    }
+    return json
   }
 
   static let extractProgressEvent = "onExtractProgress"

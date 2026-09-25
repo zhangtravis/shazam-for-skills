@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Phases } from 'pipeline';
-import { changedMetrics, changedPhases } from '../referenceDrift';
+import { changedMetrics, changedPhases, referenceChanges } from '../referenceDrift';
 
 const phases = (o: Record<string, number>) => o as unknown as Phases;
 const features = (o: Record<string, number>) =>
@@ -52,4 +52,32 @@ describe('changedMetrics', () => {
   it('treats a row with no stored features as gaining every metric', () => {
     expect(changedMetrics(features({ a: 1, b: 2 }), null)).toEqual(['+a', '+b']);
   });
+});
+
+describe('reference release gate', () => {
+  it('blocks metric drift even when every phase is unchanged', () => {
+    expect(referenceChanges(
+      { phases: phases({ contact: 46 }), metrics: features({ elbow: 139.39 }) },
+      { key_frames: phases({ contact: 46 }), features: features({ elbow: 112.11 }) },
+    )).toEqual(['elbow 112.11->139.39']);
+  });
+  it('accepts matching calibration', () => {
+    expect(referenceChanges(
+      { phases: phases({ contact: 46 }), metrics: features({ elbow: 139.39 }) },
+      { key_frames: phases({ contact: 46 }), features: features({ elbow: 139.39 }) },
+    )).toEqual([]);
+  });
+  it('blocks missing stored calibration', () => {
+    expect(referenceChanges(
+      { phases: phases({ contact: 46 }), metrics: features({ elbow: 139.39 }) },
+      { key_frames: null, features: null },
+    )).toEqual(['contact', '+elbow']);
+  });
+});
+
+it('blocks a removed phase rather than overlooking stored calibration', () => {
+  expect(changedPhases(phases({}), phases({ contact: 46 }))).toEqual(['contact 46->undefined']);
+});
+it.each([null, {}, { value: NaN }])('blocks an invalid stored metric: %j', (invalid) => {
+  expect(changedMetrics(features({ elbow: 139 }), { elbow: invalid })).toHaveLength(1);
 });

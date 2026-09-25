@@ -1,4 +1,5 @@
 import type { FrameLandmarks, FrameFeatures, Side, Phases } from './types';
+import { dropPoseGlitches } from './poseGlitches';
 import type { SkillDefinition } from './skill';
 import { canonicalizeFrames } from './canonicalize';
 import { resolveLaterality, marginOf, type LateralityConfig, type LateralityMargin } from './laterality';
@@ -156,7 +157,10 @@ export function deriveRenderableClip(
   skill?: Pick<SkillDefinition, 'frameSignals' | 'phases'>,
 ): RenderableClip {
   const fps = inferFpsFromFrames(frames);
-  const { frames: canonicalFrames, yawDegrees } = canonicalizeFrames(frames);
+  // One-frame MediaPipe glitches are dropped before anything reads the pose
+  // (poseGlitches.ts) - the same call analyzeAttempt makes, so a reference
+  // clip and an attempt are cleaned identically.
+  const { frames: canonicalFrames, yawDegrees } = canonicalizeFrames(dropPoseGlitches(frames));
   // Resolved from the trimmed segment, not the full clip - see
   // `longestLateralitySegment`'s doc comment (validity.ts) and
   // ondevice-parity-findings.md's "Case 1". features/phases below still use

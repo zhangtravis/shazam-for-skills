@@ -87,7 +87,7 @@ both render nothing. Golf shipped `[]` from authoring until 2026-09-10 for this 
 | `initial_plateau` | `tolerance?` (fraction of the smoothed signal's range, 0<t<1, default 0.06), `window?` | The clip opens with the athlete still. Found by shape and position, never magnitude. Takes no `from`. |
 | `fixed_offset_after` | `from`, `seconds` | A fixed time after an anchor. The only time-based strategy, so the only one sensitive to playback rate. |
 | `swing_address` / `swing_top` / `swing_impact` / `swing_finish` | `signal` (hand height, up-positive), `x`, `scale` (torso length) | A two-handed club/bat swing (golf). One shared pass over the whole clip - `swing.ts`. |
-| `stroke_ready` / `stroke_backswing_top` / `stroke_contact` / `stroke_finish` | `height`, `x`, `along`, `bodyJump`, `visibility`, `direction`, `contactSignal`, and exactly one of `contactAt` (absolute) or `contactAtFraction` (share of the forward swing's own range) | A one-arm racket stroke (tennis). One shared pass - `stroke.ts`. Prefer `contactAtFraction` unless the cue reads the same absolute value on every clip you have measured: the forehand's contact height spans 0.36-0.84 torso lengths across eight clips, and an absolute level landed up to six frames off the ball. |
+| `stroke_ready` / `stroke_backswing_top` / `stroke_contact` / `stroke_finish` | `height`, `x`, `along`, `forward`, `shoulderYaw`, `bodyJump`, `visibility`, `direction`, `contactSignal`, and exactly one of `contactAt` (absolute) or `contactAtFraction` (share of the forward swing's own range) | A one-arm racket stroke (tennis). One shared pass - `stroke.ts`. Prefer `contactAtFraction` unless the cue reads the same absolute value on every clip you have measured: the forehand's contact height spans 0.36-0.84 torso lengths across eight clips, and an absolute level landed up to six frames off the ball. |
 | `shot_setup` / `shot_dip` | `from` (release), `knee`, `wristY` | A free throw's load before an already-located release - `shot.ts`. |
 
 The whole-motion strategies exist because chained per-phase walks failed on real footage for
@@ -107,7 +107,11 @@ Angle/ratio: `elbowAngle`, `kneeAngle`, `elbowFlare`, `stanceWidthRatio`, `spine
 Position: `wristYImage` (image y, **down-positive**), `wristCenterHeightImage`
 (**up-positive** on purpose), `hipCenterXImage`, `noseXImage`, `torsoLengthImage`,
 `wristCenterXImage`, `wristHeightAboveHipsTorso`, `wristXFromHipsTorso` (torso lengths),
-`wristAlongShoulders` (world, shoulder widths toward the working-arm shoulder).
+`wristAlongShoulders` (world, shoulder widths toward the working-arm shoulder),
+`wristForwardOfShoulders` and `shoulderYawWorld` (world; with `wristAlongShoulders` they let
+`stroke.ts` re-read the wrist against the shoulder line of another frame - a turning trunk
+otherwise cancels an across-body swing out), `wristHeightAboveHipsWorld` (world, 3D torso
+lengths - the one to REPORT; `wristHeightAboveHipsTorso` is image-plane, for phase timing only).
 Motion: `wristSpeed`, `bodyJumpImage` (median body jump since the previous frame - editing cuts).
 Visibility: `armVisibility`, `legVisibility`, `stanceVisibility`, `torsoVisibility`, `wristVisibility`.
 
@@ -135,6 +139,7 @@ neighbours, no fps, no index - so no velocity.
 | `normalizeBy` | A frame signal read at `baselinePhase` that the difference is divided by - golf uses `torsoLengthImage`, so displacements are in torso lengths and survive camera distance. Only meaningful with `baselinePhase`. |
 | `holdFrom` | `unit: 's'` only: the phase the duration is measured from. Was hardcoded to `release`. |
 | `holdDirection` | `'above'` (default, correct for down-positive signals) or `'below'` (for an up-positive height signal). |
+| `sampleRadiusSeconds` | Read the metric as the median over well-tracked frames within this many seconds either side of the phase frame, instead of one frame. For a joint that motion blur makes noisy at that moment: phone forehands' elbow angle jumps 30-45 degrees between frames at contact. Tennis elbow metrics use `0.0333` (1 frame each side at 30fps, 4 at 120fps). Single-frame metrics only; rejected on a hold or a `baselinePhase` difference. |
 | `tolerance` | `{ tolerance, ceiling, min, max? }`. `ceiling >= tolerance` or load fails. Choose against measured spread. |
 
 ## Laterality models

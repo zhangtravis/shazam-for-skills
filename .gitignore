@@ -27,6 +27,16 @@ node_modules/
 # awaiting human review - never point ingest-references-ios at this folder.
 /scripts/harvest-inbox/*/
 
+# phone-shot clips kept for hand-testing the app (11 .MOV files, 353 MB).
+# Same "large media, not source" reasoning as scripts/downloads/: a clip worth
+# keeping becomes a reference clip through ingest, or a landmark fixture under
+# pipeline/test/fixtures/ - never a committed video.
+/test_vids/
+
+# staging area scripts/iosExtraction.ts wipes and refills on every harness run
+# (clips + model copied in). Scratch, never source.
+/mac-reference-harness/Resources/
+
 # scratch still written by scripts/cutSegment.ts --preview, for judging a crop
 # before cutting with it. Overwritten every run; never an input to anything.
 /scripts/preview.png

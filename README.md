@@ -37,6 +37,32 @@ widths. Design: `docs/superpowers/specs/2026-09-10-per-phase-coaching-design.md`
 This shipped on branch `per-phase-coaching`; see `STATE.md` for what is and
 isn't verified, and whether it has reached the hosted backend yet.
 
+### Real phone footage is measured the way the reference is
+
+Travis's 15 phone forehands (iPhone, 4K portrait, 30 frames per second (fps)) were run through
+the production iOS extractor and checked frame by frame against the video. Four changes came
+out of it, all in `pipeline/`:
+
+- **"Filmed from behind" is judged over the stroke, not the whole clip.** A front-view stroke
+  followed by the player walking away was refused (`motionFrames`, `validity.ts`). The same
+  rule let a front-view Djokovic reference clip into the forehand band.
+- **"Across the body" is measured against the shoulder line at the bottom of the swing.** A
+  forehand moves the wrist across mostly by turning the trunk, and a shoulder line that turns
+  with the arm cancelled that out. One real stroke was refused because of it (`stroke.ts`
+  `MIN_ACROSS_BODY`, two new world signals).
+- **One-frame MediaPipe glitches are dropped** before anything reads the pose. Six of 23 phone
+  clips had a frame where the skeleton folds into a line for one frame (`poseGlitches.ts`).
+- **Metrics compare like with like.** Tennis elbow angles are read as the median over the phase
+  frame ±1/30 s (`sampleRadiusSeconds`), since motion blur swings a single frame by 30-45°.
+  `followThroughHeight` is now world-space (`wristHeightAboveHipsWorld`); the image version
+  depended on camera height, which is exactly how broadcast and phone footage differ.
+
+Measured, not assumed: the MediaPipe `heavy` model had ~15% less landmark jitter but made
+no better decisions on the same 15 clips, and it takes about 3x as long on a phone. The app stays
+on `full`. The phone's one-handed backhand clips turned out to be two-handed backhands, which
+no skill covers yet. **Reference metrics and bands must be re-analysed and rebuilt when this
+deploys** (see `STATE.md`).
+
 ### The results page leads with the next rep
 
 The results card used to be a phase-by-phase report: correct, but it gave an
@@ -614,3 +640,28 @@ artifacts. The backend from commit `00871f6` is deployed to production (API v22,
 16 clean display-reference images. The approved UI and backend source are now integrated
 into main. The UI needs Expo or an app release; no app binary/update was shipped by this merge.
 Travis approved the UI; native capture, upload and playback have no new automated device proof.
+
+
+### Local checkout synchronization — 2026-09-22
+
+The primary checkout has been pulled to `a59a0b7`, with the approved results UI.
+Pre-existing pose-analysis and extraction changes remain local and uncommitted,
+with their staged/unstaged split preserved. They are not part of the deployed backend.
+An EAS build from this dirty checkout includes those local changes; use a clean checkout
+of origin/main when the build should contain only the approved release.
+Pre-pull files and patches are backed up at
+`/private/tmp/shazam-before-main-pull-20260922`; the named Git stash is also retained.
+
+### Releasing the tracking and tennis corrections
+
+The native extractor now preserves its four-argument `extract` method and exposes
+multi-person extraction through `extractMulti` for supervised tooling. Phone uploads
+use the original single-person `extract` path: the three-person default disabled
+MediaPipe's landmark smoothing and rejected the previously accepted forehand IMG_1021.
+This September 25 correction needs a JavaScript reload, not another native build.
+Acceptance thresholds are unchanged; automatic multi-person phone analysis is deferred
+until its measurements are validated. See the release checklist for the real-clip test.
+Tennis uses versioned `stroke_*_v2` strategies, while original definitions remain readable.
+The deployment check now rejects stale measured metrics as well as moved phase frames.
+See [the release checklist](docs/tennis-tracking-release.md) for the measured calibration
+changes, native toolchain prerequisite, verification, and coordinated rollout order.

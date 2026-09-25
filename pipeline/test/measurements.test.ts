@@ -208,6 +208,56 @@ describe('tennis stroke measurements (stroke.ts)', () => {
     expect(along('left')).toBeCloseTo(-1, 5);
   });
 
+  it('wristHeightAboveHipsWorld is world-space height above the hip centre, in 3D torso lengths, per racket side', () => {
+    // World y points down. Torso: hips at y=0, shoulders at y=-0.5 and 0.1
+    // forward in z -> length hypot(0.5, 0.1).
+    const world = Array.from({ length: 33 }, () => [0, 0, 0] as [number, number, number]);
+    world[L.LEFT_SHOULDER] = [-0.2, -0.5, 0.1];
+    world[L.RIGHT_SHOULDER] = [0.2, -0.5, 0.1];
+    world[L.RIGHT_WRIST] = [0.3, -0.7, 0];
+    world[L.LEFT_WRIST] = [-0.3, 0.2, 0];
+    const torso = Math.hypot(0.5, 0.1);
+    const read = (side: 'left' | 'right') => resolveMeasurement('wristHeightAboveHipsWorld')({ world, image: [], side, params: {} });
+    expect(read('right')).toBeCloseTo(0.7 / torso, 6);
+    expect(read('left')).toBeCloseTo(-0.2 / torso, 6);
+  });
+
+  it('wristForwardOfShoulders and shoulderYawWorld let a wrist be re-read against another frame\'s shoulder line', () => {
+    // Shoulders along +x (right-handed: other shoulder -> racket shoulder),
+    // yaw 0. A wrist half a shoulder width ahead (+z) reads forward 0.5.
+    const world = Array.from({ length: 33 }, () => [0, 0, 0] as [number, number, number]);
+    world[L.LEFT_SHOULDER] = [-0.2, -0.5, 0];
+    world[L.RIGHT_SHOULDER] = [0.2, -0.5, 0];
+    world[L.RIGHT_WRIST] = [0, 0, 0.2];
+    const read = (fn: string) => resolveMeasurement(fn)({ world, image: [], side: 'right', params: {} });
+    expect(read('shoulderYawWorld')).toBeCloseTo(0, 5);
+    expect(read('wristForwardOfShoulders')).toBeCloseTo(0.5, 5);
+    expect(read('wristAlongShoulders')).toBeCloseTo(0, 5);
+
+    // The trunk turns 90 degrees and the wrist turns with it: along its OWN
+    // shoulder line it has not moved (still 0 along, 0.5 forward), but held
+    // against the first frame's line it has travelled half a shoulder width
+    // toward the racket shoulder - the trunk-turn travel stroke.ts counts.
+    world[L.LEFT_SHOULDER] = [0, -0.5, 0.2];
+    world[L.RIGHT_SHOULDER] = [0, -0.5, -0.2];
+    world[L.RIGHT_WRIST] = [0.2, 0, 0];
+    const yaw = read('shoulderYawWorld');
+    expect(yaw).toBeCloseTo(-Math.PI / 2, 5);
+    expect(read('wristAlongShoulders')).toBeCloseTo(0, 5);
+    expect(read('wristForwardOfShoulders')).toBeCloseTo(0.5, 5);
+    const turn = yaw - 0;
+    const alongFirstLine = read('wristAlongShoulders') * Math.cos(turn) - read('wristForwardOfShoulders') * Math.sin(turn);
+    expect(alongFirstLine).toBeCloseTo(0.5, 5);
+
+    // Left-handed: the axis runs right shoulder -> left shoulder instead.
+    world[L.LEFT_SHOULDER] = [-0.2, -0.5, 0];
+    world[L.RIGHT_SHOULDER] = [0.2, -0.5, 0];
+    world[L.LEFT_WRIST] = [0, 0, 0.2];
+    const left = (fn: string) => resolveMeasurement(fn)({ world, image: [], side: 'left', params: {} });
+    expect(Math.abs(left('shoulderYawWorld'))).toBeCloseTo(Math.PI, 5);
+    expect(left('wristForwardOfShoulders')).toBeCloseTo(-0.5, 5);
+  });
+
   it('bodyJumpImage reads a cut as a jump but a left/right label swap as no motion', () => {
     const before = body();
     const measure = (image: ReturnType<typeof body>, prevImage: ReturnType<typeof body> | null) =>

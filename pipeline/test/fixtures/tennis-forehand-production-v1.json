@@ -1,0 +1,302 @@
+{
+  "id": "tennis-forehand",
+  "name": "Tennis forehand groundstroke",
+  "estimator": "body",
+  "referenceView": "coronal",
+  "displayReferenceLabel": "forehand-a8749840ad",
+  "laterality": {
+    "model": "dominant_limb",
+    "limbSet": "arms",
+    "signal": "excursion",
+    "landmark": "wrist",
+    "signals": [
+      "excursion",
+      "wrist_bend"
+    ],
+    "minMarginRatio": 0.1
+  },
+  "frameSignals": [
+    {
+      "name": "wristHeight",
+      "fn": "wristYImage"
+    },
+    {
+      "name": "elbowAngle",
+      "fn": "elbowAngle"
+    },
+    {
+      "name": "elbowFlare",
+      "fn": "elbowFlare"
+    },
+    {
+      "name": "kneeAngle",
+      "fn": "kneeAngle"
+    },
+    {
+      "name": "stanceWidthRatio",
+      "fn": "stanceWidthRatio"
+    },
+    {
+      "name": "armVisibility",
+      "fn": "armVisibility"
+    },
+    {
+      "name": "legVisibility",
+      "fn": "legVisibility"
+    },
+    {
+      "name": "stanceVisibility",
+      "fn": "stanceVisibility"
+    },
+    {
+      "name": "strokeWristHeight",
+      "fn": "wristHeightAboveHipsTorso"
+    },
+    {
+      "name": "strokeWristX",
+      "fn": "wristXFromHipsTorso"
+    },
+    {
+      "name": "strokeWristAlong",
+      "fn": "wristAlongShoulders"
+    },
+    {
+      "name": "bodyJump",
+      "fn": "bodyJumpImage"
+    },
+    {
+      "name": "wristVisibility",
+      "fn": "wristVisibility"
+    }
+  ],
+  "phases": [
+    {
+      "name": "ready",
+      "strategy": "stroke_ready",
+      "params": {
+        "height": "strokeWristHeight",
+        "x": "strokeWristX",
+        "along": "strokeWristAlong",
+        "bodyJump": "bodyJump",
+        "visibility": "wristVisibility",
+        "direction": "across_body",
+        "contactSignal": "height",
+        "contactAtFraction": 0.35
+      }
+    },
+    {
+      "name": "backswingTop",
+      "strategy": "stroke_backswing_top",
+      "params": {
+        "height": "strokeWristHeight",
+        "x": "strokeWristX",
+        "along": "strokeWristAlong",
+        "bodyJump": "bodyJump",
+        "visibility": "wristVisibility",
+        "direction": "across_body",
+        "contactSignal": "height",
+        "contactAtFraction": 0.35
+      }
+    },
+    {
+      "name": "contact",
+      "strategy": "stroke_contact",
+      "params": {
+        "height": "strokeWristHeight",
+        "x": "strokeWristX",
+        "along": "strokeWristAlong",
+        "bodyJump": "bodyJump",
+        "visibility": "wristVisibility",
+        "direction": "across_body",
+        "contactSignal": "height",
+        "contactAtFraction": 0.35
+      }
+    },
+    {
+      "name": "finish",
+      "strategy": "stroke_finish",
+      "params": {
+        "height": "strokeWristHeight",
+        "x": "strokeWristX",
+        "along": "strokeWristAlong",
+        "bodyJump": "bodyJump",
+        "visibility": "wristVisibility",
+        "direction": "across_body",
+        "contactSignal": "height",
+        "contactAtFraction": 0.35
+      }
+    }
+  ],
+  "phaseOrder": [
+    "ready",
+    "backswingTop",
+    "contact",
+    "finish"
+  ],
+  "metrics": [
+    {
+      "name": "stanceWidthAtReady",
+      "label": "Stance width at ready",
+      "unit": "ratio",
+      "whyItMatters": "A stance that is too narrow at the start of the swing leaves no stable base to rotate the hips and shoulders against, so power has to come from the arm instead of the legs and core.",
+      "directions": {
+        "above": {
+          "label": "Wider stance",
+          "whyItMatters": "A stance much wider than the reference pins the hips in place: the legs are already spread past where they can push, so the unit turn has nothing to load into and the swing starts from the arm."
+        },
+        "below": {
+          "label": "Narrower stance",
+          "whyItMatters": "A stance that is too narrow at the start of the swing leaves no stable base to rotate the hips and shoulders against, so power has to come from the arm instead of the legs and core."
+        }
+      },
+      "phase": "ready",
+      "signal": "stanceWidthRatio",
+      "visibility": "stanceVisibility",
+      "tolerance": {
+        "tolerance": 1.1,
+        "ceiling": 1.5,
+        "min": 0
+      }
+    },
+    {
+      "name": "elbowAngleAtTop",
+      "label": "Elbow angle at the top of the takeback",
+      "unit": "deg",
+      "whyItMatters": "The takeback sets how much room the arm has to accelerate through. An arm that straightens out behind the body has to be pulled back into position before it can drive forward, which costs time the ball does not give you; one folded up too tightly leaves the swing no length to build speed in.",
+      "directions": {
+        "above": {
+          "label": "Straighter arm",
+          "whyItMatters": "An arm that straightens out behind the body at the top has to be pulled back into position before it can drive forward, which costs time the ball does not give you."
+        },
+        "below": {
+          "label": "More folded arm",
+          "whyItMatters": "An arm folded up too tightly at the top of the takeback leaves the swing no length to build speed in, so the racket arrives at the ball slower than the shoulder turn could have made it."
+        }
+      },
+      "phase": "backswingTop",
+      "signal": "elbowAngle",
+      "visibility": "armVisibility",
+      "tolerance": {
+        "tolerance": 26,
+        "ceiling": 40,
+        "min": 0,
+        "max": 180
+      }
+    },
+    {
+      "name": "elbowAngleAtContact",
+      "label": "Elbow extension at contact",
+      "unit": "deg",
+      "whyItMatters": "A forehand transfers speed into the ball through a lengthening arm - an elbow that is still noticeably bent at contact is absorbing power rather than delivering it, and usually means contact is being made too close to the body.",
+      "directions": {
+        "above": {
+          "label": "Straighter arm",
+          "whyItMatters": "An arm straighter at contact than the reference means the ball is being met out at full reach. There is no bend left to absorb a late or wide ball, so the timing window is small and any ball that jams you arrives on a locked elbow."
+        },
+        "below": {
+          "label": "More bent arm",
+          "whyItMatters": "A forehand transfers speed into the ball through a lengthening arm - an elbow that is still noticeably bent at contact is absorbing power rather than delivering it, and usually means contact is being made too close to the body."
+        }
+      },
+      "phase": "contact",
+      "signal": "elbowAngle",
+      "visibility": "armVisibility",
+      "tolerance": {
+        "tolerance": 25,
+        "ceiling": 35,
+        "min": 0,
+        "max": 180
+      }
+    },
+    {
+      "name": "followThroughHeight",
+      "label": "Follow-through height",
+      "unit": "ratio",
+      "whyItMatters": "Where the hand finishes is the record of what the swing did after contact. A finish that stays low means the racket decelerated through the ball rather than accelerating past it, and that deceleration starts before contact, not after it.",
+      "directions": {
+        "above": {
+          "label": "Higher finish",
+          "whyItMatters": "A finish well above the reference usually means the swing went more up than through - the racket brushed steeply upward, so less of its speed went forward into the ball."
+        },
+        "below": {
+          "label": "Lower finish",
+          "whyItMatters": "A finish that stays low means the racket decelerated through the ball rather than accelerating past it, and that deceleration starts before contact, not after it."
+        }
+      },
+      "phase": "finish",
+      "signal": "strokeWristHeight",
+      "visibility": "wristVisibility",
+      "tolerance": {
+        "tolerance": 0.2,
+        "ceiling": 0.3,
+        "min": 0
+      }
+    }
+  ],
+  "alignmentSignal": [
+    "wristHeight",
+    "elbowAngle"
+  ],
+  "instructions": [
+    "Film from in front of the player, roughly along the court's length (from across the net, or standing in front of them) - NOT side-on, and NOT from behind: from behind, the body hides the racket arm at contact, so those clips are rejected. This skill's reference clips are all filmed this way (confirmed against their measured camera angle - see SESSION-NOTES.md); a side-on attempt would be compared against a band built from a different camera angle, which reads as form error that isn't real (see issue tracking this class of risk). Camera at about chest height, far enough back that the whole body and a fully extended racket stay in frame throughout the swing.",
+    "One forehand per clip. Start the clip with the player already in a still ready position, racket in front of the body, before any backswing begins. Keep recording until the follow-through has finished.",
+    "Keep the player roughly in one place in the frame - a groundstroke hit while running across the court will trip the pipeline's degenerate-motion checks, which assume the athlete stays put.",
+    "Right-handed and left-handed players are both supported - the working arm is resolved per clip, not assumed."
+  ],
+  "drillCatalog": [
+    {
+      "name": "Wall extension drill",
+      "why": "Trains the arm to keep lengthening through the ball instead of stopping the swing early, which is what a bent elbow at contact usually means.",
+      "how": "Stand an arm's length plus a racket length from a wall, shadow-swing at half speed and freeze at the point you'd normally make contact. Check your elbow is nearly straight and your racket face is flat against an imaginary ball. 15 reps.",
+      "fixes": [
+        "elbowAngleAtContact"
+      ],
+      "side": "below"
+    },
+    {
+      "name": "Wide-stance shadow swings",
+      "why": "Gives the hips and shoulders a stable base to rotate against instead of relying on the arm for power.",
+      "how": "Set your feet outside shoulder width before every shadow swing. Rotate hips and shoulders together, feeling your weight load onto the back leg and transfer forward. 20 reps.",
+      "fixes": [
+        "stanceWidthAtReady"
+      ],
+      "side": "below"
+    },
+    {
+      "name": "Hit through three balls",
+      "why": "Moves the swing's energy forward through the contact zone instead of straight up, which is what a finish climbing above the reference usually means.",
+      "how": "Shadow-swing at half speed while picturing three balls in a line toward the net, and drive the strings through all three before the racket is allowed to rise. Let the finish come over the opposite shoulder, not above your head. 15 reps, then 10 on a drop feed.",
+      "fixes": [
+        "followThroughHeight"
+      ],
+      "side": "above"
+    },
+    {
+      "name": "Catch the racket finish",
+      "why": "Makes the racket keep accelerating past contact instead of slowing into it, which is what a finish that stays low means.",
+      "how": "On every swing, finish with the racket over your opposite shoulder and catch its throat with your non-hitting hand. If you cannot make the catch, the swing stopped early. 15 shadow swings, then 10 on a drop feed.",
+      "fixes": [
+        "followThroughHeight"
+      ],
+      "side": "below"
+    },
+    {
+      "name": "Soft-elbow contact freezes",
+      "why": "Keeps a little give in the hitting arm at contact, so a ball that comes in late or tight does not arrive on a locked elbow.",
+      "how": "Shadow-swing at half speed and freeze at contact with the ball out in front of your front hip. Check there is a slight bend at the elbow you could straighten further, not a fully locked arm. 15 reps.",
+      "fixes": [
+        "elbowAngleAtContact"
+      ],
+      "side": "above"
+    }
+  ],
+  "validity": {
+    "facingCamera": true,
+    "orderedPhases": [
+      "ready",
+      "backswingTop",
+      "contact",
+      "finish"
+    ]
+  }
+}

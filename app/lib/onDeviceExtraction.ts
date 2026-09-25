@@ -69,9 +69,10 @@ export async function extractOnDevice(videoUri: string, onProgress?: (fraction: 
   }
   const fps = await PoseExtractor.probeFps(videoUri);
   const json = await extractWithProgress(videoUri, modelPath, fps, onProgress);
-  // Quantized before anything reads it, so this analysis, the upload and the
-  // server's re-derivation all see the same numbers - and the submit body is
-  // about half the size (pipeline/src/quantize.ts).
+  // Keep the production single-person instrument. Requesting multiple poses
+  // disables MediaPipe's landmark smoothing even when only one person appears;
+  // IMG_1021 then fails phase detection (tennisExtractionRegression.test.ts).
+  // Multi-person extraction remains available to supervised reference tooling.
   return quantizeLandmarks((JSON.parse(json) as { results: FrameLandmarks[] }).results);
 }
 
