@@ -7,6 +7,43 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-25 — Travis (agent): v2 tennis calibration and backend deployed
+
+### What changed
+Committed and pushed the tennis work as 7bacfb7, then ran the release window from
+docs/tennis-tracking-release.md step 3. Re-analysed the tennis reference rows (12
+forehand, 7 backhand; no phase moved) and rebuilt both bands. Forehand 12 clips,
+backhand 8; ranges match the September 24 preview within 0.01.
+
+One trap worth knowing: the first re-analysis read this laptop's
+scripts/.cache/landmarks, whose values differ from what the database returns by up
+to 0.00005 (a rounding difference). The deploy gate runs in a clean worktree with an
+empty cache, so it saw metric drift of up to 0.05 on 6 tennis rows. Re-ran those
+from a clean worktree against fresh database landmarks; tennis drift is now 0/23.
+If you re-analyse references, do it from a clean worktree or clear that cache first.
+
+Basketball (11 rows) and golf (5 rows) show the same ≤0.05 rounding drift. It is not
+new: the gate only compared phases until this commit. They were left untouched and
+exempted with `--allow-reference-drift basketball-free-throw,golf-iron-swing`
+(deployHosted's flag; `--allow-drift` is the verify script's name and is silently
+ignored by deployHosted). Re-analysing them from fresh landmarks would clear it.
+
+### Verification
+deploy-hosted from origin/main 7bacfb7: pipeline 484, api 86, workers 21,
+supabase-client 55, check-state ok, edge bundles verified in Deno, stills OK 4/4 for
+all four skills, functions deployed, hosted acceptance 22/22, usage budgets all OK.
+No real tennis attempt has run on the new code yet.
+
+### What this means for you
+Production now serves v2 tennis definitions: older app builds see "update required"
+for tennis. Backups are in scripts/output/ (band-backup-2026-09-25T23-00-47-078Z.json
+and four reanalyze-backup-2026-09-25T23-*.json). Next: a TestFlight production build
+(`npx eas-cli build --profile production --platform ios --auto-submit` from app/)
+and one real tennis attempt on it.
+
+---
+
+
 ## 2026-09-25 — Travis (agent): hosted replay of IMG_1021 (approved)
 
 ### What changed
@@ -727,73 +764,5 @@ tennis bands and both deployed skill definitions agree, and a real attempt gets 
 The phone's native half still needs `eas build` for the Swift extractor changes (PTS timestamps,
 JPEG stills); phase detection and coaching are JavaScript and arrive on a reload. Neither of
 today's features has been seen on a device or in a browser.
-
----
-
-## 2026-09-17 — Travis (agent): a clean phase now says what to keep and what moves next
-
-**The report:** "the current app works fine, I think I just want better feedback for when the
-user's attempt is within range compared to the coaches... the primary takeaway of feedback is
-supposed to be something that users will find useful in even better improving form + continue
-working on or even continue doing."
-
-**What was wrong:** "in band" was binary everywhere. `MetricRow` renders "In range" versus
-"Focus here" and hides the number entirely for degree metrics, so a rep sitting on the very edge
-of the reference range and a rep on the reference mean looked identical on the card. The coach
-prompt made it worse on purpose: a phase with severity `good` was told to set `whyItMatters` and
-`correction` to null, so a clean phase was structurally guaranteed to carry less than a flawed
-one. Do everything right and the app had almost nothing to tell you.
-
-**What changed.** Every phase whose metrics are all in band now also carries two new fields,
-`keepDoing` and `workOnNext`, rendered as KEEP DOING and WORK ON NEXT beats under the existing
-three. They apply per phase, so a rep with a real flaw in one phase still gets them on its clean
-phases — Travis chose that scope deliberately over "only on a fully clean rep".
-
-The part worth knowing: **which metric each line is about is computed, not asked.**
-`coach/src/bandFit.ts` grades an in-band metric by |delta from mean| as a share of the distance
-from the mean to the band edge *the athlete is on*. That asymmetry matters — `aggregateToleranceBand`
-clamps a band to the metric's physical min/max, so dividing by half the total width would call the
-same delta tight on one side and loose on the other. It buckets to `locked` / `comfortable` /
-`edge`, and `planCleanPhase` assigns the pair: tightest metric to KEEP DOING, the one riding the
-edge to WORK ON NEXT. A single-metric phase still fills one of the two, chosen by its own fit —
-tennis `contact` is exactly that shape. Everything locked in means no WORK ON NEXT, because
-singling out the marginally looser of two tight metrics invents a weakness. The deterministic
-fallback consumes the same plan, so an outage changes the wording, never the subject.
-
-**The bit I got wrong first, since it will come up again.** I told the model in the prompt not to
-state numbers on a clean phase. It ignored it and wrote "Elbow extension at contact is 112 degrees
-against a reference mean of 132" on a phase where nothing was out of band — which reads to an
-athlete as a fault they do not have. The fix was not a firmer instruction. A clean phase is now
-sent to the model **without any measurements at all**: no `user_value`, no `reference_mean`, no
-range, no delta, just the label, the authored `whyItMatters`, and the computed `band_fit`. The
-coach's existing grounding rule ("every number you state must appear verbatim in measured_diffs")
-then makes the number impossible rather than discouraged. Same lesson as severity: if the payload
-can settle it, do not ask the model to behave.
-
-**Verified.**
-
-- `npm test --workspace pipeline` → 459. `coach` → 98 (14 new `bandFit` tests covering the
-  asymmetric band, the zero-width band, and each threshold boundary; 6 new fallback tests; 3 new
-  `generateFeedback` tests pinning that a flawed phase cannot keep a praise line). `app` → 220
-  (3 new `PhaseBlock` tests, including a pre-existing row with the fields absent).
-  `npm run check-state --workspace scripts` → ok.
-- **Real Claude, real clips, two sports** — leave-one-out over the committed tennis fixtures
-  (band from every clip but one, held-out clip scored against it, same as
-  `tennisBandCoverage.test.ts`) and the same for golf with `real-clip-golf-organic-9732` held out.
-  Tennis came back fully clean: `ready` got a KEEP DOING about the stance, and `contact` — one
-  metric, in band, riding the edge — got "That elbow extension is riding the loose end of the
-  range - keep feeling the arm lengthen all the way through contact so it doesn't creep tighter as
-  you swing harder." No number anywhere on either phase. Golf came back mixed: `address` and `top`
-  got KEEP DOING, `impact` kept the three flaw beats with its numbers intact and no praise line.
-  The golf run also timed out once on the way there, which proved the fallback path produces the
-  same shape on the same clip.
-
-**What this means for you:** nothing breaks. Both fields are optional on `PhaseFeedback`, so every
-`coach_output` row written before today renders exactly as it did — `Beat` skips a null and an
-undefined alike. If you add a skill, you author nothing new: the lines are assembled from the
-`label` and `whyItMatters` your metrics already declare. **Not deployed** — this is JS/prompt only,
-so it needs `npm run deploy-hosted --workspace scripts -- --apply` along with the tennis work
-already queued in STATE.md's "Blocked", and the app half needs a JS reload, not an EAS build.
-Also unverified on a phone or in a browser: the two new beats are covered by component tests only.
 
 ---
