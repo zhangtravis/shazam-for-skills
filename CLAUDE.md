@@ -39,8 +39,9 @@ has zero context outside this repo.
 | What is true right now? | `STATE.md` |
 | What changed, and does it affect me? | `SESSION-NOTES.md` |
 | How do I add a new movement (tennis, squat, ...)? | `.claude/skills/adding-a-movement/SKILL.md` |
-| What is the architecture? | `docs/ARCHITECTURE.md` |
-| What does the v2 system look like? | `docs/design/README.md` (diagrams) |
+| How does the whole system fit together (diagrams)? | `docs/SYSTEM-MAP.md` |
+| What is the architecture, in detail? | `docs/ARCHITECTURE.md` |
+| What was the v2 target design, and why? | `docs/design/README.md` (earlier diagrams) |
 | How does the pose math work? | `docs/PIPELINE.md` |
 | Why was X decided? | `docs/decisions/NNNN-*.md` |
 | What is the DB schema? | `supabase/migrations/` |
@@ -112,8 +113,9 @@ write to it. `../shazam-planning` holds pre-build design docs only.
   same Swift code via `mac-reference-harness/` in the iOS Simulator, orchestrated by
   `scripts/ingestReferencesIOS.ts`. Building either needs Xcode + `xcodegen` + CocoaPods. `extractor/`
   (Python) still exists and still works but is deprecated — kept for comparison, not production.
-- Expo Go is not usable for this project. Use EAS development builds (for a real device — local
-  verification of `app/` so far has been `expo start --web`, no device needed).
-- **There is no auth yet, on purpose.** `app/` never talks to Supabase directly — only to `api/`,
-  which holds the service key server-side. Don't add a Supabase client to `app/`; add a route to
-  `api/` instead.
+- Expo Go is not usable for this project. Use EAS development builds for a real device;
+  `expo start --web` reviews sessions but cannot extract a new clip.
+- **Accounts are anonymous only, on purpose.** The hosted `api` issues anonymous Supabase Auth
+  sessions (`/v1/auth/anonymous`); there is no Apple/Google sign-in. `app/` never talks to Supabase
+  directly — only to `api/`, which holds the service key server-side. Don't add a Supabase client
+  to `app/`; add a route to `api/` instead.

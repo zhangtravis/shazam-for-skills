@@ -6,6 +6,41 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-17 — Richard (agent): stills render at one capped size; a cold-cache landmark read no longer times out
+
+**What changed:**
+
+- **Both rasterizers render a still at `OVERLAY_STYLE.maxRenderEdge` (1280 longest edge).** The
+  overlay plan's stroke widths are ABSOLUTE pixels, so the same plan drew 3px lines over a 720p
+  reference frame and over a 1080p+ phone frame - the same geometry at different relative
+  thickness. One size makes those widths mean one thing, and stills are the largest thing an
+  attempt writes to Storage: a 1920x1080 reference still went **208 KB → 114 KB** (measured, and I
+  looked at it: skeleton and callout land correctly), and a phone's 1080x1920 still now renders at
+  720x1280. `StillRenderSize.swift` holds the Swift half - CoreGraphics only, so `swiftc` tests it
+  without a simulator, and `app/lib/stillRenderSizeSwift.test.ts` fails if its constant diverges
+  from pipeline's, if the podspec stops compiling it, or if the renderer stops calling it.
+  Reference stills re-rendered (`verify-reference-stills` OK 4/4). **The phone half of this and of
+  the JPEG 0.8 change needs an EAS build.**
+- **`withLandmarks` fetched every uncached row in one query**, which is fine warm and fatal cold:
+  a fresh deploy worktree has no landmark cache, so it asked for 14 tennis references at once and
+  got "canceling statement due to statement timeout" - Postgres detoasts and serializes all of
+  them before sending any. Now three rows per query (~3 MB). **The deploy's own reference-phase
+  gate caught this before production**; every local run had a warm cache and passed.
+
+**What this means for you:** Nothing to do for the server - `deploy-hosted --apply` shipped
+`ce9ef3c` with every gate passing unexempted (0/39 drift, stills 4/4, acceptance **17/17**, all
+usage budgets OK). The two native still changes (size cap, JPEG 0.8) only reach a phone through a
+new EAS build; until then the phone keeps writing full-resolution stills at 0.9. If you add a
+rasterizer or change `OVERLAY_STYLE.maxRenderEdge`, change `StillRenderSize.swift` in the same
+commit - the test pins them together.
+
+**Verified:** pipeline 435, app 224, api 70, supabase-client 55, scripts 170 (12 skipped), plus the
+Swift tests under `swiftc`; `tsc` clean in pipeline/app/scripts/supabase-client; `check-state` ok.
+Live: usage report all OK (database 45.8 MB, storage 125.6 MB, 0 unreachable, 0 stale stills,
+landmark decimals 4).
+
+---
+
 ## 2026-09-17 — Travis (agent): a clean phase now says what to keep and what moves next
 
 **The report:** "the current app works fine, I think I just want better feedback for when the

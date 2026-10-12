@@ -2,6 +2,12 @@
 
 Three panels describing the v2 architecture, plus the original whiteboard they came from.
 
+**For the system as it runs today, read [`docs/SYSTEM-MAP.md`](../SYSTEM-MAP.md)** - current
+diagrams of the components, one attempt's lifecycle, the pipeline stages, package layers and
+attempt status. The panels below are kept for the reasoning recorded under each one (why pgmq,
+why direct-to-Storage uploads, why canonicalize after extraction); several boxes in them no
+longer exist.
+
 **These are point-in-time artifacts, not the spec.** When a diagram and
 `docs/ARCHITECTURE.md` or `docs/decisions/` disagree, the docs win — a picture can go stale
 silently and nobody notices, which is exactly why the reasoning lives in ADRs instead of here.

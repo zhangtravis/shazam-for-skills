@@ -39,8 +39,9 @@ has zero context outside this repo.
 | What is true right now? | `STATE.md` |
 | What changed, and does it affect me? | `SESSION-NOTES.md` |
 | How do I add a new movement (tennis, squat, ...)? | `.Codex/skills/adding-a-movement/SKILL.md` |
-| What is the architecture? | `docs/ARCHITECTURE.md` |
-| What does the v2 system look like? | `docs/design/README.md` (diagrams) |
+| How does the whole system fit together (diagrams)? | `docs/SYSTEM-MAP.md` |
+| What is the architecture, in detail? | `docs/ARCHITECTURE.md` |
+| What was the v2 target design, and why? | `docs/design/README.md` (earlier diagrams) |
 | How does the pose math work? | `docs/PIPELINE.md` |
 | Why was X decided? | `docs/decisions/NNNN-*.md` |
 | What is the DB schema? | `supabase/migrations/` |

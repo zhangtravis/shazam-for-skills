@@ -1,21 +1,28 @@
 # Architecture
 
-Record a video of someone attempting a physical skill (basketball free
-throw is the only skill implemented today); a pose model tracks their
-joints, and the pipeline compares the measured form against a
+Record a video of someone attempting a physical skill (five are implemented:
+basketball free throw, golf iron swing, tennis forehand, tennis one-handed
+backhand, volleyball spike - one `content/skills/*.json` each); a pose model
+tracks their joints, and the pipeline compares the measured form against a
 gold-standard reference, frame by frame, producing a structured diff a
 coaching layer can turn into feedback.
 
-**Current scope: pipeline, coaching, data layer, API/workers, and a first
-Expo app - minus auth.** `coach/` makes a real Claude call (falls back to a
-deterministic stand-in automatically); `api/` + `workers/` are a real,
-production-shaped HTTP surface and queue-consumer pair, not a throwaway
-bridge - but they run locally on a laptop today, with no auth. **Pose
-extraction runs on-device** via the official MediaPipe iOS SDK - the same
-Swift code for both jobs, on the phone for attempts and in the iOS Simulator
-on a Mac for reference clips (ADR 0015). See "API, workers, and the app"
-below and `docs/decisions/0010-api-workers-interim-scope.md` for what else
-is interim vs. real.
+**New here? Read [`SYSTEM-MAP.md`](SYSTEM-MAP.md) first** - the same system as
+diagrams (components, one attempt's lifecycle, pipeline stages, package
+layers, attempt status). This file is the detailed reference behind it.
+
+**Current scope: pipeline, coaching, data layer, API/workers, and an Expo iOS
+app, hosted, with anonymous accounts only.** `coach/` makes a real Claude call
+(falls back to a deterministic stand-in automatically). `api/` + `workers/`
+run two ways: locally as a plain Fastify server and poll loop with no auth,
+and **hosted as two Supabase Edge Functions** (`api`, `coach-worker`) where
+every request carries an anonymous Supabase Auth session and is rate-limited
+per user (`docs/DEPLOYMENT.md`). **Pose extraction runs on-device** via the
+official MediaPipe iOS SDK - the same Swift code for both jobs, on the phone
+for attempts and in the iOS Simulator on a Mac for reference clips (ADR 0015).
+See "API, workers, and the app" below and
+`docs/decisions/0010-api-workers-interim-scope.md` for what else is interim
+vs. real.
 
 ## Repo layout
 
@@ -29,6 +36,11 @@ coach/              Feedback generation: DiffResult -> Claude call (strict
 supabase-client/    Generalized Supabase data-access layer (SupabaseStore +
                     QueueStore + storage path builders). Knows the schema,
                     knows nothing about pipeline math.
+skill-registry/     Loads and validates content/skills/*.json (loadSkill,
+                    listSkillIds), plus which reference clip a skill displays.
+                    Bundled into the Edge Functions at build time.
+reference-bands/    rebuildReferenceBand - re-derives a skill's
+                    reference_bands row from stored extractions.
 scripts/            Node-only laptop tooling: CLI entrypoints, plus
                     iosExtraction.ts/ingestReferencesIOS.ts - the production
                     extraction entrypoints (ADR 0015). pythonExtraction.ts
@@ -43,38 +55,48 @@ mac-reference-       Runs that same Swift extraction code (shared by file
 harness/            path, not copied) in the iOS Simulator, so reference
                     clips are processed by the identical instrument as
                     attempts. Driven by scripts/ingestReferencesIOS.ts.
-api/                HTTP surface for the app - creates attempts, accepts
-                    on-device extraction results, enqueues jobs, serves
-                    reads with signed media URLs attached. Never touches
-                    pipeline math directly; composes SupabaseStore/QueueStore.
-workers/            One long-running queue consumer: coachWorker.ts
-                    (evaluate_jobs -> coaching feedback only). Renders
-                    nothing and touches Storage not at all (ADR 0018) - the
-                    phone draws and uploads both overlay passes itself. See
-                    "API, workers, and the app" below.
-app/                Expo React Native frontend. Extracts + validates a shot
-                    on-device before any network call; talks to api/ for
-                    everything else - no Supabase client, no anon key (auth
-                    doesn't exist yet). Screen structure, theme tokens and how
-                    to run it: app/README.md.
+api/                HTTP surface for the app - classifies a clip's sport,
+                    creates attempts, accepts on-device extraction results
+                    (re-analysing them with pipeline's analyzeAttempt before
+                    saving), enqueues jobs, serves reads with signed media
+                    URLs attached. Data access only through SupabaseStore/
+                    QueueStore. Hosted wrapper: api/src/edgeHandler.ts.
+workers/            The coaching job: evaluateJob.ts (evaluate_jobs ->
+                    coaching feedback only). Locally coachWorker.ts polls the
+                    queue; hosted, the coach-worker Edge Function runs one
+                    message per invocation. Renders nothing and touches
+                    Storage not at all (ADR 0018) - the phone draws and
+                    uploads both overlay passes itself.
+app/                Expo React Native frontend ("Skill Issue"). Extracts +
+                    validates a clip on-device before any network call; talks
+                    to api/ for everything else - no Supabase client, no anon
+                    key. Against the hosted API it holds an anonymous session
+                    the API issues (/v1/auth/anonymous). Screen structure,
+                    theme tokens and how to run it: app/README.md.
 devtools/           Standing local tools for human QA (e.g. devtools/review,
                     a stage-by-stage pipeline debugger - re-derives every
                     pipeline stage for a stored clip, or runs a fresh upload
                     through the real pipeline live over SSE).
-supabase/           SQL migrations - the Supabase CLI's own expected layout,
-                    and (as of this session) actually applied through it -
-                    see `supabase migration list --db-url ...`.
+supabase/           migrations/ (SQL, the Supabase CLI's layout; hosted ones
+                    applied by scripts/hostingMigrations.ts), functions/ (thin
+                    Deno entry points for the api and coach-worker Edge
+                    Functions, built by scripts/buildEdgeFunctions.ts), and
+                    config.toml.
 content/            skills/*.json - one file per skill (frame signals, phases,
                     metrics, laterality config, instructions, drill catalog),
                     loaded via skill-registry's loadSkill/listSkillIds.
-docs/               This file + PIPELINE.md (pose-analysis implementation
-                    guide) + design/ (system diagrams) + decisions/ (ADRs).
+youtube-harvest/    A pinned yt-dlp, nothing else; the harvest logic is
+                    scripts/harvestYoutubeClips.ts.
+docs/               This file + SYSTEM-MAP.md (current-system diagrams) +
+                    PIPELINE.md (pose-analysis implementation guide) +
+                    DEPLOYMENT.md + design/ (earlier v2 target diagrams) +
+                    decisions/ (ADRs).
 ```
 
-Each of `pipeline`, `coach`, `supabase-client`, `scripts`, `api`, `workers`,
-`app`, and everything under `devtools/` is an npm workspace (see root
-`package.json`). `content/` and `supabase/` are plain directories, not
-workspaces.
+Each of `pipeline`, `coach`, `supabase-client`, `reference-bands`,
+`skill-registry`, `scripts`, `api`, `workers`, `app`, and everything under
+`devtools/` is an npm workspace (see root `package.json`). `content/` and
+`supabase/` are plain directories, not workspaces.
 
 ## Where to start reading
 
@@ -201,9 +223,12 @@ Four Supabase tables, each owning exactly one concept (full DDL in
 anywhere - every write, from any caller, goes through the service-role key.
 `SupabaseStore('service')` (what `scripts/` uses) carries BYPASSRLS and is
 unaffected; `SupabaseStore('anon')` sees only reference rows plus rows owned
-by the signed-in user (`video_clips.user_id` isn't populated by anything yet
-- no auth system exists - so an anon-key attempt row is unreadable by
-anyone until issue #4 lands). See `docs/superpowers/specs/2026-07-29-rls-policies-design.md`
+by the signed-in user. The hosted API still uses the service key, but
+constructs a `SupabaseStore` scoped to the caller's anonymous Supabase Auth
+user: it stamps `video_clips.user_id` on new attempts and filters every
+attempt read, history list and coaching-memory lookup to that owner. Attempts
+created through the local API (no auth) keep `user_id = null`. See
+`docs/superpowers/specs/2026-07-29-rls-policies-design.md`, `docs/DEPLOYMENT.md`
 and `STATE.md` for what's actually been verified live.
 
 ```
@@ -213,11 +238,11 @@ reference_bands        - the AGGREGATE derived from every reference extraction f
 attempt_evaluations     - the COMPARISON result for one attempt against a band
 ```
 
-- **`video_clips`** - `id, skill, role ('reference'|'attempt'), label, storage_path, user_id, session_id, processing_status, processing_error, created_at`. `label` is a human-readable identifier and is only ever set for `role='reference'` (enforced by a check constraint). `storage_path` is the real file location for a `role='reference'` row; for `role='attempt'` it's a well-formed but never-written placeholder as of ADR 0015 (`storage_path` is `not null`, and the video it would name stays on-device permanently) - known debt, not a bug, see ARCHITECTURE.md's "API, workers, and the app" and STATE.md. `user_id`/`session_id` are unused today (no auth/session system exists) - present so a future multi-user feature is a data backfill, not a schema migration. `processing_status` (`pending`/`processing`/`analyzing`/`complete`/`invalid`/`error`, `0005_attempt_processing_status.sql`) is only meaningful for `role='attempt'` rows - it's the single source of truth `api/`'s `GET /v1/attempts/:id` polls, written by `api/` (submit-extraction) and both workers (every later transition), so a caller never has to infer status by checking whether `pose_extractions`/`attempt_evaluations` rows exist yet.
+- **`video_clips`** - `id, skill, role ('reference'|'attempt'), label, storage_path, user_id, session_id, processing_status, processing_error, created_at` (plus `source` and `generation`, from `0007_reference_source.sql`). `label` is a human-readable identifier and is only ever set for `role='reference'` (enforced by a check constraint). `storage_path` is the real file location for a `role='reference'` row; for `role='attempt'` it's a well-formed but never-written placeholder as of ADR 0015 (`storage_path` is `not null`, and the video it would name stays on-device permanently) - known debt, not a bug, see ARCHITECTURE.md's "API, workers, and the app" and STATE.md. `user_id` is the owning anonymous Supabase Auth user for attempts created through the hosted API, `null` otherwise; `session_id` is still unused. `processing_status` (`pending`/`processing`/`analyzing`/`complete`/`invalid`/`error`, `0005_attempt_processing_status.sql`) is only meaningful for `role='attempt'` rows - it's the single source of truth `api/`'s `GET /v1/attempts/:id` polls, written by `api/` (create, submit-extraction - hosted, inside the `submit_extraction_and_enqueue` RPC) and the coach worker (`complete`/`error`, hosted inside `complete_attempt_evaluation`), so a caller never has to infer status by checking whether `pose_extractions`/`attempt_evaluations` rows exist yet.
 
 - **`pose_extractions`** - `id, clip_id, fps, canonical_yaw_degrees, shooting_side, side_corrected, key_frames, features, landmarks, dtw_confidence, created_at`. **One row per (clip, extraction run), not one row per clip.** Re-running extraction (e.g. after improving the pose model or feature logic) inserts a new row against the same `clip_id` rather than overwriting the old one - extraction history is preserved. Callers wanting "the current extraction" for a clip take the most recent row (`SupabaseStore.getLatestPoseExtraction` / `getLatestPoseExtractionsForSkill`). `features` (the six `ContractMetrics`) is the same shape whether the extraction came from a reference clip or a live attempt - this is what makes the two trivially diffable. `landmarks` is the raw per-frame `FrameLandmarks[]`, including undetected frames.
 
-- **`reference_bands`** - `id, skill (unique), metrics, source_extraction_ids, updated_at`. **One row per skill, not one per camera angle.** `metrics` is a `ToleranceProfile` (`pipeline/src/types.ts`) built by `buildToleranceProfile` (`pipeline/src/diff.ts`) over every reference clip's current `features`, regardless of which camera angle each clip was filmed from. `source_extraction_ids` records exactly which `pose_extractions` rows contributed, for traceability. Adding a 5th/6th/7th reference clip from any angle just means re-running `scripts/extractReferencePoses.ts`, which re-aggregates and upserts this same row.
+- **`reference_bands`** - `id, skill (unique), metrics, source_extraction_ids, updated_at`. **One row per skill, not one per camera angle.** `metrics` is a `ToleranceProfile` (`pipeline/src/types.ts`) built by `buildToleranceProfile` (`pipeline/src/diff.ts`) over every reference clip's current `features`, regardless of which camera angle each clip was filmed from. `source_extraction_ids` records exactly which `pose_extractions` rows contributed, for traceability. Each metric's band is mean ± a clamped multiple of the clips' standard deviation (`aggregateToleranceBand`, `docs/PIPELINE.md` §7). Adding a reference clip means dropping it in `scripts/reference-inbox/<skill>/` and running `npm run ingest-references-ios`, which re-aggregates and upserts this same row via `reference-bands`' `rebuildReferenceBand`.
 
 - **`attempt_evaluations`** - `id, pose_extraction_id, reference_band_id, previous_evaluation_id, diffs, coach_output, feedback_text, created_at`. `previous_evaluation_id` links to the same skill's prior evaluation (if any), an explicit queryable chain for progress-note memory recall rather than something reconstructed from context. `coach_output` holds the full structured feedback shape (`pipeline/src/coachOutput.ts`'s `CoachOutput`) even when it came from the deterministic fallback rather than a real LLM call.
 
@@ -255,97 +280,115 @@ implemented.
 
 ## API, workers, and the app
 
-The real end-to-end loop, running locally today (see
-`docs/decisions/0010-api-workers-interim-scope.md` for what's a deliberate
-stand-in vs. the eventual production shape from `docs/design/README.md`):
+The real end-to-end loop. It runs hosted (two Supabase Edge Functions, see
+`docs/DEPLOYMENT.md`) and locally (plain Fastify + a poll loop, no auth); the
+steps are the same in both. `docs/SYSTEM-MAP.md` § 2 draws it as a sequence
+diagram, and `docs/decisions/0010-api-workers-interim-scope.md` records what
+is a deliberate stand-in vs. the eventual production shape.
 
 Neither the attempt video nor a raw attempt still ever reaches Supabase - only
-landmarks and two passes of already-rendered PNGs do
+landmarks and already-rendered JPEGs do
 ([ADR 0018](decisions/0018-on-device-overlay-rendering.md)):
 
 ```
-1. App     extracts + validates on-device (app/modules/pose-extractor +
-            pipeline's analyzeAttempt) before any network call. Invalid:
-            shown locally, nothing sent.
-2. App     POST /v1/attempts {skill}
-   api/    creates video_clips (role=attempt) -> {attemptId}
-3. App     POST /v1/attempts/:id/submit-extraction {landmarks}
+1. App     extracts landmarks on-device (app/modules/pose-extractor). No
+            skill is needed for this, which is what lets step 2 happen
+            after it.
+2. App     POST /v1/clip-classification {4 frames} unless the user picked a
+            skill - api/ asks Claude (coach's classifyClip) which sport this
+            is. Tennis comes back as a family and the user picks the stroke;
+            any failure asks rather than guessing (app/lib/skillDetection.ts).
+3. App     GET /v1/reference-band + GET /v1/skills/:id/content, then runs
+            pipeline's analyzeAttempt locally. Invalid: shown locally,
+            nothing sent.
+4. App     POST /v1/attempts {skill}
+   api/    creates video_clips (role=attempt, status pending) -> {attemptId}
+5. App     POST /v1/attempts/:id/submit-extraction {landmarks}
    api/    re-derives the diff server-side (analyzeAttempt again, never
-            trusting the client's) -> invalid: mark 'invalid'. valid:
-            createPoseExtraction, mark 'analyzing', enqueue evaluate_jobs,
-            mint one signed upload URL per phase straight to
-            rendered-frames -> {stillUploadUrls}
-4. App     draws pass 1 on-device (pipeline's buildOverlayPlan ->
+            trusting the client's) -> invalid: mark 'invalid'. valid: one
+            transaction (hosted: the submit_extraction_and_enqueue RPC)
+            writes pose_extractions, enqueues evaluate_jobs and marks
+            'analyzing'; then mints one signed upload URL per phase straight
+            to rendered-frames -> {stillUploadUrls}. Hosted, it also wakes
+            the coach-worker function (fire and forget; a pg_cron job
+            re-wakes it every 10 s while jobs are visible).
+6. App     draws pass 1 on-device (pipeline's buildOverlayPlan ->
             OverlayRenderer.swift, base skeleton only) from the landmarks
-            and stills it already has, then PUTs each finished PNG to the
-            stillUploadUrls entry step 3 already minted. The DRAWING needs
-            no round trip - it never waits on api/ - but the upload URLs it
-            PUTs to were minted back in step 3's submit-extraction response,
-            not fetched fresh here. Before drawing, persists this
-            attempt's raw stills + key-frame landmarks to
-            Paths.document/pending-stills/<attemptId>/ (app/lib/
-            pendingStills.ts), since pass 2 needs them and nothing server-
-            side can hand them back later (GET /v1/attempts never selects
-            `landmarks` - see the data model section below).
-5. coachWorker.ts   evaluate_jobs -> re-derive the diff (alignAndDiff, cheap
-                    and pure - not persisted twice) -> generateFeedback() ->
-                    createAttemptEvaluation -> mark 'complete'. Touches
-                    Storage not at all.
-6. App     polling GET /v1/attempts/:id (below) sees 'complete' with a
-            coachOutput, POSTs /v1/attempts/:id/still-upload-urls for a
-            fresh set of (single-use) upload URLs, draws pass 2 on-device -
-            the same still re-drawn with a flaw-callout circle around the
-            priority joint coaching named - then uploads, and only then
-            clears the persisted inputs (app/lib/renderCallout.ts,
-            app/components/CalloutRenderer.tsx). A failure here leaves the
-            inputs on disk for the next launch to retry, rather than losing
-            the callout.
-7. App     polls GET /v1/attempts/:id every ~2s until status is terminal
+            and stills it already has, and PUTs each JPEG to the URLs step 5
+            minted, plus an unannotated `<phase>.clean.jpg` for the
+            comparison view (POST /v1/attempts/:id/still-upload-urls?clean=1).
+            Before drawing, persists this attempt's raw stills + key-frame
+            landmarks to Paths.document/pending-stills/<attemptId>/
+            (app/lib/pendingStills.ts), since pass 2 needs them and nothing
+            server-side can hand them back later.
+7. coach worker   evaluate_jobs -> re-derive the diff (alignAndDiff, cheap
+                  and pure - not persisted twice) -> generateFeedback() ->
+                  write attempt_evaluations -> mark 'complete' (hosted: one
+                  complete_attempt_evaluation RPC). Touches Storage not at
+                  all.
+8. App     polls GET /v1/attempts/:id every ~2s until status is terminal.
+            On 'complete' with a coachOutput, POSTs
+            /v1/attempts/:id/still-upload-urls for fresh (single-use) upload
+            URLs, draws pass 2 on-device - the same still re-drawn with a
+            flaw-callout circle around the priority joint coaching named -
+            then uploads, and only then clears the persisted inputs
+            (app/lib/renderCallout.ts, app/components/CalloutRenderer.tsx).
+            A failure here leaves the inputs on disk for the next launch to
+            retry, rather than losing the callout.
 ```
 
-- **`api/`** (Fastify) never touches pipeline math directly - every route
-  composes `SupabaseStore`/`QueueStore` calls. No auth middleware anywhere;
-  CORS is wide open. Endpoints: `POST /v1/attempts`, `POST
+- **`api/`** (Fastify) never touches the database except through
+  `SupabaseStore`/`QueueStore`. It does re-run `pipeline`'s `analyzeAttempt`
+  on submit - that re-derivation is the reason on-device extraction is safe.
+  Locally there is no auth middleware and CORS is open. Hosted,
+  `api/src/edgeHandler.ts` sits in front of the same Fastify app: it bounds
+  request bodies, verifies the caller's Supabase Auth access token, meters
+  `attempt`/`submit`/`classify` against per-user quotas (`consume_api_quota`),
+  applies the `API_ALLOWED_ORIGINS` CORS allow-list, and builds an
+  owner-scoped `SupabaseStore` per request. Endpoints: `POST
+  /v1/auth/anonymous`, `POST /v1/auth/refresh` (hosted only), `POST
+  /v1/clip-classification`, `POST /v1/attempts`, `POST
   /v1/attempts/:id/submit-extraction`, `POST
-  /v1/attempts/:id/still-upload-urls` (pass 2's own signed URLs, minted
-  fresh since Supabase's are single-use), `GET /v1/attempts/:id`, `GET
-  /v1/attempts?skill=`, `GET /v1/reference-clips?skill=`, `GET
-  /v1/reference-band?skill=`, `GET /v1/skills`, `GET /v1/skills/:id/content`
-  (instructions + drill catalog + the skill's `laterality` config, which the
-  app needs locally to run `analyzeAttempt` on-device). `POST
-  /v1/attempts/:id/submit` and the `render_stills_jobs` it used to enqueue
-  are gone (ADR 0018) - there is no raw still for anything to hand off.
-- **`workers/`** is one plain poll loop (`workers/src/queueLoop.ts`) against
-  pgmq via Supabase's hosted Queues feature (`QueueStore`, `supabase-js`
-  against `public.queue_send` / `queue_read` / `queue_archive` - no separate
-  Postgres connection needed). Those wrappers exist so queue access does not
-  depend on the Queues dashboard toggle, which `0006_queues.sql`'s header still
-  describes as required and which a hosted deployment proved to be a silent
-  job-dropping failure when off - see
+  /v1/attempts/:id/still-upload-urls` (pass 2's and the clean stills' own
+  signed URLs, minted fresh since Supabase's are single-use), `GET
+  /v1/attempts/:id`, `GET /v1/attempts/:id/frames` (key-frame image
+  landmarks, for the results comparison), `GET /v1/attempts?skill=`, `GET
+  /v1/reference-clips?skill=`, `GET /v1/reference-band?skill=`, `GET
+  /v1/skills`, `GET /v1/skills/:id/content` (instructions + drill catalog +
+  the skill's definition and `laterality` config, which the app needs
+  locally to run `analyzeAttempt` on-device), `GET
+  /v1/skills/:id/reference-frames`, `POST /v1/me/delete-data`
+  (`docs/PRIVACY.md`), `GET /health`.
+- **`workers/`** holds one job, `evaluateJob.ts`, with two runners. Locally,
+  `coachWorker.ts` is a plain poll loop (`workers/src/queueLoop.ts`) against
+  pgmq. Hosted, the `coach-worker` Edge Function accepts a wake request
+  authorized by `COACH_WORKER_SECRET` and processes one message within a
+  90-second deadline (Claude call capped at 70 s, queue visibility 120 s, at
+  most 3 deliveries before the attempt is marked `error`). Both reach pgmq
+  through `QueueStore`, which calls `public.queue_send` / `queue_read` /
+  `queue_archive` so queue access does not depend on the Queues dashboard
+  toggle - a hosted deployment proved that toggle to be a silent
+  job-dropping failure when off, see
   [ADR 0019](decisions/0019-queue-access-without-postgrest-schema-exposure.md).
   Enabling the `pgmq` extension is still a prerequisite of
-  `supabase/migrations/0006_queues.sql`. `coachWorker.ts` is the only consumer left
-  (`evaluate_jobs`) and touches Storage not at all as of ADR 0018 - it
-  produces a diff and a coaching call, nothing else.
+  `supabase/migrations/0006_queues.sql`.
 - **`app/`** talks only to `api/` over HTTP - no Supabase client, no anon
-  key. This is what makes skipping auth clean rather than a hack: the app
-  never needed direct database access in the first place, `api/` (holding
-  the service key server-side) was always meant to be the only thing with
-  real access once auth exists too. It also renders progressively (ADR
-  0013) - `AttemptView`'s `extraction`/`stillUrls` populate at
-  `'analyzing'`, `diffs`/`coachOutput` only at `'complete'`, and the app
-  shows each half as soon as its own data exists rather than waiting for
-  both.
-- **Extraction AND rendering both happen on-device now** (ADR 0015, ADR
+  key. Against a hosted API URL it obtains an anonymous session from
+  `/v1/auth/anonymous`, keeps the access token in memory and the refresh
+  token in SecureStore (sessionStorage on web) - see `app/README.md`. It also
+  renders progressively (ADR 0013) - `AttemptView`'s `extraction`/`stillUrls`
+  populate at `'analyzing'`, `diffs`/`coachOutput` only at `'complete'`, and
+  the app shows each half as soon as its own data exists rather than waiting
+  for both.
+- **Extraction AND rendering both happen on-device** (ADR 0015, ADR
   0018) - `app/modules/pose-extractor` for attempts, `mac-reference-harness/`
   for reference clips; `pipeline/src/overlay.ts` decides overlay geometry
   once, consumed by `OverlayRenderer.swift` on the phone and
   `scripts/renderAnnotatedFrame.ts` (node-canvas) on a Mac. Neither `api/`
-  nor `workers/` runs a pose model or draws a pixel any more - `mocapWorker.ts`
-  is deleted outright (see the flow above), not merely repurposed.
-  `extractor/` (Python) and `scripts/browserExtraction.ts` still exist with
-  no production caller - kept deprecated/as an oracle respectively, not
-  deleted (see ADR 0015 and each file's own header).
+  nor `workers/` runs a pose model or draws a pixel. `extractor/` (Python)
+  and `scripts/browserExtraction.ts` still exist with no production caller -
+  kept deprecated/as an oracle respectively, not deleted (see ADR 0015 and
+  each file's own header).
 
 ## Storage buckets
 
@@ -362,7 +405,7 @@ has to go through the Storage API rather than raw SQL).
 | Bucket | Path convention |
 |---|---|
 | `video-clips` | `<skill>/<role>/<filename>` - e.g. `basketball-free-throw/reference/free-throw-back.mp4`. Reference clip videos only as of ADR 0015 - an attempt row still gets a `storage_path` value (the column is `not null`) but nothing ever uploads an object there, since the attempt video stays on-device and is never needed server-side at all. Reads are scoped to the owning user, with reference clips readable by any signed-in user. |
-| `rendered-frames` | `<skill>/<pose_extraction_id>/<phase>.png` - finished skeleton-overlay stills, regenerable from a `pose_extractions` row at any time via `scripts/renderExtractionStills.ts`. As of ADR 0018 the app writes here directly, twice per attempt: the base skeleton right after on-device analysis, then the same still re-drawn with a flaw callout once coaching lands (`upsert: true` on the signed upload URL, since the second write overwrites the first). The app only ever gets these paths as signed upload URLs `api/` minted - it never builds one itself. |
+| `rendered-frames` | `<skill>/<pose_extraction_id>/<phase>.jpg` - finished skeleton-overlay stills (JPEG quality 0.8, longest edge capped at 1280 px), plus `<phase>.clean.jpg`, the same frame unannotated, which the results comparison view draws its own overlay on. Overlay stills are regenerable from a `pose_extractions` row at any time via `scripts/renderExtractionStills.ts`. As of ADR 0018 the app writes here directly, twice per attempt: the base skeleton right after on-device analysis, then the same still re-drawn with a flaw callout once coaching lands (`upsert: true` on the signed upload URL, since the second write overwrites the first). The app only ever gets these paths as signed upload URLs `api/` minted - it never builds one itself. |
 
 None are client-writable: every upload uses the service-role key or a
 signed upload URL minted with it.
@@ -378,9 +421,9 @@ from the source of truth.
 
 `SupabaseStore` (`supabase-client/src/SupabaseStore.ts`) is the only code
 that talks to Supabase directly - one method per real operation this repo
-performs, constructed with `role: 'service'` in `scripts/` today and
-(eventually) `role: 'anon'` from a client, against the same tables/buckets
-under RLS.
+performs, constructed with `role: 'service'` in `scripts/`, `workers/` and `api/` (hosted, the
+API's store is additionally scoped to the caller's anonymous user id). A
+`role: 'anon'` store sees the same tables/buckets under RLS.
 
 ## CLI tools (`scripts/`)
 
@@ -436,24 +479,24 @@ function's signature changes.
 
 ## Out of scope
 
-- **Auth/multi-user support** - `video_clips.user_id`/`session_id` exist in
-  the schema for this but nothing populates or reads them yet. This is the
-  main thing standing between today's local loop and the real production
-  architecture - see `docs/decisions/0010-api-workers-interim-scope.md`.
+- **Real accounts** - hosted users are anonymous Supabase Auth users issued
+  by the API (`/v1/auth/anonymous`). There is no Apple/Google sign-in, no
+  account recovery or linking, and so no cross-device history. `session_id`
+  is still unused. See `docs/decisions/0010-api-workers-interim-scope.md`.
 - **#12's original accuracy question (Python vs. browser/WASM) is moot** -
   neither is the production path anymore (ADR 0015). The equivalent live
   question is on-device (iOS) vs. Python parity, answered in
   `ondevice-parity-findings.md`.
-- **pgmq/pgmq queues deployed anywhere but this Supabase project's own
-  Postgres** and **real horizontal scaling of `coachWorker.ts`, the one
-  worker left** - it runs as a single local process today.
-- **Realtime push to the phone** - the app polls `api/` instead; Realtime
-  needs an RLS-scoped signed-in user to subscribe as, which doesn't exist
-  without auth.
-- **A physical iPhone.** Every on-device number so far comes from the iOS
-  Simulator on Apple Silicon (a valid CPU-accuracy proxy, not a latency or
-  GPU-delegate proxy) - see ADR 0015's "Revisit when". This is also why
-  [ADR 0018](decisions/0018-on-device-overlay-rendering.md)'s
-  `OverlayRenderer.swift` has never drawn a pixel outside a typecheck -
-  attempt-vs-reference visual parity on a real screen remains issue #44's
-  one open acceptance criterion.
+- **pgmq queues deployed anywhere but this Supabase project's own
+  Postgres**, and measured load on the hosted functions - the hosted
+  acceptance run (`scripts/hostedAcceptance.ts`) proves correctness, not
+  capacity.
+- **Realtime push to the phone** - the app polls `api/` instead.
+- **An Android pose extractor** - `app/modules/pose-extractor/android` is an
+  empty placeholder module.
+- **Full physical-device coverage.** The app has run end to end on a real
+  iPhone (a library-picked clip), but the camera path, SecureStore cold start
+  and overlay appearance remain open checks (#8), and the GPU delegate is
+  unresolved (CPU parity is proven; the Simulator GPU path crashes). Every
+  reference-clip number still comes from the iOS Simulator on Apple Silicon -
+  see ADR 0015's "Revisit when".

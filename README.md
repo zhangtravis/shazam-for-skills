@@ -31,7 +31,7 @@ combine and rephrase those lines for a phase's flagged metrics, never assert a
 mechanism they don't contain. The flaw callout on the athlete's still is
 coloured by severity and mirrored onto the reference still via a new
 `GET /v1/skills/:id/reference-frames` route, which the client draws as a ring
-over the shared, pre-rendered reference PNG rather than re-rasterizing it (see
+over the shared, pre-rendered reference still rather than re-rasterizing it (see
 `docs/PIPELINE.md` §11). Stills stack instead of splitting the card on phone
 widths. Design: `docs/superpowers/specs/2026-09-10-per-phase-coaching-design.md`.
 This shipped on branch `per-phase-coaching`; see `STATE.md` for what is and
@@ -263,26 +263,30 @@ HOSTED_API_URL=https://oshmuikxslystkvdomff.supabase.co/functions/v1/api \
 That **mutates** the project it is pointed at (two anonymous accounts, one attempt,
 one real Anthropic call per run), which is why the URL has no default.
 
-The local API and coach launcher still work without any of this. The phone is
-deliberately still pointed at the local API: hosted builds need a new native app
-build for secure credential storage, which is blocked (see `STATE.md`).
+The local API and coach launcher still work without any of this. The app picks
+its backend from `EXPO_PUBLIC_API_URL` in `app/.env`; a URL ending in
+`.supabase.co/functions/v1/api` switches on anonymous sessions automatically
+(`app/README.md`). Use the hosted URL for a phone, not a laptop LAN address.
 
 ## Start here
 
-1. `docs/ARCHITECTURE.md` - repo layout, the two pipeline entrypoints, the
-   Supabase data model, known limitations.
-2. `docs/PIPELINE.md` - the implementation guide for the pose-analysis math
+1. `docs/SYSTEM-MAP.md` - the whole system as diagrams: components, one
+   attempt start to finish, pipeline stages, package layers, attempt status.
+   Written for an engineer with no context on this repo.
+2. `docs/ARCHITECTURE.md` - repo layout, the two pipeline entrypoints, the
+   Supabase data model, every API route, known limitations.
+3. `docs/PIPELINE.md` - the implementation guide for the pose-analysis math
    itself (phase detection, tolerance bands, DTW, robustness gates) - read
    before touching any stage's logic. Written skill-agnostically: §0 is the
    five things a skill declares, §1-§13 are the mechanics, and
    `basketball-free-throw` is the worked example throughout; `golf-iron-swing`
    is the second real skill, ingested and banded.
-3. `pipeline/src/index.ts` - start reading code here.
-4. `docs/GENERATING-REFERENCE-CLIPS.md` - the human loop: how to generate
+4. `pipeline/src/index.ts` - start reading code here.
+5. `docs/GENERATING-REFERENCE-CLIPS.md` - the human loop: how to generate
    reference clips in Google Flow, where to put them, and the accept/reject
    checklist. Read it before generating anything, because with ADR 0011's
    gates dropped your own eyes are the only quality check that exists.
-5. `content/skills/basketball-free-throw.json` - one skill's declaration
+6. `content/skills/basketball-free-throw.json` - one skill's declaration
    (frame signals, phases, metrics, laterality, coaching copy), loaded via
    `skill-registry` (`loadSkill`/`listSkillIds`). Each metric's tolerance
    band width (`tolerance`/`ceiling`/`min`/`max`) lives inline on that

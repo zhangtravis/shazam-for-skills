@@ -9,8 +9,8 @@ something here contradicts `STATE.md`, `docs/ARCHITECTURE.md`, or an ADR, trust 
 
 ## The pitch
 
-Record a video of someone attempting a physical skill (basketball free throw is the only skill
-implemented today); a pose model tracks their joints, and a pipeline compares the measured form
+Record a video of someone attempting a physical skill (five are implemented: basketball free
+throw, golf iron swing, tennis forehand, tennis one-handed backhand, volleyball spike); a pose model tracks their joints, and a pipeline compares the measured form
 against a gold-standard reference, frame by frame, producing coaching. Two humans, Travis and
 Richard, each on their own machine, each running their own Claude session — assume the other
 session has zero context outside this repo.
@@ -24,9 +24,11 @@ session has zero context outside this repo.
 4. `SESSION-NOTES.md`'s newest entry (top of file, newest-first) — what the other person just
    changed and whether it affects you. This is the only handoff channel that exists; there are
    no PRs or PR descriptions.
-5. `docs/ARCHITECTURE.md` — repo layout, the two pipeline entrypoints, the Supabase data model,
-   known limitations. Denser than this file; read it next, not instead.
-6. `gh issue list --milestone v1` (needs `gh auth login` on whichever machine you're on) — what's
+5. `docs/SYSTEM-MAP.md` — the current system as diagrams: components, one attempt start to
+   finish, pipeline stages, package layers, attempt status. Ten minutes.
+6. `docs/ARCHITECTURE.md` — repo layout, the two pipeline entrypoints, the Supabase data model,
+   every route, known limitations. Denser than this file; read it next, not instead.
+7. `gh issue list --milestone v1` (needs `gh auth login` on whichever machine you're on) — what's
    actually assigned and open. Issues carry the work; this file and `STATE.md` don't track task
    assignment.
 
@@ -49,7 +51,7 @@ downloads a raw attempt still to draw on, it's out of date. Current reality:
   rasterizers that decide none of it themselves: `OverlayRenderer.swift` on the phone (attempts)
   and `scripts/renderAnnotatedFrame.ts` (node-canvas) on a Mac (reference clips).
 - **Neither the attempt video nor a raw attempt still ever reaches Supabase.** The app draws both
-  overlay passes itself and uploads finished PNGs straight to `rendered-frames`, plus the raw
+  overlay passes itself and uploads finished JPEGs straight to `rendered-frames`, plus the raw
   landmarks JSON. `video_clips.storage_path` for an attempt row is a schema-required placeholder
   nothing ever writes an object to — known debt, not a bug.
 - `workers/src/mocapWorker.ts` **is deleted, not merely repurposed.** There is one worker left,
@@ -58,34 +60,38 @@ downloads a raw attempt still to draw on, it's out of date. Current reality:
   don't be surprised they're still in the tree: `extractor/` (Python MediaPipe), `scripts/
   pythonExtraction.ts`, `scripts/ingestReferences.ts` (the non-iOS variant), `scripts/
   browserExtraction.ts` (orphaned; kept only as issue #12's accuracy oracle).
-- What *hasn't* changed: there's still no auth, so `api/`'s `submit-extraction` route still
-  re-derives the diff itself from the raw landmarks the app sends — it never trusts a
-  client-computed result. That guarantee is why on-device extraction was safe to ship at all.
-- **Not yet done**: the full `app/` binary has never been built and run end-to-end on this
-  Swift/extraction code, and the Swift overlay rasterizer has never drawn a pixel outside a
-  typecheck — see `STATE.md`'s "Blocked" section for the current reasons (usually an
-  Xcode/Swift-toolchain or EAS-credentials gap, but confirm, don't assume it's still the same one).
+- `api/`'s `submit-extraction` route re-derives the diff itself from the raw landmarks the app
+  sends — it never trusts a client-computed result. That guarantee is why on-device extraction
+  was safe to ship at all. Hosted, every request also carries an anonymous Supabase Auth
+  session the API issued, and is metered per user.
+- **Not yet done**: the app has run end to end on a real iPhone from a library-picked clip, but
+  the camera path, SecureStore cold start and overlay appearance are still open device checks
+  (#8) — see `STATE.md`'s "Blocked" section for the current state.
 
 ## Architecture in one screen
 
 ```
-1. App        extracts + validates on-device (pose-extractor module + pipeline's analyzeAttempt)
-              before any network call. Invalid: shown locally, nothing sent.
+1. App        extracts landmarks on-device (pose-extractor module), then asks
+              POST /v1/clip-classification which sport it is (Claude, 4 frames) unless the
+              user picked one, then runs pipeline's analyzeAttempt locally.
+              Invalid: shown locally, nothing sent.
 2. App        POST /v1/attempts {skill}              -> api/ creates video_clips row
 3. App        POST /v1/attempts/:id/submit-extraction {landmarks}
-              -> api/ re-derives the diff server-side (never trusts the client) -> mints one
-                 signed upload URL per phase, straight to rendered-frames
+              -> api/ re-derives the diff server-side (never trusts the client), saves the
+                 extraction + enqueues evaluate_jobs in one transaction, mints one signed
+                 upload URL per phase straight to rendered-frames, wakes the coach worker
 4. App        draws pass 1 (base skeleton) on-device from landmarks + stills it already has,
-              uploads the finished PNGs directly. No round trip for this pass.
-5. coachWorker  evaluate_jobs -> re-diffs (cheap, pure) -> real Claude call for feedback ->
-                marks 'complete'. Touches Storage not at all.
-6. App        sees 'complete', draws pass 2 (flaw callout) on-device, uploads over pass 1.
-7. App        polls GET /v1/attempts/:id every ~2s until status is terminal
+              uploads the finished JPEGs directly. No round trip for this pass.
+5. coach worker  evaluate_jobs -> re-diffs (cheap, pure) -> real Claude call for feedback ->
+                 marks 'complete'. Touches Storage not at all.
+6. App        polls GET /v1/attempts/:id every ~2s until status is terminal; on 'complete'
+              draws pass 2 (flaw callout) on-device, uploads over pass 1.
 ```
 
-Full version with the queue/table names: `docs/ARCHITECTURE.md` § "API, workers, and the app".
-Mermaid diagrams (target architecture, which is *not* fully what's running today — see the
-caveat at the top of that file): `docs/design/README.md`.
+Hosted, `api` and the coach worker are two Supabase Edge Functions (`docs/DEPLOYMENT.md`);
+locally they are a Fastify server and a poll loop. Diagrams of all of this:
+`docs/SYSTEM-MAP.md`. Full version with every route, queue and table:
+`docs/ARCHITECTURE.md` § "API, workers, and the app".
 
 ## Repo map — what to actually read
 
@@ -100,7 +106,7 @@ caveat at the top of that file): `docs/design/README.md`.
 | `workers/src/coachWorker.ts` | The one queue consumer left (`pgmq` via Supabase, `evaluate_jobs`). `mocapWorker.ts` is deleted (ADR 0018) — `coachWorker` produces a diff and a coaching call, touches Storage not at all. |
 | `pipeline/src/overlay.ts` | The one copy of skeleton-overlay geometry (ADR 0018), consumed by `OverlayRenderer.swift` (phone) and `scripts/renderAnnotatedFrame.ts` (Mac). |
 | `app/modules/pose-extractor/ios/PoseExtractionHarness.swift` | The one canonical extraction implementation. `mac-reference-harness/` sources this exact file by path, not a copy. |
-| `content/skills/basketball-free-throw.json`, loaded via `skill-registry` (`loadSkill`/`listSkillIds`) | The only skill declared today: frame signals, phases, metrics (each with its own inline tolerance width), laterality config, coaching instructions, drill catalog. |
+| `content/skills/*.json`, loaded via `skill-registry` (`loadSkill`/`listSkillIds`) | One file per movement (five today): frame signals, phases and the strategy that finds each, metrics (each with its own inline tolerance width), laterality config, validity gates, coaching instructions, drill catalog. Adding one: `.claude/skills/adding-a-movement/SKILL.md`. |
 
 **Deliberately skip — kept for history or as a deprecated comparison path, not production:**
 
