@@ -1318,11 +1318,23 @@ async function loadSkills() {
     opt.textContent = skill;
     select.appendChild(opt);
   }
-  state.skill = skills[0] ?? null;
+  // `?skill=` picks the starting skill. The server has always read that
+  // parameter on its own API routes, so a link like
+  // /?skill=volleyball-spike looked like it worked and silently showed
+  // whichever skill sorted first instead (basketball). An unknown or absent
+  // value falls back to the first, as before.
+  const requested = new URLSearchParams(window.location.search).get('skill');
+  state.skill = (requested && skills.includes(requested) ? requested : skills[0]) ?? null;
+  if (state.skill) select.value = state.skill;
   select.addEventListener('change', () => {
     state.skill = select.value;
     state.selectedAttemptId = null;
     state.selectedReferenceId = null;
+    // Keep the URL honest, so a reload or a copied link lands on the same
+    // skill rather than back on the first one.
+    const url = new URL(window.location.href);
+    url.searchParams.set('skill', state.skill);
+    window.history.replaceState({}, '', url);
     updateLiveRunButtonState();
     refreshActiveTab();
   });
