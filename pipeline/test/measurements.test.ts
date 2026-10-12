@@ -175,6 +175,17 @@ describe('golf measurements', () => {
     expect(call('hipCenterXImage', figure({ 23: [0.3, 0.6], 24: [0.5, 0.6] }))).toBeCloseTo(0.4, 5);
     expect(call('noseXImage', figure({ 0: [0.42, 0.3] }))).toBeCloseTo(0.42, 5);
   });
+
+  it('hipCenterHeightImage is up-positive, like wristCenterHeightImage', () => {
+    // Hips at image y 0.6 are 0.4 up from the bottom of the frame.
+    expect(call('hipCenterHeightImage', figure({ 23: [0.3, 0.6], 24: [0.5, 0.6] }))).toBeCloseTo(0.4, 5);
+  });
+
+  it('hipCenterHeightImage grows as the athlete leaves the ground', () => {
+    const standing = call('hipCenterHeightImage', figure({ 23: [0.4, 0.70], 24: [0.5, 0.70] }));
+    const airborne = call('hipCenterHeightImage', figure({ 23: [0.4, 0.45], 24: [0.5, 0.45] }));
+    expect(airborne).toBeGreaterThan(standing);
+  });
 });
 
 describe('tennis stroke measurements (stroke.ts)', () => {

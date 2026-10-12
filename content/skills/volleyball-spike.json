@@ -1,0 +1,104 @@
+{
+  "id": "volleyball-spike",
+  "name": "Volleyball Spike",
+  "estimator": "body",
+  "referenceView": "sagittal",
+  "displayReferenceLabel": "spike-17f4fd799e",
+  "laterality": {
+    "model": "dominant_limb", "limbSet": "arms", "signal": "angular_velocity", "landmark": "wrist",
+    "validatedAgainstFixtures": [
+      "real-clip-volleyball-spike-side-elevate.json",
+      "real-clip-volleyball-spike-side-lefty-slowmo.json"
+    ],
+    "worstMarginRatio": 0.5917
+  },
+  "frameSignals": [
+    { "name": "reachAboveHips",   "fn": "wristHeightAboveHipsWorld" },
+    { "name": "hipHeight",        "fn": "hipCenterHeightImage" },
+    { "name": "kneeAngle",        "fn": "kneeAngle" },
+    { "name": "elbowAngle",       "fn": "elbowAngle" },
+    { "name": "spineTilt",        "fn": "spineTiltFromVertical" },
+    { "name": "torsoLength",      "fn": "torsoLengthImage" },
+    { "name": "armVisibility",    "fn": "armVisibility" },
+    { "name": "legVisibility",    "fn": "legVisibility" },
+    { "name": "torsoVisibility",  "fn": "torsoVisibility" }
+  ],
+  "phases": [
+    { "name": "plant",   "strategy": "spike_plant",   "params": { "wrist": "reachAboveHips", "hip": "hipHeight" } },
+    { "name": "contact", "strategy": "spike_contact", "params": { "wrist": "reachAboveHips", "hip": "hipHeight" } }
+  ],
+  "phaseOrder": ["plant", "contact"],
+  "metrics": [
+    {
+      "name": "kneeBendAtPlant", "label": "Knee bend at the plant", "unit": "deg",
+      "whyItMatters": "The plant is where the run-up's speed is turned into height. A knee that stays too straight has no range left to push through, so the jump comes from the calves alone; folding far past a squat costs the time the arms need to get up, and the hitter reaches the ball late.",
+      "phase": "plant", "signal": "kneeAngle", "visibility": "legVisibility",
+      "tolerance": { "tolerance": 25, "ceiling": 50, "min": 0, "max": 180 }
+    },
+    {
+      "name": "trunkLeanAtPlant", "label": "Trunk lean at the plant", "unit": "deg",
+      "whyItMatters": "A trunk near upright at the plant sends the jump up rather than forward. Leaning in front of the feet turns the approach's momentum into travel toward the net, which is where net touches and landing under the ball come from.",
+      "phase": "plant", "signal": "spineTilt", "visibility": "torsoVisibility",
+      "tolerance": { "tolerance": 6, "ceiling": 15, "min": 0, "max": 90 }
+    },
+    {
+      "name": "jumpHeight", "label": "Hip rise from plant to contact", "unit": "ratio",
+      "whyItMatters": "How far the hips travel between the plant and the hit, in torso lengths, is the jump itself with the athlete's size divided out. It is the one number that says whether the approach produced height or only noise.",
+      "phase": "contact", "signal": "hipHeight",
+      "baselinePhase": "plant", "normalizeBy": "torsoLength",
+      "tolerance": { "tolerance": 0.35, "ceiling": 0.8, "min": 0 }
+    },
+    {
+      "name": "elbowExtensionAtContact", "label": "Elbow extension at contact", "unit": "deg",
+      "whyItMatters": "The arm should be close to straight when it meets the ball: that is what puts contact at the top of the reach and lets the hand come over the ball rather than under it. A bent elbow at contact means hitting from a lower point, into the net more often.",
+      "phase": "contact", "signal": "elbowAngle", "visibility": "armVisibility",
+      "tolerance": { "tolerance": 10, "ceiling": 25, "min": 0, "max": 180 }
+    },
+    {
+      "name": "reachAtContact", "label": "Hitting hand above the hips at contact", "unit": "ratio",
+      "whyItMatters": "Contact height measured against the athlete's own torso, so a tall and a short player are judged the same way. Hitting below full reach gives away the angle down into the court, which is the difference between a put-away and a dig.",
+      "phase": "contact", "signal": "reachAboveHips", "visibility": "armVisibility",
+      "tolerance": { "tolerance": 0.3, "ceiling": 0.7, "min": 0 }
+    }
+  ],
+  "alignmentSignal": ["reachAboveHips", "hipHeight", "elbowAngle"],
+  "instructions": [
+    "Film from the side, level with the athlete, the whole body in frame",
+    "One spike per clip: the approach, the jump, the hit and the landing",
+    "Keep the camera still - no panning or zooming",
+    "One person in frame where you can manage it; a setter or coach standing still is fine",
+    "Real speed or slow motion both work"
+  ],
+  "drillCatalog": [
+    {
+      "name": "Three-step approach, no ball",
+      "why": "Separates the footwork and the arm swing from the ball, so the plant can be felt rather than rushed.",
+      "how": "Mark a spot a metre back from the net. Run the last three steps and jump, no ball, no hit. 10 reps. You did it right if both feet land together on the plant and you take off straight up, not into the net.",
+      "fixes": ["kneeBendAtPlant", "trunkLeanAtPlant"]
+    },
+    {
+      "name": "Broad-jump-to-vertical",
+      "why": "Trains the plant to convert forward speed into height instead of letting it carry you into the net.",
+      "how": "Two broad jumps along the court, then a maximum vertical jump from where you land, keeping the chest up. 3 sets of 5. If you travel forward on the vertical, the chest dropped at the plant.",
+      "fixes": ["trunkLeanAtPlant", "jumpHeight"]
+    },
+    {
+      "name": "Counter-movement jump reps",
+      "why": "Builds the quick deep bend at the plant that height actually comes from.",
+      "how": "Stand still, dip fast to about a quarter squat, jump as high as you can, land soft. 3 sets of 8, resting fully between reps. If your knees barely move, the dip is too shallow to spring from.",
+      "fixes": ["kneeBendAtPlant", "jumpHeight"]
+    },
+    {
+      "name": "High-contact wall hits",
+      "why": "Trains contact at the top of the reach with a straight arm, which is where the angle down into the court comes from.",
+      "how": "Stand two metres from a wall and hit the ball into it above a mark set at your full standing reach plus a hand. 25 hits. If the ball comes off low, your elbow bent before contact.",
+      "fixes": ["elbowExtensionAtContact", "reachAtContact"]
+    },
+    {
+      "name": "Toss-and-reach",
+      "why": "Puts the ball high enough that the only way to reach it is a straight arm at full stretch, so the body learns the top of its range.",
+      "how": "Toss the ball well above your reach, jump and catch it with one hand at the highest point you can, arm straight. 15 reps each arm. If you catch it bent, you jumped late.",
+      "fixes": ["reachAtContact", "elbowExtensionAtContact"]
+    }
+  ]
+}

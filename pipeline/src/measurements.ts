@@ -115,6 +115,12 @@ export const MEASUREMENTS: Record<string, MeasurementFn> = {
   // shrinks as the hands rise is a trap for coaching copy. Phase detection
   // swaps min/max to match.
   wristCenterHeightImage: ({ image }) => 1 - centerOf(image, L.LEFT_WRIST, L.RIGHT_WRIST)[1],
+  // Same convention, for the hips. Volleyball's jump is the difference between
+  // this at the plant and at contact: the hips are what leaves the ground, and
+  // the wrists move for reasons that have nothing to do with the jump. Divide
+  // by torsoLengthImage at the plant to get a height in torso lengths, which
+  // survives the athlete being nearer or further from the camera.
+  hipCenterHeightImage: ({ image }) => 1 - centerOf(image, L.LEFT_HIP, L.RIGHT_HIP)[1],
   torsoLengthImage: ({ image }) => {
     const [hx, hy] = centerOf(image, L.LEFT_HIP, L.RIGHT_HIP);
     const [sx, sy] = centerOf(image, L.LEFT_SHOULDER, L.RIGHT_SHOULDER);

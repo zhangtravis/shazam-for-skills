@@ -67,7 +67,20 @@ describe('dropPoseGlitches', () => {
     expect(dropped).toEqual([59]);
   });
 
-  it('drops nothing on any other real-clip fixture (7,000+ frames of real motion, cuts and swaps)', () => {
+  /**
+   * Frames a real fixture genuinely contains a glitch on, so the sweep below
+   * can keep asserting an exact set rather than being loosened to "few".
+   *
+   * volleyball lefty-slowmo f1072: the non-hitting arm is hidden behind the
+   * torso at full extension and MediaPipe places its landmarks across the
+   * hips. Checked against the rendered frame, 2026-10-07 - the detector is
+   * right to drop it, and the neighbouring frames are clean.
+   */
+  const KNOWN_GLITCHES: Record<string, number[]> = {
+    'real-clip-volleyball-spike-side-lefty-slowmo.json': [1072],
+  };
+
+  it('drops nothing on any other real-clip fixture beyond the known glitches (7,000+ frames of real motion, cuts and swaps)', () => {
     const dir = path.join(__dirname, 'fixtures');
     const files = fs.readdirSync(dir).filter((f) => f.startsWith('real-clip-') && f.endsWith('.json') && !f.includes('phone-1015'));
     expect(files.length).toBeGreaterThan(20);
@@ -77,7 +90,7 @@ describe('dropPoseGlitches', () => {
       const usable = frames.filter((f) => f && typeof f === 'object' && 'detected' in f);
       if (usable.length < 3) continue;
       const dropped = dropPoseGlitches(usable).filter((f, k) => usable[k]!.detected && !f.detected);
-      expect({ file, dropped: dropped.map((f) => f.frameIdx) }).toEqual({ file, dropped: [] });
+      expect({ file, dropped: dropped.map((f) => f.frameIdx) }).toEqual({ file, dropped: KNOWN_GLITCHES[file] ?? [] });
     }
   });
 });

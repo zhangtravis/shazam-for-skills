@@ -5072,3 +5072,134 @@ shipped `a300935` after all gates: acceptance **17/17** (incl. the account clean
 coaching), every usage budget OK, stale reference stills 0.
 
 ---
+
+## 2026-09-17 — Travis (agent): tennis measures every phase but one; the app hang was a quota constraint
+
+Three separate things, in the order they happened.
+
+### 1. The app hung at "Analyzing your form… 100%"
+
+Symptom from a real device: pick a clip, the bar fills, nothing after. No clip row was
+created server-side at all, which put the failure before `createAttempt` - and the only network
+call before that is skill detection.
+
+`POST /v1/clip-classification` was returning **503 on every call** in production. The body was
+`"Service temporarily unavailable"` (`edgeHandler.ts`'s catch-all) rather than the route's own
+`"classification unavailable"`, which places the throw in `authorize`, before the route runs.
+Called against the deployed function with a fresh anonymous session:
+
+```
+attempt:  ok=true
+submit:   ok=true
+classify: THREW new row for relation "api_quota_windows"
+          violates check constraint "api_quota_windows_action_check"
+```
+
+Migration `20260916120000_classify_quota.sql` taught `consume_api_quota` a `classify` ceiling of
+40/hour and left the TABLE's check constraint at `('attempt','submit')` from
+`20260910164840`. The function computed the ceiling, reached its INSERT, and Postgres rejected
+the row. The migration run was fine; the migration was incomplete.
+
+Fix: `20260917120000_classify_quota_action_check.sql` - **written, not applied**, SQL only, no
+redeploy needed after. Plus `scripts/test/quotaActions.test.ts`, which parses the migrations and
+fails when the constraint and the function's case expression name different actions. Verified it
+fails on the old state: `expected [ 'attempt', 'submit' ] to deeply equal [ 'attempt',
+'classify', 'submit' ]`.
+
+Worth keeping: a quota action lives in two places, and adding it to one fails closed at the
+point of INSERT rather than at the point of definition.
+
+### 2. `backswingTop` and `finish` are measured now
+
+Both tennis skills declared metrics only at `ready` and `contact`, so the other two phases in
+`phaseOrder` got a still and "Not measured for this skill yet". Three new metrics, every one
+built on a frame signal the skill already computed for phase detection - no new pipeline
+measurement code:
+
+| skill | phase | metric | live band |
+|---|---|---|---|
+| forehand | backswingTop | `elbowAngleAtTop` | [129.46, 180.00] |
+| forehand | finish | `followThroughHeight` | [1.07, 1.47] |
+| backhand | finish | `elbowAngleAtFinish` | [146.50, 178.50] |
+
+I measured every candidate signal at both phases across the committed real-clip fixtures before
+authoring anything. That killed the obvious idea: **takeback height does not discriminate** (SD
+0.39 on a mean of 0.60, one clip reading -0.07 - hand below the hips at the top), and neither
+does backhand finish height (SD 0.39). Forehand finish height is the best metric in the skill at
+SD 0.09.
+
+My first tolerances were still too tight, and `tennisBandCoverage.test.ts` caught it - the band
+flagged Nadal's follow-through and two others. Widened from the actual misses rather than from
+the raw SD.
+
+### 3. The tooling gap this exposed - read this if you ever add a metric
+
+`reanalyze-references` compared stored **phases** only. Declaring a new metric moves no phase, so
+all 39 rows reported "unchanged" and it wrote nothing - while `rebuild-band` takes each clip's
+metrics from exactly that stored `features` column. The band would have come back silently
+without the new metrics, and the phases would have stayed unmeasured with no error anywhere.
+
+It compares metrics too now (added / removed / moved), reported separately from phase drift since
+they mean different things. The two comparisons moved into `scripts/referenceDrift.ts` so they
+are unit-testable without the script's database call - 9 tests, including the last-bit-float case
+that would otherwise rewrite every row on every run.
+
+### The backhand's backswingTop is deliberately left unmeasured
+
+Three reference clips read 148-157° at the top; a fourth reads **109°**. Covering all four needs
+a ±45° band, which after the 180° anatomical clamp spans nearly every elbow a human can produce -
+a metric that can never flag a fault, and with the KEEP DOING work below it would actively praise
+a takeback off a band that cannot discriminate.
+
+I rendered the frames rather than arguing from the SD. The 109° clip is Dominic Thiem at a
+genuine top - racket up behind the head, arm folded, ball still incoming, skeleton on his limbs.
+So the frame is right and the number is real. What I still cannot tell is whether that is style
+variation between one-handers or depth noise on an arm crossing the torso, because tracing the
+comparison clip's elbow across frames 34-70 gives 148-164° the whole way, including a frame where
+the arm looks clearly folded to the eye. More one-handed clips filmed where the takeback is not
+occluded would settle it (#46). Incidentally, the Thiem clip has a coach standing in frame and
+the extraction tracked the right person - a free data point for the multi-pose work.
+
+**Verified.** `npm test --workspace pipeline` → **459**. `scripts` → 176 (9 new `referenceDrift`,
+2 new `quotaActions`; live `rlsIsolation` still excluded, it needs the login role).
+`check-state` → ok. Applied to production: 20/39 reference rows re-analysed (0 phase moves,
+backup in `output/reanalyze-backup-2026-09-17T16-51-06-852Z.json`), both bands rebuilt (11 and 8
+clips), `verify-reference-phases --fail-on-drift` → **0/39**, `verify-reference-stills` → OK 4/4.
+
+### All of it is deployed now, and one more silent-skip bug on the way there
+
+`hostingMigrations.ts --apply` ran and reported success while applying **six** migrations, not
+seven: `HOSTING_MIGRATIONS` is a hardcoded allowlist rather than a scan of
+`supabase/migrations`, and `applyMigration` throws on anything absent from it, so the new
+constraint migration was skipped in silence and production kept 503ing after a run that looked
+clean. Same failure family as the `features` column above, twice in one session: a list that has
+to be kept in sync by hand, with nothing checking it. `scripts/test/hostingMigrations.test.ts`
+now fails when the allowlist and the timestamped migrations on disk disagree.
+
+After applying: `consume_api_quota` returns true for `classify`, and
+`POST /v1/clip-classification` reaches its own validation (400 on an empty `images` array)
+instead of the edge handler's 503.
+
+Then `npm run deploy-hosted --workspace scripts -- --apply` shipped **`0a97371`** - acceptance
+**17/17**, usage budgets all OK (database 45.5 MB of 350, storage 126.8 MB of 716.8).
+
+Proven end to end on the hosted stack with `replayAttempt.ts` on `forehand-a8749840ad`: all four
+phases measured (`elbowAngleAtTop` 162.35, `stanceWidthAtReady` 1.22, `elbowAngleAtContact`
+112.11, `followThroughHeight` 1.44 - all in band) and real Claude coaching came back as
+
+- `ready` KEEP DOING - "that stance width is locked in... keep setting up this wide before every ball"
+- `backswingTop` KEEP DOING - "that elbow fold is locked in"
+- `contact` WORK ON NEXT - "comfortable but not locked - as you push pace or get rushed, this is the metric that'll drift first"
+- `finish` WORK ON NEXT - "finish high like you're reaching for something above your opposite shoulder"
+
+with no number on any clean phase. Note the replayed clip is itself a reference clip (#39's
+caveat: it contributes to the band it was graded against), so that run proves the plumbing and
+the copy, not the band's calibration.
+
+**What this means for you:** nothing is pending on the server - skill detection works, both
+tennis bands and both deployed skill definitions agree, and a real attempt gets all four phases.
+The phone's native half still needs `eas build` for the Swift extractor changes (PTS timestamps,
+JPEG stills); phase detection and coaching are JavaScript and arrive on a reload. Neither of
+today's features has been seen on a device or in a browser.
+
+---

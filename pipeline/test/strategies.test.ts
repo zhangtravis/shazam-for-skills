@@ -55,6 +55,7 @@ describe('phase strategies', () => {
       'fixed_offset_after', 'global_extremum', 'global_extremum_after', 'initial_plateau',
       'nearest_local_extremum_back', 'nearest_local_extremum_forward',
       'shot_dip', 'shot_setup',
+      'spike_contact', 'spike_plant',
       'stroke_backswing_top', 'stroke_backswing_top_v2', 'stroke_contact', 'stroke_contact_v2', 'stroke_finish', 'stroke_finish_v2', 'stroke_ready', 'stroke_ready_v2',
       'swing_address', 'swing_finish', 'swing_impact', 'swing_top',
     ]);
