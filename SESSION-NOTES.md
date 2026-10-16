@@ -7,6 +7,53 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-10-15 — Travis (agent): volleyball withdrawn from v1, and the API stops offering skills it cannot serve
+
+**What changed.** `volleyball-spike` is out of `main`. It is not deleted: branch
+**`volleyball-spike`** (commit `b5a935f`, pushed) holds the skill file, `pipeline/src/spike.ts`,
+the two committed fixtures, both test files, the `hipCenterHeightImage` measurement and
+ADR 0021. `main` is back to four skills and pipeline is back to its 484-test baseline.
+
+**Why.** It deployed and ran fine on production for four days. Three reasons to hold it back
+from the first release:
+- Two phases against four in every other skill, so the results card has half the content.
+- The band is three clips, below ADR 0011's floor, and the search for more is exhausted.
+- The cue worth coaching - the arm's rotation through the hit, the layback and snap - **is not
+  measurable from body-only pose landmarks.** Rotation about the upper arm's own axis has to be
+  inferred from where the forearm points around that axis, and the forearm lies along that axis
+  when the elbow is near straight. The elbow is 136-175 degrees through a spike, so the
+  measurement degenerates exactly where it matters: adjacent frames came out 260 degrees apart
+  on real data. Hand landmarks or a second camera would be needed. Trunk rotation
+  (`shoulderYawWorld`) IS measurable and is the obvious thing to try instead - the shoulder line
+  is two well-tracked points far apart - but it was not measured before the stop.
+
+**The database still holds volleyball's clips, band and extractions, on purpose.** Re-landing
+the branch and deploying brings the skill back without re-ingesting anything.
+
+**That exposed a real bug, now fixed.** `GET /v1/skills` returned `store.listSkills()`, which
+reads `video_clips` - so a skill whose content file is not in the running build was still
+offered to the app, which would then take a 404 from `/content` mid-flow with no way to recover.
+The route now intersects the database list with `listSkillIds()`. Three new tests in
+`api/test/skills.test.ts`, including the invariant itself: every id the route serves must be
+fetchable from `/content`.
+
+**Verified.** pipeline **484** · api **89** (3 new) · check-state ok.
+
+**What this means for you.**
+- v1 is four skills: basketball free throw, golf iron swing, tennis forehand, tennis one-handed
+  backhand.
+- If you want volleyball back: `git merge volleyball-spike` (or cherry-pick `b5a935f`), deploy,
+  and it reconnects to the data already in Supabase. Read ADR 0021 first - the three-clip
+  reasoning has not changed.
+- Two issues still cannot be filed: `gh issue create` has failed with a GitHub-side GraphQL
+  error every time this session. The texts are in the 2026-10-07 entry (ingest labelling real
+  footage `source='synthetic'`) and here: **`scripts/.cache/landmarks/` can both hide and
+  fabricate reference drift.** Its comment says landmarks never change once written, but the
+  quantization backfill rewrote them in the database. On a machine with an old cache,
+  `verify-reference-phases` hid 16 genuinely drifted rows (all basketball and golf) and invented
+  6 that were not drifting (tennis). Deleting the cache directory fixes it for that machine; the
+  real fix is keying the cache on something that changes when the stored landmarks change.
+
 ## 2026-10-11 — Travis (agent): a system map for engineers new to the repo, and stale architecture docs fixed
 
 **What landed.** A new doc, `docs/SYSTEM-MAP.md`, explains the current system with five Mermaid
@@ -697,47 +744,3 @@ rep**. Metric rows name the side ("Straighter arm") and draw the band with your 
 
 ---
 
-## 2026-09-17 (late) — Travis (agent): "Detect my sport" could only ever ask
-
-**Symptom.** With the picker on "Detect my sport", a real clip never came back as a sport. The
-app always showed "Which one was that? We couldn't tell from the clip." with every skill listed.
-
-**Cause.** Not the model and not the quota fix from earlier today. The request never reached the
-route. `POST /v1/clip-classification` capped each frame at 200,000 base64 characters and lived
-under Fastify's 1 MiB default body, sized on the assumption of ~50 KB frames. The phone sends
-what `PoseExtractor.extractStills` writes: the clip's own 720p frame as JPEG at quality 0.9. I
-encoded real 720p frames with the same encoder iOS uses (ImageIO, via `sips -s formatOptions 90`)
-and got 140-241 KB each, up to 321,234 base64 characters. Four of those against the **deployed**
-route:
-
-```
-classify 413 {"code":"FST_ERR_CTP_BODY_TOO_LARGE","message":"Request body is too large"}
-```
-
-The app treats a 4xx as final, `decideSkill` catches it, and it falls back to asking. So every
-real clip asked. The 60/60 and 33/33 measurements passed because their frames were made by a
-script at a small size. The same four frames at 480px came back `golf-iron-swing`.
-
-**Fix (`api/src/routes/classify.ts`).** The route sets its own `bodyLimit`, the way
-submit-extraction already does. The per-frame cap is now 1,000,000 characters, about 750 KB of
-JPEG and 3x the largest frame I measured. The hosted edge handler already accepts 16 MiB, so
-Fastify was the only gate. Nothing changes on the phone.
-
-**Verified.**
-- `api/test/classify.test.ts`: new "four frames the size a phone really sends" case. It failed on
-  the old limit with `expected 413 to be 200`.
-- Local `api` with iOS-encoded 720p frames: golf → `golf-iron-swing`, free throw →
-  `basketball-free-throw`, tennis → asks forehand/backhand (by design).
-- `api` 72, `pipeline` 459, `app` 224 (after rebasing onto Richard's still-size work).
-
-**What this means for you.**
-- **Deployed** (`e2bbbc2`, `deploy-hosted --apply`, acceptance 17/17). It is server-only, so no
-  EAS build and no JS reload. Against production, the same iOS-encoded frames that got the 413
-  now return golf, free throw, and the tennis family. Not yet tried from a phone.
-- To repeat the check: take four 1280x720 frames from any clip, encode them with
-  `sips -s format jpeg -s formatOptions 90`, and POST them. It returns 200.
-- Possible follow-up: downscale the classification frames on the phone (~512px). That would
-  cut upload and Claude tokens by about 4x. It needs a Swift change and an EAS build, and nothing
-  here depends on it.
-
----

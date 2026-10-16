@@ -84,8 +84,20 @@ export function registerSkillRoutes(app: FastifyInstance, store: SupabaseStore):
   /** Backs the app's skill dropdown - every distinct skill with at least
    * one video_clips row, same source devtools/review's picker already
    * uses (SupabaseStore.listSkills). No hardcoded skill list anywhere. */
+  /**
+   * Skills this deployment can actually serve: the ones with reference data
+   * in the database AND a skill file in this build.
+   *
+   * The database side alone is not enough. `video_clips` rows outlive the
+   * content file - a skill withdrawn from a release (volleyball-spike,
+   * 2026-10-15) leaves its clips, band and extractions in place on purpose,
+   * so the work is there when it comes back. Listing it anyway offered the
+   * app a sport whose `/content` then 404s, which it meets mid-flow with no
+   * way to recover.
+   */
   app.get('/v1/skills', async (_req, reply) => {
-    return reply.send(await store.listSkills());
+    const inThisBuild = new Set(listSkillIds());
+    return reply.send((await store.listSkills()).filter((id) => inThisBuild.has(id)));
   });
 
   /** Instructions + full drill catalog (name/why/how) for one skill -

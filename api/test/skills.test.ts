@@ -115,3 +115,38 @@ describe('GET /v1/skills/:id/content - the on-device analysis definition', () =>
     expect(definition.metrics.map((m: { name: string }) => m.name)).toContain('headSway');
   });
 });
+
+// A skill's reference data outlives its skill file: volleyball-spike was
+// withdrawn from the first release on 2026-10-15 with its clips, band and
+// extractions deliberately left in the database. `store.listSkills()` reads
+// video_clips, so it still returns that id. Offering it to the app means a
+// sport the user can pick and then a 404 from `/content` mid-flow.
+describe('GET /v1/skills - only skills this build can serve', () => {
+  const skillsIn = (ids: string[]) => ({ listSkills: async () => ids } as unknown as SupabaseStore);
+
+  it('drops an id that has rows in the database but no skill file in this build', async () => {
+    const app = buildServer(skillsIn(['basketball-free-throw', 'withdrawn-skill']), queue);
+    const res = await app.inject({ method: 'GET', url: '/v1/skills' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual(['basketball-free-throw']);
+  });
+
+  it('keeps every id that does have a skill file, in the order the store returned', async () => {
+    const ids = ['golf-iron-swing', 'basketball-free-throw'];
+    const app = buildServer(skillsIn(ids), queue);
+    const res = await app.inject({ method: 'GET', url: '/v1/skills' });
+
+    expect(res.json()).toEqual(ids);
+  });
+
+  it('every id it serves can be fetched from /content - the invariant the filter exists for', async () => {
+    const app = buildServer(skillsIn(['basketball-free-throw', 'golf-iron-swing', 'withdrawn-skill']), queue);
+    const listed: string[] = (await app.inject({ method: 'GET', url: '/v1/skills' })).json();
+
+    for (const id of listed) {
+      const res = await app.inject({ method: 'GET', url: `/v1/skills/${id}/content` });
+      expect(res.statusCode, id).toBe(200);
+    }
+  });
+});

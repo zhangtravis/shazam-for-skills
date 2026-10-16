@@ -15,7 +15,6 @@ import type { FrameFeatures } from './types';
 import { detectSwing, type SwingEvents } from './swing';
 import { detectStroke, type StrokeContact, type StrokeDirection, type StrokeEvents } from './stroke';
 import { detectShotLoad, type ShotLoad } from './shot';
-import { detectSpike, type SpikeEvents } from './spike';
 
 /**
  * Width of the moving average applied before any reversal search, in frames
@@ -559,52 +558,7 @@ export const STRATEGIES: Record<string, StrategyFn> = {
    */
   shot_setup: (args) => shotLoadFrame('shot_setup', 'setup', args),
   shot_dip: (args) => shotLoadFrame('shot_dip', 'dip', args),
-
-  /**
-   * The two key events of one volleyball approach jump and hit - see spike.ts,
-   * including why there is no `landing`. Needs two declared frame signals:
-   * `wrist` (hitting-wrist height, up-positive) and `hip` (hip-centre height,
-   * up-positive). Both share one `detectSpike` pass, so they agree by
-   * construction and need no `from`.
-   */
-  spike_plant: (args) => spikeEventFrame('spike_plant', 'plant', args),
-  spike_contact: (args) => spikeEventFrame('spike_contact', 'contact', args),
 };
-
-const spikeCache = new WeakMap<(FrameFeatures | null)[], Map<string, SpikeEvents>>();
-
-function spikeEventFrame(strategy: string, event: keyof SpikeEvents, args: StrategyArgs): number {
-  const { features, idxs, params } = args;
-  const names = ['wrist', 'hip'].map((key) => {
-    const v = params[key];
-    if (typeof v !== 'string') {
-      throw new Error(`phase strategy "${strategy}": "${key}" must name a declared frame signal, got ${JSON.stringify(v)}`);
-    }
-    return v;
-  });
-  const key = names.join('|');
-  let perSeries = spikeCache.get(features);
-  if (!perSeries) {
-    perSeries = new Map();
-    spikeCache.set(features, perSeries);
-  }
-  let events = perSeries.get(key);
-  if (!events) {
-    const read = (name: string) => idxs.map((i) => {
-      const value = features[i]?.values[name];
-      if (value === undefined) {
-        throw new Error(`phase strategy "${strategy}": frame signal "${name}" is not on the feature series - declare it in frameSignals[]`);
-      }
-      return value;
-    });
-    // `frame: idxs` is not passed: detectSpike then returns positions within
-    // the detected-frame series, which `idxs[...]` maps back to clip frames -
-    // the same convention swingEventFrame and strokeEventFrame use.
-    events = detectSpike({ wrist: read(names[0]!), hip: read(names[1]!) });
-    perSeries.set(key, events);
-  }
-  return idxs[events[event]]!;
-}
 
 const swingCache = new WeakMap<(FrameFeatures | null)[], Map<string, SwingEvents>>();
 

@@ -10,7 +10,6 @@ const SKILL_BY_PREFIX: Array<[string, string]> = [
   ['real-clip-golf', 'golf-iron-swing'],
   ['real-clip-tennis-backhand', 'tennis-backhand-one-handed'],
   ['real-clip-tennis-forehand', 'tennis-forehand'],
-  ['real-clip-volleyball-spike', 'volleyball-spike'],
 ];
 
 function loadFrames(file: string): FrameLandmarks[] {

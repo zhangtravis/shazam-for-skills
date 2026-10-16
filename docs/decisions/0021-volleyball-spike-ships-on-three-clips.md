@@ -1,7 +1,12 @@
 # 0021 - The volleyball spike ships on three reference clips, below ADR 0011's floor
 
 **Date:** 2026-10-07
-**Status:** Accepted
+**Status:** Accepted, then WITHDRAWN from the v1 release on 2026-10-15. The
+reasoning below stands and is what to re-read when the movement comes back;
+what changed is the release it ships in, not the analysis. The code lives on
+branch `volleyball-spike` (commit b5a935f), its reference clips, band and
+extractions are still in the database untouched, and `GET /v1/skills` now
+filters to skills the running build has a file for, so nothing offers it.
 **Supersedes nothing. Narrows:** ADR 0011 (five clips minimum for a band)
 
 ## Context

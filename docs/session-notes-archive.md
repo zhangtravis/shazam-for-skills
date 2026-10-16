@@ -5238,3 +5238,48 @@ JPEG stills); phase detection and coaching are JavaScript and arrive on a reload
 today's features has been seen on a device or in a browser.
 
 ---
+
+## 2026-09-17 (late) — Travis (agent): "Detect my sport" could only ever ask
+
+**Symptom.** With the picker on "Detect my sport", a real clip never came back as a sport. The
+app always showed "Which one was that? We couldn't tell from the clip." with every skill listed.
+
+**Cause.** Not the model and not the quota fix from earlier today. The request never reached the
+route. `POST /v1/clip-classification` capped each frame at 200,000 base64 characters and lived
+under Fastify's 1 MiB default body, sized on the assumption of ~50 KB frames. The phone sends
+what `PoseExtractor.extractStills` writes: the clip's own 720p frame as JPEG at quality 0.9. I
+encoded real 720p frames with the same encoder iOS uses (ImageIO, via `sips -s formatOptions 90`)
+and got 140-241 KB each, up to 321,234 base64 characters. Four of those against the **deployed**
+route:
+
+```
+classify 413 {"code":"FST_ERR_CTP_BODY_TOO_LARGE","message":"Request body is too large"}
+```
+
+The app treats a 4xx as final, `decideSkill` catches it, and it falls back to asking. So every
+real clip asked. The 60/60 and 33/33 measurements passed because their frames were made by a
+script at a small size. The same four frames at 480px came back `golf-iron-swing`.
+
+**Fix (`api/src/routes/classify.ts`).** The route sets its own `bodyLimit`, the way
+submit-extraction already does. The per-frame cap is now 1,000,000 characters, about 750 KB of
+JPEG and 3x the largest frame I measured. The hosted edge handler already accepts 16 MiB, so
+Fastify was the only gate. Nothing changes on the phone.
+
+**Verified.**
+- `api/test/classify.test.ts`: new "four frames the size a phone really sends" case. It failed on
+  the old limit with `expected 413 to be 200`.
+- Local `api` with iOS-encoded 720p frames: golf → `golf-iron-swing`, free throw →
+  `basketball-free-throw`, tennis → asks forehand/backhand (by design).
+- `api` 72, `pipeline` 459, `app` 224 (after rebasing onto Richard's still-size work).
+
+**What this means for you.**
+- **Deployed** (`e2bbbc2`, `deploy-hosted --apply`, acceptance 17/17). It is server-only, so no
+  EAS build and no JS reload. Against production, the same iOS-encoded frames that got the 413
+  now return golf, free throw, and the tennis family. Not yet tried from a phone.
+- To repeat the check: take four 1280x720 frames from any clip, encode them with
+  `sips -s format jpeg -s formatOptions 90`, and POST them. It returns 200.
+- Possible follow-up: downscale the classification frames on the phone (~512px). That would
+  cut upload and Claude tokens by about 4x. It needs a Swift change and an EAS build, and nothing
+  here depends on it.
+
+---
