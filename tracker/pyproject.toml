@@ -7,11 +7,22 @@ dependencies = [
   "av",
   "mediapipe",
   "numpy",
+  # The same cv2 distribution mediapipe pulls in; a second one (e.g. -headless) would clash.
+  "opencv-contrib-python",
+  "pillow",
   "pydantic>=2",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest"]
+# Real object-tracker models (tracker.objects). Pinned: a model's output is only as
+# reproducible as the code around it, and Task 5 measures these exact versions.
+gpu = [
+  "torch==2.15.0",
+  "torchvision==0.29.2",    # transformers' OWLv2 and SAM 3 processors are torchvision-backed
+  "transformers==5.22.2",   # OWLv2 and SAM 3 (Sam3VideoModel)
+  "keras==3.15.1",          # TrackNet's .keras checkpoint, run on the torch backend
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -22,4 +33,7 @@ packages = ["src/tracker"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["slow: runs the real MediaPipe model on a real clip (skips when assets are absent)"]
+markers = [
+  "slow: runs the real MediaPipe model on a real clip (skips when assets are absent)",
+  "gpu: runs a real object-tracker model on a real clip (skips without the gpu extra, its weights or the clip)",
+]

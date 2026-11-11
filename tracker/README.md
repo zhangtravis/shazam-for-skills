@@ -2,14 +2,21 @@
 
 Python workspace that will run on the GPU server (ADR `docs/decisions/0022-gpu-server-tracking.md`).
 It decodes a video and emits the `ClipTracks` contract (`pipeline/src/tracks.ts` is the authority).
-Today it does body tracking with MediaPipe Pose; object trackers and the Modal service build on it.
+It does body tracking with MediaPipe Pose and has three candidate object trackers; the Modal service builds on it.
 
 ## Modules
 
 - `contract.py`: pydantic `ClipTracks`, a field-for-field mirror of `pipeline/src/tracks.ts`. Dump with `model_dump_json(by_alias=True)` (camelCase). Round-trips `pipeline/test/fixtures/tracks-contract-v1.json`.
 - `video.py`: `probe()` and `frames()`. Frames are in display orientation (the display matrix is applied, so iPhone portrait clips come back upright and `probe()` reports post-rotation width/height). `timestamp_ms` is each frame's presentation timestamp rebased to 0, never `index / fps`, so variable-frame-rate and slow-motion clips are correct.
 - `body_mediapipe.py`: `track_body(path, model_path)`. Same `PoseLandmarker` options as the deprecated `extractor/` (VIDEO mode, `num_poses=1`); landmarks quantized to 4 decimals; undetected frames carry no `image`/`world` keys.
-- `cli.py`: `uv run python -m tracker.cli track <video> --out tracks.json.gz`. `--object name=prompt` is parsed but object tracking is not implemented yet and exits with an error.
+- `objects/`: object trackers behind one `ObjectTracker` protocol (`base.py`): `track(frames, prompt)` returns exactly one entry per frame, a normalized box wholly inside the image or `None` (not seen, or below the trackers' shared floor `MIN_CONFIDENCE = 0.05`). `get_object_tracker(name)` builds one by registry key without loading weights (they load on first `track()`, once per process); `TRACKER_FOR_KIND` picks one per object kind. Each adapter takes its model as an injected callable, so the CPU tests need no ML libraries.
+  - `owlv2.py`: per-frame open-vocabulary detection, highest-scoring box per frame. Apache 2.0, hence the provisional default.
+  - `sam3.py`: text prompt, segmented and tracked through the clip by SAM 3 (via `transformers`, not Meta's `sam3` package; the module docstring says why). Its weights' "SAM License" is unconfirmed for commercial use, so it is a candidate only.
+  - `tracknet.py`: ball heatmap from three consecutive frames; ignores the prompt. Runs the TrackNetV4 project's TrackNetV2 tennis checkpoint on Keras 3's torch backend (no TensorFlow).
+- `thresholds.py`: `DRAW_CONFIDENCE` per kind, the bar below which an observation is not drawn.
+- `cli.py`: `uv run python -m tracker.cli track <video> --out tracks.json.gz`. `--object name=prompt` is parsed but not yet wired to the object trackers and exits with an error.
+
+`TRACKER_FOR_KIND` and `DRAW_CONFIDENCE` are provisional (OWLv2 everywhere, 0.5 everywhere) until ADR 0023 measures the candidates on the hand-labelled set.
 
 ## Setup
 
@@ -23,6 +30,22 @@ uv run pytest                              # includes the real-clip comparison; 
 ```
 
 Tests that need the model skip with a reason when it is missing.
+
+### Object-tracker models (the `gpu` extra)
+
+`uv pip install -e ".[dev,gpu]"` adds pinned `torch`, `torchvision`, `transformers` and `keras`. Weights are baked into the server image at build time and never downloaded while serving; each adapter reads a local path from an environment variable and fails loudly, naming it, when it is unset or missing:
+
+| Tracker | Variable | Expected weights |
+|---|---|---|
+| `owlv2` | `OWLV2_CHECKPOINT` | directory: snapshot of `google/owlv2-base-patch16-ensemble` at revision `cfd3195ba4ea9592eec887ded089f4c08eff231d` (JSON/TXT files + `model.safetensors`) |
+| `sam3` | `SAM3_CHECKPOINT` | directory: snapshot of the gated `facebook/sam3` (Hugging Face access approval required) at revision `3c879f39826c281e95690f02c7821c4de09afae7` |
+| `tracknet` | `TRACKNET_WEIGHTS` | file: `new_tennis/best_model_base_new_data_e28.keras` from the TrackNetV4 maintainers' Drive folder (link and sha256 in `objects/tracknet.py`) |
+
+```
+TRACKER_REAL_CLIP=/path/to/fh-dimitrov.mp4 OWLV2_CHECKPOINT=... TRACKNET_WEIGHTS=... uv run pytest -s -m gpu
+```
+
+runs each adapter on the first 2 seconds of the clip; each case skips, naming what is missing. They also run (slowly) on a Mac without CUDA. Measured 2026-11-11 on `fh-dimitrov.mp4` on a Mac: OWLv2 ("tennis ball") 60/60 frames above the 0.05 floor, TrackNet 2/60. SAM 3 has not run on real weights yet (gated); its `transformers` call sequence was exercised with random weights.
 
 ## Verified on a real clip
 
