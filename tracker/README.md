@@ -23,3 +23,15 @@ uv run pytest                              # includes the real-clip comparison; 
 ```
 
 Tests that need the model skip with a reason when it is missing.
+
+## Verified on a real clip
+
+The slow test compares `track_body` against an existing extraction of the same clip. Both inputs are gitignored local files, passed by environment variable (no video is committed):
+
+```
+M=/path/to/scripts/output/tennis-e2e/full
+TRACKER_REAL_CLIP=$M/fh-dimitrov.mp4 TRACKER_REAL_CLIP_LANDMARKS=$M/fh-dimitrov.landmarks.json \
+  uv run pytest -s tests/test_body.py -m slow
+```
+
+Measured on `fh-dimitrov.mp4`: 599/599 frames, per-landmark world distance median 0.0038 m, p90 0.0146 m (thresholds: both below 0.03 m). The test skips, naming both variables, when they are unset.

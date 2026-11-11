@@ -1,4 +1,5 @@
 import json
+import os
 import statistics
 from pathlib import Path
 
@@ -9,8 +10,6 @@ from tracker.body_mediapipe import quantize, track_body
 
 from conftest import write_video
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-FIXTURE = REPO_ROOT / "pipeline" / "test" / "fixtures" / "real-clip-tennis-forehand-dimitrov-rep1.json"
 WORLD_MEDIAN_TOLERANCE_M = 0.03
 
 
@@ -37,26 +36,36 @@ def test_quantize_is_idempotent_and_four_decimals():
     assert quantize(once) == once
 
 
-def _find_clip() -> Path | None:
-    inbox = REPO_ROOT / "scripts" / "reference-inbox"
-    for pattern in ("*dimitrov*rep1*", "*dimitrov*"):
-        for hit in inbox.rglob(pattern) if inbox.exists() else []:
-            if hit.suffix.lower() in {".mp4", ".mov"}:
-                return hit
-    return None
+CLIP_ENV = "TRACKER_REAL_CLIP"
+LANDMARKS_ENV = "TRACKER_REAL_CLIP_LANDMARKS"
+P90_TOLERANCE_M = 0.03
+
+
+def _expected_frames(landmarks_path: Path) -> list[dict]:
+    data = json.loads(landmarks_path.read_text())
+    # Old extractor output uses `results`; newer extraction JSON uses `frames`.
+    for key in ("results", "frames"):
+        if key in data:
+            return data[key]
+    raise KeyError(f"{landmarks_path}: neither 'results' nor 'frames' present")
 
 
 @pytest.mark.slow
 def test_body_matches_extractor_on_a_real_clip(model_path):
-    clip = _find_clip()
-    if clip is None or not FIXTURE.exists():
-        pytest.skip("real tennis clip not present locally under scripts/reference-inbox")
-    expected = json.loads(FIXTURE.read_text())["results"]
-    actual = track_body(clip, model_path)
+    clip, landmarks = os.environ.get(CLIP_ENV), os.environ.get(LANDMARKS_ENV)
+    if not clip or not landmarks:
+        pytest.skip(f"set {CLIP_ENV} (video) and {LANDMARKS_ENV} (its existing extraction JSON) to run")
+    expected = _expected_frames(Path(landmarks))
+    actual = track_body(Path(clip), model_path)
+    # Index-wise comparison is only meaningful when the clips line up exactly.
+    assert len(actual) == len(expected)
     distances = []
     for exp, act in zip(expected, actual):
         if exp["detected"] and act["detected"]:
             e, a = np.array(exp["world"]), np.array(act["world"])
             distances.extend(np.linalg.norm(e - a, axis=1))
     assert distances, "no overlapping detected frames to compare"
-    assert statistics.median(distances) < WORLD_MEDIAN_TOLERANCE_M
+    median, p90 = statistics.median(distances), float(np.percentile(distances, 90))
+    print(f"frames={len(actual)} world median={median:.4f} m p90={p90:.4f} m")
+    assert median < WORLD_MEDIAN_TOLERANCE_M
+    assert p90 < P90_TOLERANCE_M
