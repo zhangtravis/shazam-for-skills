@@ -3,6 +3,12 @@
   "name": "Tennis forehand groundstroke",
   "estimator": "body",
   "referenceView": "coronal",
+  "tracking": {
+    "objects": [
+      { "name": "ball", "prompt": "tennis ball" },
+      { "name": "racket", "prompt": "tennis racket" }
+    ]
+  },
   "displayReferenceLabel": "forehand-a8749840ad",
   "laterality": {
     "model": "dominant_limb",

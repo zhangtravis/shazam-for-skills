@@ -136,4 +136,9 @@ export interface SkillDefinition {
   // filmed from behind the player (checkFacingCamera) - tennis, where the
   // racket arm is hidden by the body at contact from that side.
   validity?: { armRaiseSignal?: string; orderedPhases?: string[]; facingCamera?: boolean };
+  /** Objects the GPU tracking server follows alongside the body. `name` is the
+   * key the pipeline reads the object's track by; `prompt` is the plain-text
+   * description the object tracker is given. Server metadata, not part of the
+   * analysis `definition` served to the app. Absent means track none. */
+  tracking?: { objects: Array<{ name: string; prompt: string }> };
 }

@@ -3,6 +3,12 @@
   "name": "Tennis one-handed backhand groundstroke",
   "estimator": "body",
   "referenceView": "coronal",
+  "tracking": {
+    "objects": [
+      { "name": "ball", "prompt": "tennis ball" },
+      { "name": "racket", "prompt": "tennis racket" }
+    ]
+  },
   "displayReferenceLabel": "backhand-one-handed-3fbc633860",
   "laterality": {
     "model": "dominant_limb",

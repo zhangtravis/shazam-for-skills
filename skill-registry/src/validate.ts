@@ -242,5 +242,35 @@ export function validateSkill(skill: SkillDefinition): SkillDefinition {
     throw new Error(`${label}: validity.facingCamera must be a boolean, got ${JSON.stringify(skill.validity.facingCamera)}`);
   }
 
+  validateTracking(skill, label);
+
   return skill;
+}
+
+const TRACKED_OBJECT_NAME = /^[a-z][a-zA-Z0-9]*$/;
+
+// The API copies tracking.objects into the tracker request and the pipeline
+// reads object tracks keyed by name, so a malformed or duplicated entry would
+// otherwise surface as a missing or overwritten track on the GPU server.
+function validateTracking(skill: SkillDefinition, label: string): void {
+  if (skill.tracking === undefined) return;
+  const objects: unknown = (skill.tracking as { objects?: unknown }).objects;
+  if (!Array.isArray(objects)) {
+    throw new Error(`${label}: tracking.objects must be an array, got ${JSON.stringify(objects)}`);
+  }
+  const seen = new Set<string>();
+  objects.forEach((entry: unknown, i) => {
+    const at = `${label}: tracking.objects[${i}]`;
+    const object = (typeof entry === 'object' && entry !== null ? entry : {}) as Record<string, unknown>;
+    if (typeof object.name !== 'string' || !TRACKED_OBJECT_NAME.test(object.name)) {
+      throw new Error(`${at}.name ${JSON.stringify(object.name)} must match ${TRACKED_OBJECT_NAME} (an identifier starting with a lowercase letter)`);
+    }
+    if (typeof object.prompt !== 'string' || object.prompt.trim() === '') {
+      throw new Error(`${at}.prompt must be a non-empty string (the text the object tracker is given), got ${JSON.stringify(object.prompt)}`);
+    }
+    if (seen.has(object.name)) {
+      throw new Error(`${label}: tracking.objects has a duplicate name "${object.name}" - object tracks are keyed by name`);
+    }
+    seen.add(object.name);
+  });
 }

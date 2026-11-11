@@ -300,4 +300,52 @@ describe('skill registry', () => {
     expect(() => validateSkill({ ...s, metrics: [{ ...s.metrics[0]!, whyItMatters: '   ' }] }))
       .toThrow(/does not declare whyItMatters/);
   });
+
+  describe('tracking', () => {
+    const withTracking = (tracking: unknown) => ({ ...loadSkill('basketball-free-throw'), tracking } as any);
+
+    it('accepts a skill with no tracking block', () => {
+      const { tracking: _tracking, ...rest } = loadSkill('basketball-free-throw') as any;
+      expect(() => validateSkill(rest)).not.toThrow();
+    });
+
+    it('accepts a well-formed tracking block', () => {
+      expect(() => validateSkill(withTracking({ objects: [{ name: 'ball', prompt: 'tennis ball' }] }))).not.toThrow();
+    });
+
+    it('rejects duplicate object names', () => {
+      expect(() => validateSkill(withTracking({
+        objects: [{ name: 'ball', prompt: 'tennis ball' }, { name: 'ball', prompt: 'another ball' }],
+      }))).toThrow(/skill "basketball-free-throw".*tracking\.objects.*duplicate name "ball"/);
+    });
+
+    it('rejects an empty prompt', () => {
+      expect(() => validateSkill(withTracking({ objects: [{ name: 'ball', prompt: '  ' }] })))
+        .toThrow(/tracking\.objects\[0\]\.prompt must be a non-empty string/);
+    });
+
+    it('rejects a name that is not an identifier', () => {
+      expect(() => validateSkill(withTracking({ objects: [{ name: 'Tennis Ball', prompt: 'ball' }] })))
+        .toThrow(/tracking\.objects\[0\]\.name "Tennis Ball" must match/);
+    });
+
+    it('rejects a tracking block whose objects is not an array', () => {
+      expect(() => validateSkill(withTracking({ objects: 'ball' }))).toThrow(/tracking\.objects must be an array/);
+    });
+
+    it('both tennis skills track ball and racket', () => {
+      for (const id of ['tennis-forehand', 'tennis-backhand-one-handed']) {
+        expect(loadSkill(id).tracking?.objects, id).toEqual([
+          { name: 'ball', prompt: 'tennis ball' },
+          { name: 'racket', prompt: 'tennis racket' },
+        ]);
+      }
+    });
+
+    it('basketball and golf declare no tracking block yet', () => {
+      for (const id of ['basketball-free-throw', 'golf-iron-swing']) {
+        expect(loadSkill(id).tracking, id).toBeUndefined();
+      }
+    });
+  });
 });
