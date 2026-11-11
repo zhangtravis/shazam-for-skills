@@ -1,0 +1,779 @@
+{
+  "clips": [
+    {
+      "id": "IMG_1015",
+      "path": "test_vids/forehand/IMG_1015.MOV",
+      "frameCount": 171,
+      "frames": [
+        {
+          "frameIdx": 8,
+          "timestampMs": 266.6666666666667
+        },
+        {
+          "frameIdx": 39,
+          "timestampMs": 1300.0
+        },
+        {
+          "frameIdx": 70,
+          "timestampMs": 2333.3333333333335
+        },
+        {
+          "frameIdx": 100,
+          "timestampMs": 3333.3333333333335
+        },
+        {
+          "frameIdx": 131,
+          "timestampMs": 4366.666666666666
+        },
+        {
+          "frameIdx": 162,
+          "timestampMs": 5400.0
+        }
+      ]
+    },
+    {
+      "id": "IMG_1016",
+      "path": "test_vids/forehand/IMG_1016.MOV",
+      "frameCount": 245,
+      "frames": [
+        {
+          "frameIdx": 12,
+          "timestampMs": 400.0
+        },
+        {
+          "frameIdx": 56,
+          "timestampMs": 1866.6666666666667
+        },
+        {
+          "frameIdx": 100,
+          "timestampMs": 3333.3333333333335
+        },
+        {
+          "frameIdx": 144,
+          "timestampMs": 4800.0
+        },
+        {
+          "frameIdx": 188,
+          "timestampMs": 6266.666666666667
+        },
+        {
+          "frameIdx": 232,
+          "timestampMs": 7733.333333333333
+        }
+      ]
+    },
+    {
+      "id": "IMG_1017",
+      "path": "test_vids/forehand/IMG_1017.MOV",
+      "frameCount": 128,
+      "frames": [
+        {
+          "frameIdx": 6,
+          "timestampMs": 200.0
+        },
+        {
+          "frameIdx": 29,
+          "timestampMs": 966.6666666666666
+        },
+        {
+          "frameIdx": 52,
+          "timestampMs": 1733.3333333333335
+        },
+        {
+          "frameIdx": 75,
+          "timestampMs": 2500.0
+        },
+        {
+          "frameIdx": 98,
+          "timestampMs": 3266.6666666666665
+        },
+        {
+          "frameIdx": 121,
+          "timestampMs": 4033.333333333333
+        }
+      ]
+    },
+    {
+      "id": "IMG_1019",
+      "path": "test_vids/forehand/IMG_1019.MOV",
+      "frameCount": 63,
+      "frames": [
+        {
+          "frameIdx": 3,
+          "timestampMs": 100.0
+        },
+        {
+          "frameIdx": 14,
+          "timestampMs": 466.6666666666667
+        },
+        {
+          "frameIdx": 25,
+          "timestampMs": 833.3333333333334
+        },
+        {
+          "frameIdx": 37,
+          "timestampMs": 1233.3333333333335
+        },
+        {
+          "frameIdx": 48,
+          "timestampMs": 1600.0
+        },
+        {
+          "frameIdx": 59,
+          "timestampMs": 1966.6666666666665
+        }
+      ]
+    },
+    {
+      "id": "IMG_1020",
+      "path": "test_vids/forehand/IMG_1020.MOV",
+      "frameCount": 46,
+      "frames": [
+        {
+          "frameIdx": 2,
+          "timestampMs": 66.66666666666667
+        },
+        {
+          "frameIdx": 10,
+          "timestampMs": 333.3333333333333
+        },
+        {
+          "frameIdx": 18,
+          "timestampMs": 600.0
+        },
+        {
+          "frameIdx": 27,
+          "timestampMs": 900.0
+        },
+        {
+          "frameIdx": 35,
+          "timestampMs": 1166.6666666666667
+        },
+        {
+          "frameIdx": 43,
+          "timestampMs": 1433.3333333333333
+        }
+      ]
+    },
+    {
+      "id": "IMG_1021",
+      "path": "test_vids/forehand/IMG_1021.MOV",
+      "frameCount": 76,
+      "frames": [
+        {
+          "frameIdx": 4,
+          "timestampMs": 133.33333333333334
+        },
+        {
+          "frameIdx": 17,
+          "timestampMs": 566.6666666666666
+        },
+        {
+          "frameIdx": 31,
+          "timestampMs": 1033.3333333333335
+        },
+        {
+          "frameIdx": 44,
+          "timestampMs": 1466.6666666666665
+        },
+        {
+          "frameIdx": 58,
+          "timestampMs": 1935.0
+        },
+        {
+          "frameIdx": 71,
+          "timestampMs": 2368.333333333333
+        }
+      ]
+    },
+    {
+      "id": "IMG_1023",
+      "path": "test_vids/forehand/IMG_1023.MOV",
+      "frameCount": 58,
+      "frames": [
+        {
+          "frameIdx": 3,
+          "timestampMs": 100.0
+        },
+        {
+          "frameIdx": 13,
+          "timestampMs": 433.33333333333337
+        },
+        {
+          "frameIdx": 23,
+          "timestampMs": 766.6666666666667
+        },
+        {
+          "frameIdx": 34,
+          "timestampMs": 1133.3333333333333
+        },
+        {
+          "frameIdx": 44,
+          "timestampMs": 1466.6666666666665
+        },
+        {
+          "frameIdx": 54,
+          "timestampMs": 1800.0
+        }
+      ]
+    },
+    {
+      "id": "IMG_1026",
+      "path": "test_vids/forehand/IMG_1026.MOV",
+      "frameCount": 101,
+      "frames": [
+        {
+          "frameIdx": 5,
+          "timestampMs": 166.66666666666666
+        },
+        {
+          "frameIdx": 23,
+          "timestampMs": 766.6666666666667
+        },
+        {
+          "frameIdx": 41,
+          "timestampMs": 1366.6666666666667
+        },
+        {
+          "frameIdx": 59,
+          "timestampMs": 1966.6666666666665
+        },
+        {
+          "frameIdx": 77,
+          "timestampMs": 2566.666666666667
+        },
+        {
+          "frameIdx": 95,
+          "timestampMs": 3166.6666666666665
+        }
+      ]
+    },
+    {
+      "id": "IMG_1027",
+      "path": "test_vids/forehand/IMG_1027.MOV",
+      "frameCount": 28,
+      "frames": [
+        {
+          "frameIdx": 1,
+          "timestampMs": 33.333333333333336
+        },
+        {
+          "frameIdx": 6,
+          "timestampMs": 200.0
+        },
+        {
+          "frameIdx": 11,
+          "timestampMs": 366.66666666666663
+        },
+        {
+          "frameIdx": 16,
+          "timestampMs": 533.3333333333334
+        },
+        {
+          "frameIdx": 21,
+          "timestampMs": 700.0
+        },
+        {
+          "frameIdx": 26,
+          "timestampMs": 866.6666666666667
+        }
+      ]
+    },
+    {
+      "id": "IMG_1028",
+      "path": "test_vids/forehand/IMG_1028.MOV",
+      "frameCount": 68,
+      "frames": [
+        {
+          "frameIdx": 3,
+          "timestampMs": 100.0
+        },
+        {
+          "frameIdx": 15,
+          "timestampMs": 500.0
+        },
+        {
+          "frameIdx": 27,
+          "timestampMs": 900.0
+        },
+        {
+          "frameIdx": 40,
+          "timestampMs": 1333.3333333333333
+        },
+        {
+          "frameIdx": 52,
+          "timestampMs": 1733.3333333333335
+        },
+        {
+          "frameIdx": 64,
+          "timestampMs": 2133.3333333333335
+        }
+      ]
+    },
+    {
+      "id": "IMG_1039",
+      "path": "test_vids/forehand/IMG_1039.MOV",
+      "frameCount": 52,
+      "frames": [
+        {
+          "frameIdx": 3,
+          "timestampMs": 100.0
+        },
+        {
+          "frameIdx": 12,
+          "timestampMs": 400.0
+        },
+        {
+          "frameIdx": 21,
+          "timestampMs": 700.0
+        },
+        {
+          "frameIdx": 30,
+          "timestampMs": 1000.0
+        },
+        {
+          "frameIdx": 39,
+          "timestampMs": 1300.0
+        },
+        {
+          "frameIdx": 48,
+          "timestampMs": 1600.0
+        }
+      ]
+    },
+    {
+      "id": "IMG_1040",
+      "path": "test_vids/forehand/IMG_1040.MOV",
+      "frameCount": 52,
+      "frames": [
+        {
+          "frameIdx": 3,
+          "timestampMs": 100.0
+        },
+        {
+          "frameIdx": 12,
+          "timestampMs": 400.0
+        },
+        {
+          "frameIdx": 21,
+          "timestampMs": 700.0
+        },
+        {
+          "frameIdx": 30,
+          "timestampMs": 1000.0
+        },
+        {
+          "frameIdx": 39,
+          "timestampMs": 1300.0
+        },
+        {
+          "frameIdx": 48,
+          "timestampMs": 1601.6666666666665
+        }
+      ]
+    },
+    {
+      "id": "IMG_1042",
+      "path": "test_vids/forehand/IMG_1042.MOV",
+      "frameCount": 34,
+      "frames": [
+        {
+          "frameIdx": 2,
+          "timestampMs": 66.66666666666667
+        },
+        {
+          "frameIdx": 8,
+          "timestampMs": 266.6666666666667
+        },
+        {
+          "frameIdx": 14,
+          "timestampMs": 466.6666666666667
+        },
+        {
+          "frameIdx": 19,
+          "timestampMs": 633.3333333333333
+        },
+        {
+          "frameIdx": 25,
+          "timestampMs": 833.3333333333334
+        },
+        {
+          "frameIdx": 31,
+          "timestampMs": 1033.3333333333335
+        }
+      ]
+    },
+    {
+      "id": "IMG_1044",
+      "path": "test_vids/forehand/IMG_1044.MOV",
+      "frameCount": 39,
+      "frames": [
+        {
+          "frameIdx": 2,
+          "timestampMs": 66.66666666666667
+        },
+        {
+          "frameIdx": 9,
+          "timestampMs": 300.0
+        },
+        {
+          "frameIdx": 16,
+          "timestampMs": 533.3333333333334
+        },
+        {
+          "frameIdx": 22,
+          "timestampMs": 733.3333333333333
+        },
+        {
+          "frameIdx": 29,
+          "timestampMs": 966.6666666666666
+        },
+        {
+          "frameIdx": 36,
+          "timestampMs": 1200.0
+        }
+      ]
+    },
+    {
+      "id": "IMG_1045",
+      "path": "test_vids/forehand/IMG_1045.MOV",
+      "frameCount": 34,
+      "frames": [
+        {
+          "frameIdx": 2,
+          "timestampMs": 66.66666666666667
+        },
+        {
+          "frameIdx": 8,
+          "timestampMs": 266.6666666666667
+        },
+        {
+          "frameIdx": 14,
+          "timestampMs": 466.6666666666667
+        },
+        {
+          "frameIdx": 19,
+          "timestampMs": 633.3333333333333
+        },
+        {
+          "frameIdx": 25,
+          "timestampMs": 833.3333333333334
+        },
+        {
+          "frameIdx": 31,
+          "timestampMs": 1033.3333333333335
+        }
+      ]
+    },
+    {
+      "id": "forehand-0a52c4f9e0",
+      "path": "scripts/downloads/forehand-0a52c4f9e0.mp4",
+      "frameCount": 252,
+      "frames": [
+        {
+          "frameIdx": 13,
+          "timestampMs": 433.33333333333337
+        },
+        {
+          "frameIdx": 58,
+          "timestampMs": 1933.3333333333333
+        },
+        {
+          "frameIdx": 103,
+          "timestampMs": 3433.333333333333
+        },
+        {
+          "frameIdx": 148,
+          "timestampMs": 4933.333333333334
+        },
+        {
+          "frameIdx": 193,
+          "timestampMs": 6433.333333333334
+        },
+        {
+          "frameIdx": 238,
+          "timestampMs": 7933.333333333334
+        }
+      ]
+    },
+    {
+      "id": "forehand-37b5da304a",
+      "path": "scripts/downloads/forehand-37b5da304a.mp4",
+      "frameCount": 240,
+      "frames": [
+        {
+          "frameIdx": 12,
+          "timestampMs": 400.4
+        },
+        {
+          "frameIdx": 55,
+          "timestampMs": 1835.1666666666665
+        },
+        {
+          "frameIdx": 98,
+          "timestampMs": 3269.9333333333334
+        },
+        {
+          "frameIdx": 141,
+          "timestampMs": 4704.7
+        },
+        {
+          "frameIdx": 184,
+          "timestampMs": 6139.466666666666
+        },
+        {
+          "frameIdx": 227,
+          "timestampMs": 7574.233333333333
+        }
+      ]
+    },
+    {
+      "id": "forehand-40b8531a4f",
+      "path": "scripts/downloads/forehand-40b8531a4f.mp4",
+      "frameCount": 264,
+      "frames": [
+        {
+          "frameIdx": 13,
+          "timestampMs": 542.2083333333333
+        },
+        {
+          "frameIdx": 60,
+          "timestampMs": 2502.5
+        },
+        {
+          "frameIdx": 108,
+          "timestampMs": 4504.5
+        },
+        {
+          "frameIdx": 155,
+          "timestampMs": 6464.791666666667
+        },
+        {
+          "frameIdx": 203,
+          "timestampMs": 8466.791666666668
+        },
+        {
+          "frameIdx": 250,
+          "timestampMs": 10427.083333333334
+        }
+      ]
+    },
+    {
+      "id": "forehand-49f8db055e",
+      "path": "scripts/downloads/forehand-49f8db055e.mp4",
+      "frameCount": 180,
+      "frames": [
+        {
+          "frameIdx": 9,
+          "timestampMs": 300.0
+        },
+        {
+          "frameIdx": 41,
+          "timestampMs": 1366.6666666666667
+        },
+        {
+          "frameIdx": 73,
+          "timestampMs": 2433.333333333333
+        },
+        {
+          "frameIdx": 106,
+          "timestampMs": 3533.333333333333
+        },
+        {
+          "frameIdx": 138,
+          "timestampMs": 4600.0
+        },
+        {
+          "frameIdx": 170,
+          "timestampMs": 5666.666666666667
+        }
+      ]
+    },
+    {
+      "id": "forehand-7894e06f13",
+      "path": "scripts/downloads/forehand-7894e06f13.mp4",
+      "frameCount": 57,
+      "frames": [
+        {
+          "frameIdx": 3,
+          "timestampMs": 100.0
+        },
+        {
+          "frameIdx": 13,
+          "timestampMs": 433.33333333333337
+        },
+        {
+          "frameIdx": 23,
+          "timestampMs": 766.6666666666667
+        },
+        {
+          "frameIdx": 33,
+          "timestampMs": 1100.0
+        },
+        {
+          "frameIdx": 43,
+          "timestampMs": 1433.3333333333333
+        },
+        {
+          "frameIdx": 53,
+          "timestampMs": 1766.6666666666665
+        }
+      ]
+    },
+    {
+      "id": "forehand-90f633f4a3",
+      "path": "scripts/downloads/forehand-90f633f4a3.mp4",
+      "frameCount": 206,
+      "frames": [
+        {
+          "frameIdx": 10,
+          "timestampMs": 333.3333333333333
+        },
+        {
+          "frameIdx": 47,
+          "timestampMs": 1566.6666666666665
+        },
+        {
+          "frameIdx": 84,
+          "timestampMs": 2800.0
+        },
+        {
+          "frameIdx": 121,
+          "timestampMs": 4033.3333333333335
+        },
+        {
+          "frameIdx": 158,
+          "timestampMs": 5266.666666666667
+        },
+        {
+          "frameIdx": 195,
+          "timestampMs": 6500.0
+        }
+      ]
+    },
+    {
+      "id": "forehand-930a917375",
+      "path": "scripts/downloads/forehand-930a917375.mp4",
+      "frameCount": 275,
+      "frames": [
+        {
+          "frameIdx": 14,
+          "timestampMs": 466.6666666666667
+        },
+        {
+          "frameIdx": 63,
+          "timestampMs": 2100.0
+        },
+        {
+          "frameIdx": 112,
+          "timestampMs": 3733.333333333333
+        },
+        {
+          "frameIdx": 162,
+          "timestampMs": 5400.0
+        },
+        {
+          "frameIdx": 211,
+          "timestampMs": 7033.333333333333
+        },
+        {
+          "frameIdx": 260,
+          "timestampMs": 8666.666666666668
+        }
+      ]
+    },
+    {
+      "id": "forehand-98d3c6af8b",
+      "path": "scripts/downloads/forehand-98d3c6af8b.mp4",
+      "frameCount": 255,
+      "frames": [
+        {
+          "frameIdx": 13,
+          "timestampMs": 433.33333333333337
+        },
+        {
+          "frameIdx": 58,
+          "timestampMs": 1933.3333333333333
+        },
+        {
+          "frameIdx": 104,
+          "timestampMs": 3466.666666666667
+        },
+        {
+          "frameIdx": 150,
+          "timestampMs": 5000.0
+        },
+        {
+          "frameIdx": 196,
+          "timestampMs": 6533.333333333333
+        },
+        {
+          "frameIdx": 241,
+          "timestampMs": 8033.333333333333
+        }
+      ]
+    },
+    {
+      "id": "forehand-a8749840ad",
+      "path": "scripts/downloads/forehand-a8749840ad.mp4",
+      "frameCount": 78,
+      "frames": [
+        {
+          "frameIdx": 4,
+          "timestampMs": 133.33333333333334
+        },
+        {
+          "frameIdx": 18,
+          "timestampMs": 600.0
+        },
+        {
+          "frameIdx": 32,
+          "timestampMs": 1066.6666666666667
+        },
+        {
+          "frameIdx": 45,
+          "timestampMs": 1500.0
+        },
+        {
+          "frameIdx": 59,
+          "timestampMs": 1966.6666666666665
+        },
+        {
+          "frameIdx": 73,
+          "timestampMs": 2433.333333333333
+        }
+      ]
+    },
+    {
+      "id": "forehand-d0fb7d37e6",
+      "path": "scripts/downloads/forehand-d0fb7d37e6.mp4",
+      "frameCount": 238,
+      "frames": [
+        {
+          "frameIdx": 12,
+          "timestampMs": 400.0
+        },
+        {
+          "frameIdx": 55,
+          "timestampMs": 1833.3333333333333
+        },
+        {
+          "frameIdx": 97,
+          "timestampMs": 3233.3333333333335
+        },
+        {
+          "frameIdx": 140,
+          "timestampMs": 4666.666666666667
+        },
+        {
+          "frameIdx": 182,
+          "timestampMs": 6066.666666666666
+        },
+        {
+          "frameIdx": 225,
+          "timestampMs": 7500.0
+        }
+      ]
+    }
+  ]
+}

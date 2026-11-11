@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Label frames</title>
+<style>
+  :root { color-scheme: light dark; --accent: #0a7d4f; --warn: #b3261e; --line: #8884; }
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 0; padding: 16px; max-width: 1100px; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 12px; }
+  button, input[type=file] { font: inherit; }
+  button { padding: 4px 10px; cursor: pointer; }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+  .warn { color: var(--warn); font-weight: 600; }
+  #stage { position: relative; display: inline-block; line-height: 0; background: #000; max-width: 100%; }
+  #video { display: block; max-width: 100%; max-height: 70vh; }
+  #overlay { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+  #status { min-height: 1.4em; }
+  table { border-collapse: collapse; }
+  td, th { padding: 2px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+  kbd { border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+</style>
+</head>
+<body>
+<h1>Label frames (developer tool, not shipped)</h1>
+<p>
+  Click the racket-holding hand's wrist and elbow, the ball and the racket head on each frame, or press
+  <b>Not visible</b>. Once per clip, do the calibration clicks. Save downloads one JSON file per clip into
+  <code>tracker/eval/labels/</code>.
+</p>
+
+<fieldset>
+  <legend>1. Load</legend>
+  <div class="row">
+    <label>Frame list <input type="file" id="frameListFile" accept=".json"></label>
+    <label>Video <input type="file" id="videoFile" accept="video/*,.mov,.mp4"></label>
+  </div>
+  <div id="loadMsg" class="warn"></div>
+</fieldset>
+
+<fieldset id="work" hidden>
+  <legend>2. Label</legend>
+  <div id="vfrWarn" class="warn" hidden>
+    This frame list has no timestamps. Frames are sought at frameIdx / 30 s, which is WRONG on
+    variable-frame-rate or slow-motion clips. Regenerate with <code>python -m tracker.eval frame-list</code>.
+  </div>
+  <div class="row">
+    <b id="clipName"></b>
+    <span id="frameInfo"></span>
+    <button id="prev">&larr; Prev</button>
+    <button id="next">Next &rarr;</button>
+  </div>
+  <div class="row" id="tools"></div>
+  <div class="row">
+    <button id="notVisible">Not visible (<kbd>N</kbd>)</button>
+    <button id="clearPoint">Clear this point (<kbd>C</kbd>)</button>
+    <span>Calibration (once per clip):</span>
+    <button data-cal="ballCentre">Ball centre</button>
+    <button data-cal="ballEdge">Ball edge</button>
+    <button data-cal="racketButt">Racket butt</button>
+    <button data-cal="racketTip">Racket tip</button>
+  </div>
+  <div id="stage">
+    <video id="video" muted playsinline preload="auto"></video>
+    <canvas id="overlay"></canvas>
+  </div>
+  <div id="status"></div>
+  <table id="summary"></table>
+  <div class="row">
+    <button id="save">Save labels JSON</button>
+    <span>Keys: <kbd>1</kbd> ball <kbd>2</kbd> racket head <kbd>3</kbd> wrist <kbd>4</kbd> elbow
+      <kbd>N</kbd> not visible <kbd>&larr;</kbd> <kbd>&rarr;</kbd> frames</span>
+  </div>
+</fieldset>
+
+<script>
+"use strict";
+// Point kinds match tracker.eval.POINT_KINDS.
+const KINDS = [
+  { key: "ball", label: "Ball", colour: "#ffd400", hotkey: "1" },
+  { key: "racketHead", label: "Racket head", colour: "#ff3b30", hotkey: "2" },
+  { key: "wrist", label: "Hitting wrist", colour: "#34c759", hotkey: "3" },
+  { key: "elbow", label: "Hitting elbow", colour: "#00bfff", hotkey: "4" },
+];
+const FALLBACK_FPS = 30; // only used when the frame list carries no timestamps
+
+const $ = (id) => document.getElementById(id);
+const video = $("video"), overlay = $("overlay"), ctx = overlay.getContext("2d");
+
+let frameList = null;     // parsed frame-list.json
+let clip = null;          // the frame-list entry for the loaded video
+let position = 0;         // index into clip.frames
+let activeKind = "ball";
+let calMode = null;       // which calibration click is pending, or null
+// labels[frameIdx] = { kind: [x, y] | null }; absent kind = not labelled yet
+let labels = {};
+let cal = {};             // ballCentre, ballEdge, racketButt, racketTip: [x, y]
+let hasTimestamps = true;
+
+function stemOf(name) { return name.replace(/\.[^.]+$/, ""); }
+
+function buildTools() {
+  const box = $("tools");
+  box.innerHTML = "";
+  for (const k of KINDS) {
+    const b = document.createElement("button");
+    b.textContent = `${k.label} (${k.hotkey})`;
+    b.dataset.kind = k.key;
+    b.style.borderLeft = `6px solid ${k.colour}`;
+    b.onclick = () => { activeKind = k.key; calMode = null; refresh(); };
+    box.appendChild(b);
+  }
+}
+
+$("frameListFile").onchange = async (e) => {
+  try {
+    frameList = JSON.parse(await e.target.files[0].text());
+    if (!Array.isArray(frameList.clips)) throw new Error("no 'clips' array");
+    $("loadMsg").textContent = "";
+  } catch (err) {
+    frameList = null;
+    $("loadMsg").textContent = "Bad frame list: " + err.message;
+  }
+  tryStart();
+};
+
+$("videoFile").onchange = (e) => {
+  const file = e.target.files[0];
+  video.src = URL.createObjectURL(file);
+  video.dataset.stem = stemOf(file.name);
+  video.onloadedmetadata = () => tryStart();
+  video.onerror = () => { $("loadMsg").textContent = "The browser cannot play this video."; };
+};
+
+function tryStart() {
+  if (!frameList || !video.dataset.stem || !video.videoWidth) return;
+  clip = frameList.clips.find((c) => c.id === video.dataset.stem);
+  if (!clip) {
+    $("loadMsg").textContent = `No clip with id "${video.dataset.stem}" in the frame list.`;
+    return;
+  }
+  $("loadMsg").textContent = "";
+  hasTimestamps = clip.frames.every((f) => typeof f.timestampMs === "number");
+  $("vfrWarn").hidden = hasTimestamps;
+  $("work").hidden = false;
+  $("clipName").textContent = clip.id;
+  labels = {}; cal = {}; position = 0; calMode = null;
+  buildTools();
+  seek();
+}
+
+function seekSeconds(f) {
+  return hasTimestamps ? f.timestampMs / 1000 : f.frameIdx / FALLBACK_FPS;
+}
+
+// Wait for 'seeked' so the clicks always land on the frame being shown.
+function seek() {
+  const f = clip.frames[position];
+  video.onseeked = () => { sizeOverlay(); refresh(); };
+  video.currentTime = seekSeconds(f);
+}
+
+function sizeOverlay() {
+  overlay.width = video.clientWidth;
+  overlay.height = video.clientHeight;
+}
+window.onresize = () => { sizeOverlay(); refresh(); };
+
+function currentLabels() {
+  const idx = clip.frames[position].frameIdx;
+  return (labels[idx] = labels[idx] || {});
+}
+
+overlay.onclick = (e) => {
+  const r = overlay.getBoundingClientRect();
+  const p = [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+  if (calMode) {
+    cal[calMode] = p;
+    calMode = null;
+  } else {
+    currentLabels()[activeKind] = p;
+  }
+  refresh();
+};
+
+$("notVisible").onclick = () => { currentLabels()[activeKind] = null; refresh(); };
+$("clearPoint").onclick = () => { delete currentLabels()[activeKind]; refresh(); };
+document.querySelectorAll("[data-cal]").forEach((b) => {
+  b.onclick = () => { calMode = b.dataset.cal; refresh(); };
+});
+$("prev").onclick = () => go(-1);
+$("next").onclick = () => go(1);
+
+function go(step) {
+  const n = position + step;
+  if (!clip || n < 0 || n >= clip.frames.length) return;
+  position = n; calMode = null; seek();
+}
+
+document.addEventListener("keydown", (e) => {
+  if (!clip || e.target.tagName === "INPUT") return;
+  const kind = KINDS.find((k) => k.hotkey === e.key);
+  if (kind) { activeKind = kind.key; calMode = null; refresh(); }
+  else if (e.key === "n" || e.key === "N") $("notVisible").click();
+  else if (e.key === "c" || e.key === "C") $("clearPoint").click();
+  else if (e.key === "ArrowRight") go(1);
+  else if (e.key === "ArrowLeft") go(-1);
+});
+
+function dot(p, colour, text) {
+  const x = p[0] * overlay.width, y = p[1] * overlay.height;
+  ctx.strokeStyle = colour; ctx.fillStyle = colour; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(x, y, 6, 0, 2 * Math.PI); ctx.stroke();
+  ctx.font = "12px system-ui"; ctx.fillText(text, x + 9, y - 6);
+}
+
+function refresh() {
+  ctx.clearRect(0, 0, overlay.width, overlay.height);
+  const f = clip.frames[position];
+  const here = labels[f.frameIdx] || {};
+  for (const k of KINDS) if (here[k.key]) dot(here[k.key], k.colour, k.label);
+  for (const [name, p] of Object.entries(cal)) dot(p, "#ffffff", name);
+  $("frameInfo").textContent = `frame ${position + 1} of ${clip.frames.length} (index ${f.frameIdx})`;
+  document.querySelectorAll("#tools button").forEach((b) => {
+    b.classList.toggle("active", !calMode && b.dataset.kind === activeKind);
+  });
+  document.querySelectorAll("[data-cal]").forEach((b) => b.classList.toggle("active", b.dataset.cal === calMode));
+  $("status").textContent = calMode
+    ? `Calibration: click ${calMode}.`
+    : `Click: ${KINDS.find((k) => k.key === activeKind).label}.`;
+  renderSummary();
+}
+
+function stateOf(frame, kind) {
+  const v = (labels[frame.frameIdx] || {})[kind];
+  return v === undefined ? "-" : v === null ? "not visible" : "set";
+}
+
+function renderSummary() {
+  const rows = clip.frames.map((f, i) =>
+    `<tr${i === position ? ' style="font-weight:600"' : ""}><td>#${f.frameIdx}</td>` +
+    KINDS.map((k) => `<td>${stateOf(f, k.key)}</td>`).join("") + "</tr>");
+  $("summary").innerHTML =
+    "<tr><th>frame</th>" + KINDS.map((k) => `<th>${k.label}</th>`).join("") + "</tr>" + rows.join("");
+}
+
+// Distances are stored as a fraction of the clip's LONG EDGE (tracker.eval
+// converts back with one multiply). Measured in pixels so the aspect ratio
+// does not skew a radius.
+function lengthFraction(a, b) {
+  const w = video.videoWidth, h = video.videoHeight;
+  return Math.hypot((a[0] - b[0]) * w, (a[1] - b[1]) * h) / Math.max(w, h);
+}
+
+$("save").onclick = () => {
+  const calibration = {
+    clip: clip.id,
+    ballRadius: cal.ballCentre && cal.ballEdge ? lengthFraction(cal.ballCentre, cal.ballEdge) : null,
+    racketLength: cal.racketButt && cal.racketTip ? lengthFraction(cal.racketButt, cal.racketTip) : null,
+  };
+  const missing = [];
+  const out = clip.frames.map((f) => {
+    const points = {};
+    for (const k of KINDS) {
+      const v = (labels[f.frameIdx] || {})[k.key];
+      if (v === undefined) missing.push(`#${f.frameIdx} ${k.label}`);
+      else points[k.key] = v;
+    }
+    return { clip: clip.id, frameIdx: f.frameIdx, points };
+  });
+  let note = "";
+  if (missing.length) note += `${missing.length} points are unlabelled and will be skipped.\n`;
+  if (calibration.ballRadius === null) note += "No ball calibration: the 6 px floor is used.\n";
+  if (calibration.racketLength === null) note += "No racket calibration: racket-head labels cannot be scored.\n";
+  if (note && !confirm(note + "\nSave anyway?")) return;
+  const blob = new Blob([JSON.stringify({ calibration, labels: out }, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${clip.id}.json`;
+  a.click();
+};
+</script>
+</body>
+</html>
