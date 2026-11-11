@@ -87,3 +87,6 @@ dist/
 
 # Gradle caches from Android builds of the native modules
 .gradle/
+
+# Superpowers scratch (subagent-driven-development ledgers, brainstorm mockups)
+.superpowers/
