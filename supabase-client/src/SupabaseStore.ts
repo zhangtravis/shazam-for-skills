@@ -2,7 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { quantizeLandmarks, type FrameLandmarks, type Landmark, type Phase, type Phases, type Side, type ToleranceProfile, type ContractMetrics, type DiffResult } from 'pipeline';
 import type { CoachOutput } from 'coach';
 import type { AttemptEvaluationRow, ClipRole, ClipSource, DtwConfidence, ExtractionSource, GenerationMetadata, PoseExtractionRow, ProcessingStatus, ReferenceBandRow, SkillId, VideoClipRow } from './types';
-import { RENDERED_FRAMES_BUCKET, renderedFramePath, cleanFramePath } from './paths';
+import { RENDERED_FRAMES_BUCKET, TRACKS_BUCKET, renderedFramePath, cleanFramePath } from './paths';
 
 export type SupabaseRole = 'anon' | 'service';
 
@@ -46,7 +46,7 @@ const PUBLISHABLE_ENV_VARS = ['SUPABASE_PUBLISHABLE_KEY', 'SUPABASE_ANON_KEY'] a
  * projection does.
  */
 export const POSE_EXTRACTION_SUMMARY_COLUMNS =
-  'id, clip_id, fps, canonical_yaw_degrees, shooting_side, side_corrected, key_frames, features, dtw_confidence, extraction_source, created_at';
+  'id, clip_id, fps, canonical_yaw_degrees, shooting_side, side_corrected, key_frames, features, dtw_confidence, extraction_source, tracks_path, phase_seek_ms, tracker_version, gpu_seconds, created_at';
 
 /** How many landmark rows one query may ask for. Three keeps the response
  * near 3 MB even for long clips, which is comfortably inside the statement
@@ -254,6 +254,16 @@ export class SupabaseStore {
     if (dbError) throw new Error(`updateProcessingStatus(${clipId}, ${status}): ${dbError.message}`);
   }
 
+  /** Marks the clip as being tracked on the GPU server. The caller (api/)
+   * has already checked ownership, so this is an unscoped write by id. */
+  async startTracking(clipId: string): Promise<void> {
+    const { error } = await this.client
+      .from('video_clips')
+      .update({ processing_status: 'tracking', tracking_started_at: new Date().toISOString() })
+      .eq('id', clipId);
+    if (error) throw new Error(`startTracking(${clipId}): ${error.message}`);
+  }
+
   /**
    * The single reference clip api/ renders as "the" reference side of every
    * attempt comparison, oldest first. A skill's reference_bands row pools
@@ -317,6 +327,11 @@ export class SupabaseStore {
      * migrated yet) - omit for the deprecated Python paths rather than
      * guessing; null there is honest, not a bug. */
     extractionSource?: ExtractionSource;
+    /** Server-tracked rows only (migration 20261112120000); null otherwise. */
+    tracksPath?: string;
+    phaseSeekMs?: Record<string, number>;
+    trackerVersion?: string;
+    gpuSeconds?: number;
   }): Promise<PoseExtractionSummary> {
     if (this.userId) {
       const clip = await this.getVideoClipById(input.clipId);
@@ -340,6 +355,10 @@ export class SupabaseStore {
         landmarks,
         dtw_confidence: input.dtwConfidence ?? null,
         extraction_source: input.extractionSource ?? null,
+        tracks_path: input.tracksPath ?? null,
+        phase_seek_ms: input.phaseSeekMs ?? null,
+        tracker_version: input.trackerVersion ?? null,
+        gpu_seconds: input.gpuSeconds ?? null,
       })
       .select(POSE_EXTRACTION_SUMMARY_COLUMNS)
       .single();
@@ -764,6 +783,29 @@ export class SupabaseStore {
     const { data, error } = await this.client.storage.from(bucket).download(path);
     if (error) throw new Error(`downloadObject(${bucket}/${path}): ${error.message}`);
     return data.arrayBuffer();
+  }
+
+  /** Reads a ClipTracks object the GPU tracker wrote. It uploads gzip with
+   * Content-Type application/gzip and no Content-Encoding, so the bytes come
+   * back compressed; sniff the magic bytes rather than trust the name. Uses
+   * the Web DecompressionStream, never node:zlib, because this package is
+   * also bundled into the Deno Edge Function. Returns unknown: the caller
+   * validates it against the ClipTracks contract in pipeline/src/tracks.ts. */
+  async downloadTracks(path: string): Promise<unknown> {
+    const bytes = new Uint8Array(await this.downloadObject(TRACKS_BUCKET, path));
+    const isGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+    try {
+      let text: string;
+      if (isGzip && typeof DecompressionStream !== 'undefined') {
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+        text = await new Response(stream).text();
+      } else {
+        text = new TextDecoder().decode(bytes);
+      }
+      return JSON.parse(text);
+    } catch (error) {
+      throw new Error(`downloadTracks(${TRACKS_BUCKET}/${path}): ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   /** Used by coachWorker.ts to drop an attempt's uploaded video once

@@ -45,9 +45,17 @@ import type { ClipRole, SkillId } from './types';
 
 export const VIDEO_CLIPS_BUCKET = 'video-clips';
 export const RENDERED_FRAMES_BUCKET = 'rendered-frames';
+/** Private, service role only: the GPU tracker's gzipped ClipTracks output. */
+export const TRACKS_BUCKET = 'tracks';
 
 export function videoClipPath(skill: SkillId, role: ClipRole, filename: string): string {
   return `${skill}/${role}/${filename}`;
+}
+
+/** `tracks/<skill>/<clipId>.tracks.json.gz` - one object per attempt clip,
+ * written by the tracker through a signed upload URL. */
+export function tracksPath(skill: SkillId, clipId: string): string {
+  return `${skill}/${clipId}.tracks.json.gz`;
 }
 
 export function renderedFramePath(skill: SkillId, poseExtractionId: string, phase: Phase): string {

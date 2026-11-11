@@ -13,7 +13,7 @@ export type ClipRole = 'reference' | 'attempt';
  * docs/decisions/0010-api-workers-interim-scope.md). Always null for
  * role='reference' rows.
  */
-export type ProcessingStatus = 'pending' | 'processing' | 'analyzing' | 'complete' | 'invalid' | 'error';
+export type ProcessingStatus = 'pending' | 'processing' | 'tracking' | 'analyzing' | 'complete' | 'invalid' | 'error';
 
 export interface VideoClipRow {
   id: string;
@@ -30,6 +30,8 @@ export interface VideoClipRow {
    * ValidityResult) or 'error' (a caught exception's message) - null
    * otherwise, including for reference clips. */
   processing_error: unknown | null;
+  /** When the GPU tracker was started on this clip (migration 20261112120000). */
+  tracking_started_at: string | null;
   /** Where a reference clip came from (migration 0007). Null means
    * unclassified - notably the 8 clips seeded from scripts/downloads/, which
    * ADR 0011 says cannot define correct form. The band rebuild filters on
@@ -85,10 +87,16 @@ export interface PoseExtractionRow {
    * docs/decisions/0015-on-device-ios-extraction.md. Null on every row
    * written before that migration (all Python, not backfilled). */
   extraction_source: ExtractionSource | null;
+  /** Object path in the private `tracks` bucket; null for on-device rows. */
+  tracks_path: string | null;
+  /** Phase name -> video time in ms, for seeking the stored video. */
+  phase_seek_ms: Record<string, number> | null;
+  tracker_version: string | null;
+  gpu_seconds: number | null;
   created_at: string;
 }
 
-export type ExtractionSource = 'python' | 'ios_ondevice';
+export type ExtractionSource = 'python' | 'ios_ondevice' | 'gpu_server';
 
 /** One row per skill (not per camera angle) - the aggregate of every
  * reference clip's `features` for that skill. */

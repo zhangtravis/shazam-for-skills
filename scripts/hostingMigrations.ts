@@ -19,6 +19,7 @@ export const HOSTING_MIGRATIONS = [
   '20260915120000_purge_cron_run_details.sql',
   '20260916120000_classify_quota.sql',
   '20260917120000_classify_quota_action_check.sql',
+  '20261112120000_server_tracking.sql',
 ] as const;
 
 export function migrationTransaction(filename: string, sql: string): string {

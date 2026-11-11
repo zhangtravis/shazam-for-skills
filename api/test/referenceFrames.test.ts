@@ -15,6 +15,7 @@ function makeReferenceClip(skill: string): VideoClipRow {
     session_id: null,
     processing_status: 'complete',
     processing_error: null,
+    tracking_started_at: null,
     source: 'real',
     generation: null,
     created_at: '2026-08-02T00:00:00Z',
@@ -47,6 +48,10 @@ function makeExtraction(): PoseExtractionRow {
     ],
     dtw_confidence: null,
     extraction_source: 'ios_ondevice',
+    tracks_path: null,
+    phase_seek_ms: null,
+    tracker_version: null,
+    gpu_seconds: null,
     created_at: '2026-08-02T00:00:00Z',
   };
 }

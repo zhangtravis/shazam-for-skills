@@ -22,8 +22,10 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   RENDERED_FRAMES_BUCKET,
   SupabaseStore,
+  TRACKS_BUCKET,
   VIDEO_CLIPS_BUCKET,
   renderedFramePath,
+  tracksPath,
   videoClipPath,
 } from 'supabase-client';
 import type {
@@ -127,6 +129,7 @@ let referenceClipId: string;
 let referenceBandId: string;
 let referenceObjectPath: string;
 let frameObjectPath: string;
+let tracksObjectPath: string;
 let a: Seeded;
 let b: Seeded;
 
@@ -233,6 +236,7 @@ beforeAll(async () => {
   // fresh project would otherwise fail with "Bucket not found".
   await store.ensureBucket(VIDEO_CLIPS_BUCKET);
   await store.ensureBucket(RENDERED_FRAMES_BUCKET);
+  await store.ensureBucket(TRACKS_BUCKET);
 
   // Shared reference data must exist before any evaluation:
   // attempt_evaluations.reference_band_id is `not null references
@@ -261,6 +265,9 @@ beforeAll(async () => {
   // test 10 meaningful: B must not be able to reach it.
   frameObjectPath = renderedFramePath(SKILL, a.extractionId, 'release');
   await uploadFixture(RENDERED_FRAMES_BUCKET, frameObjectPath, 'frame-a', 'image/png');
+  // Tracks are keyed by skill and clip id; A's attempt clip is what B must not reach.
+  tracksObjectPath = tracksPath(SKILL, a.clipId);
+  await uploadFixture(TRACKS_BUCKET, tracksObjectPath, 'tracks-a', 'application/gzip');
 }, 60_000);
 
 // Idempotent cleanup pass promised by the design spec ("Mitigated by a
@@ -311,7 +318,7 @@ async function listObjectsUnder(bucket: string, prefix: string): Promise<string[
 // skill at the top level, so a `rls-test-` folder prefix is the same safety
 // anchor the `like('skill', 'rls-test-%')` filters use. Do not broaden it.
 async function sweepStaleStorage(): Promise<void> {
-  for (const bucket of [VIDEO_CLIPS_BUCKET, RENDERED_FRAMES_BUCKET]) {
+  for (const bucket of [VIDEO_CLIPS_BUCKET, RENDERED_FRAMES_BUCKET, TRACKS_BUCKET]) {
     try {
       const { data: folders, error } = await admin.storage.from(bucket).list('', { limit: 1000 });
       if (error) {
@@ -394,7 +401,7 @@ afterAll(async () => {
   // Objects first: removing the video_clips rows below does not touch
   // storage, and a deleted row makes the object unreachable by path lookup
   // for anything but the service key.
-  for (const bucket of [VIDEO_CLIPS_BUCKET, RENDERED_FRAMES_BUCKET]) {
+  for (const bucket of [VIDEO_CLIPS_BUCKET, RENDERED_FRAMES_BUCKET, TRACKS_BUCKET]) {
     const paths = createdObjects.filter((o) => o.bucket === bucket).map((o) => o.path);
     if (paths.length === 0) continue;
     try {
@@ -629,5 +636,19 @@ describe('storage object isolation', () => {
       .download(b.attemptPath);
     expect(error).toBeNull();
     expect(await data!.text()).toBe('attempt-b');
+  });
+});
+
+describe('tracks bucket isolation', () => {
+  it('13: a user cannot read another user\'s tracks object, or their own (service role only)', async () => {
+    for (const user of [a, b]) {
+      const { error: signError } = await user.client.storage.from(TRACKS_BUCKET).createSignedUrl(tracksObjectPath, 60);
+      expect(signError, 'the tracks bucket has no client policies').not.toBeNull();
+      const { error: downloadError } = await user.client.storage.from(TRACKS_BUCKET).download(tracksObjectPath);
+      expect(downloadError).not.toBeNull();
+    }
+    const { data, error } = await admin.storage.from(TRACKS_BUCKET).download(tracksObjectPath);
+    expect(error).toBeNull();
+    expect(await data!.text()).toBe('tracks-a');
   });
 });

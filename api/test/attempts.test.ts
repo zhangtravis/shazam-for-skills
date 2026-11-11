@@ -22,6 +22,7 @@ function makeClip(overrides: Partial<VideoClipRow> = {}): VideoClipRow {
     session_id: null,
     processing_status: 'pending',
     processing_error: null,
+    tracking_started_at: null,
     created_at: '2026-08-02T00:00:00Z',
     ...overrides,
   };
