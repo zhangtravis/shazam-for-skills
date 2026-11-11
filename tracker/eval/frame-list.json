@@ -4,6 +4,7 @@
       "id": "IMG_1015",
       "path": "test_vids/forehand/IMG_1015.MOV",
       "frameCount": 171,
+      "halfFrameMs": 16.666666666666657,
       "frames": [
         {
           "frameIdx": 8,
@@ -35,6 +36,7 @@
       "id": "IMG_1016",
       "path": "test_vids/forehand/IMG_1016.MOV",
       "frameCount": 245,
+      "halfFrameMs": 16.66666666666663,
       "frames": [
         {
           "frameIdx": 12,
@@ -66,6 +68,7 @@
       "id": "IMG_1017",
       "path": "test_vids/forehand/IMG_1017.MOV",
       "frameCount": 128,
+      "halfFrameMs": 16.666666666666668,
       "frames": [
         {
           "frameIdx": 6,
@@ -97,6 +100,7 @@
       "id": "IMG_1019",
       "path": "test_vids/forehand/IMG_1019.MOV",
       "frameCount": 63,
+      "halfFrameMs": 16.666666666666664,
       "frames": [
         {
           "frameIdx": 3,
@@ -128,6 +132,7 @@
       "id": "IMG_1020",
       "path": "test_vids/forehand/IMG_1020.MOV",
       "frameCount": 46,
+      "halfFrameMs": 16.666666666666668,
       "frames": [
         {
           "frameIdx": 2,
@@ -159,6 +164,7 @@
       "id": "IMG_1021",
       "path": "test_vids/forehand/IMG_1021.MOV",
       "frameCount": 76,
+      "halfFrameMs": 16.666666666666668,
       "frames": [
         {
           "frameIdx": 4,
@@ -190,6 +196,7 @@
       "id": "IMG_1023",
       "path": "test_vids/forehand/IMG_1023.MOV",
       "frameCount": 58,
+      "halfFrameMs": 16.666666666666664,
       "frames": [
         {
           "frameIdx": 3,
@@ -221,6 +228,7 @@
       "id": "IMG_1026",
       "path": "test_vids/forehand/IMG_1026.MOV",
       "frameCount": 101,
+      "halfFrameMs": 16.666666666666668,
       "frames": [
         {
           "frameIdx": 5,
@@ -252,6 +260,7 @@
       "id": "IMG_1027",
       "path": "test_vids/forehand/IMG_1027.MOV",
       "frameCount": 28,
+      "halfFrameMs": 16.666666666666668,
       "frames": [
         {
           "frameIdx": 1,
@@ -283,6 +292,7 @@
       "id": "IMG_1028",
       "path": "test_vids/forehand/IMG_1028.MOV",
       "frameCount": 68,
+      "halfFrameMs": 16.666666666666664,
       "frames": [
         {
           "frameIdx": 3,
@@ -314,6 +324,7 @@
       "id": "IMG_1039",
       "path": "test_vids/forehand/IMG_1039.MOV",
       "frameCount": 52,
+      "halfFrameMs": 16.666666666666664,
       "frames": [
         {
           "frameIdx": 3,
@@ -345,6 +356,7 @@
       "id": "IMG_1040",
       "path": "test_vids/forehand/IMG_1040.MOV",
       "frameCount": 52,
+      "halfFrameMs": 16.666666666666668,
       "frames": [
         {
           "frameIdx": 3,
@@ -376,6 +388,7 @@
       "id": "IMG_1042",
       "path": "test_vids/forehand/IMG_1042.MOV",
       "frameCount": 34,
+      "halfFrameMs": 16.666666666666668,
       "frames": [
         {
           "frameIdx": 2,
@@ -407,6 +420,7 @@
       "id": "IMG_1044",
       "path": "test_vids/forehand/IMG_1044.MOV",
       "frameCount": 39,
+      "halfFrameMs": 16.666666666666668,
       "frames": [
         {
           "frameIdx": 2,
@@ -438,6 +452,7 @@
       "id": "IMG_1045",
       "path": "test_vids/forehand/IMG_1045.MOV",
       "frameCount": 34,
+      "halfFrameMs": 16.666666666666668,
       "frames": [
         {
           "frameIdx": 2,
@@ -469,6 +484,7 @@
       "id": "forehand-0a52c4f9e0",
       "path": "scripts/downloads/forehand-0a52c4f9e0.mp4",
       "frameCount": 252,
+      "halfFrameMs": 16.66666666666663,
       "frames": [
         {
           "frameIdx": 13,
@@ -500,6 +516,7 @@
       "id": "forehand-37b5da304a",
       "path": "scripts/downloads/forehand-37b5da304a.mp4",
       "frameCount": 240,
+      "halfFrameMs": 16.683333333333394,
       "frames": [
         {
           "frameIdx": 12,
@@ -531,6 +548,7 @@
       "id": "forehand-40b8531a4f",
       "path": "scripts/downloads/forehand-40b8531a4f.mp4",
       "frameCount": 264,
+      "halfFrameMs": 20.854166666666657,
       "frames": [
         {
           "frameIdx": 13,
@@ -562,6 +580,7 @@
       "id": "forehand-49f8db055e",
       "path": "scripts/downloads/forehand-49f8db055e.mp4",
       "frameCount": 180,
+      "halfFrameMs": 16.66666666666663,
       "frames": [
         {
           "frameIdx": 9,
@@ -593,6 +612,7 @@
       "id": "forehand-7894e06f13",
       "path": "scripts/downloads/forehand-7894e06f13.mp4",
       "frameCount": 57,
+      "halfFrameMs": 16.666666666666668,
       "frames": [
         {
           "frameIdx": 3,
@@ -624,6 +644,7 @@
       "id": "forehand-90f633f4a3",
       "path": "scripts/downloads/forehand-90f633f4a3.mp4",
       "frameCount": 206,
+      "halfFrameMs": 16.66666666666663,
       "frames": [
         {
           "frameIdx": 10,
@@ -655,6 +676,7 @@
       "id": "forehand-930a917375",
       "path": "scripts/downloads/forehand-930a917375.mp4",
       "frameCount": 275,
+      "halfFrameMs": 16.66666666666663,
       "frames": [
         {
           "frameIdx": 14,
@@ -686,6 +708,7 @@
       "id": "forehand-98d3c6af8b",
       "path": "scripts/downloads/forehand-98d3c6af8b.mp4",
       "frameCount": 255,
+      "halfFrameMs": 16.66666666666663,
       "frames": [
         {
           "frameIdx": 13,
@@ -717,6 +740,7 @@
       "id": "forehand-a8749840ad",
       "path": "scripts/downloads/forehand-a8749840ad.mp4",
       "frameCount": 78,
+      "halfFrameMs": 16.666666666666664,
       "frames": [
         {
           "frameIdx": 4,
@@ -748,6 +772,7 @@
       "id": "forehand-d0fb7d37e6",
       "path": "scripts/downloads/forehand-d0fb7d37e6.mp4",
       "frameCount": 238,
+      "halfFrameMs": 16.66666666666663,
       "frames": [
         {
           "frameIdx": 12,

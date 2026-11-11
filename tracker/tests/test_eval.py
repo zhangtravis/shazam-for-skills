@@ -18,8 +18,8 @@ LEFT_WRIST, RIGHT_WRIST, LEFT_HIP, RIGHT_HIP = 15, 16, 23, 24
 TORSO_PX = 200.0
 WRIST_TOLERANCE_PX = 0.04 * TORSO_PX
 # Ball radius 0.01 of the 1000 px long edge = 10 px, so tolerance 15 px
-# (the 6 px floor scaled to this clip is only 3.1 px). Racket 0.2 -> 200 px.
-CALIBRATION = Calibration(clip="c", ball_radius=0.01, racket_length=0.2)
+# (the 6 px floor scaled to this clip is only 3.1 px).
+CALIBRATION = Calibration(clip="c", ball_radius=0.01)
 
 
 def _pose(wrist: tuple[float, float], visibility: float = 0.9) -> list[list[float]]:
@@ -80,11 +80,18 @@ def test_a_perfect_track_scores_one():
     racket = [_box_at(0.6, 0.3, half=0.02)] * FRAMES
     tracks = _tracks(ball=ball, racket=racket)
     labels = [
-        _label(i, ball=[0.3, 0.4], racketHead=[0.6, 0.3], wrist=[0.7, 0.5], elbow=[0.6, 0.5])
+        _label(
+            i,
+            ball=[0.3, 0.4],
+            racketButt=[0.5, 0.3],
+            racketTip=[0.7, 0.3],
+            wrist=[0.7, 0.5],
+            elbow=[0.6, 0.5],
+        )
         for i in range(FRAMES)
     ]
     report = score({"c": tracks}, labels, {"c": CALIBRATION})
-    for kind in ("ball", "racketHead", "wrist", "elbow"):
+    for kind in ("ball", "racket", "wrist", "elbow"):
         result = report.kinds[kind]
         assert result.within_tolerance_rate == 1.0, kind
         assert result.coverage == 1.0, kind
@@ -118,12 +125,23 @@ def test_wrist_is_matched_to_the_nearer_tracked_side():
 
 
 def test_ball_floor_scales_to_the_clips_long_edge():
-    # No calibration: tolerance is the floor, 6 px * 1000/1920 = 3.125 px.
+    # A tiny radius makes 1.5 x radius smaller than the floor: 6 px * 1000/1920 = 3.125 px wins.
+    tiny = {"c": Calibration(clip="c", ball_radius=0.0001)}
     labels = [_label(0, ball=[0.3, 0.4])]
     near = _tracks(ball=[_box_at(0.3 + 3.0 / WIDTH, 0.4)] * FRAMES)
     far = _tracks(ball=[_box_at(0.3 + 3.3 / WIDTH, 0.4)] * FRAMES)
-    assert score({"c": near}, labels, {}).kinds["ball"].within_tolerance_rate == 1.0
-    assert score({"c": far}, labels, {}).kinds["ball"].within_tolerance_rate == 0.0
+    assert score({"c": near}, labels, tiny).kinds["ball"].within_tolerance_rate == 1.0
+    assert score({"c": far}, labels, tiny).kinds["ball"].within_tolerance_rate == 0.0
+
+
+def test_visible_ball_without_calibration_is_skipped_with_a_warning(caplog):
+    tracks = _tracks(ball=[_box_at(0.3, 0.4)] * FRAMES)
+    labels = [_label(0, ball=[0.3, 0.4]), _label(1, ball=[0.3, 0.4]), _label(2, ball=None)]
+    with caplog.at_level("WARNING"):
+        result = score({"c": tracks}, labels, {}).kinds["ball"]  # must not raise
+    assert result.unscorable == 2
+    assert result.visible == 0 and result.not_visible == 1
+    assert sum("no ballRadius" in r.message for r in caplog.records) == 1  # once per clip
 
 
 def test_not_visible_labels_count_against_a_confident_detection():
@@ -147,7 +165,7 @@ def test_a_missing_detection_where_not_visible_is_correct():
 def test_missed_visible_ball_lowers_coverage_not_precision():
     tracks = _tracks(ball=[_box_at(0.3, 0.4), None, None, None])
     labels = [_label(0, ball=[0.3, 0.4]), _label(1, ball=[0.3, 0.4])]
-    result = score({"c": tracks}, labels, {}).kinds["ball"]
+    result = score({"c": tracks}, labels, {"c": CALIBRATION}).kinds["ball"]
     assert result.coverage == 0.5
     assert result.within_tolerance_rate == 0.5
     assert result.curve[0].precision == 1.0
@@ -160,7 +178,7 @@ def test_precision_curve_is_monotone_in_threshold():
     # Confident detections are right, weak ones are wrong, so precision rises with the bar.
     ball = [obs(0.3, 0.95), obs(0.3, 0.8), obs(0.9, 0.3), obs(0.9, 0.1)]
     labels = [_label(i, ball=[0.3, 0.4]) for i in range(FRAMES)]
-    curve = score({"c": _tracks(ball=ball)}, labels, {}).kinds["ball"].curve
+    curve = score({"c": _tracks(ball=ball)}, labels, {"c": CALIBRATION}).kinds["ball"].curve
     thresholds = [p.threshold for p in curve]
     assert thresholds == sorted(thresholds)
     detections = [p.detections for p in curve]
@@ -177,10 +195,42 @@ def test_wrist_curve_uses_landmark_visibility_as_confidence():
     assert by_threshold[0.4] == 1 and by_threshold[0.5] == 0
 
 
-def test_racket_label_without_calibration_fails_loudly():
+def test_a_click_on_the_handle_of_a_long_racket_box_misses():
+    # The box is long and its centre sits near the handle end; the person clicked
+    # butt and tip 200 px apart (tolerance 30 px) and their midpoint is 100 px
+    # away from the box centre. Containment would have called this a hit.
+    long_box = {"box": [0.1, 0.4, 0.4, 0.05], "center": [0.15, 0.425], "confidence": 0.9}
+    tracks = _tracks(racket=[long_box] * FRAMES)
+    labels = [_label(0, racketButt=[0.1, 0.425], racketTip=[0.3, 0.425])]
+    result = score({"c": tracks}, labels, {}).kinds["racket"]
+    assert result.within_tolerance_rate == 0.0
+    assert result.coverage == 1.0
+    assert result.curve[0].precision == 0.0
+
+
+def test_racket_tolerance_is_fifteen_percent_of_the_labelled_length():
+    # Butt/tip 200 px apart horizontally (0.2 of the 1000 px width): tolerance 30 px.
+    labels = [_label(0, racketButt=[0.5, 0.3], racketTip=[0.7, 0.3])]
+    midpoint_x = 0.6
+
+    def racket_at_offset(px: float) -> ClipTracks:
+        # Vertical offset exercises the separate width/height conversion: 1 y unit = 500 px.
+        return _tracks(racket=[_box_at(midpoint_x, 0.3 + px / HEIGHT)] * FRAMES)
+
+    assert score({"c": racket_at_offset(29)}, labels, {}).kinds["racket"].within_tolerance_rate == 1.0
+    assert score({"c": racket_at_offset(31)}, labels, {}).kinds["racket"].within_tolerance_rate == 0.0
+
+
+def test_racket_frame_missing_a_click_is_unscorable():
     tracks = _tracks(racket=[_box_at(0.6, 0.3)] * FRAMES)
-    with pytest.raises(ValueError, match="racketLength"):
-        score({"c": tracks}, [_label(0, racketHead=[0.6, 0.3])], {})
+    labels = [
+        _label(0, racketButt=[0.5, 0.3], racketTip=None),  # tip not visible
+        _label(1, racketButt=[0.5, 0.3]),  # tip never clicked
+        _label(2, racketButt=[0.5, 0.3], racketTip=[0.7, 0.3]),
+    ]
+    result = score({"c": tracks}, labels, {}).kinds["racket"]
+    assert result.unscorable == 2
+    assert result.visible == 1 and result.within_tolerance_rate == 1.0
 
 
 def test_label_for_a_clip_without_tracks_fails_loudly():
@@ -208,6 +258,7 @@ def test_frame_list_command_writes_ids_relative_paths_and_timestamps(tmp_path):
     idx = [f["frameIdx"] for f in entry["frames"]]
     assert idx == sorted(idx) and idx[0] >= 1 and idx[-1] <= 28
     assert entry["frames"][0]["timestampMs"] == pytest.approx(idx[0] * 40)
+    assert entry["halfFrameMs"] == pytest.approx(20)  # half the 40 ms frame gap
 
 
 def test_frame_list_rejects_a_clip_outside_the_root(tmp_path):
@@ -226,7 +277,7 @@ def test_report_command_reads_tracks_and_label_dirs(tmp_path, capsys):
     (labels_dir / "c.json").write_text(
         json.dumps(
             {
-                "calibration": {"clip": "c", "ballRadius": 0.01, "racketLength": None},
+                "calibration": {"clip": "c", "ballRadius": 0.01},
                 "labels": [{"clip": "c", "frameIdx": 0, "points": {"ball": [0.3, 0.4]}}],
             }
         )

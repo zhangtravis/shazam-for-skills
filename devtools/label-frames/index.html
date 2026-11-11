@@ -26,8 +26,9 @@
 <body>
 <h1>Label frames (developer tool, not shipped)</h1>
 <p>
-  Click the racket-holding hand's wrist and elbow, the ball and the racket head on each frame, or press
-  <b>Not visible</b>. Once per clip, do the calibration clicks. Save downloads one JSON file per clip into
+  Click the racket-holding hand's wrist and elbow, the ball, and both the racket butt (end of the handle) and tip
+  (far end of the head) on each frame, or press <b>Not visible</b>. A racket frame needs both clicks to be scored.
+  Once per clip, click the ball centre and a point on its edge (any frame where the ball is visible). Save downloads one JSON file per clip into
   <code>tracker/eval/labels/</code>.
 </p>
 
@@ -51,7 +52,9 @@
     <span id="frameInfo"></span>
     <button id="prev">&larr; Prev</button>
     <button id="next">Next &rarr;</button>
+    <button id="discard">Discard saved labels for this clip</button>
   </div>
+  <div id="storageMsg" class="warn"></div>
   <div class="row" id="tools"></div>
   <div class="row">
     <button id="notVisible">Not visible (<kbd>N</kbd>)</button>
@@ -59,8 +62,6 @@
     <span>Calibration (once per clip):</span>
     <button data-cal="ballCentre">Ball centre</button>
     <button data-cal="ballEdge">Ball edge</button>
-    <button data-cal="racketButt">Racket butt</button>
-    <button data-cal="racketTip">Racket tip</button>
   </div>
   <div id="stage">
     <video id="video" muted playsinline preload="auto"></video>
@@ -70,7 +71,7 @@
   <table id="summary"></table>
   <div class="row">
     <button id="save">Save labels JSON</button>
-    <span>Keys: <kbd>1</kbd> ball <kbd>2</kbd> racket head <kbd>3</kbd> wrist <kbd>4</kbd> elbow
+    <span>Keys: <kbd>1</kbd> ball <kbd>2</kbd> racket butt <kbd>3</kbd> racket tip <kbd>4</kbd> wrist <kbd>5</kbd> elbow
       <kbd>N</kbd> not visible <kbd>&larr;</kbd> <kbd>&rarr;</kbd> frames</span>
   </div>
 </fieldset>
@@ -80,9 +81,10 @@
 // Point kinds match tracker.eval.POINT_KINDS.
 const KINDS = [
   { key: "ball", label: "Ball", colour: "#ffd400", hotkey: "1" },
-  { key: "racketHead", label: "Racket head", colour: "#ff3b30", hotkey: "2" },
-  { key: "wrist", label: "Hitting wrist", colour: "#34c759", hotkey: "3" },
-  { key: "elbow", label: "Hitting elbow", colour: "#00bfff", hotkey: "4" },
+  { key: "racketButt", label: "Racket butt", colour: "#ff3b30", hotkey: "2" },
+  { key: "racketTip", label: "Racket tip", colour: "#ff9500", hotkey: "3" },
+  { key: "wrist", label: "Hitting wrist", colour: "#34c759", hotkey: "4" },
+  { key: "elbow", label: "Hitting elbow", colour: "#00bfff", hotkey: "5" },
 ];
 const FALLBACK_FPS = 30; // only used when the frame list carries no timestamps
 
@@ -96,7 +98,8 @@ let activeKind = "ball";
 let calMode = null;       // which calibration click is pending, or null
 // labels[frameIdx] = { kind: [x, y] | null }; absent kind = not labelled yet
 let labels = {};
-let cal = {};             // ballCentre, ballEdge, racketButt, racketTip: [x, y]
+let cal = {};             // ballCentre, ballEdge: [x, y]
+let storageOk = true;     // false once an autosave to localStorage has failed
 let hasTimestamps = true;
 
 function stemOf(name) { return name.replace(/\.[^.]+$/, ""); }
@@ -146,20 +149,87 @@ function tryStart() {
   $("vfrWarn").hidden = hasTimestamps;
   $("work").hidden = false;
   $("clipName").textContent = clip.id;
-  labels = {}; cal = {}; position = 0; calMode = null;
+  if (loadedClipId !== clip.id) {
+    if (loadedClipId && !storageOk && hasAnyLabels() &&
+        !confirm("Autosave is failing and the labels for " + loadedClipId + " are not saved. Discard them?")) {
+      return;
+    }
+    labels = {}; cal = {}; position = 0; calMode = null;
+    restore();
+    loadedClipId = clip.id;
+  }
   buildTools();
   seek();
 }
 
-function seekSeconds(f) {
-  return hasTimestamps ? f.timestampMs / 1000 : f.frameIdx / FALLBACK_FPS;
+let loadedClipId = null;
+
+function storageKey() { return "label-frames:v1:" + clip.id; }
+
+function hasAnyLabels() { return Object.keys(labels).length > 0 || Object.keys(cal).length > 0; }
+
+// Roughly 150 frames get clicked by hand, so every change is autosaved. A failure
+// (private window, quota) is shown loudly rather than swallowed.
+function persist() {
+  try {
+    localStorage.setItem(storageKey(), JSON.stringify({ labels, cal, position }));
+    storageOk = true;
+    $("storageMsg").textContent = "";
+  } catch (err) {
+    storageOk = false;
+    $("storageMsg").textContent =
+      "AUTOSAVE FAILED (" + err.message + "). Use Save labels JSON often; reloading will lose your clicks.";
+  }
 }
 
-// Wait for 'seeked' so the clicks always land on the frame being shown.
+function restore() {
+  let raw = null;
+  try { raw = localStorage.getItem(storageKey()); }
+  catch (err) {
+    storageOk = false;
+    $("storageMsg").textContent = "Cannot read saved labels (" + err.message + ").";
+    return;
+  }
+  if (!raw) return;
+  try {
+    const saved = JSON.parse(raw);
+    labels = saved.labels || {}; cal = saved.cal || {};
+    position = Math.min(saved.position || 0, clip.frames.length - 1);
+    $("storageMsg").textContent = "";
+    $("status").textContent = "Restored autosaved labels for " + clip.id + ".";
+  } catch (err) {
+    storageOk = false;
+    $("storageMsg").textContent = "Saved labels for this clip are corrupt (" + err.message + "); starting empty.";
+  }
+}
+
+$("discard").onclick = () => {
+  if (!clip || !confirm("Delete all labels and calibration for " + clip.id + "?")) return;
+  labels = {}; cal = {}; position = 0;
+  try { localStorage.removeItem(storageKey()); }
+  catch (err) { $("storageMsg").textContent = "Could not clear saved labels: " + err.message; }
+  seek();
+};
+
+// A frame's exact presentation time can show the PREVIOUS frame, so seek half a
+// frame period later (same rule as pipeline/src/renderable.ts stillSeekMs).
+function seekSeconds(f) {
+  if (!hasTimestamps) return f.frameIdx / FALLBACK_FPS;
+  return (f.timestampMs + (clip.halfFrameMs || 0)) / 1000;
+}
+
+// Wait for 'seeked' so the clicks always land on the frame being shown. When the
+// video is already at that time no 'seeked' fires, so refresh directly.
 function seek() {
   const f = clip.frames[position];
-  video.onseeked = () => { sizeOverlay(); refresh(); };
-  video.currentTime = seekSeconds(f);
+  const target = seekSeconds(f);
+  const shown = () => { sizeOverlay(); refresh(); };
+  if (Math.abs(video.currentTime - target) < 1e-4 && video.readyState >= 2) {
+    shown();
+    return;
+  }
+  video.onseeked = shown;
+  video.currentTime = target;
 }
 
 function sizeOverlay() {
@@ -182,11 +252,12 @@ overlay.onclick = (e) => {
   } else {
     currentLabels()[activeKind] = p;
   }
+  persist();
   refresh();
 };
 
-$("notVisible").onclick = () => { currentLabels()[activeKind] = null; refresh(); };
-$("clearPoint").onclick = () => { delete currentLabels()[activeKind]; refresh(); };
+$("notVisible").onclick = () => { currentLabels()[activeKind] = null; persist(); refresh(); };
+$("clearPoint").onclick = () => { delete currentLabels()[activeKind]; persist(); refresh(); };
 document.querySelectorAll("[data-cal]").forEach((b) => {
   b.onclick = () => { calMode = b.dataset.cal; refresh(); };
 });
@@ -196,7 +267,7 @@ $("next").onclick = () => go(1);
 function go(step) {
   const n = position + step;
   if (!clip || n < 0 || n >= clip.frames.length) return;
-  position = n; calMode = null; seek();
+  position = n; calMode = null; persist(); seek();
 }
 
 document.addEventListener("keydown", (e) => {
@@ -258,8 +329,16 @@ $("save").onclick = () => {
   const calibration = {
     clip: clip.id,
     ballRadius: cal.ballCentre && cal.ballEdge ? lengthFraction(cal.ballCentre, cal.ballEdge) : null,
-    racketLength: cal.racketButt && cal.racketTip ? lengthFraction(cal.racketButt, cal.racketTip) : null,
   };
+  const hasVisibleBall = clip.frames.some((f) => {
+    const v = (labels[f.frameIdx] || {}).ball;
+    return v !== undefined && v !== null;
+  });
+  if (hasVisibleBall && calibration.ballRadius === null) {
+    alert("This clip has a visible ball label but no ball calibration. Click 'Ball centre' then 'Ball edge' on a " +
+      "frame where the ball is visible, then save again.");
+    return;
+  }
   const missing = [];
   const out = clip.frames.map((f) => {
     const points = {};
@@ -272,8 +351,7 @@ $("save").onclick = () => {
   });
   let note = "";
   if (missing.length) note += `${missing.length} points are unlabelled and will be skipped.\n`;
-  if (calibration.ballRadius === null) note += "No ball calibration: the 6 px floor is used.\n";
-  if (calibration.racketLength === null) note += "No racket calibration: racket-head labels cannot be scored.\n";
+  if (calibration.ballRadius === null) note += "No ball calibration (no visible ball labels, so none needed).\n";
   if (note && !confirm(note + "\nSave anyway?")) return;
   const blob = new Blob([JSON.stringify({ calibration, labels: out }, null, 2)], { type: "application/json" });
   const a = document.createElement("a");

@@ -6,18 +6,20 @@ Two commands:
     python -m tracker.eval <tracks-dir> <labels-dir>
 
 Labels live in normalized display coordinates (the same frame as the tracks).
-Each labelled clip also has one calibration record, clicked once in the tool,
-because the tolerances need real lengths the tracks cannot supply:
-
-* `ballRadius` and `racketLength` are fractions of the clip's LONG EDGE
-  (so they convert to pixels with one multiply, whatever the aspect ratio).
-* Torso length comes from the tracked body at the labelled frame instead.
+Each labelled clip also has one calibration record, clicked once in the tool:
+`ballRadius`, a fraction of the clip's LONG EDGE (so it converts to pixels with
+one multiply, whatever the aspect ratio). Torso length comes from the tracked
+body at the labelled frame instead.
 
 Tolerances (pixels):
 
-* ball: max(1.5 x radius, 6 px on a 1920 px long edge scaled to this clip)
-* racket head: 15% of racket length. The tracker emits a racket BOX, not a
-  head point, so the distance is label-to-box (0 when the click is inside it).
+* ball: max(1.5 x radius, 6 px on a 1920 px long edge scaled to this clip).
+  A visible ball label with no `ballRadius` is skipped ("unscorable"), with a warning.
+* racket (ruling R10): labelled per frame with two clicks, `racketButt` and
+  `racketTip`. Scored by the distance from the tracker's box CENTRE to the
+  midpoint of butt and tip, within 15% of that frame's butt-to-tip length
+  (pixels, width and height converted separately). A frame missing either click
+  (or marking it "not visible") is "unscorable" for the racket.
 * wrist / elbow: 4% of torso length (shoulder midpoint to hip midpoint)
 
 The labelled wrist/elbow is the racket-holding hand's. Handedness is unreliable
@@ -34,6 +36,7 @@ picks each DRAW_CONFIDENCE as the lowest `threshold` whose `precision` >= 0.95
 import argparse
 import gzip
 import json
+import logging
 import math
 import sys
 from dataclasses import dataclass, field
@@ -45,9 +48,8 @@ from pydantic.alias_generators import to_camel
 from tracker.contract import ClipTracks
 from tracker.video import frames as decode_frames
 
-POINT_KINDS = ("ball", "racketHead", "wrist", "elbow")
-# Which ClipTracks object track each labelled kind is scored against.
-OBJECT_TRACK_FOR_KIND = {"ball": "ball", "racketHead": "racket"}
+LABEL_KINDS = ("ball", "racketButt", "racketTip", "wrist", "elbow")
+REPORT_KINDS = ("ball", "racket", "wrist", "elbow")
 # MediaPipe 33-point order.
 LEFT_SHOULDER, RIGHT_SHOULDER = 11, 12
 LEFT_HIP, RIGHT_HIP = 23, 24
@@ -57,13 +59,15 @@ VISIBILITY_INDEX = 3
 BALL_RADIUS_TOLERANCE_FACTOR = 1.5
 BALL_FLOOR_PX = 6.0
 BALL_FLOOR_REFERENCE_LONG_EDGE_PX = 1920.0
-RACKET_TOLERANCE_FRACTION = 0.15
+RACKET_TOLERANCE_FRACTION = 0.15  # of the labelled butt-to-tip length
 BODY_TOLERANCE_FRACTION_OF_TORSO = 0.04
 
 CURVE_STEP = 0.05
 CURVE_POINTS = 20  # thresholds 0.00 .. 0.95
 FRAMES_PER_CLIP = 6
 CLIP_MARGIN_FRACTION = 0.05  # frames are spread across the middle 90%
+
+logger = logging.getLogger(__name__)
 
 Point = tuple[float, float]
 
@@ -81,7 +85,7 @@ class Label(_Camel):
     @field_validator("points")
     @classmethod
     def _known_kinds(cls, points: dict) -> dict:
-        unknown = set(points) - set(POINT_KINDS)
+        unknown = set(points) - set(LABEL_KINDS)
         if unknown:
             raise ValueError(f"unknown point kinds: {sorted(unknown)}")
         return points
@@ -90,7 +94,6 @@ class Label(_Camel):
 class Calibration(_Camel):
     clip: str
     ball_radius: float | None = None
-    racket_length: float | None = None
 
 
 @dataclass
@@ -108,6 +111,7 @@ class KindResult:
     not_visible: int = 0
     detected: int = 0  # visible labels the tracker reported something for
     within_tolerance: int = 0
+    unscorable: int = 0  # labels skipped: no ball calibration, or a racket frame missing a click
     false_detections: int = 0  # reported where the person marked "not visible"
     within_tolerance_rate: float | None = None  # over visible labels; a miss counts as a failure
     coverage: float | None = None  # detected / visible
@@ -137,6 +141,17 @@ def pick_frame_indices(frame_count: int, per_clip: int = FRAMES_PER_CLIP) -> lis
     ]
 
 
+def half_frame_ms(timestamps: list[float]) -> float:
+    """Half the median frame gap: pipeline/src/renderable.ts `halfFrameMs`.
+
+    Seeking to a frame's exact presentation time can land on the previous frame
+    (a browser shows the frame covering that instant, rounding can fall short),
+    so stills are fetched half a frame period later.
+    """
+    deltas = sorted(b - a for a, b in zip(timestamps, timestamps[1:]) if b - a > 0)
+    return deltas[len(deltas) // 2] / 2 if deltas else 0.0
+
+
 def _distance(a: Point, b: Point) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
@@ -149,41 +164,34 @@ def _long_edge(tracks: ClipTracks) -> int:
     return max(tracks.video.width, tracks.video.height)
 
 
-def _distance_to_box_px(label_px: Point, box: tuple, tracks: ClipTracks) -> float:
-    x, y, w, h = box
-    left, top = x * tracks.video.width, y * tracks.video.height
-    right, bottom = left + w * tracks.video.width, top + h * tracks.video.height
-    dx = max(left - label_px[0], 0.0, label_px[0] - right)
-    dy = max(top - label_px[1], 0.0, label_px[1] - bottom)
-    return math.hypot(dx, dy)
-
-
-def _ball_tolerance_px(tracks: ClipTracks, calibration: Calibration | None) -> float:
+def _ball_tolerance_px(tracks: ClipTracks, ball_radius: float) -> float:
     floor = BALL_FLOOR_PX * _long_edge(tracks) / BALL_FLOOR_REFERENCE_LONG_EDGE_PX
-    if calibration is None or calibration.ball_radius is None:
-        return floor
-    return max(BALL_RADIUS_TOLERANCE_FACTOR * calibration.ball_radius * _long_edge(tracks), floor)
+    return max(BALL_RADIUS_TOLERANCE_FACTOR * ball_radius * _long_edge(tracks), floor)
 
 
-def _object_sample(kind: str, label: Point | None, tracks, calibration, frame_idx, clip) -> _Sample:
-    track = tracks.objects.get(OBJECT_TRACK_FOR_KIND[kind])
-    obs = track[frame_idx] if track is not None else None
+def _tracked_object(tracks: ClipTracks, name: str, frame_idx: int):
+    track = tracks.objects.get(name)
+    return track[frame_idx] if track is not None else None
+
+
+def _ball_sample(label: Point | None, tracks, ball_radius: float | None, frame_idx) -> _Sample:
+    obs = _tracked_object(tracks, "ball", frame_idx)
     if obs is None:
         return _Sample(None, False)
     if label is None:
         return _Sample(obs.confidence, False)
-    label_px = _to_px(label, tracks)
-    if kind == "ball":
-        miss_px = _distance(label_px, _to_px(obs.center, tracks))
-        tolerance_px = _ball_tolerance_px(tracks, calibration)
-    else:
-        if calibration is None or calibration.racket_length is None:
-            raise ValueError(
-                f"clip {clip!r}: racketHead label needs a calibration racketLength"
-            )
-        miss_px = _distance_to_box_px(label_px, obs.box, tracks)
-        tolerance_px = RACKET_TOLERANCE_FRACTION * calibration.racket_length * _long_edge(tracks)
-    return _Sample(obs.confidence, miss_px <= tolerance_px)
+    miss_px = _distance(_to_px(label, tracks), _to_px(obs.center, tracks))
+    return _Sample(obs.confidence, miss_px <= _ball_tolerance_px(tracks, ball_radius))
+
+
+def _racket_sample(butt: Point, tip: Point, tracks, frame_idx) -> _Sample:
+    obs = _tracked_object(tracks, "racket", frame_idx)
+    if obs is None:
+        return _Sample(None, False)
+    butt_px, tip_px = _to_px(butt, tracks), _to_px(tip, tracks)
+    midpoint_px = ((butt_px[0] + tip_px[0]) / 2, (butt_px[1] + tip_px[1]) / 2)
+    miss_px = _distance(midpoint_px, _to_px(obs.center, tracks))
+    return _Sample(obs.confidence, miss_px <= RACKET_TOLERANCE_FRACTION * _distance(butt_px, tip_px))
 
 
 def _torso_px(image: list[list[float]], tracks: ClipTracks) -> float:
@@ -246,9 +254,16 @@ def score(
     labels: list[Label],
     calibrations: dict[str, Calibration],
 ) -> Report:
-    samples: dict[str, list[_Sample]] = {kind: [] for kind in POINT_KINDS}
-    visible: dict[str, list[bool]] = {kind: [] for kind in POINT_KINDS}
+    samples: dict[str, list[_Sample]] = {kind: [] for kind in REPORT_KINDS}
+    visible: dict[str, list[bool]] = {kind: [] for kind in REPORT_KINDS}
+    unscorable = {kind: 0 for kind in REPORT_KINDS}
     sides: dict[str, dict[str, int]] = {kind: {"left": 0, "right": 0} for kind in BODY_LANDMARKS}
+    warned_clips: set[str] = set()
+
+    def record(kind: str, sample: _Sample, is_visible: bool) -> None:
+        samples[kind].append(sample)
+        visible[kind].append(is_visible)
+
     for label in labels:
         tracks = tracks_by_clip.get(label.clip)
         if tracks is None:
@@ -256,20 +271,34 @@ def score(
         if not 0 <= label.frame_idx < len(tracks.body):
             raise ValueError(f"clip {label.clip!r}: frameIdx {label.frame_idx} outside 0..{len(tracks.body) - 1}")
         calibration = calibrations.get(label.clip)
-        for kind, point in label.points.items():
-            if kind in BODY_LANDMARKS:
-                sample, side = _body_sample(kind, point, tracks, label.frame_idx)
+        ball_radius = calibration.ball_radius if calibration else None
+        for kind in BODY_LANDMARKS:
+            if kind in label.points:
+                sample, side = _body_sample(kind, label.points[kind], tracks, label.frame_idx)
                 if side is not None and sample.confidence is not None:
                     sides[kind][side] += 1
+                record(kind, sample, label.points[kind] is not None)
+        if "ball" in label.points:
+            point = label.points["ball"]
+            if point is not None and ball_radius is None:
+                # One bad clip must not abort the whole run: skip, count, warn once.
+                unscorable["ball"] += 1
+                if label.clip not in warned_clips:
+                    warned_clips.add(label.clip)
+                    logger.warning("clip %r: ball labels skipped, no ballRadius calibration", label.clip)
             else:
-                sample = _object_sample(kind, point, tracks, calibration, label.frame_idx, label.clip)
-            samples[kind].append(sample)
-            visible[kind].append(point is not None)
+                record("ball", _ball_sample(point, tracks, ball_radius, label.frame_idx), point is not None)
+        if "racketButt" in label.points or "racketTip" in label.points:
+            butt, tip = label.points.get("racketButt"), label.points.get("racketTip")
+            if butt is None or tip is None:
+                unscorable["racket"] += 1
+            else:
+                record("racket", _racket_sample(butt, tip, tracks, label.frame_idx), True)
     kinds = {}
-    for kind in POINT_KINDS:
-        if not samples[kind]:
+    for kind in REPORT_KINDS:
+        if not samples[kind] and not unscorable[kind]:
             continue
-        result = KindResult(matched_sides=sides.get(kind, {}))
+        result = KindResult(matched_sides=sides.get(kind, {}), unscorable=unscorable[kind])
         _summarize(result, samples[kind], visible[kind])
         kinds[kind] = result
     return Report(kinds)
@@ -314,7 +343,7 @@ def print_report(report: Report) -> None:
         print(
             f"{kind}: labelled={r.labelled} visible={r.visible} not_visible={r.not_visible} "
             f"within_tolerance_rate={_format(r.within_tolerance_rate)} coverage={_format(r.coverage)} "
-            f"false_detections={r.false_detections}"
+            f"false_detections={r.false_detections} unscorable={r.unscorable}"
         )
         if r.matched_sides:
             print(f"  matched sides: {r.matched_sides}")
@@ -338,6 +367,7 @@ def write_frame_list(clips: list[Path], root: Path, out: Path) -> None:
                 "id": resolved.stem,
                 "path": resolved.relative_to(root).as_posix(),
                 "frameCount": len(timestamps),
+                "halfFrameMs": half_frame_ms(timestamps),
                 "frames": [
                     {"frameIdx": i, "timestampMs": timestamps[i]}
                     for i in pick_frame_indices(len(timestamps))
@@ -361,6 +391,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] not in ("report", "frame-list", "-h", "--help"):
         argv = ["report", *argv]  # `python -m tracker.eval <tracks-dir> <labels-dir>`
     args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.WARNING, format="warning: %(message)s")
 
     if args.command == "frame-list":
         write_frame_list(args.clips, args.root, args.out)
