@@ -28,6 +28,7 @@ export * from './subject';
 export * from './overlay';
 export * from './project';
 export * from './dtw';
+export * from './tracks';
 export * from './analyzeReferenceClip';
 export * from './analyzeAttempt';
 export * from './quantize';
