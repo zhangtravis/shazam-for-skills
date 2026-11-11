@@ -254,7 +254,11 @@ const TRACKED_OBJECT_NAME = /^[a-z][a-zA-Z0-9]*$/;
 // otherwise surface as a missing or overwritten track on the GPU server.
 function validateTracking(skill: SkillDefinition, label: string): void {
   if (skill.tracking === undefined) return;
-  const objects: unknown = (skill.tracking as { objects?: unknown }).objects;
+  const tracking: unknown = skill.tracking;
+  if (typeof tracking !== 'object' || tracking === null || Array.isArray(tracking)) {
+    throw new Error(`${label}: tracking must be an object with an "objects" array, got ${JSON.stringify(tracking)}`);
+  }
+  const objects: unknown = (tracking as { objects?: unknown }).objects;
   if (!Array.isArray(objects)) {
     throw new Error(`${label}: tracking.objects must be an array, got ${JSON.stringify(objects)}`);
   }

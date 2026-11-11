@@ -333,6 +333,40 @@ describe('skill registry', () => {
       expect(() => validateSkill(withTracking({ objects: 'ball' }))).toThrow(/tracking\.objects must be an array/);
     });
 
+    it('rejects a null tracking block', () => {
+      expect(() => validateSkill(withTracking(null))).toThrow(/skill "basketball-free-throw".*tracking must be an object/);
+    });
+
+    it('rejects a string tracking block', () => {
+      expect(() => validateSkill(withTracking('ball'))).toThrow(/skill "basketball-free-throw".*tracking must be an object/);
+    });
+
+    it('rejects an array tracking block', () => {
+      expect(() => validateSkill(withTracking([]))).toThrow(/skill "basketball-free-throw".*tracking must be an object/);
+    });
+
+    it('rejects a null entry in objects', () => {
+      expect(() => validateSkill(withTracking({ objects: [null] }))).toThrow(/tracking\.objects\[0\]\.name/);
+    });
+
+    it('rejects a non-object entry in objects', () => {
+      expect(() => validateSkill(withTracking({ objects: ['ball'] }))).toThrow(/tracking\.objects\[0\]\.name/);
+    });
+
+    it('rejects an empty-string name', () => {
+      expect(() => validateSkill(withTracking({ objects: [{ name: '', prompt: 'ball' }] })))
+        .toThrow(/tracking\.objects\[0\]\.name "" must match/);
+    });
+
+    it('rejects a name starting with a digit', () => {
+      expect(() => validateSkill(withTracking({ objects: [{ name: '1ball', prompt: 'ball' }] })))
+        .toThrow(/tracking\.objects\[0\]\.name "1ball" must match/);
+    });
+
+    it('accepts an empty objects array (track nothing)', () => {
+      expect(() => validateSkill(withTracking({ objects: [] }))).not.toThrow();
+    });
+
     it('both tennis skills track ball and racket', () => {
       for (const id of ['tennis-forehand', 'tennis-backhand-one-handed']) {
         expect(loadSkill(id).tracking?.objects, id).toEqual([
