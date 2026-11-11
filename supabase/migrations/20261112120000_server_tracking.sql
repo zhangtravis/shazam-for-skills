@@ -1,3 +1,7 @@
+-- Fail fast instead of queueing live API queries behind the ACCESS EXCLUSIVE
+-- locks the two constraint changes below take; a stall rolls the migration back.
+set local lock_timeout = '5s';
+
 -- Server-side tracking. The phone uploads the full video; a Python tracker on
 -- Modal writes a gzipped ClipTracks JSON to the private `tracks` bucket; api/
 -- then stores an extraction pointing at it and enqueues coaching.
@@ -8,13 +12,16 @@
 -- the old payload until a later deploy. CREATE OR REPLACE (never DROP) keeps
 -- that function's existing grants.
 
+-- No `if exists` on the drops: a constraint name that differs on the hosted
+-- project must fail (and roll back) rather than leave the old check rejecting
+-- the new values beside the new one.
 -- 'tracking' = the video is uploaded and the GPU tracker is working on it.
-alter table public.video_clips drop constraint if exists video_clips_processing_status_check;
+alter table public.video_clips drop constraint video_clips_processing_status_check;
 alter table public.video_clips add constraint video_clips_processing_status_check
   check (processing_status in ('pending', 'processing', 'tracking', 'analyzing', 'complete', 'invalid', 'error'));
 alter table public.video_clips add column if not exists tracking_started_at timestamptz;
 
-alter table public.pose_extractions drop constraint if exists pose_extractions_extraction_source_check;
+alter table public.pose_extractions drop constraint pose_extractions_extraction_source_check;
 alter table public.pose_extractions add constraint pose_extractions_extraction_source_check
   check (extraction_source is null or extraction_source in ('python', 'ios_ondevice', 'gpu_server'));
 alter table public.pose_extractions

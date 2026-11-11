@@ -26,25 +26,63 @@ describe('tracksPath', () => {
 });
 
 describe('startTracking', () => {
-  function updateClient(error: { message: string } | null = null) {
-    const state: { payload?: Record<string, unknown>; eq: Array<[string, unknown]> } = { eq: [] };
+  /** A fake of the guarded update: the builder applies the same filters the
+   * real query does against one in-memory row, so refusals are behavioural. */
+  function trackingClient(row: { id: string; role: string; processing_status: string; user_id?: string | null } | null, error: { message: string } | null = null) {
+    const state: { payload?: Record<string, unknown>; eq: Array<[string, unknown]>; allowed?: string[]; owner?: string } = { eq: [] };
     const builder: Record<string, unknown> = {
       update: vi.fn((payload: Record<string, unknown>) => { state.payload = payload; return builder; }),
-      eq: vi.fn((column: string, value: unknown) => { state.eq.push([column, value]); return Promise.resolve({ error }); }),
+      eq: vi.fn((column: string, value: unknown) => { state.eq.push([column, value]); return builder; }),
+      in: vi.fn((_column: string, values: string[]) => { state.allowed = values; return builder; }),
+      or: vi.fn(() => builder),
+      select: vi.fn((columns: string) => columns === '*' ? builder : (async () => {
+        if (error) return { data: null, error };
+        const matches = row !== null
+          && state.eq.every(([c, v]) => (row as Record<string, unknown>)[c] === v)
+          && (state.allowed ?? []).includes(row.processing_status);
+        return { data: matches ? [{ id: row!.id }] : [], error: null };
+      })()),
+      // getVideoClipById's ownership read: a foreign attempt is invisible to a user-scoped store.
+      maybeSingle: vi.fn(async () => ({ data: row && (!state.owner || row.role === 'reference' || row.user_id === state.owner) ? row : null, error: null })),
     };
     return { state, client: { from: vi.fn(() => builder) } };
   }
+  const clip = (processing_status: string, role = 'attempt') => ({ id: 'clip-9', role, processing_status, user_id: null });
 
-  it('sets status and timestamp on the one clip', async () => {
-    const { state, client } = updateClient();
+  it.each(['pending', 'error'])('allows a %s attempt, stamping status, timestamp and clearing the error', async (status) => {
+    const { state, client } = trackingClient(clip(status));
     await storeWith(client).startTracking('clip-9');
-    expect(state.payload?.processing_status).toBe('tracking');
+    expect(state.payload).toMatchObject({ processing_status: 'tracking', processing_error: null });
     expect(Number.isNaN(Date.parse(state.payload!.tracking_started_at as string))).toBe(false);
-    expect(state.eq).toEqual([['id', 'clip-9']]);
+    expect(state.eq).toContainEqual(['id', 'clip-9']);
+    expect(state.eq).toContainEqual(['role', 'attempt']);
   });
 
-  it('fails loudly, naming the clip', async () => {
-    const { client } = updateClient({ message: 'boom' });
+  it.each(['analyzing', 'complete'])('refuses a %s clip, which would break submit idempotency', async (status) => {
+    const { client } = trackingClient(clip(status));
+    await expect(storeWith(client).startTracking('clip-9')).rejects.toThrow(/startTracking\(clip-9\)/);
+  });
+
+  it('refuses a reference clip', async () => {
+    const { client } = trackingClient(clip('pending', 'reference'));
+    await expect(storeWith(client).startTracking('clip-9')).rejects.toThrow(/startTracking\(clip-9\)/);
+  });
+
+  it('throws on an unknown id', async () => {
+    const { client } = trackingClient(null);
+    await expect(storeWith(client).startTracking('nope')).rejects.toThrow(/startTracking\(nope\)/);
+  });
+
+  it('refuses another user\'s clip on a user-scoped store', async () => {
+    const { state, client } = trackingClient({ ...clip('pending'), user_id: 'someone-else' });
+    const store = storeWith(client);
+    (store as unknown as { userId: string }).userId = 'me';
+    state.owner = 'me';
+    await expect(store.startTracking('clip-9')).rejects.toThrow(/Attempt not found/);
+  });
+
+  it('fails loudly on a database error, naming the clip', async () => {
+    const { client } = trackingClient(clip('pending'), { message: 'boom' });
     await expect(storeWith(client).startTracking('clip-9')).rejects.toThrow(/startTracking\(clip-9\).*boom/);
   });
 });

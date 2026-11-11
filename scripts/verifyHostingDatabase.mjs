@@ -54,7 +54,7 @@ try {
  end $$;`;
  fs.writeFileSync(dir+'/queues.sql',queueStubs+fs.readFileSync(path.join(root,'supabase/migrations/20260911034212_queue_access_via_public_schema.sql'),'utf8')+queueAssertions);
  run('psql',['-h',dir,'-p','55441','-d','postgres','-v','ON_ERROR_STOP=1','-f',dir+'/queues.sql']);
- const storageStubs=`create schema storage; create table storage.objects(bucket_id text, name text, updated_at timestamptz);
+ const storageStubs=`create schema if not exists storage; create table storage.objects(bucket_id text, name text, updated_at timestamptz);
  insert into storage.objects values ('rendered-frames','golf/e1/top.jpg','2026-09-14 10:00:00.123456+00'),('rendered-frames','golf/e1/impact.jpg','2026-09-14 10:00:05+00'),('video-clips','golf/e1/top.jpg','2026-09-01 00:00:00+00');`;
  const storageAssertions=`do $$ declare v text; n int; begin
  select count(*) into n from public.storage_object_versions('rendered-frames', array['golf/e1/top.jpg','golf/e1/missing.jpg']);

@@ -254,14 +254,28 @@ export class SupabaseStore {
     if (dbError) throw new Error(`updateProcessingStatus(${clipId}, ${status}): ${dbError.message}`);
   }
 
-  /** Marks the clip as being tracked on the GPU server. The caller (api/)
-   * has already checked ownership, so this is an unscoped write by id. */
+  /** Marks an attempt as being tracked on the GPU server. Only a `pending`
+   * or `error` attempt may start (a retry after a failure or timeout is
+   * fine): flipping an `analyzing`/`complete` clip back to `tracking` would
+   * defeat submit_extraction_and_enqueue's status-based idempotency and a
+   * second submit would insert a duplicate extraction and evaluate job. The
+   * filters live in the UPDATE itself so check and write are one statement. */
   async startTracking(clipId: string): Promise<void> {
-    const { error } = await this.client
+    if (this.userId) {
+      const clip = await this.getVideoClipById(clipId);
+      if (!clip || clip.user_id !== this.userId) throw new Error('Attempt not found');
+    }
+    const { data, error } = await this.client
       .from('video_clips')
-      .update({ processing_status: 'tracking', tracking_started_at: new Date().toISOString() })
-      .eq('id', clipId);
+      .update({ processing_status: 'tracking', processing_error: null, tracking_started_at: new Date().toISOString() })
+      .eq('id', clipId)
+      .eq('role', 'attempt')
+      .in('processing_status', ['pending', 'error'])
+      .select('id');
     if (error) throw new Error(`startTracking(${clipId}): ${error.message}`);
+    if (!data?.length) {
+      throw new Error(`startTracking(${clipId}): no attempt in 'pending' or 'error' status with that id`);
+    }
   }
 
   /**
