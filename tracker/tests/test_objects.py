@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from tracker.body_mediapipe import track_body
 from tracker.contract import ObjectObservation
 from tracker.objects import TRACKER_FOR_KIND, get_object_tracker
 from tracker.objects.base import MIN_CONFIDENCE, ObjectTracker, best_box, observation_from_xyxy
@@ -48,6 +49,16 @@ def make_frames(count: int, width: int = FRAME_WIDTH, height: int = FRAME_HEIGHT
 
 def frame_id(rgb: np.ndarray) -> int:
     return int(rgb[0, 0, 0])
+
+
+def assert_valid_observation(obs: ObjectObservation) -> None:
+    """What every non-None entry must satisfy, whichever tracker or model produced it."""
+    x, y, w, h = obs.box
+    cx, cy = obs.center
+    assert 0.0 <= x and 0.0 <= y, obs
+    assert x + w <= 1.0 and y + h <= 1.0, obs
+    assert MIN_CONFIDENCE <= obs.confidence <= 1.0, obs
+    assert x <= cx <= x + w and y <= cy <= y + h, obs
 
 
 # ---- fakes: each returns the same pixel box at `score` on every frame ----
@@ -103,6 +114,8 @@ def test_every_tracker_returns_one_entry_per_frame(name, count):
     result = tracker.track(make_frames(count), "tennis ball")
     assert len(result) == count
     assert all(isinstance(entry, ObjectObservation) for entry in result)
+    for entry in result:
+        assert_valid_observation(entry)
 
 
 @pytest.mark.parametrize("name", ["owlv2", "sam3"])
@@ -194,9 +207,8 @@ def test_random_boxes_always_land_wholly_inside_the_image():
         obs = observation_from_xyxy(x0, y0, x1, y1, 0.5)
         if obs is None:
             continue
-        x, y, w, h = obs.box
-        assert 0.0 <= x and 0.0 <= y and w > 0 and h > 0
-        assert x + w <= 1.0 and y + h <= 1.0
+        assert obs.box[2] > 0 and obs.box[3] > 0
+        assert_valid_observation(obs)
 
 
 def test_a_box_wholly_outside_the_image_is_not_an_observation():
@@ -474,4 +486,68 @@ def test_real_model_runs_on_two_seconds_of_a_real_clip(name, prompt):
     result = ADAPTERS[name]().track(clip, prompt)
     assert len(result) == len(clip)
     seen = [obs for obs in result if obs is not None]
+    for obs in seen:
+        assert_valid_observation(obs)
     print(f"{name}: {len(seen)}/{len(result)} frames with a detection")
+
+
+# MediaPipe Pose landmark indices (image landmarks are normalized to the frame, like our boxes).
+LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_WRIST, RIGHT_WRIST, LEFT_HIP, RIGHT_HIP = 11, 12, 15, 16, 23, 24
+RACKET_CONFIDENCE = 0.3
+# Every 5th frame still spans the whole swing and keeps a CPU run near three minutes.
+RACKET_FRAME_STRIDE = 5
+MIN_RACKET_FRAMES = 20  # below this the fraction says nothing
+# Racket-box centre to the NEARER wrist, in torso lengths (shoulder midpoint to hip
+# midpoint, so the bound holds at any zoom). A racket is always in a hand, so its
+# centre sits about half a racket from one wrist; using the nearer wrist needs no
+# handedness and holds while the off hand cradles the throat. Measured 2026-11-11 on
+# fh-dimitrov.mp4 (1280x720, 114 confident frames): median 0.37, p90 0.70, max 0.81,
+# 100% within 1.0. With y scaled by the frame height instead of max(h, w), the
+# padding bug this guards against, only 59% are within 1.0.
+WRIST_DISTANCE_TORSOS = 1.0
+MIN_FRACTION_NEAR_WRIST = 0.9
+
+
+@pytest.mark.gpu
+def test_owlv2_racket_box_sits_at_a_wrist_on_a_real_clip(model_path):
+    """Boxes land on the right pixels: checked against an independent model (MediaPipe body)."""
+    pytest.importorskip("torch", reason="needs the gpu extra: uv pip install -e '.[gpu]'")
+    if not os.environ.get(WEIGHTS_ENV["owlv2"]):
+        pytest.skip(f"set {WEIGHTS_ENV['owlv2']} to the owlv2 weights to run")
+    clip = os.environ.get(CLIP_ENV)
+    if not clip:
+        pytest.skip(f"set {CLIP_ENV} to a real forehand clip to run")
+
+    body = track_body(Path(clip), model_path)
+    sampled = [frame for frame in frames(Path(clip)) if frame.index % RACKET_FRAME_STRIDE == 0]
+    height, width = sampled[0].rgb.shape[:2]
+    rackets = Owlv2Tracker().track(sampled, "tennis racket")
+
+    def pixels(point) -> np.ndarray:
+        return np.array([point[0] * width, point[1] * height])
+
+    confident = [
+        (pixels(obs.center), body[frame.index]["image"])
+        for frame, obs in zip(sampled, rackets, strict=True)
+        if obs is not None and obs.confidence >= RACKET_CONFIDENCE and body[frame.index]["detected"]
+    ]
+    assert len(confident) >= MIN_RACKET_FRAMES, f"only {len(confident)} frames with a confident racket"
+
+    def torsos_to_wrist(centre, landmarks, wrist) -> float:
+        shoulders = (pixels(landmarks[LEFT_SHOULDER]) + pixels(landmarks[RIGHT_SHOULDER])) / 2
+        hips = (pixels(landmarks[LEFT_HIP]) + pixels(landmarks[RIGHT_HIP])) / 2
+        return float(np.linalg.norm(centre - pixels(landmarks[wrist])) / np.linalg.norm(shoulders - hips))
+
+    per_wrist = {
+        side: np.array([torsos_to_wrist(c, lm, wrist) for c, lm in confident])
+        for side, wrist in (("left", LEFT_WRIST), ("right", RIGHT_WRIST))
+    }
+    nearer = np.minimum(per_wrist["left"], per_wrist["right"])
+    fraction = float(np.mean(nearer <= WRIST_DISTANCE_TORSOS))
+    print(
+        f"racket vs nearer wrist on {len(confident)} frames: median {np.median(nearer):.2f} "
+        f"p90 {np.percentile(nearer, 90):.2f} max {nearer.max():.2f} torso lengths; "
+        f"{fraction:.0%} within {WRIST_DISTANCE_TORSOS} "
+        + " ".join(f"({s} only {np.mean(d <= WRIST_DISTANCE_TORSOS):.0%})" for s, d in per_wrist.items())
+    )
+    assert fraction >= MIN_FRACTION_NEAR_WRIST

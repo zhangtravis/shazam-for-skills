@@ -45,7 +45,7 @@ Tests that need the model skip with a reason when it is missing.
 TRACKER_REAL_CLIP=/path/to/fh-dimitrov.mp4 OWLV2_CHECKPOINT=... TRACKNET_WEIGHTS=... uv run pytest -s -m gpu
 ```
 
-runs each adapter on the first 2 seconds of the clip; each case skips, naming what is missing. They also run (slowly) on a Mac without CUDA. Measured 2026-11-11 on `fh-dimitrov.mp4` on a Mac: OWLv2 ("tennis ball") 60/60 frames above the 0.05 floor, TrackNet 2/60. SAM 3 has not run on real weights yet (gated); its `transformers` call sequence was exercised with random weights.
+runs each adapter on the first 2 seconds of the clip and checks every observation is inside the image, above the floor, with its centre in its box. One more test proves OWLv2's boxes land on the right pixels (its frames are padded to a square before inference, and a mis-scaled y would otherwise be hidden by clamping): on every 5th frame, a confident "tennis racket" box centre must sit within one torso length of the nearer MediaPipe wrist on at least 90% of frames. Each case skips, naming what is missing. They also run (slowly) on a Mac without CUDA. Measured 2026-11-11 on `fh-dimitrov.mp4` on a Mac: OWLv2 ("tennis ball") 60/60 frames above the 0.05 floor, TrackNet 2/60; racket box vs nearer wrist 100% of 114 confident frames within one torso length (median 0.37), against 59% when y is deliberately scaled by the frame height instead of max(h, w). SAM 3 has not run on real weights yet (gated); its `transformers` call sequence was exercised with random weights.
 
 ## Verified on a real clip
 

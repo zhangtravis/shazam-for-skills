@@ -66,8 +66,13 @@ class Owlv2Tracker:
             inputs = processor(text=[[prompt]] * len(images), images=list(images), return_tensors="pt").to(device)
             with torch.inference_mode():
                 outputs = model(**inputs)
-            # target_sizes are (height, width) of the ORIGINAL frames: transformers scales
-            # the boxes back through OWLv2's square padding into those pixels.
+            # target_sizes are (height, width) of the ORIGINAL frames, not the padded
+            # square. Checked in transformers 5.22.2, models/owlv2/image_processing_owlv2.py:
+            # `_pad_images` (l.266-277) pads only bottom and right, to max(h, w), and
+            # `post_process_object_detection` (l.136; scaling call l.177) multiplies the
+            # padded-square-relative boxes by `max_size = torch.max(h, w)` in `_scale_boxes`
+            # (l.78-106, max at l.101). Top-left origin plus that scale gives original-frame
+            # pixels. tests/test_objects.py checks it on real frames (racket box vs wrist).
             results = processor.post_process_grounded_object_detection(
                 outputs=outputs,
                 threshold=MIN_CONFIDENCE,
