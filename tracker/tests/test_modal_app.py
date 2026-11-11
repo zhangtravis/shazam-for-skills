@@ -15,7 +15,7 @@ import modal
 import pytest
 
 from tracker.objects import owlv2
-from tracker.track_clip import POSE_MODEL_ENV
+from tracker.track_clip import CONTAINER_MEMORY_BYTES, POSE_MODEL_ENV
 
 from conftest import TRACKER_ROOT
 
@@ -52,6 +52,12 @@ def test_it_defines_the_gpu_job_and_the_submit_endpoint(modal_app):
     assert modal_app.TRACK_TIMEOUT_SECONDS == 900
     assert isinstance(modal_app.track, modal.Function)
     assert isinstance(modal_app.submit, modal.Function)
+
+
+def test_the_frame_budget_is_derived_from_this_containers_memory(modal_app):
+    # track_clip refuses clips whose decoded frames would not fit; it must size that
+    # budget from the memory this app actually requests.
+    assert modal_app.TRACK_MEMORY_MIB * 2**20 == CONTAINER_MEMORY_BYTES
 
 
 def test_the_image_points_the_tracker_at_its_baked_weights(modal_app):

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import av
+import cv2
 import numpy as np
 
 MS_PER_SECOND = 1000.0
@@ -109,8 +110,35 @@ def probe(path: Path) -> VideoMeta:
         )
 
 
-def frames(path: Path) -> Iterator[DecodedFrame]:
-    """Yield every frame in presentation order, upright, with rebased timestamps."""
+def capped_size(width: int, height: int, max_long_edge: int | None) -> tuple[int, int]:
+    """(width, height) scaled down, aspect kept, so the long edge is at most `max_long_edge`.
+
+    Unchanged when already within the cap or when there is no cap.
+    """
+    long_edge = max(width, height)
+    if max_long_edge is None or long_edge <= max_long_edge:
+        return width, height
+    scale = max_long_edge / long_edge
+    return max(1, round(width * scale)), max(1, round(height * scale))
+
+
+def _downscale(rgb: np.ndarray, max_long_edge: int) -> np.ndarray:
+    height, width = rgb.shape[:2]
+    target = capped_size(width, height, max_long_edge)
+    if target == (width, height):
+        return rgb
+    # Area averaging: each output pixel is the mean of the input pixels it covers, the
+    # standard choice for shrinking (no aliasing, no ringing).
+    return cv2.resize(rgb, target, interpolation=cv2.INTER_AREA)
+
+
+def frames(path: Path, max_long_edge: int | None = None) -> Iterator[DecodedFrame]:
+    """Yield every frame in presentation order, upright, with rebased timestamps.
+
+    With `max_long_edge`, frames larger than that on their long (upright) edge are
+    shrunk to it, aspect kept. Normalized coordinates are unaffected; `probe()` still
+    reports the source size.
+    """
     with _open(path) as container:
         stream = container.streams.video[0]
         origin_ms: float | None = None
@@ -122,4 +150,6 @@ def frames(path: Path) -> Iterator[DecodedFrame]:
             turns = _frame_turns(frame)
             if turns:
                 rgb = np.ascontiguousarray(np.rot90(rgb, k=turns))  # rot90 is counter-clockwise
+            if max_long_edge is not None:
+                rgb = _downscale(rgb, max_long_edge)
             yield DecodedFrame(index=index, timestamp_ms=timestamp - origin_ms, rgb=rgb)

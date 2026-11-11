@@ -1,8 +1,9 @@
 import numpy as np
+import pytest
 
-from tracker.video import frames, probe
+from tracker.video import capped_size, frames, probe
 
-from conftest import write_video
+from conftest import BLOCK, block_frame, bright_box, write_video
 
 
 def _grey(h: int, w: int) -> np.ndarray:
@@ -62,7 +63,48 @@ def test_probe_reports_frame_count_fps_and_duration(tmp_path):
 
 
 def test_missing_file_raises_file_not_found(tmp_path):
-    import pytest
-
     with pytest.raises(FileNotFoundError):
         probe(tmp_path / "nope.mp4")
+
+
+@pytest.mark.parametrize(
+    ("size", "capped"),
+    [
+        ((3840, 2160), (1920, 1080)),  # 4K landscape
+        ((2160, 3840), (1080, 1920)),  # 4K portrait
+        ((4032, 3024), (1920, 1440)),  # 4:3 keeps its aspect ratio
+        ((1921, 1081), (1920, 1080)),  # rounds, never exceeds the cap
+        ((1920, 1080), (1920, 1080)),  # at the cap: untouched
+        ((1280, 720), (1280, 720)),  # below the cap: untouched
+    ],
+)
+def test_capped_size(size, capped):
+    assert capped_size(*size, max_long_edge=1920) == capped
+    assert capped_size(*size, max_long_edge=None) == size
+
+
+def test_a_4k_clip_decodes_at_the_cap_with_everything_in_the_same_place(tmp_path):
+    path = write_video(tmp_path / "4k.mp4", [block_frame(3840, 2160)] * 2, [0, 33])
+    capped = list(frames(path, max_long_edge=1920))
+    assert [f.rgb.shape for f in capped] == [(1080, 1920, 3)] * 2
+    assert [f.timestamp_ms for f in capped] == [0, 33]
+    # Normalized positions survive the resize to within a pixel of the small frame.
+    assert bright_box(capped[0].rgb) == pytest.approx(BLOCK, abs=1 / 1080)
+    # The source itself is unchanged: probe and an uncapped decode still see 4K.
+    assert (probe(path).width, probe(path).height) == (3840, 2160)
+    assert next(iter(frames(path))).rgb.shape == (2160, 3840, 3)
+
+
+def test_the_cap_applies_to_the_upright_frame_of_a_rotated_clip(tmp_path):
+    # Stored 3840x2160 with a 90 degree display matrix: upright it is 2160 wide, 3840 tall.
+    path = write_video(tmp_path / "4k-portrait.mp4", [block_frame(3840, 2160)] * 2, [0, 33], rotation_degrees=90)
+    upright = next(iter(frames(path, max_long_edge=1920))).rgb
+    assert upright.shape == (1920, 1080, 3)
+    full = next(iter(frames(path))).rgb
+    assert bright_box(upright) == pytest.approx(bright_box(full), abs=1 / 1080)
+
+
+def test_a_clip_within_the_cap_is_decoded_untouched(tmp_path):
+    path = write_video(tmp_path / "small.mp4", [block_frame(320, 240)] * 2, [0, 33])
+    for capped, plain in zip(frames(path, max_long_edge=1920), frames(path), strict=True):
+        assert np.array_equal(capped.rgb, plain.rgb)

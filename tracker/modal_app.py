@@ -56,14 +56,16 @@ IMAGE_ENV = {
 
 GPU = "L4"
 TRACK_TIMEOUT_SECONDS = 900
-# Host memory, MiB. Object trackers hold the whole decoded clip (RGB uint8) at once:
-# 720p is 2.8 MB a frame, so 30 s at 30 fps is 2.5 GB (60 fps: 5.0 GB); 1080p at 30 fps
-# is 5.6 GB (60 fps: 11.2 GB). Everything else measured 3.1 GB: the CPU stand-in run
-# (body + OWLv2 on two objects, 3 s of 720p30) peaked at 3.34 GB RSS with 0.25 GB of
-# frames, and that run also held OWLv2's weights and activations in host RAM, which an
-# L4 keeps in GPU memory, so 3.1 GB is an upper bound. 16 GiB (17.2 GB) therefore fits any
-# 10-30 s clip up to 1080p60 (14.3 GB); the app records 720p for at most 20 s (4.8 GB).
-# A 4K library pick (25 MB a frame) would not fit.
+# Host memory, MiB. Object trackers hold the whole decoded clip (RGB uint8) at once,
+# decoded at most 1920 px on the long edge (tracker.track_clip.MAX_TRACKING_LONG_EDGE):
+# 6.2 MB a frame at 1080p, 2.8 MB at 720p. Everything else measured 3.1 GB: the CPU
+# stand-in run (body + OWLv2 on two objects, 3 s of 720p30) peaked at 3.34 GB RSS with
+# 0.25 GB of frames, and that run also held OWLv2's weights and activations in host RAM,
+# which an L4 keeps in GPU memory, so 3.1 GB is an upper bound. 16 GiB (17.2 GB) leaves
+# ~12.2 GB for frames after headroom (tracker.track_clip.DECODED_FRAMES_BUDGET_BYTES,
+# derived from this number; tests pin the two together): 32 s of 1080p60 or 4K60, 65 s
+# at 30 fps. The app records 720p for at most 20 s (1.7 GB). A longer clip gets a clean
+# "too long to track" error callback, never an out-of-memory kill.
 TRACK_MEMORY_MIB = 16 * 1024
 
 

@@ -7,8 +7,9 @@ download URL for the video, a signed upload URL for the tracks, and a callback U
 Wire contract (camelCase JSON):
   POST /submit, `Authorization: Bearer $TRACKER_SUBMIT_TOKEN`, body = TrackRequest
     -> 202 {"callId"}; 401 on a missing or wrong token; 400 on an invalid body.
-  Tracks: PUT to tracksUploadUrl, gzipped ClipTracks JSON
-    (`Content-Type: application/json`, `Content-Encoding: gzip`).
+  Tracks: PUT to tracksUploadUrl, gzipped ClipTracks JSON as a gzip FILE
+    (`Content-Type: application/gzip`, deliberately no `Content-Encoding`), so Storage
+    serves the same bytes back and the reader gunzips them itself (magic `1f 8b`).
   Callback: POST callbackUrl with `x-tracker-secret: $TRACKER_CALLBACK_SECRET`,
     body {"clipId", "status": "ok" | "error", "trackerVersion", "gpuSeconds", "error"?}.
     "ok" is sent only after the tracks PUT succeeded.
@@ -18,7 +19,6 @@ import gzip
 import hmac
 import json
 import logging
-import shutil
 import tempfile
 import time
 import urllib.error
@@ -39,7 +39,16 @@ logger = logging.getLogger(__name__)
 SUBMIT_TOKEN_ENV = "TRACKER_SUBMIT_TOKEN"
 CALLBACK_SECRET_ENV = "TRACKER_CALLBACK_SECRET"
 CALLBACK_SECRET_HEADER = "x-tracker-secret"
-TRACKS_HEADERS = {"Content-Type": "application/json", "Content-Encoding": "gzip"}
+# Not `Content-Encoding: gzip`: Storage would store and replay it, HTTP clients would then
+# inflate the body transparently, and a reader that gunzips would get JSON it cannot
+# gunzip (or the reverse, depending on the client). A gzip file has one meaning.
+TRACKS_HEADERS = {"Content-Type": "application/gzip"}
+
+# Largest upload the job will download. The app records at most 20 s; 20 s of 4K60
+# H.264 at ~100 Mbit/s is ~250 MB, so 500 MB is twice the worst real clip. It bounds
+# download time and disk, not memory (the file streams to disk; decoded frames have
+# their own budget in tracker.track_clip).
+MAX_VIDEO_BYTES = 500 * 10**6
 
 # A lost callback leaves the attempt waiting for the API's tracking timeout, so retry a
 # few times; the API's callback is idempotent, so a repeat after a lost reply is harmless.
@@ -54,6 +63,7 @@ ERROR_BODY_EXCERPT_CHARS = 300
 
 # Reasons the callback may carry. Short and human-readable: the full traceback is logged here.
 DOWNLOAD_FAILED = "could not download the video"
+VIDEO_TOO_LARGE = "the video file is too large"
 TRACKING_FAILED = "tracking failed"
 UPLOAD_FAILED = "could not upload the tracks"
 
@@ -99,10 +109,16 @@ class HttpError(Exception):
         self.status = status
 
 
+class DownloadTooLarge(Exception):
+    """The body is (or announces itself as) larger than the caller's limit."""
+
+
 class HttpClient(Protocol):
     """Each method raises on a transport error or a non-2xx status."""
 
-    def download(self, url: str, dest: Path) -> None: ...
+    def download(self, url: str, dest: Path, max_bytes: int) -> None:
+        """Stream the body to `dest`; DownloadTooLarge (and no file) past `max_bytes`."""
+        ...
 
     def put(self, url: str, body: bytes, headers: Mapping[str, str]) -> None: ...
 
@@ -115,9 +131,24 @@ class UrllibHttpClient:
     def __init__(self, timeout_seconds: float = HTTP_TIMEOUT_SECONDS):
         self._timeout = timeout_seconds
 
-    def download(self, url: str, dest: Path) -> None:
-        with self._open(urllib.request.Request(url, method="GET")) as response, dest.open("wb") as file:
-            shutil.copyfileobj(response, file, DOWNLOAD_CHUNK_BYTES)
+    def download(self, url: str, dest: Path, max_bytes: int) -> None:
+        with self._open(urllib.request.Request(url, method="GET")) as response:
+            declared = response.headers.get("Content-Length")
+            # Refuse up front when the server says how big it is...
+            if declared is not None and int(declared) > max_bytes:
+                raise DownloadTooLarge(f"the server declares {declared} bytes; the limit is {max_bytes}")
+            try:
+                # ...and count anyway: a length can be absent (chunked) or wrong.
+                received = 0
+                with dest.open("wb") as file:
+                    while chunk := response.read(DOWNLOAD_CHUNK_BYTES):
+                        received += len(chunk)
+                        if received > max_bytes:
+                            raise DownloadTooLarge(f"more than {max_bytes} bytes")
+                        file.write(chunk)
+            except BaseException:
+                dest.unlink(missing_ok=True)  # never leave a partial file behind
+                raise
 
     def put(self, url: str, body: bytes, headers: Mapping[str, str]) -> None:
         with self._open(urllib.request.Request(url, data=body, method="PUT", headers=dict(headers))):
@@ -205,7 +236,9 @@ def _track_and_upload(request: TrackRequest, http: HttpClient, track: TrackFn) -
     with tempfile.TemporaryDirectory(prefix="tracker-") as workdir:
         video = Path(workdir) / "video"
         try:
-            http.download(request.video_url, video)
+            http.download(request.video_url, video, max_bytes=MAX_VIDEO_BYTES)
+        except DownloadTooLarge as err:
+            raise _StageFailed(VIDEO_TOO_LARGE) from err
         except Exception as err:
             raise _StageFailed(DOWNLOAD_FAILED) from err
         try:

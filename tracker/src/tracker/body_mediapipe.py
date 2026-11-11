@@ -56,13 +56,17 @@ def _serialize_frame(frame_idx: int, timestamp_ms: float, detection: Any) -> dic
     return entry
 
 
-def track_body(path: Path, model_path: Path) -> list[dict]:
-    """One FrameLandmarks dict per decoded frame, in presentation order."""
+def track_body(path: Path, model_path: Path, max_long_edge: int | None = None) -> list[dict]:
+    """One FrameLandmarks dict per decoded frame, in presentation order.
+
+    `max_long_edge` caps the decode size (see tracker.video.frames); landmarks are
+    normalized, so they do not depend on it.
+    """
     landmarker = _create_landmarker(model_path)
     results: list[dict] = []
     last_mp_ts = -1
     try:
-        for frame in frames(path):
+        for frame in frames(path, max_long_edge=max_long_edge):
             # MediaPipe VIDEO mode demands strictly increasing integer ms. Very high
             # frame rates can round two frames to the same ms, so nudge forward;
             # the reported timestampMs stays the true presentation time.

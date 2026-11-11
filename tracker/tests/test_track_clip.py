@@ -9,15 +9,19 @@ from tracker.contract import ClipTracks, ObjectObservation
 from tracker.objects import TRACKER_FOR_KIND
 from tracker.objects.owlv2 import Owlv2Tracker
 from tracker.track_clip import (
+    CONTAINER_MEMORY_BYTES,
+    DECODED_FRAMES_BUDGET_BYTES,
+    MAX_TRACKING_LONG_EDGE,
     POSE_MODEL_ENV,
     ObjectSpec,
     TrackingError,
+    estimated_decoded_bytes,
     pose_model_path,
     track_clip,
     tracker_name_for,
 )
 
-from conftest import TRACKER_ROOT, write_video
+from conftest import BLOCK, TRACKER_ROOT, block_frame, bright_box, write_video
 
 FRAME_COUNT = 5
 SEEN = ObjectObservation(box=(0.1, 0.2, 0.3, 0.4), center=(0.25, 0.4), confidence=0.9)
@@ -143,3 +147,75 @@ def test_pose_model_comes_from_env_then_the_source_checkout(monkeypatch, tmp_pat
     assert pose_model_path() == tmp_path / "pose.task"
     monkeypatch.delenv(POSE_MODEL_ENV)
     assert pose_model_path() == TRACKER_ROOT / "models" / "pose_landmarker_full.task"
+
+
+class BlockFinder:
+    """A tracker that 'detects' the white block from the pixels it is actually handed."""
+
+    name = "block"
+
+    def __init__(self) -> None:
+        self.frame_shapes: list[tuple[int, ...]] = []
+
+    def track(self, frames, prompt):
+        self.frame_shapes += [frame.rgb.shape for frame in frames]
+        observations = []
+        for frame in frames:
+            x0, y0, x1, y1 = bright_box(frame.rgb)
+            observations.append(
+                ObjectObservation(box=(x0, y0, x1 - x0, y1 - y0), center=((x0 + x1) / 2, (y0 + y1) / 2), confidence=1.0)
+            )
+        return observations
+
+
+def test_a_4k_clip_is_tracked_at_the_cap_with_source_dimensions_and_true_coordinates(tmp_path, model_path):
+    # iPhone library picks are often 4K: 25 MB a frame held in memory for the object trackers.
+    clip = write_video(tmp_path / "4k.mp4", [block_frame(3840, 2160)] * 3, [0, 33, 67])
+    finder = BlockFinder()
+    tracks = track_clip(clip, [ObjectSpec(name="ball", prompt="ball")], pose_model=model_path, get_tracker=lambda name: finder)
+
+    assert finder.frame_shapes == [(1080, 1920, 3)] * 3  # decoded at the cap, aspect kept
+    assert max(finder.frame_shapes[0][:2]) <= MAX_TRACKING_LONG_EDGE
+    # VideoMeta is the source's display size (the API and app draw against it), not the decode size.
+    assert (tracks.video.width, tracks.video.height) == (3840, 2160)
+    assert tracks.video.frame_count == len(tracks.body) == 3
+    # Normalized coordinates do not depend on the decode size.
+    x, y, w, h = tracks.objects["ball"][0].box
+    assert (x, y, x + w, y + h) == pytest.approx(BLOCK, abs=1 / 1080)
+
+
+def test_the_estimate_counts_frames_at_the_capped_size():
+    assert estimated_decoded_bytes(3840, 2160, 600) == 1920 * 1080 * 3 * 600
+    assert estimated_decoded_bytes(1280, 720, 600) == 1280 * 720 * 3 * 600
+
+
+def test_the_frame_budget_fits_the_app_and_refuses_what_would_not_fit():
+    assert DECODED_FRAMES_BUDGET_BYTES < CONTAINER_MEMORY_BYTES
+    # Fits: the app's own capture (720p30, 20 s), and 20 s of 4K60 (decoded at 1920).
+    assert estimated_decoded_bytes(1280, 720, 20 * 30) <= DECODED_FRAMES_BUDGET_BYTES
+    assert estimated_decoded_bytes(3840, 2160, 20 * 60) <= DECODED_FRAMES_BUDGET_BYTES
+    # Refused: 20 s of 1080p slow motion at 240 fps (30 GB decoded).
+    assert estimated_decoded_bytes(1920, 1080, 20 * 240) > DECODED_FRAMES_BUDGET_BYTES
+
+
+def test_a_clip_over_the_frame_budget_is_refused_before_any_tracking(tmp_path, monkeypatch):
+    monkeypatch.setattr("tracker.track_clip.DECODED_FRAMES_BUDGET_BYTES", 320 * 240 * 3 * FRAME_COUNT - 1)
+
+    def get_tracker(name):
+        raise AssertionError("no tracker may run on a refused clip")
+
+    with pytest.raises(TrackingError) as caught:
+        # A missing pose model proves body tracking never started either.
+        track_clip(
+            grey_clip(tmp_path),
+            [ObjectSpec(name="ball", prompt="tennis ball")],
+            pose_model=tmp_path / "absent.task",
+            get_tracker=get_tracker,
+        )
+    assert str(caught.value) == "the video is too long to track"
+
+
+def test_the_frame_budget_does_not_apply_without_objects(tmp_path, model_path, monkeypatch):
+    # Body tracking streams frame by frame; only object trackers hold the clip.
+    monkeypatch.setattr("tracker.track_clip.DECODED_FRAMES_BUDGET_BYTES", 1)
+    assert len(track_clip(grey_clip(tmp_path), [], pose_model=model_path).body) == FRAME_COUNT

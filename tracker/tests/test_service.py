@@ -8,6 +8,7 @@ from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from tracker import TRACKER_VERSION
@@ -15,7 +16,9 @@ from tracker.contract import ClipTracks
 from tracker.service import (
     CALLBACK_ATTEMPTS,
     CALLBACK_SECRET_HEADER,
+    MAX_VIDEO_BYTES,
     CallbackFailed,
+    DownloadTooLarge,
     HttpError,
     JobFailed,
     ObjectSpec,
@@ -27,6 +30,8 @@ from tracker.service import (
     run_job,
 )
 from tracker.track_clip import TrackingError
+
+from conftest import write_video
 
 VIDEO_URL = "https://storage.example/object/sign/videos/clip-1.mp4?token=download"
 UPLOAD_URL = "https://storage.example/object/upload/sign/tracks/clip-1.tracks.json.gz?token=upload"
@@ -70,10 +75,12 @@ class FakeHttp:
         self.put_headers: dict[str, str] = {}
         self.callbacks: list[tuple[dict, dict[str, str]]] = []
 
-    def download(self, url: str, dest: Path) -> None:
+    def download(self, url: str, dest: Path, max_bytes: int) -> None:
         self.calls.append(("GET", url))
         if self.fail_get:
             raise HttpError("GET", 403, "signature expired")
+        if len(self.video) > max_bytes:
+            raise DownloadTooLarge(f"{len(self.video)} bytes > {max_bytes}")
         dest.write_bytes(self.video)
 
     def put(self, url: str, body: bytes, headers) -> None:
@@ -135,8 +142,11 @@ def test_run_job_puts_tracks_then_calls_back_ok():
     assert http.calls == [("GET", VIDEO_URL), ("PUT", UPLOAD_URL), ("POST", CALLBACK_URL)]
     assert track.seen_bytes == VIDEO_BYTES
     assert track.seen_objects == [ObjectSpec(name="ball", prompt="tennis ball")]
-    # The tracks object: gzipped camelCase ClipTracks, labelled so.
-    assert http.put_headers == {"Content-Type": "application/json", "Content-Encoding": "gzip"}
+    # The tracks object is a gzip file, labelled as one and NOT as gzip-encoded JSON:
+    # Storage would then serve it back with Content-Encoding and clients would inflate it
+    # behind the reader's back. The reader gunzips explicitly (R15).
+    assert http.put_headers == {"Content-Type": "application/gzip"}
+    assert http.put_body[:2] == b"\x1f\x8b"
     stored = ClipTracks.model_validate_json(gzip.decompress(http.put_body))
     assert stored == one_frame_tracks()
     body, headers = http.callbacks[0]
@@ -173,6 +183,35 @@ def test_a_failed_download_reports_error_without_tracking():
     assert http.calls == [("GET", VIDEO_URL), ("POST", CALLBACK_URL)]
     assert track.seen_video is None
     assert http.callbacks[0][0]["error"] == "could not download the video"
+
+
+def test_an_oversized_download_is_refused_with_an_error_callback(monkeypatch):
+    monkeypatch.setattr("tracker.service.MAX_VIDEO_BYTES", len(VIDEO_BYTES) - 1)
+    http, track = FakeHttp(), FakeTrack()
+    run(request(), http, track=track)
+
+    assert http.calls == [("GET", VIDEO_URL), ("POST", CALLBACK_URL)]
+    assert track.seen_video is None
+    assert http.callbacks[0][0]["error"] == "the video file is too large"
+
+
+def test_the_download_cap_allows_a_long_4k_phone_clip():
+    # 20 s (the app's cap) of 4K60 H.264 at ~100 Mbit/s is ~250 MB.
+    assert MAX_VIDEO_BYTES >= 250 * 10**6
+
+
+def test_a_clip_too_big_to_hold_in_memory_gets_an_error_callback_not_an_oom(tmp_path, monkeypatch):
+    # Real track_clip on a real clip, with the frame budget shrunk below its size: the
+    # job must refuse it up front and report it, not be killed mid-decode.
+    grey = np.full((240, 320, 3), 128, dtype=np.uint8)
+    clip = write_video(tmp_path / "clip.mkv", [grey] * 3, [0, 33, 67]).read_bytes()
+    monkeypatch.setattr("tracker.track_clip.DECODED_FRAMES_BUDGET_BYTES", 320 * 240 * 3 * 3 - 1)
+    http = FakeHttp(video=clip)
+    run_job(request(), http, callback_secret=CALLBACK_SECRET, sleep=lambda seconds: None)
+
+    assert http.calls == [("GET", VIDEO_URL), ("POST", CALLBACK_URL)]
+    assert http.callbacks[0][0]["status"] == "error"
+    assert http.callbacks[0][0]["error"] == "the video is too long to track"
 
 
 def test_a_tracking_error_reason_reaches_the_callback():
@@ -350,11 +389,14 @@ class Recorder(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         Recorder.received.append((self.command, self.path, self.headers, self.rfile.read(length)))
 
+    stream = False  # True: no Content-Length; the body runs to the end of the connection
+
     def do_GET(self):  # noqa: N802 (http.server's naming)
         self._record()
         self.send_response(Recorder.status)
         payload = VIDEO_BYTES if Recorder.status == 200 else b'{"error":"nope"}'
-        self.send_header("Content-Length", str(len(payload)))
+        if not Recorder.stream:
+            self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
 
@@ -373,7 +415,7 @@ class Recorder(BaseHTTPRequestHandler):
 
 @pytest.fixture
 def server() -> Iterator[str]:
-    Recorder.received, Recorder.status = [], 200
+    Recorder.received, Recorder.status, Recorder.stream = [], 200, False
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Recorder)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -387,15 +429,15 @@ def server() -> Iterator[str]:
 def test_urllib_client_downloads_puts_and_posts(server, tmp_path):
     client = UrllibHttpClient()
     dest = tmp_path / "video"
-    client.download(f"{server}/video?token=a", dest)
-    client.put(f"{server}/tracks?token=b", b"\x1f\x8bgz", {"Content-Type": "application/json", "Content-Encoding": "gzip"})
+    client.download(f"{server}/video?token=a", dest, max_bytes=len(VIDEO_BYTES))
+    client.put(f"{server}/tracks?token=b", b"\x1f\x8bgz", {"Content-Type": "application/gzip"})
     client.post_json(f"{server}/callback", {"clipId": "clip-1"}, {CALLBACK_SECRET_HEADER: "s"})
 
     assert dest.read_bytes() == VIDEO_BYTES
     (get, put, post) = Recorder.received
     assert get[:2] == ("GET", "/video?token=a")
     assert put[:2] == ("PUT", "/tracks?token=b") and put[3] == b"\x1f\x8bgz"
-    assert put[2]["Content-Type"] == "application/json" and put[2]["Content-Encoding"] == "gzip"
+    assert put[2]["Content-Type"] == "application/gzip" and put[2]["Content-Encoding"] is None
     assert post[:2] == ("POST", "/callback") and json.loads(post[3]) == {"clipId": "clip-1"}
     assert post[2]["Content-Type"] == "application/json" and post[2][CALLBACK_SECRET_HEADER] == "s"
 
@@ -403,7 +445,17 @@ def test_urllib_client_downloads_puts_and_posts(server, tmp_path):
 def test_urllib_client_raises_on_an_error_status_without_the_url(server, tmp_path):
     Recorder.status = 403
     with pytest.raises(HttpError) as caught:
-        UrllibHttpClient().download(f"{server}/video?token=secret", tmp_path / "video")
+        UrllibHttpClient().download(f"{server}/video?token=secret", tmp_path / "video", max_bytes=10**6)
     assert caught.value.status == 403
     assert "token=secret" not in str(caught.value)
     assert "nope" in str(caught.value)  # the server's reason helps whoever reads the log
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["declared length", "streamed"])
+def test_urllib_client_refuses_a_download_over_the_cap(server, tmp_path, stream):
+    # Refused from Content-Length when the server declares it, else while streaming.
+    Recorder.stream = stream
+    dest = tmp_path / "video"
+    with pytest.raises(DownloadTooLarge):
+        UrllibHttpClient().download(f"{server}/video", dest, max_bytes=len(VIDEO_BYTES) - 1)
+    assert not dest.exists()  # no partial file left behind

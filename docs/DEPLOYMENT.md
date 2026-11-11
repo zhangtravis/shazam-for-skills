@@ -130,16 +130,27 @@ It has two functions:
 - `track` (one `L4` GPU, 900 s timeout, 16 GiB host memory, no Modal retries):
   downloads the video from the signed URL the api minted, tracks every frame, PUTs
   the gzipped `ClipTracks` JSON to the signed upload URL it was handed
-  (`Content-Type: application/json`, `Content-Encoding: gzip`), then POSTs
+  (`Content-Type: application/gzip`, no `Content-Encoding`), then POSTs
   `{clipId, status, trackerVersion, gpuSeconds, error?}` to the callback URL with
   `x-tracker-secret: $TRACKER_CALLBACK_SECRET`. "ok" is sent only after the PUT
   succeeded; the callback is tried 3 times (2 s, then 4 s apart). Scripts pass
   `callbackUrl: null` and poll Storage instead.
 
+**Reading the tracks object:** it is a gzip file, not gzip-encoded JSON, so Storage
+returns the compressed bytes unchanged and every reader must gunzip it explicitly
+(the body starts with the gzip magic bytes `1f 8b`) before `JSON.parse`.
+
 The tracker never talks to Supabase and holds no Supabase key: it only GETs, PUTs and
 POSTs the URLs in each request. The video is deleted from the container when the job
 ends. A job Modal kills at the 900 s timeout sends no callback; the api's tracking
-timeout covers that case.
+timeout covers that case. Two size limits turn what would otherwise be a crash into an
+error callback:
+- a download over 500 MB is refused ("the video file is too large");
+- a clip whose decoded frames would not fit in memory is refused before tracking
+  starts ("the video is too long to track").
+
+Frames are decoded at most 1920 px on the long edge, so a 4K clip costs what a 1080p
+one does; that allows about 65 s at 30 fps or 32 s at 60 fps.
 
 **One-time setup** (no Modal account exists yet, so none of this has run):
 

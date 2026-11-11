@@ -50,3 +50,23 @@ def model_path() -> Path:
     if not MODEL_PATH.exists():
         pytest.skip(f"pose model absent at {MODEL_PATH}; run `npm run fetch-model --workspace scripts`")
     return MODEL_PATH
+
+
+# A white block on black, for checking where things land after rotation and resizing.
+# Normalized (x0, y0, x1, y1); its edges sit on whole pixels at 4K and at half size.
+BLOCK = (0.25, 0.5, 0.5, 0.75)
+MID_GREY = 128
+
+
+def block_frame(width: int, height: int, block: tuple[float, float, float, float] = BLOCK) -> np.ndarray:
+    rgb = np.zeros((height, width, 3), dtype=np.uint8)
+    x0, y0, x1, y1 = block
+    rgb[round(y0 * height) : round(y1 * height), round(x0 * width) : round(x1 * width)] = 255
+    return rgb
+
+
+def bright_box(rgb: np.ndarray) -> tuple[float, float, float, float]:
+    """Normalized (x0, y0, x1, y1) of the pixels brighter than mid-grey."""
+    ys, xs = np.nonzero(rgb.mean(axis=2) > MID_GREY)
+    height, width = rgb.shape[:2]
+    return xs.min() / width, ys.min() / height, (xs.max() + 1) / width, (ys.max() + 1) / height
