@@ -12,8 +12,8 @@
 // uncommitted work - on 2026-09-14 the working tree held another session's
 // half-finished pipeline/ edits at deploy time. This builds a fresh worktree
 // of the pushed commit instead, runs the gates there, and only then touches
-// production: migrations, functions, the end-to-end acceptance run, and the
-// usage budgets. Every step stops the deploy on failure.
+// production: migrations, functions, the GPU tracker on Modal, the end-to-end
+// acceptance run, and the usage budgets. Every step stops the deploy on failure.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -67,11 +67,49 @@ export function deployPlan(options: { sha: string; worktree: string; projectRef:
     // runs the CLI at the same moment (seen 2026-09-15).
     { label: 'apply hosting migrations', command: 'node', args: ['--import', 'tsx', 'scripts/hostingMigrations.ts', '--apply'], where: 'worktree', production: true, retries: 2 },
     { label: 'deploy api and coach-worker', command: 'supabase', args: ['functions', 'deploy', 'api', 'coach-worker', '--project-ref', projectRef, '--use-api'], where: 'worktree', production: true },
+    // The GPU tracker (ADR 0022), from the same clean worktree. Modal builds the image
+    // (dependencies from tracker/uv.lock, model weights fetched at build time) remotely.
+    { label: 'deploy the GPU tracker to Modal', command: 'modal', args: ['deploy', 'tracker/modal_app.py'], where: 'worktree', production: true },
     { label: 'end-to-end acceptance against production', command: 'node', args: ['--import', 'tsx', 'scripts/hostedAcceptance.ts'], where: 'worktree', env: { HOSTED_API_URL: apiUrl }, production: true },
     // Report only: a budget can be over for reasons this deploy cannot fix
     // (rows written before a fix), so it informs rather than fails.
     { label: 'usage budgets (report only)', command: 'node', args: ['--import', 'tsx', 'scripts/supabaseUsage.ts'], where: 'worktree', reportOnly: true },
   ];
+}
+
+/** The Modal secret `tracker/modal_app.py` reads TRACKER_SUBMIT_TOKEN and TRACKER_CALLBACK_SECRET from. */
+export const MODAL_SECRET_NAME = 'skill-issue-tracker';
+
+const MODAL_SETUP = [
+  'uv tool install modal==1.6.3   # the Modal CLI, the version tracker/pyproject.toml pins',
+  'modal token new                # log in (opens a browser)',
+  `modal secret create ${MODAL_SECRET_NAME} TRACKER_SUBMIT_TOKEN=<random> TRACKER_CALLBACK_SECRET=<random>`,
+].join('\n  ');
+
+/** Runs a command and returns its stdout; throws (ENOENT when the command is missing) on failure. */
+export type CommandOutput = (command: string, args: string[]) => string;
+
+/**
+ * Throws, naming exactly what to run, unless the Modal CLI is installed, logged in, and
+ * the tracker's secret exists. Run before anything touches production: finding out at
+ * the Modal step would leave new Edge Functions live beside an old tracker.
+ */
+export function checkModalReady(output: CommandOutput): void {
+  const setupError = (problem: string, cause?: unknown) =>
+    Object.assign(new Error(`${problem}\nSet up the tracker's Modal deploy once (docs/DEPLOYMENT.md § GPU tracker):\n  ${MODAL_SETUP}`), { cause });
+  try {
+    output('modal', ['token', 'info']);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw setupError('The modal CLI is not installed.', error);
+    throw setupError('The modal CLI is not logged in (no token, or an invalid one).', error);
+  }
+  let names: unknown[];
+  try {
+    names = (JSON.parse(output('modal', ['secret', 'list', '--json'])) as Array<{ name?: unknown }>).map((secret) => secret.name);
+  } catch (error) {
+    throw setupError('Could not list Modal secrets.', error);
+  }
+  if (!names.includes(MODAL_SECRET_NAME)) throw setupError(`The Modal secret "${MODAL_SECRET_NAME}" does not exist.`);
 }
 
 function run(step: DeployStep, cwd: string): void {
@@ -107,10 +145,13 @@ async function main(): Promise<void> {
 
   console.log(`Deploying origin/main ${sha.slice(0, 7)} to project ${projectRef}:`);
   plan.forEach((step, i) => console.log(`  ${String(i + 1).padStart(2)}. ${step.production ? '[production] ' : ''}${step.label}`));
+  console.log(`  (before step 1: check the modal CLI, its login and the "${MODAL_SECRET_NAME}" secret)`);
   if (!process.argv.includes('--apply')) {
     console.log('\nDry run. Re-run with --apply to deploy.');
     return;
   }
+
+  checkModalReady((command, args) => execFileSync(command, args, { cwd: checkout, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
 
   const [createWorktree, ...inWorktree] = plan;
   run(createWorktree!, checkout);

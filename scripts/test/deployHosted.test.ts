@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deployPlan } from '../deployHosted';
+import { checkModalReady, deployPlan, MODAL_SECRET_NAME, type CommandOutput } from '../deployHosted';
 
 const plan = deployPlan({ sha: 'abc1234', worktree: '/tmp/shazam-deploy-abc1234', projectRef: 'projref' });
 const index = (label: string) => plan.findIndex((step) => step.label.includes(label));
@@ -49,5 +49,50 @@ describe('deployPlan', () => {
 
   it('deploys to the linked project explicitly', () => {
     expect(plan[index('deploy api and coach-worker')]!.args).toEqual(['functions', 'deploy', 'api', 'coach-worker', '--project-ref', 'projref', '--use-api']);
+  });
+
+  // ADR 0022: the tracker ships with the backend, from the same clean worktree.
+  it('deploys the GPU tracker to Modal from the worktree, after the Edge Functions', () => {
+    const step = plan[index('deploy the GPU tracker to Modal')]!;
+    expect(step).toMatchObject({ command: 'modal', args: ['deploy', 'tracker/modal_app.py'], where: 'worktree', production: true });
+    expect(index('deploy the GPU tracker to Modal')).toBeGreaterThan(index('deploy api and coach-worker'));
+    expect(step.retries).toBeUndefined();
+  });
+});
+
+describe('checkModalReady', () => {
+  const ready: Record<string, string> = {
+    'token info': 'Token: ak-123\nWorkspace: someone\n',
+    'secret list --json': JSON.stringify([{ name: 'other' }, { name: MODAL_SECRET_NAME, created_at: '2026-11-11' }]),
+  };
+  const fake = (overrides: Record<string, string | Error> = {}): CommandOutput => (command, args) => {
+    expect(command).toBe('modal');
+    const answer = { ...ready, ...overrides }[args.join(' ')];
+    if (answer === undefined) throw new Error(`unexpected command: ${command} ${args.join(' ')}`);
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+
+  it('passes when the CLI is logged in and the tracker secret exists', () => {
+    expect(() => checkModalReady(fake())).not.toThrow();
+  });
+
+  it('says how to install the CLI when it is missing', () => {
+    const missing = Object.assign(new Error('spawnSync modal ENOENT'), { code: 'ENOENT' });
+    expect(() => checkModalReady(fake({ 'token info': missing }))).toThrow(/not installed[\s\S]*uv tool install modal/);
+  });
+
+  it('says how to log in when there is no token', () => {
+    expect(() => checkModalReady(fake({ 'token info': new Error('Token missing') }))).toThrow(/not logged in[\s\S]*modal token new/);
+  });
+
+  it('says how to create the secret when it does not exist', () => {
+    expect(() => checkModalReady(fake({ 'secret list --json': JSON.stringify([{ name: 'other' }]) }))).toThrow(
+      /"skill-issue-tracker" does not exist[\s\S]*modal secret create skill-issue-tracker TRACKER_SUBMIT_TOKEN=\S+ TRACKER_CALLBACK_SECRET=\S+/,
+    );
+  });
+
+  it('fails loudly when the secret listing is not JSON', () => {
+    expect(() => checkModalReady(fake({ 'secret list --json': 'Secrets\n┏━━━' }))).toThrow(/Could not list Modal secrets/);
   });
 });

@@ -114,9 +114,70 @@ order is always `reanalyze-references --apply`, `rebuild-band`, `render-frames`,
 then deploy - and a second gate, `verify-reference-stills`, fails if any
 reference still is missing or was rendered from a different frame.
 `--allow-reference-drift <skill,...>` exempts only the named skills - for skills
-knowingly awaiting re-curation - and keeps the gate blocking for the rest. Then it applies hosting migrations, deploys both functions, runs
-`hostedAcceptance.ts` against production, and prints the usage report. Any
-failing step stops it.
+knowingly awaiting re-curation - and keeps the gate blocking for the rest. Then it applies hosting migrations, deploys both functions, deploys the
+GPU tracker to Modal (§ GPU tracker), runs `hostedAcceptance.ts` against
+production, and prints the usage report. Any failing step stops it.
+
+## GPU tracker (Modal)
+
+Body and object tracking run on a GPU server (ADR 0022): `tracker/modal_app.py`, the
+Modal app `skill-issue-tracker`, a thin shell around `tracker/src/tracker/service.py`.
+It has two functions:
+
+- `submit` (CPU web endpoint): `POST` a camelCase `TrackRequest` with
+  `Authorization: Bearer $TRACKER_SUBMIT_TOKEN`; it answers `202 {"callId"}` and
+  starts `track` without waiting (401 on a missing or wrong token, 400 on a bad body).
+- `track` (one `L4` GPU, 900 s timeout, 16 GiB host memory, no Modal retries):
+  downloads the video from the signed URL the api minted, tracks every frame, PUTs
+  the gzipped `ClipTracks` JSON to the signed upload URL it was handed
+  (`Content-Type: application/json`, `Content-Encoding: gzip`), then POSTs
+  `{clipId, status, trackerVersion, gpuSeconds, error?}` to the callback URL with
+  `x-tracker-secret: $TRACKER_CALLBACK_SECRET`. "ok" is sent only after the PUT
+  succeeded; the callback is tried 3 times (2 s, then 4 s apart). Scripts pass
+  `callbackUrl: null` and poll Storage instead.
+
+The tracker never talks to Supabase and holds no Supabase key: it only GETs, PUTs and
+POSTs the URLs in each request. The video is deleted from the container when the job
+ends. A job Modal kills at the 900 s timeout sends no callback; the api's tracking
+timeout covers that case.
+
+**One-time setup** (no Modal account exists yet, so none of this has run):
+
+```sh
+uv tool install modal==1.6.3   # the Modal CLI (the version tracker/pyproject.toml pins), outside any venv
+modal token new                # log in (opens a browser)
+modal secret create skill-issue-tracker \
+  TRACKER_SUBMIT_TOKEN=$(openssl rand -hex 32) TRACKER_CALLBACK_SECRET=$(openssl rand -hex 32)
+```
+
+The api needs the same two values, so put them in the private environment file of
+§ Deployment sequence step 4 along with the other two settings it reads (set with
+`supabase secrets set`; the api's server-tracking routes are what read them):
+
+| Variable | Value |
+|---|---|
+| `TRACKER_SUBMIT_URL` | the `submit` URL `modal deploy` prints: `https://<workspace>--skill-issue-tracker-submit.modal.run` |
+| `TRACKER_SUBMIT_TOKEN` | the value in the Modal secret |
+| `TRACKER_CALLBACK_SECRET` | the value in the Modal secret |
+| `API_PUBLIC_URL` | the api's public base URL; the callback goes to `${API_PUBLIC_URL}/v1/internal/tracker-callback` |
+
+Rotating either secret means writing the new value to both homes together
+(`modal secret create --force ...` and `supabase secrets set`).
+
+**Deploys.** `deploy-hosted --apply` first checks that the `modal` CLI is installed,
+logged in and that the `skill-issue-tracker` secret exists, and stops with the commands
+above if not, before anything touches production. It then runs
+`modal deploy tracker/modal_app.py` from the same clean worktree, after the Edge
+Functions. Modal builds the image remotely: dependencies exactly as `tracker/uv.lock`
+pins them (extras `gpu` and `serve`), plus the model weights, fetched at image build
+time and never while serving: the MediaPipe pose model (pinned by sha256) and the
+OWLv2 snapshot (pinned by revision). SAM 3 and TrackNet weights are not in the image
+until ADR 0023 picks them; an object routed to them fails its job with a clear error.
+
+**Cost.** Every callback carries `gpuSeconds` (the wall-clock seconds `track` ran,
+which is what Modal bills); the api sums them for the usage report. Not yet measured on
+an L4. A CPU-only stand-in run (a Mac, no GPU) took about 76 s per clip second with
+OWLv2 on two objects, almost all of it OWLv2; the GPU number is the open measurement.
 
 ## Cost and growth
 

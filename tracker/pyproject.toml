@@ -14,7 +14,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+# modal: tests import modal_app.py. It is never installed in the server image: Modal mounts
+# its own client there, and deploys use the `modal` CLI (`uv tool install modal`).
+dev = ["pytest", "modal==1.6.3"]
+# The Modal web endpoint (modal_app.submit) runs on FastAPI inside the server image.
+serve = ["fastapi[standard]==0.162.4"]
 # Real object-tracker models (tracker.objects). Pinned: a model's output is only as
 # reproducible as the code around it, and Task 5 measures these exact versions.
 gpu = [

@@ -2,7 +2,7 @@
 
 Python workspace that will run on the GPU server (ADR `docs/decisions/0022-gpu-server-tracking.md`).
 It decodes a video and emits the `ClipTracks` contract (`pipeline/src/tracks.ts` is the authority).
-It does body tracking with MediaPipe Pose and has three candidate object trackers; the Modal service builds on it.
+It does body tracking with MediaPipe Pose, has three candidate object trackers, and runs on Modal as an authenticated submit endpoint plus a GPU job (`modal_app.py`; deploy and secrets in `docs/DEPLOYMENT.md` § GPU tracker).
 
 ## Modules
 
@@ -15,7 +15,10 @@ It does body tracking with MediaPipe Pose and has three candidate object tracker
   - `tracknet.py`: ball heatmap from three consecutive frames; ignores the prompt. Runs the TrackNetV4 project's TrackNetV2 tennis checkpoint on Keras 3's torch backend (no TensorFlow).
 - `thresholds.py`: `DRAW_CONFIDENCE` per kind, the bar below which an observation is not drawn.
 - `eval.py`: accuracy against hand-clicked points. `score(tracks_by_clip, labels, calibrations)` gives, per point kind (`ball`, `racket`, `wrist`, `elbow`), `within_tolerance_rate`, `coverage`, and a precision curve over confidence thresholds 0.00 to 0.95 (`lowest_threshold_at_precision(result, 0.95)` is what ADR 0023 uses for `DRAW_CONFIDENCE`). Tolerances: ball max(1.5 x radius, 6 px scaled to the clip's long edge); racket: two clicks per frame (`racketButt`, `racketTip`), scored by the distance from the tracker's box CENTRE to their midpoint, within 15% of that frame's butt-to-tip length (a frame missing a click is `unscorable`); wrist/elbow 4% of tracked torso length, scored against whichever tracked side is nearer the label (the matched side is reported). A confident detection where the label says "not visible" is a false detection. A visible ball label with no `ballRadius` calibration is skipped, counted as `unscorable` and warned about; it never aborts the run. Commands: `uv run python -m tracker.eval frame-list <clips>... --root <repo> --out eval/frame-list.json` (6 frames per clip over the middle 90%, with presentation timestamps) and `uv run python -m tracker.eval <tracks-dir> <labels-dir>` (tracks as `<clip>.json.gz`, labels as `<clip>.json`).
-- `cli.py`: `uv run python -m tracker.cli track <video> --out tracks.json.gz`. `--object name=prompt` is parsed but not yet wired to the object trackers and exits with an error.
+- `track_clip.py`: `track_clip(video, objects)` is the one entry point the server and the CLI share: body on every frame, then each `ObjectSpec(name, prompt)` through the tracker named by `TRACKER_FOR_KIND.get(name, TRACKER_FOR_KIND["default"])`, validated as `ClipTracks`. Object trackers get the whole decoded clip at once (one decode, shared by every object); body tracking streams its own. It raises `TrackingError`, whose message is safe to send to the API, for an undecodable video ("the video could not be decoded") and for an object whose tracker has no weights or libraries here (naming the tracker and object); the real error stays chained. The pose model path is `$TRACKER_POSE_MODEL`, else `tracker/models/pose_landmarker_full.task` in a source checkout.
+- `service.py`: what the Modal app runs, testable without Modal. `run_job(request, http)` downloads the video from a signed URL into a temporary directory (deleted afterwards), runs `track_clip`, PUTs the gzipped tracks to a signed upload URL, then POSTs the callback (`x-tracker-secret`; tried 3 times, 2 s then 4 s apart). It sends `"ok"` only after the PUT succeeded; any failure becomes a short reason in the callback (`could not download the video`, `could not upload the tracks`, a `TrackingError`'s message, or `tracking failed`) and a full traceback in the log, which never contains the signed URLs. With `callbackUrl: null` (scripts poll Storage) a failure raises instead. `handle_submit` checks `Authorization: Bearer` in constant time before reading the body, validates the camelCase `TrackRequest` (400 on a bad body, without echoing it), and spawns the job (202 `{callId}`). `UrllibHttpClient` is the real HTTP client (standard library only). The tracker never imports or talks to Supabase.
+- `modal_app.py` (outside the package): the Modal shell. Image from `uv.lock` (extras `gpu`, `serve`), MediaPipe pose model (sha256-pinned) and OWLv2 snapshot (revision-pinned) fetched at image build time, `track` on an `L4` with a 900 s timeout and 16 GiB, `submit` as a CPU FastAPI endpoint, both reading the Modal secret `skill-issue-tracker`. Top-level imports are `modal` and the standard library only, because `modal deploy` runs it from the Modal CLI's own environment.
+- `cli.py`: `uv run python -m tracker.cli track <video> --out tracks.json.gz [--object ball="tennis ball" ...]`, the same `track_clip` the server runs. Object names must be identifiers and unique. An object tracker's weights come from the variables below; a missing one exits 1 naming it.
 
 `TRACKER_FOR_KIND` and `DRAW_CONFIDENCE` are provisional (OWLv2 everywhere, 0.5 everywhere) until ADR 0023 measures the candidates on the hand-labelled set.
 
@@ -25,7 +28,7 @@ It does body tracking with MediaPipe Pose and has three candidate object tracker
 npm run fetch-model --workspace scripts   # also copies the model to tracker/models/ (gitignored)
 cd tracker
 uv venv --python 3.12                      # MediaPipe has no 3.13 wheels
-uv pip install -e ".[dev]"
+uv pip install -e ".[dev]"                 # dev includes the modal package, so tests import modal_app.py
 uv run pytest -m "not slow"
 uv run pytest                              # includes the real-clip comparison; skips if the clip is absent
 ```
@@ -59,6 +62,11 @@ TRACKER_REAL_CLIP=$M/fh-dimitrov.mp4 TRACKER_REAL_CLIP_LANDMARKS=$M/fh-dimitrov.
 ```
 
 Measured on `fh-dimitrov.mp4`: 599/599 frames, per-landmark world distance median 0.0038 m, p90 0.0146 m (thresholds: both below 0.03 m). The test skips, naming both variables, when they are unset.
+
+The service has not run on Modal yet (no account). As a stand-in, `run_job` ran for real on a Mac CPU (2026-11-11). It used real MediaPipe and real OWLv2 for `ball` ("tennis ball") and `racket` ("tennis racket") on a 3 s, 90-frame, 720p30 cut of `fh-dimitrov.mp4`. One local HTTP server on 127.0.0.1 served the video by URL, took the tracks PUT and received the callback.
+- Order and contract: GET, PUT, POST. The PUT body parsed as `ClipTracks` (90 frames, body detected 90/90; objects seen ball 85/90 and racket 90/90 above the 0.05 floor, ball 32/90 and racket 90/90 at the provisional 0.5). The tracks were 61.7 KB gzipped. The callback was `{"status": "ok", "gpuSeconds": 228.9, ...}` with `x-tracker-secret`.
+- Wall time: 228.9 s, so 76 s per clip second on CPU. Body took 1.8 s; each OWLv2 object took about 113 s (1.3 s a frame). The GPU number is the open measurement.
+- Peak RSS: 3.34 GB with 0.25 GB of decoded frames.
 
 ## Labelling frames
 
