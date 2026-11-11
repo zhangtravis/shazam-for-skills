@@ -5,6 +5,8 @@
 local" follow-up: an attempt video is never uploaded at all now, so there is nothing to delete
 after processing. The reasoning here (why a user's video shouldn't live permanently in the cloud)
 is still the motivating principle, just carried further than this ADR itself achieved.
+[0022](0022-gpu-server-tracking.md) (2026-11-11) brings this ADR's own decision back: the video is
+uploaded again, for GPU tracking, and deleted once tracking and stills are done.
 **Deciders:** Richard
 
 ## Context

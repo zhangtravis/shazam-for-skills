@@ -21,6 +21,16 @@ Retake and Upload & process replace the capture controls. See the
 Status-bar styling uses Expo's component to stay compatible with installed iOS
 development builds; the camera status-bar assertion fix takes effect on reload.
 
+**Next, designed but not built: whole-video coaching.** Tracking moves to a GPU
+server that reads the full video (body, plus ball and racket for tennis), the
+attempt is compared with the reference across the whole clip including the
+lead-in, and each fix is drawn on the athlete's own frame. Design:
+`docs/superpowers/specs/2026-11-11-whole-video-coaching-design.md`; decision:
+`docs/decisions/0022-gpu-server-tracking.md` (replaces on-device extraction);
+first build plan: `docs/superpowers/plans/2026-11-11-server-tracking.md`; mockup:
+`docs/design/fix-flow/index.html`. Until that lands, everything below describes
+the running system.
+
 **The results card now explains each phase instead of only diffing numbers.**
 Every phase gets a severity verdict (good / minor / major, computed from the
 diff, never trusted from the model) and, when flagged, up to three labelled

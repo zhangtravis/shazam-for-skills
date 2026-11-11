@@ -7,6 +7,37 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-11-11 — Travis (agent): whole-video coaching designed; tracking moves to a GPU server
+
+**What changed.** Docs only, no code. A brainstorm with Travis produced:
+- **Design (approved):** `docs/superpowers/specs/2026-11-11-whole-video-coaching-design.md`.
+  Track everything relevant through the whole video (body, ball, racket), compare the whole clip
+  against the reference including the lead-in, accept clips filmed from behind, and show up to
+  three ranked fixes, each drawn on the athlete's own frame.
+- **Decision (accepted):** `docs/decisions/0022-gpu-server-tracking.md`. The phone uploads the full
+  video; a GPU server tracks it; references go through the same server; the video is deleted once
+  tracked. **It supersedes ADR 0015 and ADR 0018, and ends ADR 0014's "the video never leaves the
+  phone" follow-up.** Their status lines now link to 0022; nothing else in them was edited.
+- **Mockup (Travis: "this looks good"):** `docs/design/fix-flow/index.html`, open it at phone width.
+- **Plan 1 of 3:** `docs/superpowers/plans/2026-11-11-server-tracking.md` (server tracking).
+  Plans 2 (whole-clip comparison) and 3 (drawn coaching) get written once plan 1 lands.
+
+**Why.** Key frames are sometimes the wrong frames (tennis contact was 4-6 frames early), body
+landmarks cannot see the ball or racket, and Travis found the coaching vague. Parked for the next
+iteration on purpose: AI-generated drill videos, and grading coaching against a real coach; for now
+a fault is still "outside the pro band".
+
+**Verified.** Nothing to run: no code changed. Gates for the push: pipeline tests and check-state.
+
+**What this means for you.**
+- **Richard: ADR 0014 and 0015 were yours and were superseded without you in the room.** Travis
+  decided it on 2026-11-11. Read ADR 0022's "Alternatives considered" and say so in an issue if you
+  disagree; nothing is built yet, so this is the cheap moment.
+- On-device extraction, `mac-reference-harness/` and `scripts/ingestReferencesIOS.ts` are slated
+  for removal in plan 1's last task. Don't start new work on them.
+- Plan 1 touches `api/`, `supabase-client/`, `pipeline/`, `scripts/` and `app/`. Agree with Travis
+  who takes which task before either of you starts.
+
 ## 2026-10-15 — Travis (agent): volleyball withdrawn from v1, and the API stops offering skills it cannot serve
 
 **What changed.** `volleyball-spike` is out of `main`. It is not deleted: branch
@@ -682,65 +713,3 @@ mid-stroke (checked by eye), and each now gives that reason. `verify-reference-p
 - Two new real-phone fixtures: `real-clip-tennis-forehand-phone-1015.json` and `-1039.json`.
 - The staged subject-selection work is still uncommitted and shares `pipeline/src/index.ts` with
   this change.
-
----
-
-## 2026-09-17 (late) — Travis (agent): the results page tells you what to do next, and stops pointing the wrong way
-
-Built on branch `results-page-ux` in a separate worktree, then merged into `main` and
-**deployed (`c54dc5f`, acceptance 17/17)**.
-
-### How I looked at it
-
-Extracted all 15 of Travis's phone forehands in `test_vids/forehand` with the iOS harness,
-replayed each through `scripts/replayAttempt.ts` against a local `api` + `coach-worker`, and
-screenshotted Expo web at 390px and 1280px with headless Playwright. 7 clips completed; 8 were
-refused before scoring (4 "filmed from behind", 3 "incomplete motion", 1 "couldn't tell which
-arm"). I did not dig into those - worth a look, since they are real phone footage.
-
-### Three things that were wrong, not just unhelpful
-
-1. **The two stills could not be compared.** The athlete filled about a fifth of a 4K portrait
-   frame; Alcaraz was a landscape frame letterboxed into a portrait box. Now each still is
-   cropped around its athlete at ONE shared scale (`app/lib/bodyFrame.ts`), side by side at 3:4,
-   so the bodies are the same height. The athlete's key-frame landmarks come from a new route,
-   `GET /v1/attempts/:id/frames` (same shape and same key-frame-only read as
-   `reference-frames`).
-2. **Coaching pointed the wrong way.** An elbow at 152° against [101, 151] - a straighter arm
-   than the range - was coached "that elbow needs to get to full extension... finish
-   straightening". Cause: `elbowAngleAtContact.whyItMatters` only describes the bent side, and the
-   coach was handed it whichever side you missed on. Metrics can now declare `directions`
-   (`above`/`below`: a body-terms label plus that side's mechanism). The coach gets
-   `side_of_range`, `side_meaning`, only that side's copy, and each phase's `severity`. Same
-   attempt, re-coached with real Claude: "straightening out a touch too much... feel a soft
-   elbow", with the matching drill.
-3. **Drills were picked by prose.** The payload never included a drill's `fixes`, so a too-high
-   finish got the wall extension (bent-elbow) drill. Drills can declare `side`, the model sees
-   `fixes`, and `coach` removes any pick that doesn't target a metric missed on the side it
-   corrects - Claude path and fallback both. I authored three forehand drills to fill the gaps
-   (two follow-through, one soft-elbow).
-
-### What changed on screen
-
-Top of every result: `PhaseStrip` ("3 of 4 phases on reference"), then `NextRepCard` - the one
-fix, the coach's correction, the drill, "closer than your last rep", and **Record your next
-rep**. Metric rows name the side ("Straighter arm") and draw the band with your dot, instead of
-"Focus here". Sessions has `ProgressPanel`: each metric's last 10 reps as dots, in-range count,
-"Back in range / Slipped out", and a day streak. Dates read "Today at 11:26 PM".
-
-### What this means for you
-
-- **The hosted `coach-worker` runs the new prompt now.** Attempts coached before `c54dc5f` keep
-  their old wording; only new reps get side-correct coaching and filtered drills. The app UI is
-  JavaScript, so a JS reload picks it up - no EAS build needed.
-- **Old app builds are safe.** `directions` is stripped from the served `definition`, because
-  `findUnsupportedSkillFeatures` refuses metric keys an older pipeline doesn't know. There's a test
-  pinning that (`api/test/skills.test.ts`).
-- **Adding a metric:** if its `whyItMatters` only describes one side, add `directions`. Every tennis
-  metric has both sides now, and a registry test requires it for tennis.
-  `.claude/skills/adding-a-movement` doesn't mention `directions` or drill `side` yet. It has
-  uncommitted edits on `main`, so I left it alone.
-- Nothing here is a schema change or a migration. Not seen on a real phone.
-
----
-

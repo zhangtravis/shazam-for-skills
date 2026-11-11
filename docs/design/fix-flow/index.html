@@ -1,0 +1,703 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Mockup from the 2026-11-11 whole-video coaching brainstorm. Open at phone width. Spec: docs/superpowers/specs/2026-11-11-whole-video-coaching-design.md -->
+<title>Skill Issue Fix Flow</title>
+</head>
+<body>
+<style>
+/* Layout: one phone-width column. A dark film-room stage holds the frame the coach draws on; plain coaching text, the measurement and the drill sit below it, one fix per screen. */
+:root {
+  --page: #FAF7F2;
+  --surface: #FFFFFF;
+  --line: #E7E0D6;
+  --text: #211D18;
+  --text-2: #4A4037;
+  --muted: #75695C;
+  --accent: #C2410C;
+  --accent-ink: #FFFFFF;
+  --accent-soft: #FBE7DA;
+  --flag: #B53D37;
+  --good: #197052;
+  --good-soft: #EAF6EF;
+  --lane-move: #DDD0BF;
+  --lane-split: #B9AA97;
+  /* The stage is dark in both themes, like a film room, so its tokens do not change. */
+  --stage: #1E1813;
+  --on-stage: #FFFFFF;
+  --on-stage-muted: #CFC4B5;
+  --stage-chip: rgba(22, 17, 13, 0.82);
+  --stage-chip-on: #FFFFFF;
+  --stage-chip-on-text: #1E1813;
+  --tele: #FFD447;
+  --target: #6EE7A8;
+  --target-fill: rgba(110, 231, 168, 0.16);
+  --guide: rgba(255, 255, 255, 0.7);
+  --mark-shadow: rgba(10, 8, 6, 0.55);
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --page: #15110D; --surface: #201A15; --line: #362D25; --text: #F3EDE4; --text-2: #D8CDBF; --muted: #B0A393;
+    --accent: #F0793A; --accent-ink: #1A0F08; --accent-soft: #3A2214; --flag: #EE7B72; --good: #5BC79A; --good-soft: #14281E;
+    --lane-move: #4A3F34; --lane-split: #6E604F; --stage: #0F0C09;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --page: #15110D; --surface: #201A15; --line: #362D25; --text: #F3EDE4; --text-2: #D8CDBF; --muted: #B0A393;
+  --accent: #F0793A; --accent-ink: #1A0F08; --accent-soft: #3A2214; --flag: #EE7B72; --good: #5BC79A; --good-soft: #14281E;
+  --lane-move: #4A3F34; --lane-split: #6E604F; --stage: #0F0C09;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font: 16px/1.5 var(--font);
+  -webkit-font-smoothing: antialiased;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 12px 56px;
+}
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+.app { max-width: 430px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+
+.note { margin: 0; font-size: 13px; line-height: 1.4; color: var(--muted); display: flex; gap: 8px; }
+.note svg { flex: none; margin-top: 1px; }
+
+.skill { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.skill strong { font-size: 17px; }
+.skill span { font-size: 14px; color: var(--muted); }
+
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
+.back { display: inline-flex; align-items: center; gap: 2px; background: none; border: 0; padding: 10px 10px 10px 0; color: var(--accent); font-weight: 600; cursor: pointer; }
+.progress { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.segs { display: flex; gap: 4px; }
+.segs i { width: 22px; height: 4px; border-radius: 2px; background: var(--line); }
+.segs i.on { background: var(--accent); }
+
+/* Stage */
+.stage { position: relative; width: 100%; max-width: 100%; aspect-ratio: 3 / 4; border-radius: 20px; overflow: hidden; background: var(--stage); isolation: isolate; }
+.stage > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(130% 95% at 50% 45%, transparent 58%, rgba(0, 0, 0, 0.32)); z-index: 1; }
+.stage .labels { position: absolute; inset: 0; z-index: 2; pointer-events: none; transition: opacity .2s; }
+.stage .marks { transition: opacity .2s; }
+.stage.replaying .labels, .stage.replaying .marks { opacity: 0; }
+.lbl {
+  position: absolute; display: flex; align-items: center; gap: 7px; white-space: nowrap;
+  font-size: 13px; line-height: 1.2; font-weight: 650; color: var(--on-stage);
+  background: var(--stage-chip); padding: 6px 9px; border-radius: 8px;
+  opacity: 0; animation: fade .35s ease forwards; animation-delay: var(--d, 0s);
+}
+.lbl .sw { width: 14px; border-top: 3px solid var(--tele); }
+.lbl.target .sw { border-top-style: dashed; border-color: var(--target); }
+.lbl.small { padding: 4px 7px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.lbl.small .sw { display: none; }
+.a-tc { transform: translate(-50%, 0); }
+.a-bc { transform: translate(-50%, -100%); }
+.a-tr { transform: translate(-100%, 0); }
+.a-br { transform: translate(-100%, -100%); }
+.a-bl { transform: translate(0, -100%); }
+.pin {
+  position: absolute; transform: translate(-50%, -50%); width: 30px; height: 30px; border-radius: 50%;
+  display: grid; place-items: center; font-weight: 800; font-size: 15px;
+  background: var(--stage-chip); color: var(--tele); border: 2.5px solid var(--tele);
+  opacity: 0; animation: fade .35s ease forwards; animation-delay: var(--d, 0s);
+}
+.seg { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 3; display: flex; background: var(--stage-chip); border-radius: 999px; padding: 3px; }
+.seg button { border: 0; background: none; color: var(--on-stage-muted); font-size: 14px; font-weight: 600; padding: 7px 18px; border-radius: 999px; min-height: 36px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--stage-chip-on); color: var(--stage-chip-on-text); }
+.stagebar { position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 3; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 12px; border: 0; border-radius: 999px; background: var(--stage-chip); color: var(--on-stage); font-size: 13px; font-weight: 600; }
+button.chip { cursor: pointer; }
+.chip:only-child { margin-left: auto; }
+
+.mk-draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw .7s cubic-bezier(.3, .7, .2, 1) forwards; animation-delay: var(--d, 0s); }
+.mk-fade { opacity: 0; animation: fade .4s ease forwards; animation-delay: var(--d, 0s); }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes fade { to { opacity: 1; } }
+
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: -10px; font-size: 13px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 8px; }
+.legend i { display: inline-grid; place-items: center; width: 30px; height: 16px; border-radius: 5px; background: var(--stage); }
+.legend i::before { content: ""; width: 18px; border-top: 3px solid var(--tele); }
+.legend i.t::before { border-top-style: dashed; border-color: var(--target); }
+
+/* Whole-clip timeline */
+.clip { display: flex; flex-direction: column; gap: 6px; }
+.clip-bar { position: relative; height: 28px; border-radius: 8px; display: flex; }
+.clip-bar .part { background: var(--surface); border: 1px solid var(--line); }
+.clip-names { display: flex; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.clip-names span { padding-left: 2px; white-space: nowrap; overflow: hidden; }
+.clip-bar .part + .part { border-left: 0; }
+.clip-bar .part:first-child { border-radius: 8px 0 0 8px; }
+.clip-bar .part:last-child { border-radius: 0 8px 8px 0; }
+.clip-bar .win { position: absolute; top: 0; bottom: 0; min-width: 10px; border-radius: 4px; background: var(--accent-soft); border: 2px solid var(--accent); }
+.clip-bar .mk { position: absolute; top: 50%; transform: translate(-50%, -50%); width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 800; background: var(--stage); color: var(--tele); }
+.clip-cap { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* Coaching text */
+.cue { display: flex; flex-direction: column; gap: 8px; }
+h1 { margin: 0; font: 700 27px/1.15 var(--font-display); letter-spacing: -0.5px; text-wrap: balance; }
+.lede { margin: 0; font-size: 17px; line-height: 1.45; text-wrap: pretty; }
+.section { display: flex; flex-direction: column; gap: 6px; }
+h2 { margin: 0; font-size: 15px; font-weight: 700; }
+.section p { margin: 0; color: var(--text-2); text-wrap: pretty; }
+
+.measure { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px 12px; display: flex; flex-direction: column; gap: 12px; }
+.measure .vals { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.measure .vals div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.measure .vals span { font-size: 13px; color: var(--muted); }
+.measure .vals b { font-size: 16px; font-variant-numeric: tabular-nums; }
+.measure .vals .you b { color: var(--flag); }
+.measure .vals .pro b { color: var(--good); }
+.range { position: relative; height: 8px; border-radius: 4px; background: var(--line); margin-top: 4px; }
+.range .band { position: absolute; top: -1px; bottom: -1px; border-radius: 4px; background: var(--good-soft); border: 1.5px solid var(--good); }
+.range .dot { position: absolute; top: 50%; width: 16px; height: 16px; border-radius: 50%; background: var(--flag); border: 3px solid var(--surface); transform: translate(-50%, -50%); }
+.range-cap { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* Lead-in lanes */
+.lanes { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.lane { display: grid; grid-template-columns: 34px 1fr; align-items: center; gap: 10px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.track { position: relative; height: 18px; border-radius: 5px; background: var(--page); }
+.track i { position: absolute; top: 0; bottom: 0; border-radius: 5px; }
+.track .split { background: var(--lane-split); }
+.track .move { background: var(--lane-move); }
+.track .set { background: var(--good); }
+.track .late { background: repeating-linear-gradient(135deg, var(--flag) 0 4px, transparent 4px 7px); border: 1.5px solid var(--flag); }
+.track .zero { position: absolute; top: -5px; bottom: -5px; width: 0; border-left: 2px solid var(--text); }
+.lane-axis { position: relative; height: 18px; margin-left: 44px; font-size: 12px; color: var(--text); font-weight: 600; }
+.lane-axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.lane-key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
+.lane-key span { display: inline-flex; align-items: center; gap: 6px; }
+.lane-key i { width: 14px; height: 10px; border-radius: 3px; }
+
+/* Drill */
+.drill { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; overflow: hidden; }
+.drill-video { position: relative; display: block; width: 100%; aspect-ratio: 16 / 10; max-width: 100%; padding: 0; border: 0; background: var(--stage); cursor: pointer; }
+.drill-video svg.fig { width: 100%; height: 100%; display: block; }
+.drill-video .play { position: absolute; inset: 0; margin: auto; width: 56px; height: 56px; border-radius: 50%; background: var(--stage-chip-on); display: grid; place-items: center; transition: opacity .2s; }
+.drill-video.playing .play { opacity: 0; }
+.drill-video .tag { position: absolute; left: 10px; top: 10px; }
+.drill-body { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.drill-body h3 { margin: 0; font-size: 18px; line-height: 1.25; }
+.drill-body .dose { margin: -6px 0 0; font-size: 14px; color: var(--muted); }
+.drill-body ol { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; color: var(--text-2); }
+
+.fig .ln { fill: none; stroke: var(--on-stage); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.fig .head { fill: var(--on-stage); }
+.fig .rk { fill: none; stroke: var(--tele); stroke-width: 3; stroke-linecap: round; }
+.fig .gnd { stroke: var(--on-stage-muted); stroke-width: 1.5; stroke-dasharray: 3 4; }
+.fig .ball { fill: var(--tele); }
+.fig .cone { fill: var(--accent); }
+.fig .arm { transform-box: view-box; transform-origin: 90px 44px; }
+.fig .fore { transform-box: view-box; transform-origin: 108px 56px; }
+.fig .body { transform-box: view-box; }
+.fig-turn .arm { animation: turnArm 2.6s ease-in-out infinite; }
+.fig-turn .ball { animation: drop 2.6s linear infinite; }
+.fig-reach .arm { animation: reachArm 2.8s ease-in-out infinite; }
+.fig-reach .fore { animation: reachFore 2.8s ease-in-out infinite; }
+.fig-split .body { animation: hop 3s ease-in-out infinite; }
+.fig-split .arm { animation: splitArm 3s ease-in-out infinite; }
+.drill-video:not(.playing) .fig * { animation-play-state: paused; }
+@keyframes turnArm { 0% { transform: rotate(-25deg); } 20%, 52% { transform: rotate(-160deg); } 72% { transform: rotate(0deg); } 86% { transform: rotate(70deg); } 100% { transform: rotate(-25deg); } }
+@keyframes drop { 0% { transform: translate(0, -30px); opacity: 0; } 8% { opacity: 1; } 45% { transform: translate(0, 85px); } 72% { transform: translate(-4px, 16px); opacity: 1; } 86% { transform: translate(40px, -12px); opacity: 1; } 92%, 100% { transform: translate(44px, -14px); opacity: 0; } }
+@keyframes reachArm { 0%, 28% { transform: rotate(-150deg); } 55%, 85% { transform: rotate(8deg); } 100% { transform: rotate(-150deg); } }
+@keyframes reachFore { 0%, 28% { transform: rotate(-55deg); } 55%, 85% { transform: rotate(0deg); } 100% { transform: rotate(-55deg); } }
+@keyframes hop { 0% { transform: translate(0, 0); } 8% { transform: translate(0, -9px); } 16% { transform: translate(0, 0); } 26% { transform: translate(6px, -2px); } 34% { transform: translate(12px, 0); } 42% { transform: translate(18px, -2px); } 50%, 100% { transform: translate(22px, 0); } }
+@keyframes splitArm { 0%, 50% { transform: rotate(-25deg); } 60%, 72% { transform: rotate(-150deg); } 86% { transform: rotate(10deg); } 100% { transform: rotate(60deg); } }
+
+/* Overview list */
+.fixes { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; overflow: hidden; }
+.fixes li + li { border-top: 1px solid var(--line); }
+.fixes button { display: grid; grid-template-columns: 30px 1fr 16px; gap: 14px; align-items: center; width: 100%; min-height: 68px; padding: 14px 16px; text-align: left; background: none; border: 0; cursor: pointer; }
+.fixes .t { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.fixes .t b { font-size: 16px; line-height: 1.3; }
+.fixes .t span { font-size: 14px; color: var(--muted); }
+.fixes button > svg { color: var(--muted); }
+.fixes button.picked { background: var(--accent-soft); }
+.num { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; font-weight: 800; background: var(--stage); color: var(--tele); }
+.kept { margin: 0; display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 14px; background: var(--good-soft); color: var(--text); font-size: 15px; }
+.kept svg { flex: none; color: var(--good); margin-top: 2px; }
+
+.primary, .secondary { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 52px; border-radius: 14px; font-size: 17px; font-weight: 700; cursor: pointer; }
+.primary { border: 0; background: var(--accent); color: var(--accent-ink); }
+.secondary { background: none; border: 1.5px solid var(--line); color: var(--accent); }
+.actions { display: flex; flex-direction: column; gap: 10px; }
+
+.about { font-size: 14px; color: var(--text-2); border-top: 1px solid var(--line); padding-top: 12px; }
+.about summary { cursor: pointer; font-weight: 600; color: var(--accent); min-height: 32px; }
+.about ul { margin: 8px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+
+.toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: min(400px, calc(100% - 32px)); padding: 12px 16px; border-radius: 14px; background: var(--stage); color: var(--on-stage); font-size: 15px; z-index: 20; }
+
+@media (prefers-reduced-motion: reduce) {
+  .mk-draw { stroke-dashoffset: 0; animation: none; }
+  .mk-fade, .lbl, .pin { opacity: 1; animation: none; }
+}
+</style>
+
+<main class="app" id="app" aria-live="polite"></main>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+// Real stills from the repo's results-ui fixtures; sizes are the files' pixel sizes, so marks can be placed in image pixels.
+const IMG = {
+  ready:      { src: '../results-ui/real-frames/you-ready.jpg',         w: 406,  h: 720 },
+  back:       { src: '../results-ui/real-frames/you-backswingTop.jpg',  w: 406,  h: 720 },
+  contact:    { src: '../results-ui/real-frames/you-contact.jpg',       w: 406,  h: 720 },
+  proContact: { src: '../results-ui/real-frames/reference-contact.jpg', w: 1280, h: 720 },
+  proReady:   { src: '../results-ui/real-frames/reference-ready.jpg',   w: 1280, h: 720 },
+};
+// Wide framing used while replaying, before the camera pushes in on the fault. 3:4 like the stage.
+const REPLAY_VB = [0, 178, 406, 541.33];
+const CLIP = { length: 2.4, parts: [['Lead-in', 0, 1.2], ['Swing', 1.2, 1.9], ['Finish', 1.9, 2.4]] };
+
+const FIXES = [
+  {
+    id: 1,
+    title: 'Start your swing sooner',
+    short: 'At contact',
+    lede: 'The ball reached your hitting zone while your racket was still behind you.',
+    why: 'A late racket meets the ball beside or behind you, so you lose power and the ball tends to fly wide. Turning your shoulders as the ball crosses the net gives the swing time to arrive out in front.',
+    window: [1.50, 1.62], when: 'at contact',
+    measure: { label: 'When your racket reached the hitting zone', you: '0.12 s after the ball', pro: 'Within 0.03 s', min: -0.1, max: 0.2, lo: -0.03, hi: 0.03, value: 0.12, unit: ' s' },
+    views: {
+      you: {
+        img: 'contact', vb: [60, 190, 264, 352], at: '1.55 s', replay: ['ready', 'back', 'contact'],
+        alt: 'Your frame at contact: the ball is arriving in front of you while your racket is still behind your body.',
+        marks: [
+          { k: 'dots', pts: [[322, 205], [309, 215], [296, 226], [284, 237], [275, 248]], d: 0 },
+          { k: 'you', shape: 'circle', cx: 267, cy: 261, r: 8.5, d: 0.2 },
+          { k: 'target', shape: 'path', path: 'M 263 268 Q 252 282 243 292', d: 0.5 },
+          { k: 'target', shape: 'circle', cx: 236, cy: 303, r: 17, fill: true, d: 0.6 },
+          { k: 'you', shape: 'ellipse', cx: 146, cy: 325, rx: 26, ry: 14, rot: -22, d: 0.9 },
+          { k: 'you', shape: 'arrow', from: [174, 336], ctrl: [202, 346], to: [218, 318], d: 1.25 },
+        ],
+        labels: [
+          { x: 236, y: 326, a: 'tc', k: 'target', t: 'Hit here', d: 0.8 },
+          { x: 146, y: 346, a: 'tc', k: 'you', t: 'Racket still back', d: 1.1 },
+        ],
+      },
+      pro: {
+        img: 'proContact', vb: [211, 0, 540, 720], at: 'Pro, same moment',
+        alt: 'The pro at the same moment: the racket meets the ball well out in front of the body.',
+        marks: [
+          { k: 'target', shape: 'circle', cx: 643, cy: 232, r: 36, fill: true, d: 0.2 },
+        ],
+        labels: [{ x: 643, y: 280, a: 'tc', k: 'target', t: 'Out in front', d: 0.5 }],
+      },
+    },
+    drill: {
+      name: 'Early-turn drop feeds', dose: '3 sets of 10 balls', anim: 'turn',
+      steps: [
+        'Stand side-on while a partner drops balls beside your front foot.',
+        'Finish your shoulder turn before the ball bounces.',
+        'Swing as the ball rises and meet it in front of your front hip.',
+      ],
+    },
+  },
+  {
+    id: 2,
+    title: 'Give your hitting arm room',
+    short: 'Through contact',
+    lede: 'Your elbow stayed tucked against your side, so your arm couldn’t extend through the ball.',
+    why: 'A cramped arm shortens the lever that makes racket speed and pulls contact in toward your body. Pros meet the ball with the elbow well away from the torso and the arm close to straight.',
+    window: [1.52, 1.66], when: 'through contact',
+    measure: { label: 'Elbow angle at contact', you: '70°', pro: '111° to 161°', min: 40, max: 180, lo: 111, hi: 161, value: 70, unit: '°' },
+    views: {
+      you: {
+        img: 'contact', vb: [110, 214, 168, 224], at: '1.56 s', replay: ['ready', 'back', 'contact'],
+        alt: 'Close-up of your hitting arm: the elbow is bent sharply and pressed against your side.',
+        marks: [
+          { k: 'guide', shape: 'path', path: 'M 150 252 L 182 304', d: 0.3 },
+          { k: 'you', shape: 'poly', pts: [[185, 293], [188, 311], [197, 306]], d: 0.1 },
+          { k: 'you', shape: 'path', path: 'M 186.5 302.1 A 9 9 0 0 1 195.9 306.6', w: 3, d: 0.6 },
+          { k: 'target', shape: 'poly', pts: [[185, 293], [209, 306], [234, 295]], d: 0.9 },
+          { k: 'guide', shape: 'path', path: 'M 238 318 L 224 302', d: 1.0 },
+        ],
+        labels: [
+          { x: 114, y: 236, a: 'tl', k: 'you', t: 'Elbow pinned to your side', d: 0.4 },
+          { x: 183, y: 318, a: 'br', k: 'you', t: '70°', d: 0.7, small: true },
+          { x: 274, y: 318, a: 'tr', k: 'target', t: 'Extend toward the ball', d: 1.1 },
+        ],
+      },
+      pro: {
+        img: 'proContact', vb: [400, 92, 255, 340], at: 'Pro, same moment',
+        alt: 'Close-up of the pro’s hitting arm: the elbow is well away from the body and the arm is nearly straight.',
+        marks: [
+          { k: 'target', shape: 'poly', pts: [[482, 206], [546, 226], [598, 224]], d: 0.2 },
+          { k: 'target', shape: 'path', path: 'M 532.6 221.8 A 14 14 0 0 1 560 225.5', d: 0.5 },
+        ],
+        labels: [{ x: 560, y: 300, a: 'tc', k: 'target', t: 'Arm nearly straight', d: 0.6 }],
+      },
+    },
+    drill: {
+      name: 'Reach to the cone', dose: '3 sets of 10 swings', anim: 'reach',
+      steps: [
+        'Place a cone an arm’s length in front of your front foot.',
+        'Shadow swing slowly and stop with the strings right above the cone.',
+        'Hold that position for two seconds, then build up to full speed.',
+      ],
+    },
+  },
+  {
+    id: 3,
+    title: 'Get set before you swing',
+    short: 'Lead-in',
+    lede: 'Your front foot was still stepping in when the swing began, so you hit off balance.',
+    why: 'Swinging while you are still stepping pulls your weight away from the ball and makes contact inconsistent. Pros make their last small step, plant, and only then start the forward swing.',
+    window: [1.00, 1.25], when: 'end of the lead-in',
+    measure: { label: 'When your last step landed', you: '0.15 s after the swing began', pro: 'About 0.2 s before', min: -0.4, max: 0.3, lo: -0.3, hi: -0.1, value: 0.15, unit: ' s' },
+    lanes: true,
+    views: {
+      you: {
+        img: 'back', vb: [108, 330, 156, 208], at: '1.05 s', replay: ['ready', 'back'],
+        alt: 'Your feet as the swing begins: the front heel is still off the ground.',
+        marks: [
+          { k: 'guide', shape: 'path', path: 'M 112 474 L 262 451', d: 0.1 },
+          { k: 'you', shape: 'ellipse', cx: 207, cy: 444, rx: 11, ry: 17, rot: 10, d: 0.3 },
+          { k: 'you', shape: 'arrow', from: [228, 424], ctrl: [234, 438], to: [225, 452], d: 0.8 },
+        ],
+        labels: [{ x: 207, y: 478, a: 'tc', k: 'you', t: 'Front foot still stepping in', d: 0.6 }],
+      },
+      pro: {
+        img: 'proReady', vb: [210, 464, 192, 256], at: 'Pro, before the swing',
+        alt: 'The pro before the swing: both feet are planted on the court.',
+        marks: [
+          { k: 'target', shape: 'ellipse', cx: 278, cy: 671, rx: 28, ry: 14, rot: 22, d: 0.2 },
+          { k: 'target', shape: 'ellipse', cx: 332, cy: 638, rx: 34, ry: 13, rot: 14, d: 0.35 },
+        ],
+        labels: [{ x: 214, y: 560, a: 'tl', k: 'target', t: 'Both feet planted', d: 0.5 }],
+      },
+    },
+    drill: {
+      name: 'Split, step, settle', dose: '3 sets of 8 balls', anim: 'split',
+      steps: [
+        'Split-step as your partner hits.',
+        'Take small steps until the ball is a racket’s length away.',
+        'Plant both feet, count “one”, then swing.',
+      ],
+    },
+  },
+];
+
+const OVERVIEW = {
+  img: 'contact', vb: [60, 190, 264, 352],
+  alt: 'Your frame at contact, with three numbered spots: the racket, the hitting elbow and the front foot.',
+  pins: [{ n: 1, x: 146, y: 325 }, { n: 2, x: 188, y: 311 }, { n: 3, x: 212, y: 452 }],
+  clipMarks: [{ n: 3, t: 1.05 }, { n: 1, t: 1.50 }, { n: 2, t: 1.66 }],
+};
+
+const ICON = {
+  back: '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4.5 7 10l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  next: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  replay: '<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8a4.8 4.8 0 1 0 1.5-3.5M3 2.2v2.8h2.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  play: '<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M7 4.5v13l11-6.5z" fill="#1E1813"/></svg>',
+  check: '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="m3.5 9.5 3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  info: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2v4M8 4.8v.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+};
+
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const app = document.getElementById('app');
+const round = n => Math.round(n * 100) / 100;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const wait = ms => new Promise(r => setTimeout(r, ms));
+let uid = 0;
+
+// Stroke widths are written in screen pixels and converted to image units, so a zoomed-in frame draws lines as thick as a wide one.
+function markSVG(m, k, filterId) {
+  const px = v => round(v * k);
+  const geom = attrs => {
+    if (m.shape === 'circle') return `<circle cx="${m.cx}" cy="${m.cy}" r="${m.r}" ${attrs}/>`;
+    if (m.shape === 'ellipse') return `<ellipse cx="${m.cx}" cy="${m.cy}" rx="${m.rx}" ry="${m.ry}" transform="rotate(${m.rot || 0} ${m.cx} ${m.cy})" ${attrs}/>`;
+    if (m.shape === 'poly') return `<polyline points="${m.pts.map(p => p.join(',')).join(' ')}" ${attrs}/>`;
+    if (m.shape === 'arrow') return `<path d="M ${m.from.join(' ')} Q ${m.ctrl.join(' ')} ${m.to.join(' ')}" ${attrs}/>`;
+    return `<path d="${m.path}" ${attrs}/>`;
+  };
+  const delay = `style="--d:${m.d || 0}s"`;
+  if (m.k === 'dots') {
+    return m.pts.map((p, i) => `<circle class="mk-fade" style="--d:${round((m.d || 0) + i * 0.06)}s" cx="${p[0]}" cy="${p[1]}" r="${px(2.6 + i * 0.35)}" fill="var(--tele)" stroke="var(--mark-shadow)" stroke-width="${px(1.5)}"/>`).join('');
+  }
+  if (m.k === 'guide') {
+    return geom(`class="mk-fade" ${delay} fill="none" stroke="var(--guide)" stroke-width="${px(1.5)}" stroke-dasharray="${px(3)} ${px(4)}" stroke-linecap="round"`);
+  }
+  const w = m.w || (m.k === 'you' ? 4 : 3);
+  let out;
+  if (m.k === 'you') {
+    out = `<g filter="url(#${filterId})">`
+      + geom(`class="mk-draw" ${delay} pathLength="1" fill="none" stroke="var(--mark-shadow)" stroke-width="${px(w + 3)}" stroke-linecap="round" stroke-linejoin="round"`)
+      + geom(`class="mk-draw" ${delay} pathLength="1" fill="none" stroke="var(--tele)" stroke-width="${px(w)}" stroke-linecap="round" stroke-linejoin="round"`)
+      + `</g>`;
+  } else {
+    const dash = `stroke-dasharray="${px(7)} ${px(5)}"`;
+    out = `<g class="mk-fade" ${delay}>`
+      + geom(`fill="${m.fill ? 'var(--target-fill)' : 'none'}" stroke="var(--mark-shadow)" stroke-width="${px(w + 3)}" ${dash} stroke-linecap="round" stroke-linejoin="round"`)
+      + geom(`fill="none" stroke="var(--target)" stroke-width="${px(w)}" ${dash} stroke-linecap="round" stroke-linejoin="round"`)
+      + `</g>`;
+  }
+  if (m.shape === 'arrow') out += arrowHead(m, k);
+  return out;
+}
+
+// The head appears once the shaft has finished drawing, so the arrow never shows its tip before its line.
+function arrowHead(m, k) {
+  const [tx, ty] = m.to, [cx, cy] = m.ctrl;
+  const len = Math.hypot(tx - cx, ty - cy) || 1;
+  const ux = (tx - cx) / len, uy = (ty - cy) / len;
+  const size = 11 * k, half = size * 0.62;
+  const bx = tx - ux * size, by = ty - uy * size;
+  const pts = [[tx + ux * 2 * k, ty + uy * 2 * k], [bx - uy * half, by + ux * half], [bx + uy * half, by - ux * half]];
+  const color = m.k === 'you' ? 'var(--tele)' : 'var(--target)';
+  return `<polygon class="mk-fade" style="--d:${round((m.d || 0) + 0.55)}s" points="${pts.map(p => p.map(round).join(',')).join(' ')}" fill="${color}" stroke="var(--mark-shadow)" stroke-width="${round(1.5 * k)}" stroke-linejoin="round"/>`;
+}
+
+function frameSVG(view, marksHTML) {
+  const [x, y, w, h] = view.vb;
+  const k = w / 360;
+  const im = IMG[view.img];
+  const fid = `rough${++uid}`;
+  // A little displacement makes the coach's strokes read as drawn by hand, like a broadcast telestrator.
+  const filter = `<filter id="${fid}" filterUnits="userSpaceOnUse" x="${x}" y="${y}" width="${w}" height="${h}"><feTurbulence type="fractalNoise" baseFrequency="${round(0.022 / k * 100) / 100}" numOctaves="2" seed="4" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="${round(2.2 * k)}" xChannelSelector="R" yChannelSelector="G"/></filter>`;
+  const marks = marksHTML ?? (view.marks || []).map(m => markSVG(m, k, fid)).join('');
+  return `<svg viewBox="${x} ${y} ${w} ${h}" preserveAspectRatio="xMidYMid slice" role="img" aria-label="${esc(view.alt)}"><defs>${filter}</defs><image class="frame" href="${im.src}" x="0" y="0" width="${im.w}" height="${im.h}"/><g class="marks">${marks}</g></svg>`;
+}
+
+const pct = (v, start, size) => `${round((v - start) / size * 100)}%`;
+
+function labelsHTML(view) {
+  const [x, y, w, h] = view.vb;
+  return (view.labels || []).map(l =>
+    `<div class="lbl ${l.k} a-${l.a}${l.small ? ' small' : ''}" style="left:${pct(l.x, x, w)};top:${pct(l.y, y, h)};--d:${l.d || 0}s"><span class="sw" aria-hidden="true"></span>${esc(l.t)}</div>`
+  ).join('');
+}
+
+function stageHTML(fix, side) {
+  const view = fix.views[side];
+  const seg = `<div class="seg" role="group" aria-label="Whose swing to show">
+      <button type="button" data-side="you" aria-pressed="${side === 'you'}">You</button>
+      <button type="button" data-side="pro" aria-pressed="${side === 'pro'}">Pro</button>
+    </div>`;
+  const replay = side === 'you' ? `<button type="button" class="chip replay">${ICON.replay}Replay</button>` : '';
+  return `<div class="stage" data-fix="${fix.id}" data-side="${side}">
+    ${frameSVG(view)}
+    <div class="labels">${labelsHTML(view)}</div>
+    ${seg}
+    <div class="stagebar">${replay}<span class="chip">${esc(view.at)}</span></div>
+  </div>`;
+}
+
+function clipHTML({ window: win, marks, caption }) {
+  const L = CLIP.length;
+  const width = (a, b) => `width:${round((b - a) / L * 100)}%`;
+  const parts = CLIP.parts.map(([, a, b]) => `<div class="part" style="${width(a, b)}"></div>`).join('');
+  const names = CLIP.parts.map(([name, a, b]) => `<span style="${width(a, b)}">${name}</span>`).join('');
+  const winEl = win ? `<div class="win" style="left:${round(win[0] / L * 100)}%;width:${round((win[1] - win[0]) / L * 100)}%"></div>` : '';
+  const mk = (marks || []).map(m => `<span class="mk" style="left:${round(m.t / L * 100)}%">${m.n}</span>`).join('');
+  return `<div class="clip"><div class="clip-bar" role="img" aria-label="${esc(caption)}">${parts}${winEl}${mk}</div>
+    <div class="clip-names" aria-hidden="true">${names}</div>
+    <div class="clip-cap"><span>${esc(caption)}</span><span>${L} s</span></div></div>`;
+}
+
+function measureHTML(m) {
+  const span = m.max - m.min;
+  return `<section class="measure" aria-label="${esc(m.label)}">
+    <h2>${esc(m.label)}</h2>
+    <div class="vals"><div class="you"><span>You</span><b>${esc(m.you)}</b></div><div class="pro"><span>Pros</span><b>${esc(m.pro)}</b></div></div>
+    <div class="range" aria-hidden="true">
+      <div class="band" style="left:${pct(m.lo, m.min, span)};width:${round((m.hi - m.lo) / span * 100)}%"></div>
+      <div class="dot" style="left:${pct(m.value, m.min, span)}"></div>
+    </div>
+    <div class="range-cap" aria-hidden="true"><span>${m.min}${m.unit}</span><span>${m.max}${m.unit}</span></div>
+  </section>`;
+}
+
+// Seconds relative to the moment the forward swing starts; the axis runs from 1 s before to 0.4 s after.
+function lanesHTML() {
+  const A = -1.0, B = 0.4, S = B - A;
+  const seg = (cls, a, b) => `<i class="${cls}" style="left:${pct(a, A, S)};width:${round((b - a) / S * 100)}%"></i>`;
+  const zero = `<span class="zero" style="left:${pct(0, A, S)}"></span>`;
+  return `<section class="lanes" aria-label="Lead-in timing. You kept stepping until 0.15 seconds after the swing began. The pro planted about 0.2 seconds before it.">
+    <h2>Your lead-in next to a pro's</h2>
+    <div class="lane"><span>You</span><div class="track">${seg('split', -0.9, -0.76)}${seg('move', -0.76, 0.15)}${seg('late', 0, 0.15)}${zero}</div></div>
+    <div class="lane"><span>Pro</span><div class="track">${seg('split', -0.95, -0.81)}${seg('move', -0.81, -0.22)}${seg('set', -0.22, 0.4)}${zero}</div></div>
+    <div class="lane-axis" aria-hidden="true"><span style="left:${pct(0, A, S)}">Swing starts</span></div>
+    <div class="lane-key" aria-hidden="true">
+      <span><i style="background:var(--lane-split)"></i>Split step</span>
+      <span><i style="background:var(--lane-move)"></i>Moving</span>
+      <span><i style="background:var(--good)"></i>Planted</span>
+      <span><i style="background:repeating-linear-gradient(135deg,var(--flag) 0 3px,transparent 3px 5px);border:1px solid var(--flag)"></i>Still moving</span>
+    </div>
+  </section>`;
+}
+
+function figureSVG(anim) {
+  const cone = anim === 'reach' ? '<path class="cone" d="M139 112 L145 99 L151 112 Z"/>' : '';
+  const ball = anim === 'turn' ? '<circle class="ball" cx="150" cy="20" r="3.4"/>' : '';
+  return `<svg class="fig fig-${anim}" viewBox="0 0 200 125" aria-hidden="true">
+    <line class="gnd" x1="10" y1="112.5" x2="190" y2="112.5"/>${cone}
+    <g class="body">
+      <circle class="head" cx="90" cy="27" r="8"/>
+      <path class="ln" d="M90 36 L90 70"/>
+      <path class="ln" d="M90 70 L80 91 L75 112"/>
+      <path class="ln" d="M90 70 L101 91 L107 112"/>
+      <path class="ln" d="M90 44 L75 55 L66 49"/>
+      <g class="arm"><path class="ln" d="M90 44 L108 56"/>
+        <g class="fore"><path class="ln" d="M108 56 L123 50"/><path class="rk" d="M123 50 L137 41"/>
+          <ellipse class="rk" cx="145" cy="36" rx="9" ry="5.5" transform="rotate(-33 145 36)"/></g></g>
+    </g>${ball}
+  </svg>`;
+}
+
+function drillHTML(d) {
+  return `<section class="drill" aria-label="Drill: ${esc(d.name)}">
+    <button type="button" class="drill-video" aria-label="Play the ${esc(d.name)} demo">
+      ${figureSVG(d.anim)}
+      <span class="chip tag">Demo video placeholder</span>
+      <span class="play">${ICON.play}</span>
+    </button>
+    <div class="drill-body">
+      <h3>${esc(d.name)}</h3>
+      <p class="dose">${esc(d.dose)}</p>
+      <ol>${d.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+    </div>
+  </section>`;
+}
+
+function renderOverview() {
+  const [x, y, w, h] = OVERVIEW.vb;
+  const pins = OVERVIEW.pins.map((p, i) => `<span class="pin" style="left:${pct(p.x, x, w)};top:${pct(p.y, y, h)};--d:${round(0.15 + i * 0.15)}s">${p.n}</span>`).join('');
+  return `
+    <p class="note">${ICON.info}<span>Mockup. The frames are real stills from one of your forehands. The coaching, the numbers and the drill videos are made up to show the layout.</span></p>
+    <div class="skill"><strong>Tennis forehand</strong><span>Today, 8:00 AM</span></div>
+    <div class="stage">${frameSVG(OVERVIEW, '')}<div class="labels">${pins}</div></div>
+    ${clipHTML({ marks: OVERVIEW.clipMarks, caption: 'Whole clip checked, lead-in included' })}
+    <section class="cue"><h1>Three things to fix</h1><p class="lede">Ranked by how much each one will help. Start at the top.</p></section>
+    <ol class="fixes">${FIXES.map(f => `<li><button type="button" data-go="fix-${f.id}"><span class="num">${f.id}</span><span class="t"><b>${esc(f.title)}</b><span>${esc(f.short)}</span></span>${ICON.next}</button></li>`).join('')}</ol>
+    <p class="kept">${ICON.check}<span>Your ready position and finish already look like the pros’.</span></p>
+    <button type="button" class="primary" data-go="fix-1">Start with fix 1</button>
+    <details class="about"><summary>What’s real in this mockup</summary><ul>
+      <li>Stills: your phone forehand and the Alcaraz reference, from the repo’s results-ui fixtures.</li>
+      <li>The pro elbow range, 111° to 161°, is the live forehand band. Every other number and the timeline are invented.</li>
+      <li>The drill clips are stick-figure placeholders for real or generated demo videos.</li>
+      <li>Replay flips through three stills. In the app it would play your clip and freeze on the moment.</li>
+    </ul></details>`;
+}
+
+function renderFix(i) {
+  const fix = FIXES[i - 1];
+  const next = FIXES[i];
+  const segs = FIXES.map(f => `<i class="${f.id <= i ? 'on' : ''}"></i>`).join('');
+  const nextBtn = next
+    ? `<button type="button" class="primary" data-go="fix-${next.id}">Next fix: ${esc(next.title.toLowerCase())}</button>`
+    : `<button type="button" class="primary" data-go="next-rep">Plan your next rep</button>`;
+  return `
+    <nav class="topbar"><button type="button" class="back" data-go="">${ICON.back}All fixes</button>
+      <div class="progress"><span>Fix ${i} of ${FIXES.length}</span><span class="segs" aria-hidden="true">${segs}</span></div></nav>
+    ${stageHTML(fix, 'you')}
+    <div class="legend"><span><i></i>What you did</span><span><i class="t"></i>Where it should be</span></div>
+    ${clipHTML({ window: fix.window, caption: `In your clip: ${fix.window[0].toFixed(2)}–${fix.window[1].toFixed(2)} s, ${fix.when}` })}
+    <section class="cue"><h1>${esc(fix.title)}</h1><p class="lede">${esc(fix.lede)}</p></section>
+    ${fix.lanes ? lanesHTML() : ''}
+    <section class="section"><h2>Why it matters</h2><p>${esc(fix.why)}</p></section>
+    ${measureHTML(fix.measure)}
+    <section class="section"><h2>Drill to fix it</h2></section>
+    ${drillHTML(fix.drill)}
+    <div class="actions">${nextBtn}</div>`;
+}
+
+let focusFix = 1;
+function renderNextRep() {
+  return `
+    <nav class="topbar"><button type="button" class="back" data-go="fix-3">${ICON.back}Fix 3</button></nav>
+    <section class="cue"><h1>Before your next rep</h1><p class="lede">Pick one fix to think about. Trying all three at once rarely works.</p></section>
+    <ol class="fixes">${FIXES.map(f => `<li><button type="button" data-focus="${f.id}" aria-pressed="${f.id === focusFix}" class="${f.id === focusFix ? 'picked' : ''}"><span class="num">${f.id}</span><span class="t"><b>${esc(f.title)}</b><span>${esc(f.drill.name)}, ${esc(f.drill.dose)}</span></span>${f.id === focusFix ? ICON.check : ''}</button></li>`).join('')}</ol>
+    <div class="actions">
+      <button type="button" class="primary" data-record>Record your next rep</button>
+      <button type="button" class="secondary" data-go="">Back to all fixes</button>
+    </div>`;
+}
+
+function render() {
+  const h = location.hash.replace('#', '');
+  const m = h.match(/^fix-(\d)$/);
+  if (m && FIXES[+m[1] - 1]) app.innerHTML = renderFix(+m[1]);
+  else if (h === 'next-rep') app.innerHTML = renderNextRep();
+  else app.innerHTML = renderOverview();
+}
+
+function go(target) {
+  if (('#' + target) === location.hash || (!target && !location.hash)) { render(); return; }
+  location.hash = target;
+  window.scrollTo(0, 0);
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 3200);
+}
+
+// Replay: wide shot through the stills, then push in on the fault and let the coach draw again.
+async function replay(stage) {
+  const fix = FIXES[+stage.dataset.fix - 1];
+  const view = fix.views.you;
+  const svg = stage.querySelector('svg');
+  const img = stage.querySelector('image.frame');
+  stage.classList.add('replaying');
+  svg.setAttribute('viewBox', REPLAY_VB.join(' '));
+  for (const f of view.replay) { img.setAttribute('href', IMG[f].src); await wait(reduceMotion ? 200 : 520); }
+  if (!reduceMotion) {
+    const from = REPLAY_VB, to = view.vb, start = performance.now(), dur = 520;
+    await new Promise(done => {
+      const step = now => {
+        const t = Math.min(1, (now - start) / dur), e = 1 - Math.pow(1 - t, 3);
+        svg.setAttribute('viewBox', from.map((v, i) => round(v + (to[i] - v) * e)).join(' '));
+        t < 1 ? requestAnimationFrame(step) : done();
+      };
+      requestAnimationFrame(step);
+    });
+  }
+  stage.outerHTML = stageHTML(fix, 'you');
+}
+
+app.addEventListener('click', e => {
+  const goBtn = e.target.closest('[data-go]');
+  if (goBtn) { go(goBtn.dataset.go); return; }
+  const sideBtn = e.target.closest('.seg [data-side]');
+  if (sideBtn) {
+    const stage = sideBtn.closest('.stage');
+    const fix = FIXES[+stage.dataset.fix - 1];
+    stage.outerHTML = stageHTML(fix, sideBtn.dataset.side);
+    return;
+  }
+  const rp = e.target.closest('.replay');
+  if (rp) { replay(rp.closest('.stage')); return; }
+  const vid = e.target.closest('.drill-video');
+  if (vid) {
+    const playing = vid.classList.toggle('playing');
+    vid.setAttribute('aria-label', (playing ? 'Pause' : 'Play') + vid.getAttribute('aria-label').replace(/^(Play|Pause)/, ''));
+    return;
+  }
+  const pick = e.target.closest('[data-focus]');
+  if (pick) { focusFix = +pick.dataset.focus; app.innerHTML = renderNextRep(); return; }
+  if (e.target.closest('[data-record]')) {
+    toast(`In the app, this opens the camera with “${FIXES[focusFix - 1].title}” as your focus.`);
+  }
+});
+
+Object.values(IMG).forEach(i => { const p = new Image(); p.src = i.src; });
+window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+render();
+</script>
+</body>
+</html>

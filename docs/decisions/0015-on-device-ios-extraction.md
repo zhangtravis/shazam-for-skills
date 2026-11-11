@@ -1,7 +1,8 @@
 # 0015. Pose extraction moves on-device (official MediaPipe iOS SDK), Python is deprecated
 
 **Date:** 2026-08-09
-**Status:** Accepted
+**Status:** Superseded by [0022](0022-gpu-server-tracking.md) (2026-11-11): tracking moves to a GPU
+server for attempts and references alike.
 **Deciders:** Richard
 
 ## Context

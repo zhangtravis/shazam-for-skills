@@ -1,7 +1,8 @@
 # 0018. On-device overlay rendering: the phone draws both passes
 
 **Date:** 2026-09-08
-**Status:** Accepted
+**Status:** Superseded by [0022](0022-gpu-server-tracking.md) (2026-11-11): the server extracts clean
+stills from the uploaded video and the app draws coaching marks over them as vectors.
 **Deciders:** Travis
 
 ## Context

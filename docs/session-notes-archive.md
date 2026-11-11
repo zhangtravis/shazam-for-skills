@@ -6,6 +6,65 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-17 (late) — Travis (agent): the results page tells you what to do next, and stops pointing the wrong way
+
+Built on branch `results-page-ux` in a separate worktree, then merged into `main` and
+**deployed (`c54dc5f`, acceptance 17/17)**.
+
+### How I looked at it
+
+Extracted all 15 of Travis's phone forehands in `test_vids/forehand` with the iOS harness,
+replayed each through `scripts/replayAttempt.ts` against a local `api` + `coach-worker`, and
+screenshotted Expo web at 390px and 1280px with headless Playwright. 7 clips completed; 8 were
+refused before scoring (4 "filmed from behind", 3 "incomplete motion", 1 "couldn't tell which
+arm"). I did not dig into those - worth a look, since they are real phone footage.
+
+### Three things that were wrong, not just unhelpful
+
+1. **The two stills could not be compared.** The athlete filled about a fifth of a 4K portrait
+   frame; Alcaraz was a landscape frame letterboxed into a portrait box. Now each still is
+   cropped around its athlete at ONE shared scale (`app/lib/bodyFrame.ts`), side by side at 3:4,
+   so the bodies are the same height. The athlete's key-frame landmarks come from a new route,
+   `GET /v1/attempts/:id/frames` (same shape and same key-frame-only read as
+   `reference-frames`).
+2. **Coaching pointed the wrong way.** An elbow at 152° against [101, 151] - a straighter arm
+   than the range - was coached "that elbow needs to get to full extension... finish
+   straightening". Cause: `elbowAngleAtContact.whyItMatters` only describes the bent side, and the
+   coach was handed it whichever side you missed on. Metrics can now declare `directions`
+   (`above`/`below`: a body-terms label plus that side's mechanism). The coach gets
+   `side_of_range`, `side_meaning`, only that side's copy, and each phase's `severity`. Same
+   attempt, re-coached with real Claude: "straightening out a touch too much... feel a soft
+   elbow", with the matching drill.
+3. **Drills were picked by prose.** The payload never included a drill's `fixes`, so a too-high
+   finish got the wall extension (bent-elbow) drill. Drills can declare `side`, the model sees
+   `fixes`, and `coach` removes any pick that doesn't target a metric missed on the side it
+   corrects - Claude path and fallback both. I authored three forehand drills to fill the gaps
+   (two follow-through, one soft-elbow).
+
+### What changed on screen
+
+Top of every result: `PhaseStrip` ("3 of 4 phases on reference"), then `NextRepCard` - the one
+fix, the coach's correction, the drill, "closer than your last rep", and **Record your next
+rep**. Metric rows name the side ("Straighter arm") and draw the band with your dot, instead of
+"Focus here". Sessions has `ProgressPanel`: each metric's last 10 reps as dots, in-range count,
+"Back in range / Slipped out", and a day streak. Dates read "Today at 11:26 PM".
+
+### What this means for you
+
+- **The hosted `coach-worker` runs the new prompt now.** Attempts coached before `c54dc5f` keep
+  their old wording; only new reps get side-correct coaching and filtered drills. The app UI is
+  JavaScript, so a JS reload picks it up - no EAS build needed.
+- **Old app builds are safe.** `directions` is stripped from the served `definition`, because
+  `findUnsupportedSkillFeatures` refuses metric keys an older pipeline doesn't know. There's a test
+  pinning that (`api/test/skills.test.ts`).
+- **Adding a metric:** if its `whyItMatters` only describes one side, add `directions`. Every tennis
+  metric has both sides now, and a registry test requires it for tennis.
+  `.claude/skills/adding-a-movement` doesn't mention `directions` or drill `side` yet. It has
+  uncommitted edits on `main`, so I left it alone.
+- Nothing here is a schema change or a migration. Not seen on a real phone.
+
+---
+
 ## 2026-09-17 — Richard (agent): stills render at one capped size; a cold-cache landmark read no longer times out
 
 **What changed:**
