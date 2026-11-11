@@ -18,11 +18,21 @@ const MODEL_URL =
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MODEL_DIR = path.join(HERE, 'models');
 const MODEL_PATH = path.join(MODEL_DIR, 'pose_landmarker_full.task');
+// The Python tracker (tracker/, ADR 0022) reads its own copy so it can run
+// without the scripts/ workspace present (e.g. inside the GPU container build).
+const TRACKER_MODEL_PATH = path.join(HERE, '..', 'tracker', 'models', 'pose_landmarker_full.task');
+
+function copyToTracker() {
+  fs.mkdirSync(path.dirname(TRACKER_MODEL_PATH), { recursive: true });
+  fs.copyFileSync(MODEL_PATH, TRACKER_MODEL_PATH);
+  console.log(`copied to ${TRACKER_MODEL_PATH}`);
+}
 
 async function main() {
   if (fs.existsSync(MODEL_PATH)) {
     const sizeMb = (fs.statSync(MODEL_PATH).size / 1e6).toFixed(1);
     console.log(`already present: ${MODEL_PATH} (${sizeMb}MB)`);
+    copyToTracker();
     return;
   }
 
@@ -43,6 +53,7 @@ async function main() {
 
   const sizeMb = (fs.statSync(MODEL_PATH).size / 1e6).toFixed(1);
   console.log(`wrote ${MODEL_PATH} (${sizeMb}MB)`);
+  copyToTracker();
 }
 
 main().catch((err) => {

@@ -90,3 +90,7 @@ dist/
 
 # Superpowers scratch (subagent-driven-development ledgers, brainstorm mockups)
 .superpowers/
+
+# Python tracker (ADR 0022): local venv and the model copy fetch-model places
+/tracker/.venv/
+/tracker/models/
