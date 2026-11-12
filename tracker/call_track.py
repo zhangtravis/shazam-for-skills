@@ -6,31 +6,52 @@ GPU time (docs/DEPLOYMENT.md § Modal budget).
 
 Reads one camelCase TrackRequest from stdin, never argv: the signed URLs in it are
 credentials, and a command line shows up in `ps` and shell history. `callbackUrl` must be
-null; the job's report comes back as the return value instead. Prints one JSON line:
+null; the job's report comes back as the return value instead. Prints one JSON line on
+stdout, only on success:
 {"report": {clipId, status, trackerVersion, gpuSeconds}, "wallSeconds": <seconds, rounded>}.
+
+The call is spawned and waited on for at most WAIT_TIMEOUT_SECONDS. On a timeout, Ctrl-C,
+SIGTERM or any other error it is cancelled (containers terminated), so a killed script does not
+leave a GPU container billing until the server's own timeout. A failure is one stderr line and
+a non-zero exit.
 
   uv run python call_track.py < request.json
 """
 
 import json
+import signal
 import sys
 import time
 from collections.abc import Callable
 from typing import Any
 
 import modal
+import modal.exception
 from pydantic import ValidationError
 
+# modal_app imports only `modal` and the standard library, so this import is cheap and keeps
+# the wait bound derived from the server timeout instead of duplicated.
+from modal_app import TRACK_TIMEOUT_SECONDS
 from tracker.service import describe_validation_error, dump_track_request, parse_track_request
 
 APP_NAME = "skill-issue-tracker"  # modal_app.APP_NAME (tests pin the two together)
 FUNCTION_NAME = "track"  # modal_app.track
+
+# A little above the server's own timeout, so a job the server times out reports that error
+# instead of this caller giving up first.
+WAIT_GRACE_SECONDS = 60
+WAIT_TIMEOUT_SECONDS = TRACK_TIMEOUT_SECONDS + WAIT_GRACE_SECONDS
+EXIT_FAILURE = 1
 
 RemoteFn = Callable[[dict[str, Any]], dict[str, Any]]
 
 
 class BadRequest(ValueError):
     """The request would fail on the server; refused here, before any GPU is billed."""
+
+
+class Terminated(Exception):
+    """Raised by the SIGTERM handler so `except`/`finally` blocks run (and cancel the call)."""
 
 
 def call_track(raw: object, remote: RemoteFn, clock: Callable[[], float] = time.monotonic) -> dict[str, Any]:
@@ -46,9 +67,60 @@ def call_track(raw: object, remote: RemoteFn, clock: Callable[[], float] = time.
     return {"report": report, "wallSeconds": round(clock() - started, 1)}
 
 
+def _raise_terminated(signum: int, frame: object) -> None:
+    raise Terminated("terminated by SIGTERM")
+
+
+def spawn_and_wait(function: Any, payload: dict[str, Any], timeout: float = WAIT_TIMEOUT_SECONDS) -> dict[str, Any]:
+    """Spawn one call and wait at most `timeout`; cancel it on any failure or interruption."""
+    call = function.spawn(payload)
+    try:
+        return call.get(timeout=timeout)
+    except BaseException:
+        # terminate_containers: this function runs one input per container, so stopping the
+        # container is what actually stops the spend.
+        try:
+            call.cancel(terminate_containers=True)
+        except Exception as cancel_err:  # noqa: BLE001 - report it, but keep the original error
+            print(f"warning: could not cancel the Modal call: {type(cancel_err).__name__}", file=sys.stderr)
+        raise
+
+
+def run(
+    raw: object,
+    lookup: Callable[[str, str], Any] = modal.Function.from_name,
+    timeout: float = WAIT_TIMEOUT_SECONDS,
+) -> int:
+    """Validate, call, print. Returns the exit code; never raises for an expected failure."""
+    try:
+        function = lookup(APP_NAME, FUNCTION_NAME)
+        result = call_track(raw, lambda payload: spawn_and_wait(function, payload, timeout))
+    except BadRequest as err:
+        print(f"error: {err}", file=sys.stderr)
+        return EXIT_FAILURE
+    # The SDK's get(timeout=) raises the builtin TimeoutError; a server-side timeout raises
+    # modal.exception.FunctionTimeoutError (a modal TimeoutError, not the builtin).
+    except (TimeoutError, modal.exception.TimeoutError):
+        print(f"error: no result within {timeout:g} s; the Modal call was cancelled", file=sys.stderr)
+        return EXIT_FAILURE
+    except (KeyboardInterrupt, Terminated) as err:
+        print(f"error: interrupted ({type(err).__name__}); the Modal call was cancelled", file=sys.stderr)
+        return EXIT_FAILURE
+    except Exception as err:  # noqa: BLE001 - type name only: a message could carry signed URLs
+        print(f"error: tracking call failed ({type(err).__name__})", file=sys.stderr)
+        return EXIT_FAILURE
+    print(json.dumps(result))
+    return 0
+
+
 def main() -> None:
-    track = modal.Function.from_name(APP_NAME, FUNCTION_NAME)
-    print(json.dumps(call_track(json.load(sys.stdin), track.remote)))
+    signal.signal(signal.SIGTERM, _raise_terminated)
+    try:
+        raw = json.load(sys.stdin)
+    except json.JSONDecodeError:
+        print("error: stdin is not valid JSON", file=sys.stderr)
+        sys.exit(EXIT_FAILURE)
+    sys.exit(run(raw))
 
 
 if __name__ == "__main__":
