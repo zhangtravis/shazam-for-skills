@@ -121,8 +121,8 @@ class Clock:
         return self.readings.pop(0)
 
 
-def run(req: TrackRequest, http: FakeHttp, track=None, clock=None, sleeps: list[float] | None = None) -> None:
-    run_job(
+def run(req: TrackRequest, http: FakeHttp, track=None, clock=None, sleeps: list[float] | None = None) -> dict:
+    return run_job(
         req,
         http,
         callback_secret=CALLBACK_SECRET,
@@ -268,6 +268,20 @@ def test_callback_is_skipped_when_no_url():
     http = FakeHttp()
     run(request(callback_url=None), http)
     assert http.calls == [("GET", VIDEO_URL), ("PUT", UPLOAD_URL)]
+
+
+def test_with_no_callback_the_caller_still_gets_the_report():
+    # A script calls the Modal function directly and has no callback to read
+    # gpuSeconds from (scripts/liveTrackClips.ts), so the job returns the report.
+    report = run(request(callback_url=None), FakeHttp())
+    assert report == {"clipId": "clip-1", "status": "ok", "trackerVersion": TRACKER_VERSION, "gpuSeconds": 12.3}
+
+
+def test_the_returned_report_is_the_body_the_callback_carried():
+    http = FakeHttp(fail_put=True)
+    report = run(request(), http)
+    assert report == http.callbacks[0][0]
+    assert report["status"] == "error"
 
 
 def test_a_failure_with_no_callback_url_raises_so_it_is_not_silent():

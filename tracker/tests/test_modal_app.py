@@ -48,7 +48,7 @@ def test_top_level_imports_are_only_modal_and_the_standard_library():
 def test_it_defines_the_gpu_job_and_the_submit_endpoint(modal_app):
     assert modal_app.app.name == "skill-issue-tracker"
     assert modal_app.SECRET_NAME == "skill-issue-tracker"
-    assert modal_app.GPU == "L4"
+    assert modal_app.GPU == "A10"
     assert modal_app.TRACK_TIMEOUT_SECONDS == 900
     assert isinstance(modal_app.track, modal.Function)
     assert isinstance(modal_app.submit, modal.Function)

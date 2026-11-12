@@ -54,14 +54,14 @@ IMAGE_ENV = {
     "HF_HUB_OFFLINE": "1",  # belt and braces: nothing may reach for the Hub at request time
 }
 
-GPU = "L4"
+GPU = "A10"  # L4 capacity blocked live verification; pin one class for both inputs.
 TRACK_TIMEOUT_SECONDS = 900
 # Host memory, MiB. Object trackers hold the whole decoded clip (RGB uint8) at once,
 # decoded at most 1920 px on the long edge (tracker.track_clip.MAX_TRACKING_LONG_EDGE):
 # 6.2 MB a frame at 1080p, 2.8 MB at 720p. Everything else measured 3.1 GB: the CPU
 # stand-in run (body + OWLv2 on two objects, 3 s of 720p30) peaked at 3.34 GB RSS with
 # 0.25 GB of frames, and that run also held OWLv2's weights and activations in host RAM,
-# which an L4 keeps in GPU memory, so 3.1 GB is an upper bound. 16 GiB (17.2 GB) leaves
+# which an A10 keeps in GPU memory, so 3.1 GB is an upper bound. 16 GiB (17.2 GB) leaves
 # ~12.2 GB for frames after headroom (tracker.track_clip.DECODED_FRAMES_BUDGET_BYTES,
 # derived from this number; tests pin the two together): 32 s of 1080p60 or 4K60, 65 s
 # at 30 fps. The app records 720p for at most 20 s (1.7 GB). A longer clip gets a clean
@@ -90,10 +90,12 @@ def bake_weights() -> None:
 
 image = (
     modal.Image.debian_slim(python_version=PYTHON_VERSION)
-    # OpenCV (imported by MediaPipe) links libGL and GLib, which debian-slim lacks.
-    .apt_install("libgl1", "libglib2.0-0")
+    # MediaPipe also loads libEGL even with CPU pose inference; debian-slim lacks it.
+    .apt_install("libgl1", "libegl1", "libglib2.0-0")
     # Dependencies exactly as tracker/uv.lock pins them; the project itself is added below.
     .uv_sync(str(TRACKER_DIR), extras=["gpu", "serve"], uv_version=UV_VERSION)
+    # MediaPipe C bindings load OpenGL ES even for CPU inference.
+    .apt_install("libgles2")
     .run_function(bake_weights)
     .env(IMAGE_ENV)
     # Last, so a code change does not rebuild the layers above. /root is on PYTHONPATH.
@@ -109,12 +111,16 @@ secret = modal.Secret.from_name(SECRET_NAME, required_keys=SECRET_KEYS)
 
 
 @app.function(image=image, gpu=GPU, timeout=TRACK_TIMEOUT_SECONDS, memory=TRACK_MEMORY_MIB, secrets=[secret])
-def track(payload: dict) -> None:
-    """One clip, end to end. No Modal retries: a retry would track (and bill) the clip twice."""
+def track(payload: dict) -> dict:
+    """One clip, end to end. No Modal retries: a retry would track (and bill) the clip twice.
+
+    Returns the job's report ({clipId, status, trackerVersion, gpuSeconds}), which a direct
+    `.remote()` caller with `callbackUrl: null` reads instead of a callback.
+    """
     from tracker.service import CALLBACK_SECRET_ENV, UrllibHttpClient, parse_track_request, run_job
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    run_job(parse_track_request(payload), UrllibHttpClient(), callback_secret=os.environ[CALLBACK_SECRET_ENV])
+    return run_job(parse_track_request(payload), UrllibHttpClient(), callback_secret=os.environ[CALLBACK_SECRET_ENV])
 
 
 @app.function(image=image, secrets=[secret])  # CPU only: it validates and spawns, nothing more

@@ -196,11 +196,13 @@ def run_job(
     track: TrackFn = track_clip,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
-) -> None:
+) -> dict[str, Any]:
     """Download the video, track it, PUT the gzipped tracks, then POST the callback.
 
     Never sends "ok" unless the PUT succeeded. With no callback URL, a failure raises
     JobFailed (the caller polls Storage and would otherwise only ever see a timeout).
+    Returns the report the callback carries, so a caller with no callback URL (a script
+    calling the Modal function directly) still learns `gpuSeconds`.
     """
     if request.callback_url is not None and not callback_secret:
         raise RuntimeError(f"{CALLBACK_SECRET_ENV} is not set; the callback could not be authenticated")
@@ -216,10 +218,8 @@ def run_job(
     gpu_seconds = round(clock() - started, 1)
     logger.info("clip %s: %s in %.1fs", request.clip_id, error or "ok", gpu_seconds)
 
-    if request.callback_url is None:
-        if error is not None:
-            raise JobFailed(error)
-        return
+    if request.callback_url is None and error is not None:
+        raise JobFailed(error)
     body: dict[str, Any] = {
         "clipId": request.clip_id,
         "status": "error" if error else "ok",
@@ -228,7 +228,9 @@ def run_job(
     }
     if error is not None:
         body["error"] = error
-    _post_callback(http, request.callback_url, body, callback_secret, sleep)
+    if request.callback_url is not None:
+        _post_callback(http, request.callback_url, body, callback_secret, sleep)
+    return body
 
 
 def _track_and_upload(request: TrackRequest, http: HttpClient, track: TrackFn) -> None:
@@ -297,7 +299,7 @@ def bearer_token_matches(authorization: str | None, expected: str) -> bool:
     return hmac.compare_digest(token.encode(), expected.encode())
 
 
-def _describe(err: ValidationError) -> str:
+def describe_validation_error(err: ValidationError) -> str:
     # Field paths and messages only: pydantic's default text echoes the input, which
     # carries signed URLs.
     return "; ".join(
@@ -324,6 +326,6 @@ async def handle_submit(
     except (UnicodeDecodeError, json.JSONDecodeError):
         return SubmitResponse(400, {"error": "body is not JSON"})
     except ValidationError as err:
-        return SubmitResponse(400, {"error": _describe(err)})
+        return SubmitResponse(400, {"error": describe_validation_error(err)})
     call_id = await spawn(dump_track_request(request))
     return SubmitResponse(202, {"callId": call_id})
