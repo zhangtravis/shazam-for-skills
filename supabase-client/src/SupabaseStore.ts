@@ -536,6 +536,33 @@ export class SupabaseStore {
   }
 
   /**
+   * The last frame's `timestampMs` for each extraction, sliced server-side
+   * with a PostgREST JSON path (`->-1` is the array's last element), keyed
+   * by extraction id. Frame timestamps start at 0, so this is the clip's
+   * length to within one frame - what `track-references` needs to preview a
+   * GPU run's cost without downloading a single landmarks array (0.1-3 MB
+   * per row, see POSE_EXTRACTION_SUMMARY_COLUMNS).
+   *
+   * Chunked like `withLandmarks`: the response is tiny, but Postgres still
+   * detoasts each whole row to slice it. An extraction whose slice is not a
+   * number (no frames) is left out rather than given an invented length.
+   */
+  async getExtractionLastTimestampsMs(extractionIds: string[]): Promise<Map<string, number>> {
+    const lengths = new Map<string, number>();
+    for (let from = 0; from < extractionIds.length; from += LANDMARK_FETCH_CHUNK) {
+      const chunk = extractionIds.slice(from, from + LANDMARK_FETCH_CHUNK);
+      const { data, error } = await this.client.from('pose_extractions').select('id, lastTimestampMs:landmarks->-1->timestampMs').in('id', chunk);
+      if (error) throw new Error(`getExtractionLastTimestampsMs(${chunk.length} of ${extractionIds.length} extractions): ${error.message}`);
+      // Through unknown: supabase-js's type-level select parser has no negative
+      // JSON index, though the server's (PostgREST) select grammar does.
+      for (const row of (data ?? []) as unknown as Array<{ id: string; lastTimestampMs: unknown }>) {
+        if (typeof row.lastTimestampMs === 'number' && Number.isFinite(row.lastTimestampMs)) lengths.set(row.id, row.lastTimestampMs);
+      }
+    }
+    return lengths;
+  }
+
+  /**
    * Rewrites ONE extraction's derived analysis in place, leaving `landmarks`
    * untouched. The only legitimate caller is a re-analysis of stored landmarks
    * after phase detection or feature extraction changed (see

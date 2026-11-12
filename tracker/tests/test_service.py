@@ -272,7 +272,7 @@ def test_callback_is_skipped_when_no_url():
 
 def test_with_no_callback_the_caller_still_gets_the_report():
     # A script calls the Modal function directly and has no callback to read
-    # gpuSeconds from (scripts/liveTrackClips.ts), so the job returns the report.
+    # gpuSeconds from (scripts/trackReferences.ts), so the job returns the report.
     report = run(request(callback_url=None), FakeHttp())
     assert report == {"clipId": "clip-1", "status": "ok", "trackerVersion": TRACKER_VERSION, "gpuSeconds": 12.3}
 

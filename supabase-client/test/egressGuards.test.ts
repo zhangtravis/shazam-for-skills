@@ -29,6 +29,7 @@ const ALLOWED_PROJECTIONS = new Set([
   'POSE_EXTRACTION_SUMMARY_COLUMNS', // everything except landmarks
   "'id, landmarks'", // withLandmarks: the one deliberate landmarks read, behind the cache
   'select', // getImageLandmarksAtFrames: server-side JSON-path slices of single frames
+  "'id, lastTimestampMs:landmarks->-1->timestampMs'", // getExtractionLastTimestampsMs: one number per row, sliced server-side
   "'id, clip_id, key_frames'", // deleteAllDataForUser
   "'id'", // a write confirming which row it touched
 ]);
@@ -55,7 +56,9 @@ describe('pose_extractions egress guards', () => {
   });
 
   it('landmarks are read in exactly one place, where the cache sits', () => {
-    const readsLandmarks = chains.filter((chain) => /select\('[^']*landmarks/.test(chain));
+    // The whole column, that is: `landmarks->...` is a JSON-path slice the
+    // server cuts down before sending (a timestamp, one frame's points).
+    const readsLandmarks = chains.filter((chain) => /select\('[^']*\blandmarks\b(?!->)/.test(chain));
     expect(readsLandmarks).toHaveLength(1);
     // Chunked, never "every id at once": a landmarks response is megabytes
     // per row and 14 at once timed out the statement (2026-09-17).

@@ -711,32 +711,53 @@ changes, native toolchain prerequisite, verification, and coordinated rollout or
 
 ### Re-track reference clips with the GPU tracker
 
-`npm run track-references --workspace scripts -- <skill>` reports per-clip phase
-moves; add `--apply` only after a person reviews every move. Both modes submit
-paid Graphics Processing Unit (GPU) jobs and create temporary private Storage
-objects. Dry run changes no database rows or permanent tracks. The shared
+Two reviewed steps (`scripts/trackReferences.ts`), so a person sees what gets
+written and Graphics Processing Unit (GPU) time is paid once:
+
+1. **Track.** `npm run track-references --workspace scripts -- <skill> [--only <label,...>]`
+   prints a spend preview and stops: clip count, seconds of video, a pessimistic
+   A10 estimate at the `tracker/README.md` rate, the worst case if every call ran
+   to `call_track.py`'s 960 s cancel bound, and this cycle's `modal billing summary`.
+   Add `--confirm-spend` to track. Each clip is tracked once by a direct call of the
+   deployed tracker (`uv run --project tracker python tracker/call_track.py`, request
+   on stdin, `callbackUrl: null`), not the HTTP submit endpoint. The tracker uploads
+   to `tracks/<skill>/reference-runs/<runId>/<clipId>.tracks.json.gz`, and that
+   object is never rewritten. The review report is saved after every clip in the
+   same Storage folder, as `report.json`. No database row is written. The run prints
+   its run id and, per clip, phases, side, laterality confidence and every change
+   against the clip's current row. Ctrl-C or SIGTERM cancels the running Modal call
+   and starts no further clip.
+2. **Apply**, after a person has reviewed every clip:
+   `npm run track-references --workspace scripts -- <skill> --apply --run <runId> [--only <label,...>]`.
+   No GPU call. It re-analyses each clip from exactly the stored tracks. It writes
+   nothing if any result (phases, side, metrics) differs from the report, or if the
+   clips' tracker versions differ. Otherwise it writes one `gpu_server` row per clip
+   that points at the tracker's own upload and records `gpu_seconds`. Re-running
+   skips clips already written from that run. A failed insert never deletes the
+   tracks object.
+
+A failed clip makes the run print **DO NOT rebuild bands** with the failed labels;
+re-track only those with `--only`. Apply prints "rebuild bands" only once every
+reference clip of the skill has a `gpu_server` row from one tracker version, then
+lists `rebuild-band`, `download-references` + `render-frames`,
+`verify-reference-stills` and `verify-reference-phases -- --fail-on-drift`.
+
+Configuration: `SUPABASE_URL` and `SUPABASE_SECRET_KEY` in `scripts/.env`, the
+logged-in `modal` profile, and the tracker environment from `tracker/README.md`
+(its `dev` extra provides `modal`). The shared
 [Modal budget policy](docs/DEPLOYMENT.md#modal-budget--required-for-every-agent)
-applies, including its $30 monthly cap. Required configuration in `scripts/.env`:
-`SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `TRACKER_SUBMIT_URL`, and
-`TRACKER_SUBMIT_TOKEN`.
+applies, including its $30 monthly cap. Run folders that are never applied stay
+in Storage; they are harmless, and sweeping them is separate work.
 
-Each invocation uses unique scratch paths, polls for at most fifteen minutes per
-clip, validates and analyzes tracks with their object signals, then (with
-`--apply`) creates versioned tracks and a new `gpu_server` extraction. Existing
-tracks are never overwritten. Failures are reported per clip, remaining clips
-continue, and any failure sets a nonzero exit status. Cleanup runs on success
-and failure; cleanup failures are surfaced with the original error. A timed-out
-remote job cannot currently be cancelled and may recreate its private scratch
-object after cleanup; orphan cleanup remains an operational follow-up.
-`reanalyze-references` also retains body/object tracks for server-derived rows.
-Reanalysis atomically updates phase indices and timestamp-derived seek times,
-repairs stale seek maps even when phases and metrics are unchanged, and includes
-the previous seek map in its rollback backup.
+`reanalyze-references` and the deploy gate `verify-reference-phases` re-analyse a
+server-tracked row from its stored tracks with their object tracks, through the
+same `analyzeStoredReference` helper, so a ball-measured tennis contact is not
+reported as drift. A change in `phase_seek_ms` alone (read only for attempts) is
+repaired on tracked rows but never puts a skill on the rebuild list. Legacy
+on-device rows get no seek map.
 
-After apply, rebuild each affected band, render and verify reference stills, and
-run `verify-reference-phases -- --fail-on-drift`. Live retracking, human phase
-review, and band rebuilds remain pending; local tooling tests do not validate
-hosted reference calibration.
+Live re-tracking, human review, apply and band rebuilds remain pending; local
+tests use fakes and do not validate hosted reference calibration.
 
 Verification 2026-11-11: pipeline 505, API 158, focused reference scripts 17 pass; exact check-state passes. Live L4 check never started (Modal capacity unavailable). Cancellation requested; unused tracker app stopped and confirmed tasks=0; scratch cleanup confirmed. Tracker needs redeployment for next live check. Metered Modal usage remained $0.01031854 at last read. No reference rows or bands changed.
 

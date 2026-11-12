@@ -1,4 +1,5 @@
-// Recomputes every reference clip's phases from its STORED landmarks and
+// Recomputes every reference clip's phases from its STORED landmarks (or, for
+// a server-tracked row, its stored tracks with their object tracks) and
 // compares phases AND measured metrics against stored calibration. READ-ONLY: it
 // writes nothing, to the database or anywhere else.
 //
@@ -27,11 +28,12 @@
 //     production reference data and a deliberate decision, not a side effect of
 //     running a report.
 import 'dotenv/config';
-import { analyzeReferenceClip, type LateralityConfig, type FrameLandmarks } from 'pipeline';
+import type { FrameLandmarks, SkillDefinition } from 'pipeline';
 import { loadSkill, listSkillIds } from 'skill-registry';
 import { SupabaseStore } from 'supabase-client';
 import { diskLandmarksCache } from './landmarksCache';
 import { referenceChanges } from './referenceDrift';
+import { analyzeStoredReference } from './referenceTracksAnalysis';
 
 type Phases = Record<string, number>;
 
@@ -58,6 +60,32 @@ export function allowedDriftSkills(argv: string[], knownSkills: string[]): Set<s
   return new Set(skills);
 }
 
+type StoredReference = { landmarks: FrameLandmarks[]; tracks_path?: string | null; key_frames: Phases | null; features: unknown };
+
+/** One stored reference row recomputed and compared with what is stored, or
+ * the reason it cannot be: an error is blocking drift, never a skip.
+ *
+ * Through analyzeStoredReference, the same helper reanalyze-references and
+ * track-references use: a server-tracked row is re-derived from its stored
+ * tracks WITH their object tracks. Body-only re-analysis would move every
+ * ball-measured tennis contact and fail this deploy gate on correct data. A
+ * tracked row whose tracks cannot be read fails; it never falls back to
+ * body-only landmarks. */
+export async function recomputeReference(
+  r: StoredReference,
+  skill: SkillDefinition,
+  store: Pick<SupabaseStore, 'downloadTracks'>,
+): Promise<{ phases: Phases; moved: string[]; collapses: string[] } | { error: string }> {
+  if (!r.tracks_path && (!Array.isArray(r.landmarks) || r.landmarks.length === 0)) return { error: 'NO LANDMARKS - cannot recompute' };
+  let analysis: Awaited<ReturnType<typeof analyzeStoredReference>>;
+  try {
+    analysis = await analyzeStoredReference(r, skill, store);
+  } catch (e) {
+    return { error: `ERROR ${(e as Error).message.slice(0, 90)}` };
+  }
+  return { phases: analysis.phases, moved: referenceChanges(analysis, r), collapses: collapsed(analysis.phases) };
+}
+
 async function main() {
   const store = new SupabaseStore('service', { landmarksCache: diskLandmarksCache() });
   const allowDrift = allowedDriftSkills(process.argv, listSkillIds());
@@ -71,28 +99,18 @@ async function main() {
     console.log(`\n### ${skillId} - ${rows.length} reference extraction(s)`);
 
     for (const row of rows) {
-      const r = row as unknown as { landmarks: FrameLandmarks[]; key_frames: Phases | null; features: unknown; clip?: { label?: string; id?: string } };
+      const r = row as unknown as StoredReference & { clip?: { label?: string; id?: string } };
       const label = r.clip?.label ?? r.clip?.id ?? (row as { id: string }).id;
       total++;
 
-      if (!Array.isArray(r.landmarks) || r.landmarks.length === 0) {
-        console.log(`  ${String(label).padEnd(32)} NO LANDMARKS - cannot recompute`);
+      const result = await recomputeReference(r, skill, store);
+      if ('error' in result) {
+        console.log(`  ${String(label).padEnd(32)} ${result.error}`);
         blockingDrift++;
         continue;
       }
 
-      let analysis: ReturnType<typeof analyzeReferenceClip>;
-      try {
-        analysis = analyzeReferenceClip(r.landmarks, skill.laterality as LateralityConfig, skill);
-      } catch (e) {
-        console.log(`  ${String(label).padEnd(32)} ERROR ${(e as Error).message.slice(0, 90)}`);
-        blockingDrift++;
-        continue;
-      }
-
-      const phases = analysis.phases;
-      const moved = referenceChanges(analysis, r);
-      const collapses = collapsed(phases);
+      const { phases, moved, collapses } = result;
       if (moved.length > 0) {
         drifted++;
         if (!allowDrift.has(skillId)) blockingDrift++;

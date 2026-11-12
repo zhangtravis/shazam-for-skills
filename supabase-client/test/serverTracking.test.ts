@@ -7,7 +7,7 @@
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import { SupabaseStore } from '../src/SupabaseStore';
-import { TRACKS_BUCKET, liveCheckVideoPath, tracksPath, videoClipPath } from '../src/paths';
+import { TRACKS_BUCKET, referenceRunReportPath, referenceTracksPath, tracksPath } from '../src/paths';
 
 function storeWith(client: unknown): SupabaseStore {
   process.env.SUPABASE_URL ??= 'https://example.supabase.co';
@@ -25,17 +25,79 @@ describe('tracksPath', () => {
   });
 });
 
-describe('liveCheckVideoPath', () => {
-  it('puts scratch videos in their own skill-scoped folder, apart from every clip role', () => {
-    expect(liveCheckVideoPath('tennis-forehand' as never, 'IMG_1015.MOV')).toBe('tennis-forehand/live-check/IMG_1015.MOV');
-    // A scratch path can never be mistaken for (or overwrite) a reference or attempt video.
-    expect(liveCheckVideoPath('tennis-forehand' as never, 'a.mp4')).not.toBe(videoClipPath('tennis-forehand' as never, 'reference', 'a.mp4'));
+describe('reference re-tracking run paths', () => {
+  it('keeps every object of one run in its own skill-scoped folder, apart from attempt tracks', () => {
+    expect(referenceTracksPath('tennis-forehand' as never, 'clip-1', 'run-1')).toBe('tennis-forehand/reference-runs/run-1/clip-1.tracks.json.gz');
+    expect(referenceRunReportPath('tennis-forehand' as never, 'run-1')).toBe('tennis-forehand/reference-runs/run-1/report.json');
+    // A run object can never be mistaken for (or overwrite) an attempt's tracks.
+    expect(referenceTracksPath('tennis-forehand' as never, 'clip-1', 'run-1')).not.toBe(tracksPath('tennis-forehand' as never, 'clip-1'));
   });
 
-  it('refuses a file name that would escape the scratch folder', () => {
-    for (const bad of ['../reference/a.mp4', 'nested/a.mp4', '.hidden', '', 'a b.mp4']) {
-      expect(() => liveCheckVideoPath('tennis-forehand' as never, bad)).toThrow(/not a plain file name/);
+  it('has no scratch variant: the object the tracker wrote is the one a row references', () => {
+    // A fourth argument used to select a ".scratch" object whose parsed tracks
+    // were re-serialised into a second one; the tracker's bytes are now stored once.
+    expect((referenceTracksPath as (...args: unknown[]) => string)('tennis-forehand', 'clip-1', 'run-1', true))
+      .toBe('tennis-forehand/reference-runs/run-1/clip-1.tracks.json.gz');
+  });
+
+  it('refuses a clip id or run id that would escape the run folder', () => {
+    for (const bad of ['../clip', '', 'clip/name', '.', 'a b']) {
+      expect(() => referenceTracksPath('tennis-forehand' as never, bad, 'run')).toThrow(/invalid path segment/);
+      expect(() => referenceTracksPath('tennis-forehand' as never, 'clip', bad)).toThrow(/invalid path segment/);
+      expect(() => referenceRunReportPath('tennis-forehand' as never, bad)).toThrow(/invalid path segment/);
     }
+  });
+});
+
+describe('getExtractionLastTimestampsMs', () => {
+  /** Records each select and the ids each chunk asked for; answers from `rows`. */
+  function sliceClient(rows: Array<{ id: string; lastTimestampMs: unknown }>, error: { message: string } | null = null) {
+    const selects: string[] = [];
+    const chunks: string[][] = [];
+    const client = {
+      from: vi.fn(() => ({
+        select: vi.fn((columns: string) => {
+          selects.push(columns);
+          return {
+            in: vi.fn(async (_column: string, ids: string[]) => {
+              chunks.push(ids);
+              return error ? { data: null, error } : { data: rows.filter((row) => ids.includes(row.id)), error: null };
+            }),
+          };
+        }),
+      })),
+    };
+    return { selects, chunks, client };
+  }
+
+  it('slices only the last frame timestamp server-side, never the landmarks column itself', async () => {
+    const { selects, client } = sliceClient([{ id: 'a', lastTimestampMs: 2566.7 }]);
+    expect(await storeWith(client).getExtractionLastTimestampsMs(['a'])).toEqual(new Map([['a', 2566.7]]));
+    expect(selects).toEqual(['id, lastTimestampMs:landmarks->-1->timestampMs']);
+  });
+
+  it('asks in small chunks, because each row is detoasted server-side to slice it', async () => {
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    const { chunks, client } = sliceClient(ids.map((id, index) => ({ id, lastTimestampMs: index * 1000 })));
+    expect((await storeWith(client).getExtractionLastTimestampsMs(ids)).size).toBe(ids.length);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.every((chunk) => chunk.length <= 3)).toBe(true);
+  });
+
+  it('leaves out an extraction with no numeric last timestamp instead of inventing one', async () => {
+    const { client } = sliceClient([{ id: 'empty', lastTimestampMs: null }, { id: 'ok', lastTimestampMs: 900 }]);
+    expect(await storeWith(client).getExtractionLastTimestampsMs(['empty', 'ok'])).toEqual(new Map([['ok', 900]]));
+  });
+
+  it('makes no request for no ids', async () => {
+    const { selects, client } = sliceClient([]);
+    expect(await storeWith(client).getExtractionLastTimestampsMs([])).toEqual(new Map());
+    expect(selects).toEqual([]);
+  });
+
+  it('fails loudly on a database error', async () => {
+    const { client } = sliceClient([], { message: 'failed to parse select parameter' });
+    await expect(storeWith(client).getExtractionLastTimestampsMs(['a'])).rejects.toThrow(/getExtractionLastTimestampsMs.*failed to parse/);
   });
 });
 

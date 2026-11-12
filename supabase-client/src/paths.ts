@@ -45,26 +45,13 @@ import type { ClipRole, SkillId } from './types';
 
 export const VIDEO_CLIPS_BUCKET = 'video-clips';
 export const RENDERED_FRAMES_BUCKET = 'rendered-frames';
-/** Private, service role only: the GPU tracker's gzipped ClipTracks output. */
+/** Private, service role only: the GPU tracker's gzipped ClipTracks output
+ * (attempts at `tracksPath`, reference re-tracking runs under
+ * `<skill>/reference-runs/<runId>/`, each run with its JSON review report). */
 export const TRACKS_BUCKET = 'tracks';
 
 export function videoClipPath(skill: SkillId, role: ClipRole, filename: string): string {
   return `${skill}/${role}/${filename}`;
-}
-
-/** `video-clips/<skill>/live-check/<filename>` - a scratch copy of a local
- * video that scripts/liveTrackClips.ts uploads so the deployed tracker can
- * download it, and deletes when the clip is tracked. No video_clips row points
- * here, so only the service key (or a URL it signed) can read it, and
- * `prune-storage` sweeps one a crashed run left behind as an orphan video. */
-export const LIVE_CHECK_SEGMENT = 'live-check';
-
-export function liveCheckVideoPath(skill: SkillId, filename: string): string {
-  // One path segment: a filename with a slash would land outside the scratch folder.
-  if (!/^[A-Za-z0-9._-]+$/.test(filename) || filename.startsWith('.')) {
-    throw new Error(`liveCheckVideoPath: "${filename}" is not a plain file name`);
-  }
-  return `${skill}/${LIVE_CHECK_SEGMENT}/${filename}`;
 }
 
 /** `tracks/<skill>/<clipId>.tracks.json.gz` - one object per attempt clip,
@@ -83,10 +70,27 @@ export function cleanFramePath(skill: SkillId, poseExtractionId: string, phase: 
   return `${skill}/${poseExtractionId}/${phase}.clean.jpg`;
 }
 
-/** Unique per-run reference output: scratch is never a row's durable tracks. */
-export function referenceTracksPath(skill: SkillId, clipId: string, runId: string, scratch = false): string {
-  for (const segment of [clipId, runId]) {
-    if (!/^[A-Za-z0-9_-]+$/.test(segment)) throw new Error('referenceTracksPath: invalid path segment');
-  }
-  return `${skill}/reference-runs/${runId}/${clipId}${scratch ? '.scratch' : ''}.tracks.json.gz`;
+/** One path segment: anything else could land outside the run folder. */
+function runSegment(caller: string, segment: string): string {
+  if (!/^[A-Za-z0-9_-]+$/.test(segment)) throw new Error(`${caller}: invalid path segment`);
+  return segment;
+}
+
+/** `tracks/<skill>/reference-runs/<runId>/<clipId>.tracks.json.gz` - one
+ * reference clip's tracks from one `track-references` run, written ONCE by the
+ * tracker through a signed upload URL. A `gpu_server` reference row's
+ * `tracks_path` points at exactly this object: the tracker's own bytes, never
+ * a re-serialised copy. A fresh run id per run means no object is ever
+ * overwritten; a run that is never applied leaves a harmless folder behind. */
+export function referenceTracksPath(skill: SkillId, clipId: string, runId: string): string {
+  const run = runSegment('referenceTracksPath', runId);
+  return `${skill}/reference-runs/${run}/${runSegment('referenceTracksPath', clipId)}.tracks.json.gz`;
+}
+
+/** `tracks/<skill>/reference-runs/<runId>/report.json` - the reviewed
+ * dry-run report that `track-references --apply --run <runId>` re-checks
+ * before it writes any row. Lives beside the tracks it describes, so the run
+ * can be applied from any checkout and a sweep of the folder removes both. */
+export function referenceRunReportPath(skill: SkillId, runId: string): string {
+  return `${skill}/reference-runs/${runSegment('referenceRunReportPath', runId)}/report.json`;
 }

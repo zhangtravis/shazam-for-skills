@@ -1,5 +1,6 @@
 // Re-derives every reference extraction's phases and metrics from its own
-// STORED landmarks, and writes them back. DRY RUN BY DEFAULT.
+// STORED landmarks (a server-tracked row: its stored tracks object, body and
+// object tracks together), and writes them back. DRY RUN BY DEFAULT.
 //
 //   npm run reanalyze-references --workspace scripts              # report only, writes nothing
 //   npm run reanalyze-references --workspace scripts -- --apply   # writes
@@ -39,8 +40,7 @@ import type { FrameLandmarks, Phases } from 'pipeline';
 import { loadSkill, listSkillIds } from 'skill-registry';
 import { SupabaseStore } from 'supabase-client';
 import { diskLandmarksCache } from './landmarksCache';
-import { analyzeStoredReference, changedSeekTimes } from './referenceTracksAnalysis';
-import { changedMetrics, changedPhases } from './referenceDrift';
+import { analyzeStoredReference, reanalysisChanges } from './referenceTracksAnalysis';
 
 const APPLY = process.argv.includes('--apply');
 const skillFlag = process.argv.indexOf('--skill');
@@ -115,17 +115,16 @@ async function main() {
       }
 
       const analysis = await analyzeStoredReference(r, skill, store);
-      const phaseDiff = changedPhases(analysis.phases, r.key_frames);
-      const metricDiff = changedMetrics(analysis.metrics as Record<string, unknown>, r.features);
-      const seekDiff = changedSeekTimes(analysis.phaseSeekMs, r.phase_seek_ms);
-      if (phaseDiff.length === 0 && metricDiff.length === 0 && seekDiff.length === 0) {
+      const { phases: phaseDiff, metrics: metricDiff, seekTimes: seekDiff, needsWrite, needsBandRebuild } = reanalysisChanges(analysis, r);
+      if (!needsWrite) {
         console.log(`  ${String(label).padEnd(32)} unchanged`);
         continue;
       }
 
       changed++;
       if (phaseDiff.length > 0) changedPhaseRows++;
-      skillsNeedingRebuild.add(skillId);
+      // A seek-only repair is written below but rebuilds nothing (see reanalysisChanges).
+      if (needsBandRebuild) skillsNeedingRebuild.add(skillId);
       // Phases and metrics are reported separately because they mean different
       // things: a moved phase is the detector disagreeing with what is stored,
       // while a changed metric set is usually a skill file declaring something

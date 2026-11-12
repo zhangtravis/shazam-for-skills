@@ -1,6 +1,6 @@
 """Run one clip on the DEPLOYED tracker by calling its `track` function directly.
 
-For scripts (scripts/liveTrackClips.ts), not the app: it skips the HTTP `submit` endpoint and
+For scripts (scripts/trackReferences.ts), not the app: it skips the HTTP `submit` endpoint and
 its token, because `modal` authenticates as the logged-in workspace member. Every call bills
 GPU time (docs/DEPLOYMENT.md § Modal budget).
 
