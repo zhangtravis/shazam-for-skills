@@ -1,5 +1,8 @@
 // Re-tracks a skill's reference clips on the GPU tracker, in two reviewed steps.
 //
+// Exit codes: 0 ok (apply: bands ready to rebuild), 1 refusal / write failure / failed clip,
+// 2 apply wrote its rows but bands are NOT ready to rebuild.
+//
 //   1. Track (paid, writes NO database row):
 //        npm run track-references --workspace scripts -- <skill> [--only <label,...>]
 //      prints a spend preview and stops. Add --confirm-spend to track: each clip
@@ -43,8 +46,16 @@ import {
 /** The tracker downloads the video at the start of its job; an hour covers a cold start. */
 const VIDEO_URL_TTL_SECONDS = 3600;
 const COMMAND = 'npm run track-references --workspace scripts --';
+/** Process exit codes. Apply is the only step that can exit 2. */
+export const EXIT_OK = 0;
+/** A refusal, a write failure, a failed clip, or nothing to track. */
+export const EXIT_FAILURE = 1;
+/** Apply wrote everything it was asked to, but the skill is not ready for a band rebuild. */
+export const EXIT_BANDS_NOT_READY = 2;
 const USAGE = 'Usage: track-references <skill> [--only <label,...>] [--confirm-spend]\n'
-  + '       track-references <skill> --apply --run <runId> [--only <label,...>]';
+  + '       track-references <skill> --apply --run <runId> [--only <label,...>]\n'
+  + `Exit codes: ${EXIT_OK} ok (apply: bands ready to rebuild); ${EXIT_FAILURE} refused, write failure or failed clip;`
+  + ` ${EXIT_BANDS_NOT_READY} apply wrote its rows but bands are NOT ready to rebuild.`;
 
 type Store = Pick<SupabaseStore, 'getVideoClips' | 'getLatestPoseExtractionSummariesForClips' | 'getExtractionLastTimestampsMs'
   | 'createSignedUrl' | 'createSignedUploadUrl' | 'downloadTracks' | 'downloadObject' | 'uploadObject' | 'createPoseExtraction'>;
@@ -199,8 +210,9 @@ export async function trackRun(skill: SkillDefinition, clips: VideoClipRow[], de
   return report;
 }
 
-/** What to do next after step 1. "rebuild" appears only when every clip succeeded. */
-export function runSummaryLines(report: RunReport): string[] {
+/** What to do next after step 1. "rebuild" appears only when every clip succeeded
+ * and the run covered every reference clip of the skill (`wholeSkill`). */
+export function runSummaryLines(report: RunReport, wholeSkill = true): string[] {
   const tracked = report.clips.filter(isTracked);
   const failedLabels = report.clips.filter((clip) => !isTracked(clip)).map((clip) => clip.label);
   const gpuSeconds = report.clips.reduce((sum, clip) => sum + (clip.gpuSeconds ?? 0), 0);
@@ -225,8 +237,11 @@ export function runSummaryLines(report: RunReport): string[] {
     '',
     'Every clip succeeded. Review every clip above, then write them (no GPU call):',
     `  ${COMMAND} ${report.skill} --apply --run ${report.runId}`,
-    `then rebuild bands: npm run rebuild-band --workspace scripts -- ${report.skill} (apply prints the full sequence).`,
   );
+  // A subset can never be ready on its own, so only a whole-skill run points at the rebuild.
+  lines.push(wholeSkill
+    ? `then rebuild bands: npm run rebuild-band --workspace scripts -- ${report.skill} (apply prints the full sequence).`
+    : 'This run covered only some clips: apply decides whether bands are ready to rebuild, so do not rebuild before its readiness check says so.');
   return lines;
 }
 
@@ -315,12 +330,14 @@ async function writeRows(verified: Verified[], store: Store, log: Log): Promise<
 /** "Rebuild bands" only when EVERY reference clip of the skill now has a
  * gpu_server row from this tracker version; otherwise DO NOT, naming each
  * clip that is missing and why. */
-async function bandReadinessLines(store: Store, skillId: SkillId, report: RunReport, trackerVersion: string | undefined, writeFailures: Map<string, string>) {
+async function bandReadiness(store: Store, skillId: SkillId, report: RunReport, trackerVersion: string | undefined, writeFailures: Map<string, string>): Promise<{ ready: boolean; lines: string[] }> {
   const clips = await store.getVideoClips(skillId, 'reference');
   const current = await store.getLatestPoseExtractionSummariesForClips(clips.map((clip) => clip.id));
   const missing = clips.flatMap((clip) => {
     const row = current.get(clip.id);
-    if (trackerVersion !== undefined && row?.extraction_source === 'gpu_server' && row.tracker_version === trackerVersion) return [];
+    // A write failure comes first: an older gpu_server row of the same tracker version must not
+    // stand in for the row this run just failed to write.
+    if (!writeFailures.has(labelOf(clip)) && trackerVersion !== undefined && row?.extraction_source === 'gpu_server' && row.tracker_version === trackerVersion) return [];
     const inRun = report.clips.find((entry) => entry.clipId === clip.id);
     const why = writeFailures.has(labelOf(clip)) ? `write failed: ${writeFailures.get(labelOf(clip))}`
       : inRun && !isTracked(inRun) ? `failed in run ${report.runId}: ${inRun.error}`
@@ -329,20 +346,21 @@ async function bandReadinessLines(store: Store, skillId: SkillId, report: RunRep
     return [`  ${labelOf(clip)} (${why})`];
   });
   if (missing.length > 0) {
-    return ['', `!!! DO NOT rebuild bands for ${skillId} !!! ${missing.length} reference clip(s) have no gpu_server row from tracker ${trackerVersion ?? '(none)'}:`,
-      ...missing, 'A band must come from one instrument: re-track those (--only), apply them, then rebuild.'];
+    return { ready: false, lines: ['', `!!! DO NOT rebuild bands for ${skillId} !!! ${missing.length} reference clip(s) have no gpu_server row from tracker ${trackerVersion ?? '(none)'}:`,
+      ...missing, 'A band must come from one instrument: re-track those (--only), apply them, then rebuild.'] };
   }
-  return ['', `Every reference clip of ${skillId} now has a gpu_server row from tracker ${trackerVersion}. Rebuild bands and verify:`,
+  return { ready: true, lines: ['', `Every reference clip of ${skillId} now has a gpu_server row from tracker ${trackerVersion}. Rebuild bands and verify:`,
     `  npm run rebuild-band --workspace scripts -- ${skillId}`,
     `  npm run download-references --workspace scripts -- ${skillId} && npm run render-frames --workspace scripts -- ${skillId}`,
     '  npm run verify-reference-stills --workspace scripts',
-    '  npm run verify-reference-phases --workspace scripts -- --fail-on-drift'];
+    '  npm run verify-reference-phases --workspace scripts -- --fail-on-drift'] };
 }
 
-/** Step 2. Writes the reviewed clips of one run; no GPU call. True when every
- * selected clip is written (or already was), false when anything was refused
- * or failed to write. */
-export async function applyRun(skill: SkillDefinition, runId: string, only: string[] | undefined, deps: ApplyDeps): Promise<boolean> {
+/** Step 2. Writes the reviewed clips of one run; no GPU call. Returns the exit code:
+ * EXIT_OK when every selected clip is written (or already was) and the skill is ready
+ * for a band rebuild; EXIT_FAILURE when anything was refused or failed to write;
+ * EXIT_BANDS_NOT_READY when the rows are written but bands must not be rebuilt yet. */
+export async function applyRun(skill: SkillDefinition, runId: string, only: string[] | undefined, deps: ApplyDeps): Promise<number> {
   const log = deps.log ?? console.log;
   const skillId = skill.id as SkillId;
   const report = await loadRunReport(deps.store, skillId, runId);
@@ -353,15 +371,18 @@ export async function applyRun(skill: SkillDefinition, runId: string, only: stri
     log(`REFUSED - the stored tracks no longer give what was reviewed in run ${runId}:`);
     for (const refusal of refusals) log(`  ${refusal}`);
     log('Nothing was written.');
-    return false;
+    return EXIT_FAILURE;
   }
   for (const entry of alreadyWritten) log(`${entry.label}: already written from this run - skipped`);
   if (toWrite.length > 0) log(`Run ${runId}: ${toWrite.length} clip(s) re-analysed from the stored tracks, identical to the review; writing:`);
   for (const { entry } of toWrite) for (const line of formatClipEntry(entry)) log(line);
   const writeFailures = await writeRows(toWrite, deps.store, log);
   const trackerVersion = selected[0]?.trackerVersion ?? report.clips.find(isTracked)?.trackerVersion;
-  for (const line of await bandReadinessLines(deps.store, skillId, report, trackerVersion, writeFailures)) log(line);
-  return writeFailures.size === 0;
+  const readiness = await bandReadiness(deps.store, skillId, report, trackerVersion, writeFailures);
+  for (const line of readiness.lines) log(line);
+  // A write failure is also "not ready", but it is the more serious signal: retry the apply.
+  if (writeFailures.size > 0) return EXIT_FAILURE;
+  return readiness.ready ? EXIT_OK : EXIT_BANDS_NOT_READY;
 }
 
 // ---------------------------------------------------------------- command line
@@ -376,7 +397,7 @@ export interface MainDeps {
   guard: InterruptGuard;
 }
 
-/** Exit code: non-zero when any clip failed, anything was refused, or nothing could be tracked. */
+/** Exit code: see EXIT_* above. Non-zero when any clip failed, anything was refused, or nothing could be tracked. */
 export async function main(argv = process.argv.slice(2), env: Record<string, string | undefined> = process.env, deps: Partial<MainDeps> = {}): Promise<number> {
   const args = parseArgs(argv);
   const log = deps.log ?? console.log;
@@ -387,18 +408,18 @@ export async function main(argv = process.argv.slice(2), env: Record<string, str
   // The disk cache means the new rows' landmarks are cached as they are written,
   // so verify-reference-phases and reanalyze-references never download them.
   const store = deps.store ?? new SupabaseStore('service', { url: env.SUPABASE_URL, serviceKey: env.SUPABASE_SECRET_KEY, landmarksCache: diskLandmarksCache() });
-  if (args.runId !== undefined) return (await applyRun(skill, args.runId, args.only, { store, log })) ? 0 : 1;
+  if (args.runId !== undefined) return applyRun(skill, args.runId, args.only, { store, log });
 
   const clips = await referenceClips(store, skillId, args.only);
   if (clips.length === 0) {
     log(`${skillId} has no reference clips: nothing to track.`);
-    return 1;
+    return EXIT_FAILURE;
   }
   for (const line of await spendPreview(store, skillId, clips, deps.billing ?? (() => readModalBillingUsd()))) log(line);
   if (!args.confirmSpend) {
     log('');
     log('PREVIEW ONLY: no GPU call was made. To track these clips, re-run with --confirm-spend.');
-    return 0;
+    return EXIT_OK;
   }
 
   const guard = deps.guard ?? new InterruptGuard().install();
@@ -408,8 +429,8 @@ export async function main(argv = process.argv.slice(2), env: Record<string, str
     log('');
     log(`Run ${runId}: tracking ${clips.length} clip(s), one direct tracker call each. Ctrl-C cancels the running call and stops.`);
     const report = await trackRun(skill, clips, { store, runner: deps.runner ?? createDirectTrackerRunner({ guard }), runId, guard, now, log });
-    for (const line of runSummaryLines(report)) log(line);
-    return report.clips.every(isTracked) ? 0 : 1;
+    for (const line of runSummaryLines(report, args.only === undefined)) log(line);
+    return report.clips.every(isTracked) ? EXIT_OK : EXIT_FAILURE;
   } finally {
     if (!deps.guard) guard.dispose();
   }

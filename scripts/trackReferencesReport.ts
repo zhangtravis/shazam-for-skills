@@ -113,7 +113,7 @@ function stableJson(value: unknown): string {
 }
 
 /** Every way `recomputed` differs from what the person reviewed, in phases,
- * side or metrics. Empty means `--apply` writes exactly what was reviewed. */
+ * side, fps, canonical yaw or metrics. Empty means `--apply` writes exactly what was reviewed. */
 export function resultDifferences(reviewed: ClipResult, recomputed: ClipResult): string[] {
   const phases = changedPhases(recomputed.phases as unknown as Phases, reviewed.phases as unknown as Phases).map((change) => `phase ${change}`);
   const side = reviewed.side === recomputed.side ? [] : [`side ${reviewed.side}->${recomputed.side}`];
@@ -121,7 +121,11 @@ export function resultDifferences(reviewed: ClipResult, recomputed: ClipResult):
   const metrics = names
     .filter((name) => stableJson(reviewed.metrics[name]) !== stableJson(recomputed.metrics[name]))
     .map((name) => `metric ${changedMetrics({ [name]: recomputed.metrics[name] }, { [name]: reviewed.metrics[name] })[0] ?? `${name} changed`}`);
-  return [...phases, ...side, ...metrics];
+  // Apply writes fps and canonicalYawDegrees to the row, so a drift in either is a drift in what was reviewed.
+  // Exact equality, like the rest: both sides are the same deterministic analysis of the same stored tracks.
+  const fps = reviewed.fps === recomputed.fps ? [] : [`fps ${reviewed.fps}->${recomputed.fps}`];
+  const yaw = reviewed.canonicalYawDegrees === recomputed.canonicalYawDegrees ? [] : [`canonicalYawDegrees ${reviewed.canonicalYawDegrees}->${recomputed.canonicalYawDegrees}`];
+  return [...phases, ...side, ...fps, ...yaw, ...metrics];
 }
 
 export function compareWithPrevious(result: ClipResult, previous: StoredSummary | null): ClipChanges {

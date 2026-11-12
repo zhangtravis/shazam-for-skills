@@ -5,7 +5,7 @@ import { analyzeReferenceClip, stillSeekMs } from 'pipeline';
 import { referenceRunReportPath, referenceTracksPath } from 'supabase-client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import fixture from '../pipeline/test/fixtures/tracks-contract-v1.json';
-import { applyRun, main, newRunId, parseArgs, trackRun } from './trackReferences';
+import { EXIT_BANDS_NOT_READY, EXIT_FAILURE, EXIT_OK, applyRun, main, newRunId, parseArgs, trackRun } from './trackReferences';
 import { InterruptGuard } from './trackReferencesProcess';
 import type { RunReport } from './trackReferencesReport';
 
@@ -208,6 +208,19 @@ describe('main: spend guard and review', () => {
     expect(env.runner.mock.calls[0]![0]).toMatchObject({ clipId: 'clip-b' });
   });
 
+  it('after an --only run where every clip succeeded, defers the rebuild decision to apply', async () => {
+    const env = setup();
+    await main(['tennis-forehand', '--only', 'fh-b', '--confirm-spend'], ENV, deps(env));
+    const out = env.log.join('\n');
+    expect(out).not.toContain('then rebuild bands');
+    expect(out).not.toContain('npm run rebuild-band');
+    expect(out).toContain('apply decides whether bands are ready');
+  });
+
+  it('usage documents the exit codes', () => {
+    expect(() => parseArgs([])).toThrow(/Exit codes: 0 .*1 .*2 /);
+  });
+
   it('--only with a label that is not a reference clip fails before any GPU call', async () => {
     const env = setup();
     await expect(main(['tennis-forehand', '--only', 'fh-zzz', '--confirm-spend'], ENV, deps(env))).rejects.toThrow(/fh-zzz/);
@@ -229,7 +242,7 @@ describe('apply (step 2 of 2)', () => {
 
   it('writes one gpu_server row per reviewed clip from exactly the stored tracks, with no GPU call', async () => {
     const { ok, rows, runner, store } = await applied();
-    expect(ok).toBe(true);
+    expect(ok).toBe(EXIT_OK);
     expect(runner).not.toHaveBeenCalled();
     expect(store.createSignedUploadUrl).toHaveBeenCalledTimes(2); // both from the tracking run
     expect(rows).toHaveLength(2);
@@ -245,7 +258,7 @@ describe('apply (step 2 of 2)', () => {
     await dryRun(env);
     // As if the analysis code changed between the review and the apply.
     vi.mocked(analyzeReferenceClip).mockReturnValue({ ...ANALYSIS, phases: { contact: 1 } } as never);
-    expect(await applyRun(SKILL, RUN, undefined, { store: env.store as never, log: env.logger })).toBe(false);
+    expect(await applyRun(SKILL, RUN, undefined, { store: env.store as never, log: env.logger })).toBe(EXIT_FAILURE);
     expect(env.rows).toHaveLength(0);
     expect(env.log.join('\n')).toMatch(/fh-a: re-analysis differs from the reviewed report: phase contact 2->1/);
     expect(env.log.join('\n')).toContain('Nothing was written');
@@ -257,7 +270,7 @@ describe('apply (step 2 of 2)', () => {
     const report = savedReport(env.bucket);
     (report.clips[1] as { trackerVersion: string }).trackerVersion = '2.0.0';
     env.bucket.set(REPORT_PATH, Buffer.from(JSON.stringify(report)));
-    expect(await applyRun(SKILL, RUN, undefined, { store: env.store as never, log: env.logger })).toBe(false);
+    expect(await applyRun(SKILL, RUN, undefined, { store: env.store as never, log: env.logger })).toBe(EXIT_FAILURE);
     expect(env.rows).toHaveLength(0);
     expect(env.log.join('\n')).toMatch(/tracker versions differ/);
   });
@@ -266,7 +279,7 @@ describe('apply (step 2 of 2)', () => {
     const env = setup();
     env.store.createPoseExtraction.mockRejectedValueOnce(new Error('createPoseExtraction: insert failed'));
     const { ok, rows, bucket, log } = await applied(env);
-    expect(ok).toBe(false);
+    expect(ok).toBe(EXIT_FAILURE);
     expect(rows.map((row) => row.clipId)).toEqual(['clip-b']);
     expect(bucket.has(runPath('clip-a'))).toBe(true);
     expect(log.join('\n')).toMatch(/DO NOT rebuild bands[\s\S]*fh-a \(write failed/);
@@ -276,8 +289,40 @@ describe('apply (step 2 of 2)', () => {
     const env = setup();
     env.store.createPoseExtraction.mockRejectedValueOnce(new Error('insert failed'));
     await applied(env);
-    expect(await applyRun(SKILL, RUN, undefined, { store: env.store as never, log: env.logger })).toBe(true);
+    expect(await applyRun(SKILL, RUN, undefined, { store: env.store as never, log: env.logger })).toBe(EXIT_OK);
     expect(env.rows.map((row) => row.clipId)).toEqual(['clip-b', 'clip-a']);
+  });
+
+  it('exits 2, not 0, when rows were written but the skill is not ready for a band rebuild', async () => {
+    const { ok, log } = await applied(setup(), ['fh-b']);
+    expect(ok).toBe(EXIT_BANDS_NOT_READY);
+    expect(EXIT_BANDS_NOT_READY).toBe(2);
+    expect(log.join('\n')).toContain('DO NOT rebuild bands');
+  });
+
+  it('main returns apply\'s exit code: 0 ready, 2 not ready, 1 refused', async () => {
+    const mainDeps = (env: ReturnType<typeof setup>) => ({ store: env.store as never, log: env.logger });
+    const ready = await dryRun();
+    expect(await main(['tennis-forehand', '--apply', '--run', RUN], ENV, mainDeps(ready))).toBe(0);
+    const subset = await dryRun();
+    expect(await main(['tennis-forehand', '--apply', '--run', RUN, '--only', 'fh-b'], ENV, mainDeps(subset))).toBe(2);
+    const refused = await dryRun();
+    refused.bucket.set(runPath('clip-a'), { ...structuredClone(fixture), trackerVersion: 'other' });
+    expect(await main(['tennis-forehand', '--apply', '--run', RUN], ENV, mainDeps(refused))).toBe(1);
+  });
+
+  it('does not call a clip ready when THIS run\'s write for it failed, even if an older row of the same tracker version exists', async () => {
+    const env = setup();
+    await dryRun(env);
+    await applyRun(SKILL, RUN, undefined, { store: env.store as never, log: env.logger });
+    await trackRun(SKILL, env.clips as never, { store: env.store as never, runner: env.runner, runId: 'run-2', log: env.logger });
+    env.store.createPoseExtraction.mockRejectedValueOnce(new Error('insert failed'));
+    env.log.length = 0;
+    expect(await applyRun(SKILL, 'run-2', undefined, { store: env.store as never, log: env.logger })).toBe(EXIT_FAILURE);
+    const out = env.log.join('\n');
+    expect(out).toContain('WRITE FAILED');
+    expect(out).toMatch(/DO NOT rebuild bands[\s\S]*fh-a \(write failed: insert failed\)/);
+    expect(out).not.toContain('npm run rebuild-band');
   });
 
   it('says rebuild bands only once every reference clip has a gpu_server row from this tracker', async () => {
@@ -305,7 +350,7 @@ describe('apply (step 2 of 2)', () => {
     const env = setup();
     env.runner.mockRejectedValueOnce(new Error('error: boom'));
     await dryRun(env);
-    expect(await applyRun(SKILL, RUN, undefined, { store: env.store as never, log: env.logger })).toBe(true);
+    expect(await applyRun(SKILL, RUN, undefined, { store: env.store as never, log: env.logger })).toBe(EXIT_BANDS_NOT_READY);
     expect(env.rows.map((row) => row.clipId)).toEqual(['clip-b']);
     expect(env.log.join('\n')).toMatch(/DO NOT rebuild bands[\s\S]*fh-a \(failed in run run-1: error: boom\)/);
   });

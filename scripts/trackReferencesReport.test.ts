@@ -78,6 +78,13 @@ describe('resultOf / resultDifferences', () => {
     expect(resultDifferences(result(), recomputed)).toEqual(['phase contact 47->48', 'side right->left', 'metric elbowAngleAtContact 112.10->113.00']);
   });
 
+  it('names a changed fps or canonical yaw, which apply writes to the row', () => {
+    const base = result();
+    expect(resultDifferences(base, { ...base, fps: base.fps + 1 })).toEqual([`fps ${base.fps}->${base.fps + 1}`]);
+    expect(resultDifferences(base, { ...base, canonicalYawDegrees: base.canonicalYawDegrees + 0.5 }))
+      .toEqual([`canonicalYawDegrees ${base.canonicalYawDegrees}->${base.canonicalYawDegrees + 0.5}`]);
+  });
+
   it('treats a non-finite metric that went through JSON as unchanged when both sides agree', () => {
     const withNull = result({ metrics: { lag: { phase: 'contact', value: null } } });
     expect(resultDifferences(withNull, resultOf({ ...withNull, metrics: { lag: { phase: 'contact', value: Number.NaN } } } as never))).toEqual([]);

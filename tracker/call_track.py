@@ -19,6 +19,7 @@ a non-zero exit.
 """
 
 import json
+import re
 import signal
 import sys
 import time
@@ -32,7 +33,7 @@ from pydantic import ValidationError
 # modal_app imports only `modal` and the standard library, so this import is cheap and keeps
 # the wait bound derived from the server timeout instead of duplicated.
 from modal_app import TRACK_TIMEOUT_SECONDS
-from tracker.service import describe_validation_error, dump_track_request, parse_track_request
+from tracker.service import JobFailed, describe_validation_error, dump_track_request, parse_track_request
 
 APP_NAME = "skill-issue-tracker"  # modal_app.APP_NAME (tests pin the two together)
 FUNCTION_NAME = "track"  # modal_app.track
@@ -91,6 +92,23 @@ def spawn_and_wait(function: Any, payload: dict[str, Any], timeout: float = WAIT
         raise
 
 
+URL_PATTERN = re.compile(r"https?://\S+")
+
+
+def _failure_line(err: Exception) -> str:
+    """One stderr line for a failed remote call.
+
+    JobFailed carries a fixed, client-safe reason (service.py builds it from a constant or a
+    TrackingError message: never a URL or a request field), so it is the one message worth
+    printing. Any other exception can carry a signed URL in its text, so only its type is shown.
+    The reason is still collapsed to one line and URL-redacted as defence in depth.
+    """
+    if isinstance(err, JobFailed):
+        reason = URL_PATTERN.sub("[URL redacted]", " ".join(str(err).split()))
+        return f"error: tracking call failed (JobFailed: {reason})"
+    return f"error: tracking call failed ({type(err).__name__})"
+
+
 def run(
     raw: object,
     lookup: Callable[[str, str], Any] = modal.Function.from_name,
@@ -111,8 +129,8 @@ def run(
     except (KeyboardInterrupt, Terminated) as err:
         print(f"error: interrupted ({type(err).__name__}); the Modal call was cancelled", file=sys.stderr)
         return EXIT_FAILURE
-    except Exception as err:  # noqa: BLE001 - type name only: a message could carry signed URLs
-        print(f"error: tracking call failed ({type(err).__name__})", file=sys.stderr)
+    except Exception as err:  # noqa: BLE001 - _failure_line prints a message only for JobFailed
+        print(_failure_line(err), file=sys.stderr)
         return EXIT_FAILURE
     print(json.dumps(result))
     return 0

@@ -9,6 +9,7 @@ import modal
 import pytest
 
 from conftest import TRACKER_ROOT
+from tracker.service import JobFailed
 
 VIDEO_URL = "https://storage.example/object/sign/video-clips/a.mp4?token=download-secret"
 UPLOAD_URL = "https://storage.example/object/upload/sign/tracks/a.tracks.json.gz?token=upload-secret"
@@ -167,6 +168,25 @@ def test_an_exception_from_get_cancels_without_leaking_its_message(call_track, c
     assert out == ""
     assert len(call.cancels) == 1
     assert "secret" not in err
+    assert len(err.strip().splitlines()) == 1
+
+
+def test_a_remote_job_failure_prints_its_safe_reason_on_one_line(call_track, capsys):
+    call = FakeCall(JobFailed("could not download the video"))
+    code, _ = run_with(call_track, call)
+    _, err = capsys.readouterr()
+    assert code != 0
+    assert err.strip() == "error: tracking call failed (JobFailed: could not download the video)"
+    assert len(call.cancels) == 1
+
+
+def test_a_url_in_a_job_failure_reason_is_never_printed(call_track, capsys):
+    call = FakeCall(JobFailed(f"bad\nthing at {UPLOAD_URL}?token=secret"))
+    code, _ = run_with(call_track, call)
+    _, err = capsys.readouterr()
+    assert code != 0
+    assert "secret" not in err
+    assert "https://" not in err
     assert len(err.strip().splitlines()) == 1
 
 
