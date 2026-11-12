@@ -557,7 +557,7 @@ export class SupabaseStore {
    */
   async updatePoseExtractionAnalysis(
     id: string,
-    analysis: { keyFrames: Phases; features: ContractMetrics; shootingSide: Side; fps: number; canonicalYawDegrees: number },
+    analysis: { keyFrames: Phases; features: ContractMetrics; shootingSide: Side; fps: number; canonicalYawDegrees: number; phaseSeekMs?: Record<string, number> },
   ): Promise<PoseExtractionSummary> {
     const { data, error } = await this.client
       .from('pose_extractions')
@@ -567,6 +567,7 @@ export class SupabaseStore {
         shooting_side: analysis.shootingSide,
         fps: analysis.fps,
         canonical_yaw_degrees: analysis.canonicalYawDegrees,
+        ...(analysis.phaseSeekMs !== undefined ? { phase_seek_ms: analysis.phaseSeekMs } : {}),
       })
       .eq('id', id)
       .select(POSE_EXTRACTION_SUMMARY_COLUMNS)

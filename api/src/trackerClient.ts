@@ -98,7 +98,7 @@ export interface TrackRequest {
   videoUrl: string;
   tracksUploadUrl: string;
   objects: NonNullable<SkillDefinition['tracking']>['objects'];
-  callbackUrl: string;
+  callbackUrl: string | null;
 }
 
 export interface TrackerClient {

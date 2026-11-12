@@ -24,6 +24,7 @@
     "select-moving-subject": "tsx selectMovingSubject.ts",
     "extract-clip": "tsx extractClip.ts",
     "cut-segment": "tsx cutSegment.ts",
+    "track-references": "tsx trackReferences.ts",
     "reanalyze-references": "tsx reanalyzeReferences.ts",
     "rebuild-band": "tsx rebuildBand.ts",
     "verify-reference-phases": "tsx verifyReferencePhases.ts",

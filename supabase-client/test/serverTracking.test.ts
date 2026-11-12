@@ -7,7 +7,7 @@
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import { SupabaseStore } from '../src/SupabaseStore';
-import { TRACKS_BUCKET, tracksPath } from '../src/paths';
+import { TRACKS_BUCKET, liveCheckVideoPath, tracksPath, videoClipPath } from '../src/paths';
 
 function storeWith(client: unknown): SupabaseStore {
   process.env.SUPABASE_URL ??= 'https://example.supabase.co';
@@ -22,6 +22,20 @@ describe('tracksPath', () => {
     expect(TRACKS_BUCKET).toBe('tracks');
     expect(tracksPath('basketball-free-throw' as never, 'clip-1')).toBe('basketball-free-throw/clip-1.tracks.json.gz');
     expect(tracksPath('basketball-free-throw' as never, 'clip-1')).toBe(tracksPath('basketball-free-throw' as never, 'clip-1'));
+  });
+});
+
+describe('liveCheckVideoPath', () => {
+  it('puts scratch videos in their own skill-scoped folder, apart from every clip role', () => {
+    expect(liveCheckVideoPath('tennis-forehand' as never, 'IMG_1015.MOV')).toBe('tennis-forehand/live-check/IMG_1015.MOV');
+    // A scratch path can never be mistaken for (or overwrite) a reference or attempt video.
+    expect(liveCheckVideoPath('tennis-forehand' as never, 'a.mp4')).not.toBe(videoClipPath('tennis-forehand' as never, 'reference', 'a.mp4'));
+  });
+
+  it('refuses a file name that would escape the scratch folder', () => {
+    for (const bad of ['../reference/a.mp4', 'nested/a.mp4', '.hidden', '', 'a b.mp4']) {
+      expect(() => liveCheckVideoPath('tennis-forehand' as never, bad)).toThrow(/not a plain file name/);
+    }
   });
 });
 

@@ -63,3 +63,10 @@ describe('updatePoseExtractionAnalysis', () => {
       .rejects.toThrow(/updatePoseExtractionAnalysis\(row-7\): permission denied/);
   });
 });
+
+it('updates moved phases and their seek times in one row update', async () => {
+  const { state, builder, client } = updateClient({ data: { id: 'tracked' }, error: null });
+  await storeWith(client).updatePoseExtractionAnalysis('tracked', { ...ANALYSIS, phaseSeekMs: { release: 5600 } } as any);
+  expect(builder.update).toHaveBeenCalledTimes(1);
+  expect(state.payload).toMatchObject({ key_frames: ANALYSIS.keyFrames, phase_seek_ms: { release: 5600 } });
+});

@@ -35,10 +35,11 @@
 import 'dotenv/config';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { analyzeReferenceClip, type LateralityConfig, type FrameLandmarks, type Phases } from 'pipeline';
+import type { FrameLandmarks, Phases } from 'pipeline';
 import { loadSkill, listSkillIds } from 'skill-registry';
 import { SupabaseStore } from 'supabase-client';
 import { diskLandmarksCache } from './landmarksCache';
+import { analyzeStoredReference, changedSeekTimes } from './referenceTracksAnalysis';
 import { changedMetrics, changedPhases } from './referenceDrift';
 
 const APPLY = process.argv.includes('--apply');
@@ -56,6 +57,7 @@ interface RowBackup {
   shooting_side: unknown;
   fps: unknown;
   canonical_yaw_degrees: unknown;
+  phase_seek_ms: unknown;
 }
 
 /**
@@ -85,7 +87,7 @@ async function main() {
   // Collected across every skill, then written ONCE before the first update -
   // a per-row backup written as we go would leave a partial file if the run
   // died halfway, which is the exact moment it is needed.
-  const pending: Array<{ backup: RowBackup; id: string; analysis: ReturnType<typeof analyzeReferenceClip> }> = [];
+  const pending: Array<{ backup: RowBackup; id: string; analysis: Awaited<ReturnType<typeof analyzeStoredReference>> }> = [];
   let examined = 0;
   let changed = 0;
   let changedPhaseRows = 0;
@@ -98,7 +100,7 @@ async function main() {
 
     for (const row of rows) {
       const r = row as unknown as {
-        id: string; landmarks: FrameLandmarks[]; key_frames: Phases | null; features: unknown;
+        id: string; phase_seek_ms?: Record<string, number> | null; tracks_path?: string | null; landmarks: FrameLandmarks[]; key_frames: Phases | null; features: unknown;
         shooting_side: unknown; fps: unknown; canonical_yaw_degrees: unknown;
         clip?: { label?: string; id?: string };
       };
@@ -107,15 +109,16 @@ async function main() {
 
       // Loud rather than skipped: a reference row without landmarks cannot be
       // re-derived at all, which is a data problem worth seeing, not a no-op.
-      if (!Array.isArray(r.landmarks) || r.landmarks.length === 0) {
+      if (!r.tracks_path && (!Array.isArray(r.landmarks) || r.landmarks.length === 0)) {
         console.log(`  ${String(label).padEnd(32)} NO LANDMARKS - cannot re-analyse, left untouched`);
         continue;
       }
 
-      const analysis = analyzeReferenceClip(r.landmarks, skill.laterality as LateralityConfig, skill);
+      const analysis = await analyzeStoredReference(r, skill, store);
       const phaseDiff = changedPhases(analysis.phases, r.key_frames);
       const metricDiff = changedMetrics(analysis.metrics as Record<string, unknown>, r.features);
-      if (phaseDiff.length === 0 && metricDiff.length === 0) {
+      const seekDiff = changedSeekTimes(analysis.phaseSeekMs, r.phase_seek_ms);
+      if (phaseDiff.length === 0 && metricDiff.length === 0 && seekDiff.length === 0) {
         console.log(`  ${String(label).padEnd(32)} unchanged`);
         continue;
       }
@@ -130,6 +133,7 @@ async function main() {
       const summary = [
         phaseDiff.length > 0 ? phaseDiff.join(', ') : null,
         metricDiff.length > 0 ? `metrics: ${metricDiff.join(', ')}` : null,
+        seekDiff.length > 0 ? `seek times: ${seekDiff.join(', ')}` : null,
       ].filter(Boolean).join('   ');
       console.log(`  ${String(label).padEnd(32)} ${summary}${analysis.lateralityConfident ? '' : '   [laterality NOT confident]'}`);
 
@@ -145,6 +149,7 @@ async function main() {
             shooting_side: r.shooting_side,
             fps: r.fps,
             canonical_yaw_degrees: r.canonical_yaw_degrees,
+            phase_seek_ms: r.phase_seek_ms ?? null,
           },
         });
       }
@@ -153,7 +158,7 @@ async function main() {
 
   console.log(
     `\n${changed}/${examined} reference extraction(s) re-derive differently than stored ` +
-      `(${changedPhaseRows} with moved phases, ${changed - changedPhaseRows} with the same phases but different metrics).`,
+      `(${changedPhaseRows} with moved phases, ${changed - changedPhaseRows} with the same phases but different metrics or seek times).`,
   );
   if (!APPLY) {
     console.log('DRY RUN - nothing was written. Re-run with --apply to write.');
@@ -175,6 +180,7 @@ async function main() {
       shootingSide: analysis.side,
       fps: analysis.fps,
       canonicalYawDegrees: analysis.canonicalYawDegrees,
+      phaseSeekMs: analysis.phaseSeekMs,
     });
     written++;
   }

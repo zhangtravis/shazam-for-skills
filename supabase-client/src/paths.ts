@@ -52,6 +52,21 @@ export function videoClipPath(skill: SkillId, role: ClipRole, filename: string):
   return `${skill}/${role}/${filename}`;
 }
 
+/** `video-clips/<skill>/live-check/<filename>` - a scratch copy of a local
+ * video that scripts/liveTrackClips.ts uploads so the deployed tracker can
+ * download it, and deletes when the clip is tracked. No video_clips row points
+ * here, so only the service key (or a URL it signed) can read it, and
+ * `prune-storage` sweeps one a crashed run left behind as an orphan video. */
+export const LIVE_CHECK_SEGMENT = 'live-check';
+
+export function liveCheckVideoPath(skill: SkillId, filename: string): string {
+  // One path segment: a filename with a slash would land outside the scratch folder.
+  if (!/^[A-Za-z0-9._-]+$/.test(filename) || filename.startsWith('.')) {
+    throw new Error(`liveCheckVideoPath: "${filename}" is not a plain file name`);
+  }
+  return `${skill}/${LIVE_CHECK_SEGMENT}/${filename}`;
+}
+
 /** `tracks/<skill>/<clipId>.tracks.json.gz` - one object per attempt clip,
  * written by the tracker through a signed upload URL. */
 export function tracksPath(skill: SkillId, clipId: string): string {
@@ -66,4 +81,12 @@ export function renderedFramePath(skill: SkillId, poseExtractionId: string, phas
  * preserves baked-in overlays for older clients. */
 export function cleanFramePath(skill: SkillId, poseExtractionId: string, phase: Phase): string {
   return `${skill}/${poseExtractionId}/${phase}.clean.jpg`;
+}
+
+/** Unique per-run reference output: scratch is never a row's durable tracks. */
+export function referenceTracksPath(skill: SkillId, clipId: string, runId: string, scratch = false): string {
+  for (const segment of [clipId, runId]) {
+    if (!/^[A-Za-z0-9_-]+$/.test(segment)) throw new Error('referenceTracksPath: invalid path segment');
+  }
+  return `${skill}/reference-runs/${runId}/${clipId}${scratch ? '.scratch' : ''}.tracks.json.gz`;
 }
