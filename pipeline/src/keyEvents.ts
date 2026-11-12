@@ -1,3 +1,4 @@
+import type { ObjectTracks } from './tracks';
 import type { FrameFeatures, Phases } from './types';
 import type { SkillDefinition, PhaseDecl } from './skill';
 import { resolveStrategy } from './strategies';
@@ -124,6 +125,7 @@ export function detectPhases(
   features: (FrameFeatures | null)[],
   fps: number,
   skill: Pick<SkillDefinition, 'phases'> = { phases: PROTECTED_TEST_DEFAULT_PHASES },
+  options?: { objects?: ObjectTracks },
 ): Phases {
   const idxs: number[] = [];
   features.forEach((f, i) => {
@@ -138,6 +140,7 @@ export function detectPhases(
     const params = decl.params ?? {};
     const signalMap = signalValues(features, idxs, params.signal);
     resolved[decl.name] = resolveStrategy(decl.strategy)({
+      objects: options?.objects,
       features,
       idxs,
       signalMap,

@@ -1,3 +1,4 @@
+import type { ObjectTracks } from './tracks';
 import type { FrameLandmarks, ContractMetrics, Side, Phases, FrameFeatures, DiffResult, ToleranceProfile } from './types';
 import { dropPoseGlitches } from './poseGlitches';
 import { canonicalizeFrames } from './canonicalize';
@@ -71,6 +72,7 @@ export function analyzeAttempt(
   referenceProfile: ToleranceProfile,
   lateralityConfig: LateralityConfig,
   skill?: Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics' | 'validity'>,
+  options?: { objects?: ObjectTracks },
 ): AttemptAnalysis | InvalidAttempt {
   // Same glitch cleaning as deriveRenderableClip (poseGlitches.ts).
   const { frames: canonicalFrames, yawDegrees } = canonicalizeFrames(dropPoseGlitches(frames));
@@ -85,7 +87,7 @@ export function analyzeAttempt(
 
   const fps = inferFpsFromFrames(canonicalFrames);
   const features = extractFeatureSeries(canonicalFrames, side, skill);
-  const phases = detectPhases(features, fps, skill);
+  const phases = detectPhases(features, fps, skill, options);
 
   // Which way the player faces is judged over the motion the phases span,
   // not the whole clip - so it runs after phase detection (motionFrames).

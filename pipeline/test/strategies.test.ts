@@ -52,7 +52,7 @@ function locatePhasesFromDeclaration(
 describe('phase strategies', () => {
   it('registers the fixed library of strategies, including forward for golf', () => {
     expect(Object.keys(STRATEGIES).sort()).toEqual([
-      'fixed_offset_after', 'global_extremum', 'global_extremum_after', 'initial_plateau',
+      'ball_contact', 'fixed_offset_after', 'global_extremum', 'global_extremum_after', 'initial_plateau',
       'nearest_local_extremum_back', 'nearest_local_extremum_forward',
       'shot_dip', 'shot_setup',
       'stroke_backswing_top', 'stroke_backswing_top_v2', 'stroke_contact', 'stroke_contact_v2', 'stroke_finish', 'stroke_finish_v2', 'stroke_ready', 'stroke_ready_v2',

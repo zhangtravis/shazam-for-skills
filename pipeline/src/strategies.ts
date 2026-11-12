@@ -12,6 +12,7 @@
  * (rather than importing it out of keyEvents.ts) exists to avoid.
  */
 import type { FrameFeatures } from './types';
+import type { ObjectTracks } from './tracks';
 import { detectSwing, type SwingEvents } from './swing';
 import { detectStroke, type StrokeContact, type StrokeDirection, type StrokeEvents } from './stroke';
 import { detectShotLoad, type ShotLoad } from './shot';
@@ -225,6 +226,7 @@ export function nearestLocalMaxBackward(
 }
 
 export interface StrategyArgs {
+  objects?: ObjectTracks;
   /** The whole feature series. None of the three strategies below reads it -
    *  they all work off a single declared signal - but a strategy that needed
    *  two signals at once would, so it is part of the interface. */
@@ -288,6 +290,7 @@ function anchorFrame(strategy: string, { params, resolved }: StrategyArgs): numb
  * setup === dip, the #41 caveat) stays in keyEvents.ts's `detectPhases` doc.
  */
 export const STRATEGIES: Record<string, StrategyFn> = {
+  ball_contact: ballContact,
   /**
    * The single global extremum of the declared signal over the whole clip.
    *
@@ -913,6 +916,41 @@ function initialPlateau(
     i = j + 1; // this run was a too-short blip - skip past it and look for the next one
   }
   return bestEnd;
+}
+
+/** The pose detector bounds this one swing; later bounces and subsequent strokes
+ * must never turn into contact for the selected stroke. */
+function ballContact(args: StrategyArgs): number {
+  const { params, resolved, objects, idxs } = args;
+  if (params.fallback !== 'stroke_contact_v2') {
+    throw new Error('ball_contact: "fallback" must be "stroke_contact_v2"');
+  }
+  const confidence = params.minConfidence;
+  if (typeof confidence !== 'number' || !Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
+    throw new Error('ball_contact: "minConfidence" must be between 0 and 1');
+  }
+  const start = typeof params.searchFrom === 'string' ? resolved[params.searchFrom] : undefined;
+  if (start === undefined) throw new Error('ball_contact: "searchFrom" must name a resolved phase');
+  if (typeof params.ball !== 'string' || typeof params.implement !== 'string') {
+    throw new Error('ball_contact: "ball" and "implement" must name object tracks');
+  }
+  const ball = objects?.[params.ball];
+  const implement = objects?.[params.implement];
+  if (ball && implement) {
+    const finish = resolveStrategy('stroke_finish_v2')(args);
+    for (const i of idxs) {
+      // Contact must precede finish to preserve the strict phase-order gate.
+      if (i <= start || i >= finish) continue;
+      const b = ball[i];
+      const r = implement[i];
+      if (!b || !r || b.confidence < confidence || r.confidence < confidence) continue;
+      const [x, y, width, height] = r.box;
+      const padding = Math.hypot(width, height) * 0.25;
+      if (b.center[0] >= x - padding && b.center[0] <= x + width + padding &&
+          b.center[1] >= y - padding && b.center[1] <= y + height + padding) return i;
+    }
+  }
+  return resolveStrategy('stroke_contact_v2')(args);
 }
 
 export function resolveStrategy(name: string): StrategyFn {

@@ -122,8 +122,13 @@
     },
     {
       "name": "contact",
-      "strategy": "stroke_contact_v2",
+      "strategy": "ball_contact",
       "params": {
+        "ball": "ball",
+        "implement": "racket",
+        "minConfidence": 0.5,
+        "searchFrom": "backswingTop",
+        "fallback": "stroke_contact_v2",
         "height": "strokeWristHeight",
         "x": "strokeWristX",
         "along": "strokeWristAlong",

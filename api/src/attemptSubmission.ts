@@ -25,8 +25,7 @@ export interface SubmissionInput {
   /** Body landmarks plus object tracks, never a whole `ClipTracks`: the
    * on-device path has no video size to put in `VideoMeta`, and inventing one
    * would pass a validator meant to catch bad tracker output (ruling R1).
-   * `objects` is stored with the tracks object; analysis reads it once the
-   * pipeline takes an `objects` argument (plan Task 10). */
+   * `objects` is forwarded unchanged to phase detection in image coordinates. */
   tracks: Pick<ClipTracks, 'body' | 'objects'>;
   extractionSource: 'ios_ondevice' | 'gpu_server';
   tracksPath: string | null;
@@ -82,7 +81,7 @@ export async function analyzeAndPersistAttempt(input: SubmissionInput): Promise<
   }
 
   const definition = loadSkill(skill);
-  const result = analyzeAttempt(landmarks, band.metrics, definition.laterality as LateralityConfig, definition);
+  const result = analyzeAttempt(landmarks, band.metrics, definition.laterality as LateralityConfig, definition, { objects: tracks.objects });
   if (!result.valid) {
     if (hosted) {
       if (!await store.updateSubmissionFailure(clip.id, 'invalid', result.validity)) return storedSubmission(store, clip.id);

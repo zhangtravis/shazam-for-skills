@@ -1,3 +1,4 @@
+import type { ObjectTracks } from './tracks';
 import type { FrameLandmarks, ContractMetrics, Side, Phases, FrameFeatures } from './types';
 import { deriveRenderableClip } from './renderable';
 import { computePhaseMetrics } from './metrics';
@@ -45,11 +46,13 @@ export function analyzeReferenceClip(
   frames: FrameLandmarks[],
   lateralityConfig: LateralityConfig,
   skill?: Pick<SkillDefinition, 'frameSignals' | 'phases' | 'metrics'> & Partial<Pick<SkillDefinition, 'validity'>>,
+  options?: { objects?: ObjectTracks },
 ): ReferenceClipAnalysis {
   const { side, fps, phases, features, canonicalYawDegrees, lateralityConfident, lateralityMargin } = deriveRenderableClip(
     frames,
     lateralityConfig,
     skill,
+    options,
   );
   const metrics = measurableOnly(computePhaseMetrics(features, phases, fps, skill), frames, phases, skill);
   return { side, fps, phases, features, metrics, canonicalYawDegrees, lateralityConfident, lateralityMargin };

@@ -748,3 +748,17 @@ it('mints clean companion uploads only for the owned extraction and resolved pha
  expect(result.statusCode).toBe(200);expect(Object.keys(result.json().cleanStillUploadUrls)).toEqual(['setup','release']);
  expect(store.createSignedUploadUrl).toHaveBeenCalledWith('rendered-frames','basketball-free-throw/extraction-1/release.clean.jpg',{upsert:true});await app.close();
 });
+
+it('forwards tracker object observations unchanged into attempt analysis', async () => {
+  const { analyzeAndPersistAttempt } = await import('../src/attemptSubmission');
+  vi.mocked(analyzeAttempt).mockReturnValue({ valid: false, validity: { valid: false } } as never);
+  const objects = { ball: [{ center: [0.3, 0.4] as [number, number], box: [0.2, 0.3, 0.2, 0.2] as [number, number, number, number], confidence: 0.8 }] };
+  const store = makeStore({
+    getReferenceBand: vi.fn().mockResolvedValue({ metrics: {} }),
+    updateSubmissionFailure: vi.fn().mockResolvedValue(true),
+  });
+  await analyzeAndPersistAttempt({ store, queue: makeQueue(), clip: makeClip(),
+    skill: 'basketball-free-throw', tracks: { body: [realisticFrame(0)] as never, objects },
+    extractionSource: 'gpu_server', tracksPath: 'test.tracks.json.gz', hosted: true });
+  expect(vi.mocked(analyzeAttempt).mock.calls.at(-1)![4]!.objects).toBe(objects);
+});

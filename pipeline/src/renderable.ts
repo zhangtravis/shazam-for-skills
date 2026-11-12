@@ -1,3 +1,4 @@
+import type { ObjectTracks } from './tracks';
 import type { FrameLandmarks, FrameFeatures, Side, Phases } from './types';
 import { dropPoseGlitches } from './poseGlitches';
 import type { SkillDefinition } from './skill';
@@ -155,6 +156,7 @@ export function deriveRenderableClip(
   frames: FrameLandmarks[],
   lateralityConfig: LateralityConfig,
   skill?: Pick<SkillDefinition, 'frameSignals' | 'phases'>,
+  options?: { objects?: ObjectTracks },
 ): RenderableClip {
   const fps = inferFpsFromFrames(frames);
   // One-frame MediaPipe glitches are dropped before anything reads the pose
@@ -167,7 +169,7 @@ export function deriveRenderableClip(
   // the full `canonicalFrames` - only the side decision is scoped down.
   const laterality = resolveLaterality(lateralitySegmentFor(canonicalFrames, lateralityConfig), lateralityConfig);
   const features = extractFeatureSeries(canonicalFrames, laterality.side, skill);
-  const phases = detectPhases(features, fps, skill);
+  const phases = detectPhases(features, fps, skill, options);
   return {
     side: laterality.side,
     fps,
