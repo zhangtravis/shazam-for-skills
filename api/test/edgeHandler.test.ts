@@ -16,9 +16,18 @@ function setup(overrides: Partial<EdgeHandlerDependencies> = {}) {
       server.post('/v1/attempts', async req => req.body);
       server.post('/v1/attempts/id/submit-extraction', async () => ({ status: 'analyzing' }));
       server.post('/v1/clip-classification', async () => ({ skill: 'golf-iron-swing' }));
+      server.post('/v1/attempts/id/submit-video', async () => ({ status: 'tracking' }));
+      server.post('/v1/attempts/id/video-upload-url', async () => ({ uploadUrl: 'https://upload' }));
       server.get('/v1/broken', async () => { throw new Error('secret database address'); });
       return server;
-    }), wakeWorker: vi.fn().mockResolvedValue(undefined), waitUntil: vi.fn(), ...overrides };
+    }),
+    createCallbackServer: vi.fn(() => {
+      const server = Fastify();
+      server.post('/v1/internal/tracker-callback', async (req, reply) => reply.code(204).send());
+      return server;
+    }),
+    trackerCallbackSecret: 'callback-secret',
+    wakeWorker: vi.fn().mockResolvedValue(undefined), waitUntil: vi.fn(), ...overrides };
   const handler = createEdgeHandler(deps);
   const request = (path: string, init: RequestInit = {}) => handler(new Request(`https://project.supabase.co/functions/v1/api${path}`, {
     ...init, headers: { authorization: 'Bearer token', ...init.headers },
@@ -110,5 +119,70 @@ describe('hosted API boundary', () => {
     expect((await request('/v1/auth/anonymous', { method: 'POST' })).status).toBe(429);
     auth.refreshSession.mockRejectedValue(Object.assign(new Error('bad refresh'), { statusCode: 401 }));
     expect((await request('/v1/auth/refresh', { method: 'POST', body: JSON.stringify({ refresh_token: 'old' }) })).status).toBe(401);
+  });
+});
+
+describe('server tracking boundary', () => {
+  const callbackInit = (secret: string | null): RequestInit => ({
+    method: 'POST', body: JSON.stringify({ clipId: 'c', status: 'ok', trackerVersion: 'v', gpuSeconds: 1 }),
+    headers: { 'content-type': 'application/json', authorization: '', ...(secret === null ? {} : { 'x-tracker-secret': secret }) },
+  });
+
+  it('isolates tracker callbacks from user authentication and requires the secret', async () => {
+    const { request, auth, deps } = setup();
+    for (const secret of [null, '', 'wrong', 'callback-secre']) {
+      const response = await request('/v1/internal/tracker-callback', callbackInit(secret));
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ error: 'invalid tracker secret' });
+    }
+    expect(deps.createCallbackServer).not.toHaveBeenCalled();
+    const accepted = await request('/v1/internal/tracker-callback', callbackInit('callback-secret'));
+    expect(accepted.status).toBe(204);
+    expect(await accepted.text()).toBe('');
+    expect(auth.verifyAccessToken).not.toHaveBeenCalled();
+    expect(auth.consumeApiQuota).not.toHaveBeenCalled();
+    expect(deps.createServer).not.toHaveBeenCalled();
+    // The callback may just have queued coaching.
+    expect(deps.wakeWorker).toHaveBeenCalledOnce();
+  });
+
+  it('refuses every callback, loudly, when the secret is not configured', async () => {
+    const { request, deps } = setup({ trackerCallbackSecret: undefined });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const secret of [null, '']) {
+      expect((await request('/v1/internal/tracker-callback', callbackInit(secret))).status).toBe(503);
+    }
+    expect(deps.createCallbackServer).not.toHaveBeenCalled();
+    expect(String(logged.mock.calls[0]?.[1])).toContain('tracker not configured: TRACKER_CALLBACK_SECRET');
+    logged.mockRestore();
+  });
+
+  it('accepts only POST on the callback path', async () => {
+    const { request } = setup();
+    expect((await request('/v1/internal/tracker-callback', { method: 'GET', headers: { 'x-tracker-secret': 'callback-secret' } })).status).toBe(405);
+  });
+
+  it('meters submit-video as a submission; an upload URL is covered by the attempt it belongs to', async () => {
+    const { request, auth } = setup();
+    expect((await request('/v1/attempts/id/submit-video', { method: 'POST' })).status).toBe(200);
+    expect(auth.consumeApiQuota).toHaveBeenCalledWith('user-one', 'submit');
+    auth.consumeApiQuota.mockClear();
+    expect((await request('/v1/attempts/id/video-upload-url', { method: 'POST' })).status).toBe(200);
+    expect(auth.consumeApiQuota).not.toHaveBeenCalled();
+  });
+
+  it('logs the body of a failed route server-side while the caller still sees a generic error', async () => {
+    const createServer = vi.fn(() => {
+      const server = Fastify();
+      server.post('/v1/attempts/id/submit-video', async (_req, reply) => reply.code(503).send({ error: 'tracker not configured: API_PUBLIC_URL' }));
+      return server;
+    });
+    const { request } = setup({ createServer });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const response = await request('/v1/attempts/id/submit-video', { method: 'POST' });
+    expect(response.status).toBe(503);
+    expect(await response.text()).not.toContain('API_PUBLIC_URL');
+    expect(JSON.stringify(logged.mock.calls)).toContain('tracker not configured: API_PUBLIC_URL');
+    logged.mockRestore();
   });
 });

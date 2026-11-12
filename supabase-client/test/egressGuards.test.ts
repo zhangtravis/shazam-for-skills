@@ -10,6 +10,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { POSE_EXTRACTION_SUMMARY_COLUMNS } from '../src/SupabaseStore';
 
 const source = readFileSync(new URL('../src/SupabaseStore.ts', import.meta.url), 'utf8');
 
@@ -64,5 +65,32 @@ describe('pose_extractions egress guards', () => {
   it('the submit RPC, which returns the whole row, is projected', () => {
     const rpc = source.slice(source.indexOf(".rpc('submit_extraction_and_enqueue'"));
     expect(rpc.slice(0, rpc.indexOf(';'))).toContain('.select(POSE_EXTRACTION_SUMMARY_COLUMNS)');
+  });
+});
+
+/**
+ * The phone seeks each still at `phase_seek_ms`, which `api/` computes from
+ * every frame's timestamp at submit time and stores beside the phases. That is
+ * what lets `GET /v1/attempts/:id/phase-frames` answer from the summary
+ * projection plus single-frame image slices: recomputing a seek time on read
+ * would need every frame's timestamp, i.e. the whole landmarks column.
+ */
+describe('phase-frames egress guard', () => {
+  it('the summary projection carries the stored seek times and never landmarks', () => {
+    const columns = POSE_EXTRACTION_SUMMARY_COLUMNS.split(',').map((column) => column.trim());
+    expect(columns).toContain('phase_seek_ms');
+    expect(columns).not.toContain('landmarks');
+  });
+
+  it('the route reads the summary and key-frame slices, never a landmarks row', () => {
+    const routes = readFileSync(new URL('../../api/src/routes/attemptTracking.ts', import.meta.url), 'utf8');
+    const route = routes.split("'/v1/attempts/:id/phase-frames'")[1];
+    expect(route, 'phase-frames route not found in api/src/routes/attemptTracking.ts').toBeDefined();
+    expect(route).toContain('getLatestPoseExtractionSummary(');
+    expect(route).toContain('summary.phase_seek_ms');
+    expect(route).toContain('getImageLandmarksAtFrames(');
+    // The store methods that return `landmarks` (see withLandmarks).
+    expect(route).not.toMatch(/getLatestPoseExtraction\(|getPoseExtractionById\(|getLatestPoseExtractionsForSkill\(/);
+    expect(route).not.toContain('.landmarks');
   });
 });

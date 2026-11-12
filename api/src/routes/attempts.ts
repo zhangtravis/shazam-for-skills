@@ -1,11 +1,11 @@
+import { analyzeAndPersistAttempt, ReferenceBandMissingError } from '../attemptSubmission.js';
+import { applyTrackingTimeout } from './attemptTracking.js';
 import { displayReferenceClip, referencePresentation } from 'skill-registry';
 import type { FastifyInstance } from 'fastify';
 import { SupabaseStore, QueueStore, RENDERED_FRAMES_BUCKET, videoClipPath, renderedFramePath, cleanFramePath, type AttemptEvaluationRow, type PoseExtractionSummary, type VideoClipRow } from 'supabase-client';
-import { analyzeAttempt, quantizeLandmarks, type FrameLandmarks, type LateralityConfig, type Phase, type Phases } from 'pipeline';
+import { quantizeLandmarks, type FrameLandmarks, type Phase, type Phases } from 'pipeline';
 import { loadSkill, listSkillIds } from 'skill-registry';
 import { stillUrlsFor, stillUrlsForMany } from '../media.js';
-
-const EVALUATE_JOBS_QUEUE = 'evaluate_jobs';
 
 /**
  * `POST /v1/attempts/:id/submit-extraction` carries EVERY frame's landmarks
@@ -52,15 +52,6 @@ async function mintStillUploadUrls(store: SupabaseStore, skill: string, extracti
     ),
   );
   return Object.fromEntries(entries) as Record<Phase, string>;
-}
-
-// Task 7 (#11 R6/content/skills.json migration): moved off the old
-// content/skills.json single-file read onto skill-registry's loadSkill -
-// same simplification workers/src/coachWorker.ts's own `loadSkillConfig`
-// already made. loadSkill reads fresh per call and throws its own pointed
-// error for an unknown id, so no local cache is needed here either.
-function lateralityConfigFor(skill: string): LateralityConfig {
-  return loadSkill(skill).laterality as LateralityConfig;
 }
 
 interface AttemptView {
@@ -227,43 +218,20 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
       if (skill !== clip.skill) return reply.code(400).send({ error: 'skill does not match attempt' });
       if (!listSkillIds().includes(skill)) return reply.code(400).send({ error: 'unknown skill' });
 
-      if (!options.hosted) await store.updateProcessingStatus(clip.id, 'processing');
-
-      const band = await store.getReferenceBand(skill);
-      if (!band) {
-        const failure = `no reference_bands row for skill "${skill}"`;
-        if (options.hosted) {
-          if (!await store.updateSubmissionFailure(clip.id, 'error', failure)) return sendStoredSubmission();
-        } else await store.updateProcessingStatus(clip.id, 'error', failure);
-        return reply.code(500).send({ error: 'no reference band for this skill' });
+      // The same analysis the tracker callback runs; phone landmarks carry no
+      // object tracks.
+      let submission;
+      try {
+        submission = await analyzeAndPersistAttempt({
+          store, queue, clip, skill, tracks: { body: landmarks, objects: {} },
+          extractionSource: 'ios_ondevice', tracksPath: null, hosted: !!options.hosted,
+        });
+      } catch (error) {
+        if (error instanceof ReferenceBandMissingError) return reply.code(500).send({ error: error.message });
+        throw error;
       }
-
-      const result = analyzeAttempt(landmarks, band.metrics, lateralityConfigFor(skill), loadSkill(skill));
-      if (!result.valid) {
-        if (options.hosted) {
-          if (!await store.updateSubmissionFailure(clip.id, 'invalid', result.validity)) return sendStoredSubmission();
-        } else await store.updateProcessingStatus(clip.id, 'invalid', result.validity);
-        return reply.send({ status: 'invalid', validity: result.validity });
-      }
-
-      const persistExtraction = options.hosted
-        ? store.submitExtractionAndEnqueue.bind(store)
-        : store.createPoseExtraction.bind(store);
-      const extraction = await persistExtraction({
-        clipId: clip.id,
-        fps: result.fps,
-        canonicalYawDegrees: result.canonicalYawDegrees,
-        shootingSide: result.side,
-        keyFrames: result.phases,
-        features: result.metrics,
-        landmarks,
-        extractionSource: 'ios_ondevice',
-      });
-
-      if (!options.hosted) {
-        await store.updateProcessingStatus(clip.id, 'analyzing');
-        await queue.send(EVALUATE_JOBS_QUEUE, { extractionId: extraction.id, clipId: clip.id, skill });
-      }
+      if (submission.status === 'invalid') return reply.send(submission);
+      const extraction = submission.extraction;
 
       const stillUploadUrls = await mintStillUploadUrls(store, skill, extraction.id, extraction.key_frames);
       return reply.send({ status: 'analyzing', extractionId: extraction.id, stillUploadUrls });
@@ -294,6 +262,9 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
     const clip = await store.getVideoClipById(req.params.id);
     if (!clip || clip.role !== 'attempt') return reply.code(404).send({ error: 'no such attempt' });
 
+    // A tracker job killed at its limit never calls back; the poll is what
+    // turns that silence into an error the app can show.
+    await applyTrackingTimeout(store, clip);
     const reference = await loadReferenceMedia(store, clip.skill);
     return reply.send(await buildAttemptView(store, clip, reference));
   });

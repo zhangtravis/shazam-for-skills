@@ -179,7 +179,7 @@ export class SupabaseStore {
     const { data, error } = await this.client.from('video_clips')
       .update({ processing_status: status, processing_error: failure })
       .eq('id', clipId).eq('user_id', this.userId)
-      .in('processing_status', ['pending', 'processing', 'invalid', 'error']).select('id');
+      .in('processing_status', ['pending', 'processing', 'tracking', 'invalid', 'error']).select('id');
     if (error) throw new Error(`updateSubmissionFailure: ${error.message}`);
     return Boolean(data?.length);
   }
@@ -254,12 +254,30 @@ export class SupabaseStore {
     if (dbError) throw new Error(`updateProcessingStatus(${clipId}, ${status}): ${dbError.message}`);
   }
 
+  /** Ends a `tracking` attempt as `error` (a timeout, a tracker failure, a
+   * failed submission). The status filter lives in the UPDATE itself, so a
+   * callback that already moved the attempt on to `analyzing` is never
+   * overwritten; `startedAt`, when given, also pins the tracking run the
+   * caller observed. Returns whether a row changed. */
+  async failTracking(clipId: string, failure: unknown, startedAt?: string): Promise<boolean> {
+    let query = this.client.from('video_clips').update({ processing_status: 'error', processing_error: failure })
+      .eq('id', clipId).eq('role', 'attempt').eq('processing_status', 'tracking');
+    if (this.userId) query = query.eq('user_id', this.userId);
+    if (startedAt) query = query.eq('tracking_started_at', startedAt);
+    const { data, error } = await query.select('id');
+    if (error) throw new Error(`failTracking(${clipId}): ${error.message}`);
+    return Boolean(data?.length);
+  }
+
   /** Marks an attempt as being tracked on the GPU server. Only a `pending`
-   * or `error` attempt may start (a retry after a failure or timeout is
-   * fine): flipping an `analyzing`/`complete` clip back to `tracking` would
-   * defeat submit_extraction_and_enqueue's status-based idempotency and a
-   * second submit would insert a duplicate extraction and evaluate job. The
-   * filters live in the UPDATE itself so check and write are one statement. */
+   * attempt may start, and so each attempt is tracked at most once:
+   * - the tracker's callback carries no job id, so after a failure or a
+   *   timeout a late callback from the first job could not be told apart
+   *   from a retry's - a failed attempt is replaced by a new attempt instead;
+   * - flipping an `analyzing`/`complete` clip back to `tracking` would defeat
+   *   submit_extraction_and_enqueue's status-based idempotency, and a second
+   *   submit would insert a duplicate extraction and evaluate job.
+   * The filters live in the UPDATE itself so check and write are one statement. */
   async startTracking(clipId: string): Promise<void> {
     if (this.userId) {
       const clip = await this.getVideoClipById(clipId);
@@ -270,11 +288,11 @@ export class SupabaseStore {
       .update({ processing_status: 'tracking', processing_error: null, tracking_started_at: new Date().toISOString() })
       .eq('id', clipId)
       .eq('role', 'attempt')
-      .in('processing_status', ['pending', 'error'])
+      .eq('processing_status', 'pending')
       .select('id');
     if (error) throw new Error(`startTracking(${clipId}): ${error.message}`);
     if (!data?.length) {
-      throw new Error(`startTracking(${clipId}): no attempt in 'pending' or 'error' status with that id`);
+      throw new Error(`startTracking(${clipId}): no attempt in 'pending' status with that id (a failed attempt is never tracked again; start a new attempt)`);
     }
   }
 

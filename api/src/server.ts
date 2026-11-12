@@ -1,3 +1,4 @@
+import { registerAttemptTrackingRoutes, type TrackingOptions } from './routes/attemptTracking.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import { SupabaseStore, QueueStore } from 'supabase-client';
@@ -17,7 +18,7 @@ import { registerAttemptFrameRoutes } from './routes/attemptFrames.js';
  * docs/decisions/0010-api-workers-interim-scope.md. CORS is wide open for
  * the same reason (this only ever runs on a developer's own machine today).
  */
-export interface ServerOptions { hosted?: boolean; }
+export interface ServerOptions extends TrackingOptions {}
 
 export function buildServer(store: SupabaseStore = new SupabaseStore('service'), queue: QueueStore = new QueueStore(), options: ServerOptions = {}): FastifyInstance {
   // Fastify's 1 MiB default body limit stays the server-wide rule. Two
@@ -31,6 +32,7 @@ export function buildServer(store: SupabaseStore = new SupabaseStore('service'),
   app.get('/health', async () => ({ ok: true }));
 
   registerAttemptRoutes(app, store, queue, options);
+  registerAttemptTrackingRoutes(app, store, queue, options);
   registerSkillRoutes(app, store);
   registerReferenceRoutes(app, store);
   registerAccountRoutes(app, store);

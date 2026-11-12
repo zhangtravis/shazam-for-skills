@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SupabaseStore, QueueStore, VideoClipRow } from 'supabase-client';
-import { analyzeAttempt } from 'pipeline';
+import { analyzeAttempt, stillSeekMs } from 'pipeline';
 import { buildServer } from '../src/server';
 
 // Mocked so submit-extraction tests exercise CONTROL FLOW only (does an
@@ -159,7 +159,7 @@ describe('POST /v1/attempts/:id/submit', () => {
 });
 
 describe('POST /v1/attempts/:id/submit-extraction', () => {
-  const landmarksBody = { skill: 'basketball-free-throw', landmarks: [] as unknown[] };
+  const landmarksBody = { skill: 'basketball-free-throw', landmarks: Array.from({ length: 40 }, (_, index) => realisticFrame(index)) as unknown[] };
 
   it('404s for an attempt that does not exist', async () => {
     const app = buildServer(makeStore({ getVideoClipById: vi.fn().mockResolvedValue(null) }), makeQueue());
@@ -252,6 +252,29 @@ describe('POST /v1/attempts/:id/submit-extraction', () => {
     expect(vi.mocked(store.createPoseExtraction).mock.calls[0]![0].landmarks).toEqual(analyzed);
   });
 
+  // The phone seeks each still at the server's seek time once tracking moves
+  // off the phone, so both submission paths store one per phase.
+  it('stores each phase\'s still seek time, from the frames it analyzed', async () => {
+    vi.mocked(analyzeAttempt).mockReturnValue({
+      valid: true, side: 'right', fps: 30, phases: { setup: 0, release: 2 }, features: [], metrics: {} as never, canonicalYawDegrees: 0, diffs: {} as never,
+    });
+    const store = makeStore({
+      getVideoClipById: vi.fn().mockResolvedValue(makeClip()),
+      getReferenceBand: vi.fn().mockResolvedValue({ id: 'band-1', skill: 'basketball-free-throw', metrics: {}, source_extraction_ids: [], updated_at: '' }),
+    });
+    const landmarks = Array.from({ length: 4 }, (_, frameIdx) => realisticFrame(frameIdx));
+
+    const res = await buildServer(store, makeQueue()).inject({
+      method: 'POST', url: '/v1/attempts/clip-1/submit-extraction', payload: { skill: 'basketball-free-throw', landmarks },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const stored = vi.mocked(store.createPoseExtraction).mock.calls[0]![0];
+    expect(stored.phaseSeekMs).toEqual({ setup: stillSeekMs(landmarks, 0), release: stillSeekMs(landmarks, 2) });
+    expect(stored).toMatchObject({ extractionSource: 'ios_ondevice' });
+    expect(stored.tracksPath).toBeUndefined();
+  });
+
   it('mints a signed upload URL for each of the 4 phases so the app can PUT its on-device stills', async () => {
     vi.mocked(analyzeAttempt).mockReturnValue({
       valid: true, side: 'right', fps: 24, phases: { setup: 0, dip: 1, release: 2, followThrough: 3 },
@@ -292,7 +315,7 @@ describe('POST /v1/attempts/:id/submit-extraction', () => {
 
     const res = await app.inject({
       method: 'POST', url: '/v1/attempts/clip-1/submit-extraction',
-      payload: { skill: 'golf-iron-swing', landmarks: [] },
+      payload: { skill: 'golf-iron-swing', landmarks: Array.from({ length: 40 }, (_, index) => realisticFrame(index)) },
     });
 
     expect(res.statusCode).toBe(200);
@@ -660,7 +683,7 @@ it('atomically persists hosted submissions and signs the persisted phases return
   });
   const queue = makeQueue();
   const response = await buildServer(store, queue, { hosted: true }).inject({ method: 'POST',
-    url: '/v1/attempts/clip-1/submit-extraction', payload: { skill: 'basketball-free-throw', landmarks: [] } });
+    url: '/v1/attempts/clip-1/submit-extraction', payload: { skill: 'basketball-free-throw', landmarks: Array.from({ length: 40 }, (_, index) => realisticFrame(index)) } });
   expect(response.statusCode).toBe(200);
   expect(store.submitExtractionAndEnqueue).toHaveBeenCalledWith(expect.objectContaining({ clipId: 'clip-1' }));
   expect(Object.keys(response.json().stillUploadUrls)).toEqual(['release']);

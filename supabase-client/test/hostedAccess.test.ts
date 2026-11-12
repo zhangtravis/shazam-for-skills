@@ -70,7 +70,7 @@ describe('auth session lifecycle', () => {
 it('only changes submission failures while the attempt is still mutable', async () => {
  const f = fixture([{id:'clip'}]); expect(await f.store.updateSubmissionFailure('clip', 'invalid', {reason:'bad'})).toBe(true);
  expect(f.builder.eq).toHaveBeenCalledWith('user_id', owner);
- expect(f.builder.in).toHaveBeenCalledWith('processing_status', ['pending','processing','invalid','error']);
+ expect(f.builder.in).toHaveBeenCalledWith('processing_status', ['pending','processing','tracking','invalid','error']);
  const completed = fixture([]); expect(await completed.store.updateSubmissionFailure('clip','error','late')).toBe(false);
 });
 

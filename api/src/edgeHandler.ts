@@ -1,13 +1,23 @@
 import type { FastifyInstance } from 'fastify';
 import type { SupabaseStore } from 'supabase-client';
+import { secretMatches, TrackerNotConfiguredError, TRACKER_CALLBACK_PATH, TRACKER_SECRET_HEADER } from './trackerClient.js';
 
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const AUTH_BODY_BYTES = 4096;
+/** The callback body is five short fields; the tracker's error text is a short reason. */
+const TRACKER_CALLBACK_BODY_BYTES = 16 * 1024;
+/** Enough of a failed route's body to see why in the function logs. */
+const LOGGED_ERROR_BODY_CHARS = 500;
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'OPTIONS']);
 
 export interface EdgeHandlerDependencies {
   auth: Pick<SupabaseStore, 'verifyAccessToken' | 'createAnonymousSession' | 'refreshSession' | 'consumeApiQuota'>;
   createServer(userId: string): FastifyInstance;
+  /** The service-role server for the one route with no user session: the
+   * GPU tracker's callback, authenticated by its shared secret instead. */
+  createCallbackServer(): FastifyInstance;
+  /** Unset means the callback refuses everything (503, logged). */
+  trackerCallbackSecret: string | undefined;
   wakeWorker(): Promise<void>;
   waitUntil(task: Promise<void>): void;
   allowedOrigins: string[];
@@ -71,8 +81,12 @@ async function authorize(request: Request, path: string, deps: EdgeHandlerDepend
   if (!userId) throw new RequestError(401, 'Session expired or invalid');
   // Classification is metered like a write even though it stores nothing:
   // it is the one route that spends a Claude call before any row exists.
+  // submit-video is metered like submit-extraction. video-upload-url is not:
+  // the attempt it signs for was metered at creation, its upsert path keeps
+  // that attempt to one Storage object, and a retried upload on a flaky
+  // connection must not spend the athlete's attempts.
   const action = request.method !== 'POST' ? null : path === '/v1/attempts' ? 'attempt'
-    : /^\/v1\/attempts\/[^/]+\/submit-extraction$/.test(path) ? 'submit'
+    : /^\/v1\/attempts\/[^/]+\/(?:submit-extraction|submit-video)$/.test(path) ? 'submit'
     : path === '/v1/clip-classification' ? 'classify' : null;
   if (action && !await deps.auth.consumeApiQuota(userId, action)) {
     throw new RequestError(429, 'Attempt limit reached; try again later');
@@ -80,9 +94,9 @@ async function authorize(request: Request, path: string, deps: EdgeHandlerDepend
   return userId;
 }
 
-async function forward(request: Request, path: string, userId: string, deps: EdgeHandlerDependencies): Promise<Response> {
-  const payload = await readBody(request, MAX_BODY_BYTES);
-  const app = deps.createServer(userId);
+async function forward(request: Request, path: string, createServer: () => FastifyInstance, deps: EdgeHandlerDependencies, bodyLimit = MAX_BODY_BYTES): Promise<Response> {
+  const payload = await readBody(request, bodyLimit);
+  const app = createServer();
   try {
     const headers = Object.fromEntries(request.headers.entries());
     // The adapter decoded the stream; inject must compute its own length.
@@ -91,15 +105,33 @@ async function forward(request: Request, path: string, userId: string, deps: Edg
     const result = await app.inject({ method: request.method as 'GET' | 'POST',
       url: path + new URL(request.url).search, headers, payload });
     if (result.statusCode >= 500) {
-      console.error('API route failed', request.method, path, result.statusCode);
+      // The caller gets a generic body; the log keeps the route's own reason
+      // (Fastify's logger is off when hosted, so this is the only record).
+      console.error('API route failed', request.method, path, result.statusCode, result.body.slice(0, LOGGED_ERROR_BODY_CHARS));
       return Response.json({ error: 'Unable to process request' }, { status: result.statusCode });
     }
     if (result.statusCode < 300 && path.endsWith('/submit-extraction') && result.json().status === 'analyzing') {
       deps.waitUntil(deps.wakeWorker().catch(err => console.error('Worker wake-up failed; scheduled recovery will retry', err)));
     }
-    return new Response(result.body, { status: result.statusCode,
+    return new Response(result.statusCode === 204 ? null : result.body, { status: result.statusCode,
       headers: { 'content-type': String(result.headers['content-type'] ?? 'application/json') } });
   } finally { await app.close(); }
+}
+
+/** The tracker has no user session: it is let in by its shared secret alone,
+ * compared in constant time, before any server or store exists. */
+async function trackerCallback(request: Request, path: string, deps: EdgeHandlerDependencies): Promise<Response> {
+  if (request.method !== 'POST') throw new RequestError(405, 'Method not allowed');
+  if (!deps.trackerCallbackSecret) throw new TrackerNotConfiguredError(['TRACKER_CALLBACK_SECRET']);
+  if (!await secretMatches(request.headers.get(TRACKER_SECRET_HEADER), deps.trackerCallbackSecret)) {
+    return Response.json({ error: 'invalid tracker secret' }, { status: 401 });
+  }
+  const response = await forward(request, path, deps.createCallbackServer, deps, TRACKER_CALLBACK_BODY_BYTES);
+  // A 204 may have just queued coaching; waking an empty queue is harmless.
+  if (response.status === 204) {
+    deps.waitUntil(deps.wakeWorker().catch(err => console.error('Worker wake-up failed; scheduled recovery will retry', err)));
+  }
+  return response;
 }
 
 /** Hosted-only boundary. Local Fastify remains usable without a Supabase session. */
@@ -112,7 +144,11 @@ export function createEdgeHandler(deps: EdgeHandlerDependencies): (request: Requ
       if (request.method === 'OPTIONS') response = new Response(null, { status: 204 });
       else if (path === '/health' && request.method === 'GET') response = Response.json({ ok: true });
       else if (path === '/v1/auth/anonymous' || path === '/v1/auth/refresh') response = await authResponse(path, request, deps);
-      else response = await forward(request, path, await authorize(request, path, deps), deps);
+      else if (path === TRACKER_CALLBACK_PATH) response = await trackerCallback(request, path, deps);
+      else {
+        const userId = await authorize(request, path, deps);
+        response = await forward(request, path, () => deps.createServer(userId), deps);
+      }
     } catch (err) {
       const status = err instanceof RequestError ? err.status
         : typeof err === 'object' && err !== null && 'statusCode' in err && [401, 429].includes(Number(err.statusCode)) ? Number(err.statusCode) : 503;

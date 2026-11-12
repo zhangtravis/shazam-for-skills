@@ -39,7 +39,7 @@ describe('startTracking', () => {
         if (error) return { data: null, error };
         const matches = row !== null
           && state.eq.every(([c, v]) => (row as Record<string, unknown>)[c] === v)
-          && (state.allowed ?? []).includes(row.processing_status);
+          && (state.allowed === undefined || state.allowed.includes(row.processing_status));
         return { data: matches ? [{ id: row!.id }] : [], error: null };
       })()),
       // getVideoClipById's ownership read: a foreign attempt is invisible to a user-scoped store.
@@ -49,8 +49,8 @@ describe('startTracking', () => {
   }
   const clip = (processing_status: string, role = 'attempt') => ({ id: 'clip-9', role, processing_status, user_id: null });
 
-  it.each(['pending', 'error'])('allows a %s attempt, stamping status, timestamp and clearing the error', async (status) => {
-    const { state, client } = trackingClient(clip(status));
+  it('allows a pending attempt, stamping status, timestamp and clearing the error', async () => {
+    const { state, client } = trackingClient(clip('pending'));
     await storeWith(client).startTracking('clip-9');
     expect(state.payload).toMatchObject({ processing_status: 'tracking', processing_error: null });
     expect(Number.isNaN(Date.parse(state.payload!.tracking_started_at as string))).toBe(false);
@@ -61,6 +61,14 @@ describe('startTracking', () => {
   it.each(['analyzing', 'complete'])('refuses a %s clip, which would break submit idempotency', async (status) => {
     const { client } = trackingClient(clip(status));
     await expect(storeWith(client).startTracking('clip-9')).rejects.toThrow(/startTracking\(clip-9\)/);
+  });
+
+  // The tracker callback carries no job id, so a late callback from a first
+  // job could not be told apart from a retry's: a failed, timed-out or
+  // already-tracking attempt is never tracked again under the same id.
+  it.each(['error', 'tracking', 'invalid'])('refuses a %s attempt: only a pending attempt is ever tracked', async (status) => {
+    const { client } = trackingClient(clip(status));
+    await expect(storeWith(client).startTracking('clip-9')).rejects.toThrow(/startTracking\(clip-9\): no attempt in 'pending' status/);
   });
 
   it('refuses a reference clip', async () => {
@@ -165,4 +173,22 @@ describe('extraction tracking columns', () => {
       tracksPath: 's/c.tracks.json.gz', phaseSeekMs: { release: 1200 }, trackerVersion: 'tracker-1', gpuSeconds: 3.5,
     });
   });
+});
+
+describe('failTracking', () => {
+ function fake(result: {data:unknown;error:unknown}) {
+  const builder = {update:vi.fn(),eq:vi.fn(),select:vi.fn(async()=>result)};
+  builder.update.mockReturnValue(builder);builder.eq.mockReturnValue(builder);
+  return {builder,store:storeWith({from:vi.fn(()=>builder)})};
+ }
+ it('guards timeout writes by tracking status and the observed start time',async()=>{
+  const {store,builder}=fake({data:[{id:'c'}],error:null});expect(await store.failTracking('c','tracking_timed_out','started')).toBe(true);
+  expect(builder.eq).toHaveBeenCalledWith('processing_status','tracking');expect(builder.eq).toHaveBeenCalledWith('tracking_started_at','started');expect(builder.update).toHaveBeenCalledWith({processing_status:'error',processing_error:'tracking_timed_out'});
+ });
+ it('reports a lost race without changing a completed attempt',async()=>{
+  const {store}=fake({data:[],error:null});expect(await store.failTracking('c','failed')).toBe(false);
+ });
+ it('surfaces database failure',async()=>{
+  const {store}=fake({data:null,error:{message:'offline'}});await expect(store.failTracking('c','failed')).rejects.toThrow('offline');
+ });
 });
