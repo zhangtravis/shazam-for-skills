@@ -73,16 +73,21 @@ def _raise_terminated(signum: int, frame: object) -> None:
 
 def spawn_and_wait(function: Any, payload: dict[str, Any], timeout: float = WAIT_TIMEOUT_SECONDS) -> dict[str, Any]:
     """Spawn one call and wait at most `timeout`; cancel it on any failure or interruption."""
-    call = function.spawn(payload)
+    # Bound before the try: SIGTERM can land while spawn() is running. If it lands after the
+    # server accepted the input but before spawn() returns, no handle exists to cancel (the
+    # SDK offers none); that window is one RPC wide and the server timeout still bounds it.
+    call = None
     try:
+        call = function.spawn(payload)
         return call.get(timeout=timeout)
     except BaseException:
-        # terminate_containers: this function runs one input per container, so stopping the
-        # container is what actually stops the spend.
-        try:
-            call.cancel(terminate_containers=True)
-        except Exception as cancel_err:  # noqa: BLE001 - report it, but keep the original error
-            print(f"warning: could not cancel the Modal call: {type(cancel_err).__name__}", file=sys.stderr)
+        if call is not None:
+            # terminate_containers: this function runs one input per container, so stopping
+            # the container is what actually stops the spend.
+            try:
+                call.cancel(terminate_containers=True)
+            except Exception as cancel_err:  # noqa: BLE001 - report it, but keep the original error
+                print(f"warning: could not cancel the Modal call: {type(cancel_err).__name__}", file=sys.stderr)
         raise
 
 
@@ -113,14 +118,22 @@ def run(
     return 0
 
 
-def main() -> None:
-    signal.signal(signal.SIGTERM, _raise_terminated)
+def run_stdin(stream: Any, lookup: Callable[[str, str], Any] = modal.Function.from_name) -> int:
+    """Read the request from `stream` inside the same one-line-failure handling as `run`."""
     try:
-        raw = json.load(sys.stdin)
+        raw = json.load(stream)
     except json.JSONDecodeError:
         print("error: stdin is not valid JSON", file=sys.stderr)
-        sys.exit(EXIT_FAILURE)
-    sys.exit(run(raw))
+        return EXIT_FAILURE
+    except (KeyboardInterrupt, Terminated) as err:
+        print(f"error: interrupted ({type(err).__name__}) while reading stdin", file=sys.stderr)
+        return EXIT_FAILURE
+    return run(raw, lookup)
+
+
+def main() -> None:
+    signal.signal(signal.SIGTERM, _raise_terminated)
+    sys.exit(run_stdin(sys.stdin))
 
 
 if __name__ == "__main__":

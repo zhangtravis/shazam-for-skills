@@ -206,9 +206,10 @@ OWLv2 snapshot (pinned by revision). SAM 3 and TrackNet weights are not in the i
 until ADR 0023 picks them; an object routed to them fails its job with a clear error.
 
 **Cost.** Every callback carries `gpuSeconds` (the wall-clock seconds `track` ran,
-which is what Modal bills); the api sums them for the usage report. Not yet measured on
-an L4. A CPU-only stand-in run (a Mac, no GPU) took about 76 s per clip second with
-OWLv2 on two objects, almost all of it OWLv2; the GPU number is the open measurement.
+which is what Modal bills); the api sums them for the usage report. The GPU is an A10;
+one live run measured 51.0 GPU seconds for a 78-frame forehand clip (2026-11-11). A
+CPU-only stand-in run (a Mac, no GPU) took about 76 s per clip second with OWLv2 on
+two objects, almost all of it OWLv2.
 
 ## Cost and growth
 

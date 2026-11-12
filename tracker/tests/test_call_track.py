@@ -127,7 +127,7 @@ def run_with(call_track, call, raw=None, timeout=5):
 
 def test_the_wait_bound_is_derived_from_the_server_timeout(call_track):
     server = load("modal_app").TRACK_TIMEOUT_SECONDS
-    assert server < call_track.WAIT_TIMEOUT_SECONDS <= server + 120
+    assert call_track.WAIT_TIMEOUT_SECONDS == server + call_track.WAIT_GRACE_SECONDS
 
 
 def test_a_successful_call_prints_only_the_report_and_is_not_cancelled(call_track, capsys):
@@ -208,3 +208,42 @@ def test_a_bad_request_never_spawns(call_track, capsys):
     assert code != 0
     assert function.payloads == []
     assert "callbackUrl must be null" in capsys.readouterr().err
+
+
+def test_sigterm_during_spawn_exits_on_one_line_without_a_cancel_attempt(call_track, capsys):
+    # spawn() raising means no handle was returned, so there is nothing to cancel.
+    class SpawnInterrupted:
+        def __init__(self):
+            self.spawned = FakeCall(REPORT)
+
+        def spawn(self, payload):
+            raise call_track.Terminated("terminated by SIGTERM")
+
+    function = SpawnInterrupted()
+    code = call_track.run(wire(), lookup=lambda app, name: function, timeout=5)
+    assert code != 0
+    assert function.spawned.cancels == []
+    assert len(capsys.readouterr().err.strip().splitlines()) == 1
+
+
+def test_sigterm_right_after_spawn_returns_is_cancelled(call_track):
+    call = FakeCall(call_track.Terminated("terminated by SIGTERM"))
+    code, function = run_with(call_track, call)
+    assert code != 0
+    assert call.cancels == [{"terminate_containers": True}]
+
+
+def test_sigterm_while_reading_stdin_is_one_line(call_track, capsys):
+    class Stream:
+        def read(self, *args):
+            raise call_track.Terminated("terminated by SIGTERM")
+
+    assert call_track.run_stdin(Stream()) != 0
+    assert len(capsys.readouterr().err.strip().splitlines()) == 1
+
+
+def test_invalid_json_on_stdin_is_one_line(call_track, capsys):
+    import io
+
+    assert call_track.run_stdin(io.StringIO("{nope")) != 0
+    assert len(capsys.readouterr().err.strip().splitlines()) == 1
