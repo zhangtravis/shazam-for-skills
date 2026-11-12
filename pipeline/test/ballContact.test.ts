@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveStrategy, STRATEGIES, type StrategyArgs } from '../src/strategies';
 import type { ObjectObservation, ObjectTracks } from '../src/tracks';
+import { readFileSync } from 'node:fs';
+import { analyzeReferenceClip } from '../src/analyzeReferenceClip';
+import { deriveRenderableClip } from '../src/renderable';
+import { analyzeAttempt } from '../src/analyzeAttempt';
+import { buildToleranceProfile } from '../src/diff';
+import type { SkillDefinition } from '../src/skill';
+import type { FrameLandmarks, LateralityConfig } from '../src/types';
 
 const observation = (center: [number, number], confidence = 0.5): ObjectObservation => ({
   center, confidence, box: [0.4, 0.4, 0.1, 0.1],
@@ -40,6 +47,38 @@ describe('ball_contact', () => {
     expect(run({ ball: tracks(4).ball })).toBe(5);
     expect(run(tracks(4, 1, [0.9, 0.9]))).toBe(5);
   });
+  it('ball_contact falls back when the ball is not seen near the racket', () => {
+    fallback();
+    // The ball is seen far from the racket early in the swing (frame 3 is where
+    // it is merely nearest) and is null on every frame around contact.
+    // Contact must be stroke_contact_v2's frame, never the nearest-ball frame.
+    const ball = Array(12).fill(null);
+    const racket = Array(12).fill(null);
+    ball[3] = observation([0.8, 0.8]); racket[3] = observation([0.45, 0.45]);
+    racket[5] = observation([0.45, 0.45]);
+    ball[10] = observation([0.7, 0.7]); racket[10] = observation([0.45, 0.45]);
+    const result = run({ ball, racket });
+    expect(result).toBe(5);
+    expect(result).not.toBe(3);
+  });
+  it('expands the racket box by exactly 25% of its diagonal', () => {
+    fallback();
+    // Box x spans 0.4-0.5; diagonal ~0.1414, so 25% = ~0.0354 and the expanded
+    // edge is ~0.5354. x=0.55 is inside a 50% expansion (~0.5707) but not 25%.
+    expect(run(tracks(4, 0.5, [0.55, 0.45]))).toBe(5);
+    expect(run(tracks(4, 0.5, [0.53, 0.45]))).toBe(4);
+  });
+  it('throws a named error when an object track is misaligned with the features', () => {
+    fallback();
+    const short = tracks(4);
+    short.ball.pop();
+    expect(() => run(short)).toThrow(/ball_contact: object track "ball" has 11 entries/);
+    const long = tracks(4);
+    long.racket.push(null);
+    expect(() => run(long)).toThrow(/ball_contact: object track "racket" has 13 entries/);
+  });
+  it.todo('forehand contact matches the eye-checked frame on real clips - needs GPU tracks and person-checked frames (R5)');
+  it.todo('a back-view forehand gets a contact frame from the ball - needs GPU tracks (R5)');
   it('ignores low confidence for either object', () => {
     fallback();
     expect(run(tracks(4, 0.49))).toBe(5);
@@ -59,13 +98,6 @@ describe('ball_contact', () => {
 
 // These are real BODY fixtures with synthetic object observations. They prove
 // plumbing and compatibility, never object-tracker accuracy on a real clip.
-import { readFileSync } from 'node:fs';
-import { analyzeReferenceClip } from '../src/analyzeReferenceClip';
-import { deriveRenderableClip } from '../src/renderable';
-import { analyzeAttempt } from '../src/analyzeAttempt';
-import { buildToleranceProfile } from '../src/diff';
-import type { SkillDefinition } from '../src/skill';
-import type { FrameLandmarks, LateralityConfig } from '../src/types';
 const load = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
 describe('object option plumbing on real body fixtures', () => {
   it.each([

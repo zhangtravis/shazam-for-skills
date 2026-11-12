@@ -226,6 +226,10 @@ export function nearestLocalMaxBackward(
 }
 
 export interface StrategyArgs {
+  /** Object tracks (ball, racket, ...) by name. Each array is indexed by
+   *  frameIdx and has the same length as `features`; an entry is `null` where
+   *  nothing confident was seen. Strategies that read it must reject a length
+   *  mismatch rather than index a misaligned series. */
   objects?: ObjectTracks;
   /** The whole feature series. None of the three strategies below reads it -
    *  they all work off a single declared signal - but a strategy that needed
@@ -918,8 +922,23 @@ function initialPlateau(
   return bestEnd;
 }
 
-/** The pose detector bounds this one swing; later bounces and subsequent strokes
- * must never turn into contact for the selected stroke. */
+/**
+ * Contact = the first frame where the ball centre is inside the implement box
+ * expanded by 25% of the box diagonal, both observations confident.
+ *
+ * - Upper bound is `stroke_finish_v2`, exclusive. The strict phase-order check
+ *   needs contact < finish, and both tennis skills declare finish with the same
+ *   stroke params, so this bound matches the finish the pipeline will resolve.
+ *   The pose detector thereby bounds this one swing; later bounces and
+ *   subsequent strokes can never become contact for the selected stroke.
+ * - `fallback` is validated (only `stroke_contact_v2`, which also rules out
+ *   recursion). It supplies the answer when tracks are absent or the ball is
+ *   never confidently inside the box within the swing.
+ * - Only detected-pose frames (`idxs`) are searched: a phase frame must carry
+ *   features, and a frame without landmarks has none.
+ * - Object tracks must be frame-aligned with `features`; a length mismatch
+ *   throws instead of silently returning a plausible wrong frame.
+ */
 function ballContact(args: StrategyArgs): number {
   const { params, resolved, objects, idxs } = args;
   if (params.fallback !== 'stroke_contact_v2') {
@@ -936,6 +955,14 @@ function ballContact(args: StrategyArgs): number {
   }
   const ball = objects?.[params.ball];
   const implement = objects?.[params.implement];
+  for (const [name, track] of [[params.ball, ball], [params.implement, implement]] as const) {
+    if (track && track.length !== args.features.length) {
+      throw new Error(
+        `ball_contact: object track "${name}" has ${track.length} entries but there are ` +
+          `${args.features.length} feature frames; tracks must be indexed by frameIdx`,
+      );
+    }
+  }
   if (ball && implement) {
     const finish = resolveStrategy('stroke_finish_v2')(args);
     for (const i of idxs) {
