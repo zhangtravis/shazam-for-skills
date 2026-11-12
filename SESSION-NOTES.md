@@ -7,6 +7,31 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-11-11 — Travis (Codex): Modal connected; shared monthly budget policy
+
+**What changed.** Modal CLI 1.6.3 installed in an isolated uv tool environment and
+authenticated to `fusialabs`; token verification passed. Created the tracker secret
+with its two shared keys (values kept private). Travis requires the
+[shared Modal budget policy](docs/DEPLOYMENT.md#modal-budget--required-for-every-agent);
+AGENTS.md and CLAUDE.md both link it. Travis confirmed “Saved the $30 total-usage cap” in the dashboard. Agent-side
+dashboard inspection was unavailable; no GPU jobs or deployment had launched at confirmation.
+
+**Task 10 resumed by Codex.** Added ball/racket contact with bounded swing search and exact pose fallback, object plumbing through pipeline/API, and tennis declarations. `npm test --workspace pipeline` → 505; API → 158; both typechecks pass; `npm run check-state --workspace scripts` → checkState: ok. Review found a finish-boundary collision; regression reproduced invalid-attempt behavior, now fixed by excluding finish. Real GPU fixtures and person-checked ±1-frame accuracy remain pending; rear-view validity is unchanged. All new changes uncommitted.
+
+**A10 live verification succeeded.** A10 deployed and live-verified on forehand-a8749840ad: 78/78 body frames, ball 10/78 and racket 74/78 at confidence >=0.5, tracker 1.0.0, 51.0 GPU seconds; parsed tracks and phase analysis succeeded (ready19, backswing40, contact47, finish51). Added libegl1/libgles2 required by MediaPipe, then recreated deployment to clear old containers. Temporary remote output deleted. Month metered usage $0.16069315, billed $0 at last read; $30 gross cap unchanged. Real contact accuracy and reference-band rebuilds remain pending.
+
+**Earlier L4 retry deferred.** Retry after Travis redeployed: live call exceeded 180 s waiting for L4 capacity, never started. SDK cancellation requested; app stopped because call list still showed pending. Scratch cleanup succeeded. User deferred remaining tasks. Tracker needs redeployment for next live verification.
+
+**Latest verification.** Verification 2026-11-11: pipeline 505, API 158, focused reference scripts 17 pass; exact check-state passes. Live L4 check never started (Modal capacity unavailable). Cancellation requested; unused tracker app stopped and confirmed tasks=0; scratch cleanup confirmed. Tracker needs redeployment for next live check. Metered Modal usage remained $0.01031854 at last read. No reference rows or bands changed.
+
+**Task 11 tooling.** `track-references` uses unique temporary tracks for dry-run analysis and versioned durable tracks for apply. Reanalysis reads paired body/object tracks when available. Focused scripts tests 33 pass, relevant store tests 30 pass, scripts/store typechecks pass, pipeline 505 pass. Review fixed stale still seek times: reanalysis now updates phases and seek times atomically, including seek-only drift. Task 10 and 11 implementation reviews are clean; live acceptance remains pending. No live reference writes or band rebuilds performed. A late GPU job can recreate scratch after timeout; carry cleanup to Task 13.
+
+**What this means for you.** Claude and Codex must check that policy before cloud
+work. Server-tracking implementation lives in `.claude/worktrees/server-tracking`
+at base `18e0763`, with Task 9 API changes under review; main still runs the prior
+on-device system. Do not duplicate Tasks 1–8 or assume the tracker is deployed.
+
+
 ## 2026-11-11 — Travis (agent): whole-video coaching designed; tracking moves to a GPU server
 
 **What changed.** Docs only, no code. A brainstorm with Travis produced:
@@ -640,76 +665,3 @@ on both sides. This is a real consequence of the hip-anchor design, not a one-of
   new egress, no new native module, `pipeline/` stays pure).
 
 ---
-
-## 2026-09-18 — Travis (agent): phone footage measured the way the reference is
-
-Not committed, not deployed. The goal was pose accuracy, like-for-like comparisons, and
-phases that land on the moment they are named for.
-
-### How I looked at it
-
-Extracted all 15 phone forehands and 8 phone backhands in `test_vids/` with the production iOS
-extractor (`npm run extract-clip --workspace scripts`). I ran each through `analyzeAttempt` and
-then checked every refusal and every phase against the video: contact sheets, skeleton overlays
-with left and right coloured differently, and per-clip frame strips around contact.
-
-### What was wrong, and what changed (all in `pipeline/`)
-
-1. **"Filmed from behind" read the whole clip.** IMG_1039 is a front-view stroke, then the player
-   turns and walks away for two thirds of the clip. The facing check now runs over the motion,
-   first to last ordered phase (`motionFrames`, `validity.ts`), after phase detection. The
-   reference band applies the same rule, which is how the front-view Djokovic clip
-   `forehand-fb823fce9b` stopped being excluded.
-2. **Across-body travel cancelled itself out.** A forehand moves the wrist across mostly by turning
-   the trunk, and `stroke.ts` measured along each frame's own shoulder line, which turns too.
-   IMG_1015 swept 3.2 torso lengths across the image and read 0.49 shoulder widths, under the 0.5
-   floor, so its only stroke was refused. It now measures against the shoulder line at the bottom
-   of the swing, using two new world signals (`wristForwardOfShoulders`, `shoulderYawWorld`).
-   Across every tennis fixture, real strokes read 0.80-2.90 and non-strokes 0.00-0.49, so the
-   floor is now 0.65.
-3. **One-frame MediaPipe glitches.** 6 of 23 phone clips have exactly one frame where the
-   skeleton folds into a vertical line, hips at the knees, usually at the top of the finish.
-   `stroke.ts` read it as an editing cut. `dropPoseGlitches` marks it undetected in both
-   `analyzeAttempt` and `deriveRenderableClip`. It matches 0 of 7,221 fixture frames.
-4. **Comparisons with a noisy or camera-dependent instrument.** At contact on phone footage the
-   elbow angle jumps 30-45° between frames 33ms apart (148, 105, 126). Tennis elbow metrics now
-   read the median over ±1/30 s (`sampleRadiusSeconds`, a new optional metric field that the
-   registry validates). `followThroughHeight` was image-space, which §5.1 of `docs/PIPELINE.md`
-   forbids for reported numbers. It read ~0.1 higher on the elevated broadcast references and the
-   same on eye-level phone clips, so it moved to world space (`wristHeightAboveHipsWorld`).
-
-Result: 7/15 phone forehands accepted before, 8/15 after. The other 7 genuinely open or end
-mid-stroke (checked by eye), and each now gives that reason. `verify-reference-phases` shows
-**0/39 drift**.
-
-### Measured and deliberately not changed
-
-- **MediaPipe `heavy` instead of `full`.** Same 15 clips: ~15% less foot jitter, but no better
-  decisions (4 fixed, 2 newly broken, `ready` placed on mid-takeback frames) and ~3x slower on a
-  phone. It would also mean re-extracting every reference. Staying on `full`.
-- **Contact is 1 frame early on 4 of 7 phone clips** (within 1 on all). A real-time amateur swing
-  covers 0.2-0.4 of its rise per frame, so 30fps is the floor. Raising the 0.35 level moves the
-  flat-path `nadal` contact late. The fixed-shoulder-line signal was tried as a contact cue and
-  is worse.
-- **`followThroughHeight` is out of band on 6 of 8 phone forehands.** That's real: these finishes
-  end with the arm straight up, and the pros wrap over the shoulder. World space made the gap
-  larger, not smaller.
-- **The "one-handed backhands" in `test_vids/backhand` are two-handed.** No skill covers that
-  yet, so every one is refused, but some of the messages say "filmed from behind" instead of
-  naming the stroke.
-
-### What this means for you
-
-- **Deploy needs a band rebuild in the same sitting.** Run `deploy-hosted`, then
-  `reanalyze-references --apply` and `rebuild-band` for both tennis skills. Until then the live
-  bands hold single-frame elbows and image-space follow-through. Phases did not move, so the
-  drift gate passes either way, and it will not catch a skipped rebuild. Would-be bands, computed
-  read-only: forehand contact [100.9, 150.9] → [105.7, 155.7], n 11 → 12; follow-through
-  [1.07, 1.47] → [0.97, 1.37]; backhand within 0.1.
-- **Deploy the API before any app reload.** An older app meeting the new definition says
-  "Update the app" for tennis (new measurement names). A newer app meeting an old API throws
-  after extraction.
-- **Basketball and golf are untouched.** No `facingCamera`, no new fields, same phases.
-- Two new real-phone fixtures: `real-clip-tennis-forehand-phone-1015.json` and `-1039.json`.
-- The staged subject-selection work is still uncommitted and shares `pipeline/src/index.ts` with
-  this change.

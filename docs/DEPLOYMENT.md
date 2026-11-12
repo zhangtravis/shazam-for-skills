@@ -11,6 +11,26 @@ Local Deno verification remains a compatibility check, not hosted proof. Re-read
 § Deployment sequence before changing anything live; it is written as the
 repeatable procedure, not a one-time log.
 
+## Modal budget — required for every agent
+
+Travis set a maximum of **US$30 total Modal usage per monthly billing cycle** on
+2026-11-11 for workspace `fusialabs`, including usage covered by credits. This is
+not permission to spend $30 on top of free credits. Keep the workspace-wide hard
+usage limit at $30; alerts alone are not a cap. Never raise/remove the limit,
+upgrade the plan, or use another workspace to bypass it without Travis explicitly
+authorizing that change. If the cap is reached, stop Modal work until the next
+cycle or explicit authorization.
+
+Before any GPU (Graphics Processing Unit) run or deployment, verify the workspace
+limit in Modal **Settings → Usage & Billing → Workspace budget / usage limit**.
+The local CLI can report billing but cannot set this limit. **Confirmed by Travis in the dashboard on 2026-11-11:** “Saved the $30 total-usage cap.”
+The agent could not independently inspect the dashboard (browser control unavailable).
+Preserve that cap; re-check it before future cloud sessions.
+
+Modal distinguishes gross usage budgets from net spend limits after credits; see
+[Modal budgets](https://modal.com/docs/guide/budgets). The gross $30 limit is the
+authoritative policy here.
+
 ## Current worktree rollout — 2026-09-21
 
 At Travis's explicit request, `codex/results-ui-brainstorm` backend commit `00871f6`
@@ -127,7 +147,7 @@ It has two functions:
 - `submit` (CPU web endpoint): `POST` a camelCase `TrackRequest` with
   `Authorization: Bearer $TRACKER_SUBMIT_TOKEN`; it answers `202 {"callId"}` and
   starts `track` without waiting (401 on a missing or wrong token, 400 on a bad body).
-- `track` (one `L4` GPU, 900 s timeout, 16 GiB host memory, no Modal retries):
+- `track` (one `A10` GPU, 900 s timeout, 16 GiB host memory, no Modal retries):
   downloads the video from the signed URL the api minted, tracks every frame, PUTs
   the gzipped `ClipTracks` JSON to the signed upload URL it was handed
   (`Content-Type: application/gzip`, no `Content-Encoding`), then POSTs

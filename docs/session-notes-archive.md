@@ -5342,3 +5342,77 @@ Fastify was the only gate. Nothing changes on the phone.
   here depends on it.
 
 ---
+
+
+## 2026-09-18 — Travis (agent): phone footage measured the way the reference is
+
+Not committed, not deployed. The goal was pose accuracy, like-for-like comparisons, and
+phases that land on the moment they are named for.
+
+### How I looked at it
+
+Extracted all 15 phone forehands and 8 phone backhands in `test_vids/` with the production iOS
+extractor (`npm run extract-clip --workspace scripts`). I ran each through `analyzeAttempt` and
+then checked every refusal and every phase against the video: contact sheets, skeleton overlays
+with left and right coloured differently, and per-clip frame strips around contact.
+
+### What was wrong, and what changed (all in `pipeline/`)
+
+1. **"Filmed from behind" read the whole clip.** IMG_1039 is a front-view stroke, then the player
+   turns and walks away for two thirds of the clip. The facing check now runs over the motion,
+   first to last ordered phase (`motionFrames`, `validity.ts`), after phase detection. The
+   reference band applies the same rule, which is how the front-view Djokovic clip
+   `forehand-fb823fce9b` stopped being excluded.
+2. **Across-body travel cancelled itself out.** A forehand moves the wrist across mostly by turning
+   the trunk, and `stroke.ts` measured along each frame's own shoulder line, which turns too.
+   IMG_1015 swept 3.2 torso lengths across the image and read 0.49 shoulder widths, under the 0.5
+   floor, so its only stroke was refused. It now measures against the shoulder line at the bottom
+   of the swing, using two new world signals (`wristForwardOfShoulders`, `shoulderYawWorld`).
+   Across every tennis fixture, real strokes read 0.80-2.90 and non-strokes 0.00-0.49, so the
+   floor is now 0.65.
+3. **One-frame MediaPipe glitches.** 6 of 23 phone clips have exactly one frame where the
+   skeleton folds into a vertical line, hips at the knees, usually at the top of the finish.
+   `stroke.ts` read it as an editing cut. `dropPoseGlitches` marks it undetected in both
+   `analyzeAttempt` and `deriveRenderableClip`. It matches 0 of 7,221 fixture frames.
+4. **Comparisons with a noisy or camera-dependent instrument.** At contact on phone footage the
+   elbow angle jumps 30-45° between frames 33ms apart (148, 105, 126). Tennis elbow metrics now
+   read the median over ±1/30 s (`sampleRadiusSeconds`, a new optional metric field that the
+   registry validates). `followThroughHeight` was image-space, which §5.1 of `docs/PIPELINE.md`
+   forbids for reported numbers. It read ~0.1 higher on the elevated broadcast references and the
+   same on eye-level phone clips, so it moved to world space (`wristHeightAboveHipsWorld`).
+
+Result: 7/15 phone forehands accepted before, 8/15 after. The other 7 genuinely open or end
+mid-stroke (checked by eye), and each now gives that reason. `verify-reference-phases` shows
+**0/39 drift**.
+
+### Measured and deliberately not changed
+
+- **MediaPipe `heavy` instead of `full`.** Same 15 clips: ~15% less foot jitter, but no better
+  decisions (4 fixed, 2 newly broken, `ready` placed on mid-takeback frames) and ~3x slower on a
+  phone. It would also mean re-extracting every reference. Staying on `full`.
+- **Contact is 1 frame early on 4 of 7 phone clips** (within 1 on all). A real-time amateur swing
+  covers 0.2-0.4 of its rise per frame, so 30fps is the floor. Raising the 0.35 level moves the
+  flat-path `nadal` contact late. The fixed-shoulder-line signal was tried as a contact cue and
+  is worse.
+- **`followThroughHeight` is out of band on 6 of 8 phone forehands.** That's real: these finishes
+  end with the arm straight up, and the pros wrap over the shoulder. World space made the gap
+  larger, not smaller.
+- **The "one-handed backhands" in `test_vids/backhand` are two-handed.** No skill covers that
+  yet, so every one is refused, but some of the messages say "filmed from behind" instead of
+  naming the stroke.
+
+### What this means for you
+
+- **Deploy needs a band rebuild in the same sitting.** Run `deploy-hosted`, then
+  `reanalyze-references --apply` and `rebuild-band` for both tennis skills. Until then the live
+  bands hold single-frame elbows and image-space follow-through. Phases did not move, so the
+  drift gate passes either way, and it will not catch a skipped rebuild. Would-be bands, computed
+  read-only: forehand contact [100.9, 150.9] → [105.7, 155.7], n 11 → 12; follow-through
+  [1.07, 1.47] → [0.97, 1.37]; backhand within 0.1.
+- **Deploy the API before any app reload.** An older app meeting the new definition says
+  "Update the app" for tennis (new measurement names). A newer app meeting an old API throws
+  after extraction.
+- **Basketball and golf are untouched.** No `facingCamera`, no new fields, same phases.
+- Two new real-phone fixtures: `real-clip-tennis-forehand-phone-1015.json` and `-1039.json`.
+- The staged subject-selection work is still uncommitted and shares `pipeline/src/index.ts` with
+  this change.

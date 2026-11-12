@@ -1,5 +1,7 @@
 # shazam-for-skills
 
+**Cloud usage:** all agents must follow the [Modal budget policy](docs/DEPLOYMENT.md#modal-budget--required-for-every-agent) before running or deploying the tracker.
+
 Record a video of someone attempting a physical skill; a pose model tracks
 their joints, and the pipeline compares the measured form against a
 gold-standard reference, frame by frame.
@@ -21,6 +23,17 @@ Retake and Upload & process replace the capture controls. See the
 Status-bar styling uses Expo's component to stay compatible with installed iOS
 development builds; the camera status-bar assertion fix takes effect on reload.
 
+Tennis contact detection now accepts optional image-space ball and racket tracks
+through `analyzeAttempt`, `analyzeReferenceClip`, and `deriveRenderableClip`.
+Both tennis definitions use `ball_contact`: the first confident ball centre
+inside the racket box expanded by 25% of its diagonal, strictly after backswing
+top and strictly before the pose detector's swing finish. Both observations must meet
+0.5 confidence. Missing, weak or non-intersecting tracks preserve the exact
+`stroke_contact_v2` result. The API forwards tracker objects to this analysis.
+Synthetic tests and existing real body fixtures verify behavior and compatibility;
+real tracker contact accuracy (including the back view) awaits GPU tracks and
+person-checked contact frames. Back-view attempt validity gates still apply.
+
 **Next, designed but not built: whole-video coaching.** Tracking moves to a GPU
 server that reads the full video (body, plus ball and racket for tennis), the
 attempt is compared with the reference across the whole clip including the
@@ -30,6 +43,22 @@ lead-in, and each fix is drawn on the athlete's own frame. Design:
 first build plan: `docs/superpowers/plans/2026-11-11-server-tracking.md`; mockup:
 `docs/design/fix-flow/index.html`. Until that lands, everything below describes
 the running system.
+
+The server-tracking API routes are implemented locally and have not been deployed.
+`POST /v1/attempts/:id/video-upload-url` signs an upsert upload while the attempt is
+pending; `submit-video` starts tracking; the secret-protected tracker callback reads
+validated tracks, persists analysis and queues coaching atomically in hosted mode.
+Polling marks tracking older than ten minutes as `tracking_timed_out`; a late successful
+callback can still recover it. `GET /v1/attempts/:id/phase-frames` returns persisted seek
+times and only the phase images' landmarks. The legacy `submit-extraction` route remains.
+Set `TRACKER_SUBMIT_URL`, `TRACKER_SUBMIT_TOKEN`, `TRACKER_CALLBACK_SECRET` and
+`API_PUBLIC_URL` in the API environment; missing tracking configuration leaves existing
+routes available and makes new tracking submissions return 503. The callback uses
+`x-tracker-secret`, independently of user sessions and the tracker submission token.
+Failed attempts require a new attempt to start another tracking job: callbacks carry
+no job identifier, so an old callback cannot safely be distinguished from a retry.
+After an ambiguous submission response, poll the existing attempt first. Previously
+minted upload URLs retain their Storage expiry even after tracking begins.
 
 **The results card now explains each phase instead of only diffing numbers.**
 Every phase gets a severity verdict (good / minor / major, computed from the
@@ -679,3 +708,40 @@ Tennis uses versioned `stroke_*_v2` strategies, while original definitions remai
 The deployment check now rejects stale measured metrics as well as moved phase frames.
 See [the release checklist](docs/tennis-tracking-release.md) for the measured calibration
 changes, native toolchain prerequisite, verification, and coordinated rollout order.
+
+### Re-track reference clips with the GPU tracker
+
+`npm run track-references --workspace scripts -- <skill>` reports per-clip phase
+moves; add `--apply` only after a person reviews every move. Both modes submit
+paid Graphics Processing Unit (GPU) jobs and create temporary private Storage
+objects. Dry run changes no database rows or permanent tracks. The shared
+[Modal budget policy](docs/DEPLOYMENT.md#modal-budget--required-for-every-agent)
+applies, including its $30 monthly cap. Required configuration in `scripts/.env`:
+`SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `TRACKER_SUBMIT_URL`, and
+`TRACKER_SUBMIT_TOKEN`.
+
+Each invocation uses unique scratch paths, polls for at most fifteen minutes per
+clip, validates and analyzes tracks with their object signals, then (with
+`--apply`) creates versioned tracks and a new `gpu_server` extraction. Existing
+tracks are never overwritten. Failures are reported per clip, remaining clips
+continue, and any failure sets a nonzero exit status. Cleanup runs on success
+and failure; cleanup failures are surfaced with the original error. A timed-out
+remote job cannot currently be cancelled and may recreate its private scratch
+object after cleanup; orphan cleanup remains an operational follow-up.
+`reanalyze-references` also retains body/object tracks for server-derived rows.
+Reanalysis atomically updates phase indices and timestamp-derived seek times,
+repairs stale seek maps even when phases and metrics are unchanged, and includes
+the previous seek map in its rollback backup.
+
+After apply, rebuild each affected band, render and verify reference stills, and
+run `verify-reference-phases -- --fail-on-drift`. Live retracking, human phase
+review, and band rebuilds remain pending; local tooling tests do not validate
+hosted reference calibration.
+
+Verification 2026-11-11: pipeline 505, API 158, focused reference scripts 17 pass; exact check-state passes. Live L4 check never started (Modal capacity unavailable). Cancellation requested; unused tracker app stopped and confirmed tasks=0; scratch cleanup confirmed. Tracker needs redeployment for next live check. Metered Modal usage remained $0.01031854 at last read. No reference rows or bands changed.
+
+Live verification retry: Retry after Travis redeployed: live call exceeded 180 s waiting for L4 capacity, never started. SDK cancellation requested; app stopped because call list still showed pending. Scratch cleanup succeeded. User deferred remaining tasks. Tracker needs redeployment for next live verification.
+
+Tracker GPU selection: A10 replaces L4 after repeated L4 capacity waits. References and attempts must both use A10 before cutover; the US$30 gross monthly limit remains in force.
+
+Latest tracker verification: A10 deployed and live-verified on forehand-a8749840ad: 78/78 body frames, ball 10/78 and racket 74/78 at confidence >=0.5, tracker 1.0.0, 51.0 GPU seconds; parsed tracks and phase analysis succeeded (ready19, backswing40, contact47, finish51). Added libegl1/libgles2 required by MediaPipe, then recreated deployment to clear old containers. Temporary remote output deleted. Month metered usage $0.16069315, billed $0 at last read; $30 gross cap unchanged. Real contact accuracy and reference-band rebuilds remain pending.

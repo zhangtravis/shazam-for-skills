@@ -57,6 +57,8 @@ Never duplicate content between these. Link instead. The previous repo's handoff
 
 ## Rules
 
+- **Modal spending:** obey [the shared Modal budget policy](docs/DEPLOYMENT.md#modal-budget--required-for-every-agent) before any cloud run or deployment. Never change or bypass its cap without Travis’s explicit authorization.
+
 - **Never claim something works without the command that proves it.** `STATE.md`'s
   "Works today" requires the command and its observed output. "Code complete, not yet tested"
   is not a status, it is two different statuses.
