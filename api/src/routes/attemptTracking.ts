@@ -29,6 +29,9 @@ export const TRACKING_TIMEOUT_MS = 10 * 60_000;
 /** The tracker downloads the video within its job, which Modal caps at 900 s. */
 const VIDEO_URL_TTL_SECONDS = 3600;
 const TRACKING_REQUIRES_HOSTED = 'Server tracking requires owner-scoped hosted mode with atomic persistence';
+/** What the attempt and the app are told. The raw error goes to the logs only:
+ * Deno's fetch errors quote the tracker URL they were sending to. */
+const SUBMIT_FAILED_MESSAGE = 'the tracker did not accept the job';
 
 export type TrackingFailureReason = 'tracking_failed' | 'tracking_timed_out' | 'tracking_submit_failed';
 /** `video_clips.processing_error` for a tracking failure. */
@@ -73,7 +76,7 @@ export async function applyTrackingTimeout(store: SupabaseStore, clip: VideoClip
   if (clip.processing_status !== 'tracking' || !clip.tracking_started_at
       || Date.now() - Date.parse(clip.tracking_started_at) <= TRACKING_TIMEOUT_MS) return;
   const timedOut = failure('tracking_timed_out', `tracking did not finish within ${TRACKING_TIMEOUT_MS / 60_000} minutes`);
-  if (await store.failTracking(clip.id, timedOut, clip.tracking_started_at)) {
+  if (await store.failTracking(clip.id, timedOut, { startedAt: clip.tracking_started_at })) {
     clip.processing_status = 'error';
     clip.processing_error = timedOut;
   }
@@ -104,6 +107,9 @@ async function submitVideo(store: SupabaseStore, clip: VideoClipRow, options: Tr
   const videoUrl = await store.createSignedUrl(VIDEO_CLIPS_BUCKET, clip.storage_path, VIDEO_URL_TTL_SECONDS);
   // No upsert: each attempt is tracked once, so a second write is a bug and fails.
   const tracksUploadUrl = await store.createSignedUploadUrl(TRACKS_BUCKET, tracksPath(clip.skill, clip.id));
+  // Also before the status flips: a registry error here must leave the
+  // attempt pending, not use up its one tracking run.
+  const objects = loadSkill(clip.skill).tracking?.objects ?? [];
 
   try {
     await store.startTracking(clip.id);
@@ -119,14 +125,18 @@ async function submitVideo(store: SupabaseStore, clip: VideoClipRow, options: Tr
       clipId: clip.id,
       videoUrl,
       tracksUploadUrl,
-      objects: loadSkill(clip.skill).tracking?.objects ?? [],
+      objects,
       callbackUrl: trackerCallbackUrl(config.publicUrl),
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
     console.error(`submit-video: tracker submission failed for attempt ${clip.id}`, error);
-    await store.failTracking(clip.id, failure('tracking_submit_failed', message));
-    return reply.code(502).send({ error: 'the tracker did not accept the job; start a new attempt' });
+    if (!await store.failTracking(clip.id, failure('tracking_submit_failed', SUBMIT_FAILED_MESSAGE))) {
+      // The job ran anyway and its callback already moved the attempt on (a
+      // lost reply, not a refused job): report that, not "start over".
+      const current = await store.getVideoClipById(clip.id);
+      if (current) return { status: current.processing_status };
+    }
+    return reply.code(502).send({ error: `${SUBMIT_FAILED_MESSAGE}; start a new attempt` });
   }
   return { status: 'tracking' };
 }
@@ -171,7 +181,8 @@ async function processCallback(body: TrackerCallback, options: TrackingOptions, 
   if (body.status === 'error') {
     const message = body.error || 'the tracker reported an error';
     console.warn(`tracker callback: tracking failed for attempt ${clip.id}: ${message}`);
-    await service.failTracking(clip.id, failure('tracking_failed', message));
+    // includeTimedOut: the tracker's own reason replaces a timeout recorded while waiting.
+    await service.failTracking(clip.id, failure('tracking_failed', message), { includeTimedOut: true });
     await deleteVideo(service, clip);
     return reply.code(204).send();
   }
@@ -189,11 +200,14 @@ async function processCallback(body: TrackerCallback, options: TrackingOptions, 
     if (!(error instanceof TracksFormatError)) throw error;
     // Not transient: a retry would read the same bytes.
     console.error(`tracker callback: tracks for attempt ${clip.id} break the ClipTracks contract`, error);
-    await service.failTracking(clip.id, failure('tracking_failed', `the tracks file is invalid: ${error.message}`));
+    await service.failTracking(clip.id, failure('tracking_failed', `the tracks file is invalid: ${error.message}`), { includeTimedOut: true });
     await deleteVideo(service, clip);
     return reply.code(422).send({ error: `tracks do not match the ClipTracks contract: ${error.message}` });
   }
 
+  if (body.trackerVersion !== tracks.trackerVersion) {
+    console.warn(`tracker callback: attempt ${clip.id} reports tracker ${body.trackerVersion} but its tracks file says ${tracks.trackerVersion}; storing the file's`);
+  }
   try {
     await analyzeAndPersistAttempt({
       store: owner, queue, clip, skill: clip.skill, tracks,
@@ -235,9 +249,10 @@ export function registerAttemptTrackingRoutes(
     return submitVideo(store, clip, options, reply);
   });
 
-  app.post(TRACKER_CALLBACK_PATH, async (req, reply) => {
-    // Checked here as well as in edgeHandler.ts: this route must never trust
-    // whichever server it happens to be registered on.
+  // Only the callback server (the one given `callbackStore`) has this route:
+  // a user-session server never exposes it at all. The secret is still
+  // checked here as well as in edgeHandler.ts.
+  if (options.callbackStore) app.post(TRACKER_CALLBACK_PATH, async (req, reply) => {
     let secret: string;
     try {
       secret = requireCallbackSecret(options.trackerConfig);

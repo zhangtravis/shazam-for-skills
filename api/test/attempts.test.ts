@@ -381,6 +381,40 @@ describe('POST /v1/attempts/:id/submit-extraction', () => {
   });
 });
 
+// Ruling R20 and "one instrument": an attempt the GPU tracker owns is never
+// re-measured from phone landmarks - not while tracking, not after it failed,
+// not after it was analyzed. `tracking_started_at` marks every such attempt.
+describe('submit-extraction on a server-tracked attempt', () => {
+  const startedAt = '2026-11-11T10:00:00Z';
+  it.each([
+    ['tracking', { processing_status: 'tracking' as const, tracking_started_at: startedAt }],
+    ['tracking_failed', { processing_status: 'error' as const, processing_error: { reason: 'tracking_failed', message: 'x' }, tracking_started_at: startedAt }],
+    ['tracking_submit_failed', { processing_status: 'error' as const, processing_error: { reason: 'tracking_submit_failed', message: 'x' }, tracking_started_at: startedAt }],
+    ['server-analyzed', { processing_status: 'complete' as const, tracking_started_at: startedAt }],
+  ])('409s for a %s attempt and writes nothing, hosted or local', async (_label, overrides) => {
+    for (const hosted of [true, false]) {
+      vi.mocked(analyzeAttempt).mockClear();
+      const store = makeStore({
+        getVideoClipById: vi.fn().mockResolvedValue(makeClip(overrides)),
+        getReferenceBand: vi.fn().mockResolvedValue({ metrics: {} }),
+        updateSubmissionFailure: vi.fn().mockResolvedValue(true),
+        submitExtractionAndEnqueue: vi.fn(),
+      });
+      const queue = makeQueue();
+      const response = await buildServer(store, queue, { hosted }).inject({
+        method: 'POST', url: '/v1/attempts/clip-1/submit-extraction', payload: { skill: 'basketball-free-throw', landmarks: [realisticFrame(0)] },
+      });
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error).toMatch(/server tracking/);
+      expect(analyzeAttempt).not.toHaveBeenCalled();
+      for (const write of ['updateProcessingStatus', 'updateSubmissionFailure', 'submitExtractionAndEnqueue', 'createPoseExtraction', 'createSignedUploadUrl'] as const) {
+        expect(store[write], write).not.toHaveBeenCalled();
+      }
+      expect(queue.send).not.toHaveBeenCalled();
+    }
+  });
+});
+
 // The callout pass, ~15s after coaching lands: the app re-draws each still
 // with a flaw callout and needs a FRESH set of upload URLs, because a
 // Supabase signed upload token is single-use and submit-extraction's set

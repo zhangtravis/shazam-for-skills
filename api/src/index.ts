@@ -2,7 +2,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { buildServer } from './server.js';
-import { trackerConfigFromEnv } from './trackerClient.js';
 
 // Reuses scripts/.env rather than requiring a second copy of the same
 // SUPABASE_URL/SUPABASE_SECRET_KEY - one place to rotate credentials, same
@@ -16,9 +15,7 @@ const PORT = Number(process.env.API_PORT) || 8787;
 // LAN-IP setup this mirrors from v1).
 const HOST = process.env.API_HOST || '0.0.0.0';
 
-// Server tracking is hosted-only (routes/attemptTracking.ts); the local
-// server still authenticates its callback route before refusing it.
-const app = buildServer(undefined, undefined, { trackerConfig: trackerConfigFromEnv(process.env) });
+const app = buildServer();
 
 app
   .listen({ port: PORT, host: HOST })

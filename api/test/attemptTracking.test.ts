@@ -16,6 +16,19 @@ import {
   type FrameLandmarks, type LateralityConfig, type MetricToleranceProfile,
 } from 'pipeline';
 import { loadSkill } from 'skill-registry';
+
+/** Lets one test make a skill's registry read fail; every other read is real. */
+const registry = vi.hoisted(() => ({ failFor: null as string | null }));
+vi.mock('skill-registry', async (original) => {
+  const actual = await original<typeof import('skill-registry')>();
+  return {
+    ...actual,
+    loadSkill: (id: string) => {
+      if (id === registry.failFor) throw new Error(`skill-registry: ${id} failed validation`);
+      return actual.loadSkill(id);
+    },
+  };
+});
 import { tracksPath, type PoseExtractionSummary, type QueueStore, type SupabaseStore, type VideoClipRow } from 'supabase-client';
 import { buildServer, type ServerOptions } from '../src/server';
 import { applyTrackingTimeout, TRACKING_TIMEOUT_MS } from '../src/routes/attemptTracking';
@@ -101,8 +114,11 @@ function makeWorld(clipOverrides: Partial<VideoClipRow> = {}, { uploaded = true,
       if (clip.processing_status !== 'pending') throw new Error(`startTracking(${id}): no attempt in 'pending' status with that id`);
       Object.assign(clip, { processing_status: 'tracking', processing_error: null, tracking_started_at: new Date().toISOString() });
     }),
-    failTracking: vi.fn(async (_id: string, failure: unknown, startedAt?: string) => {
-      if (clip.processing_status !== 'tracking' || (startedAt !== undefined && startedAt !== clip.tracking_started_at)) return false;
+    failTracking: vi.fn(async (_id: string, failure: unknown, guard: { startedAt?: string; includeTimedOut?: boolean } = {}) => {
+      const timedOut = clip.processing_status === 'error'
+        && (clip.processing_error as { reason?: string } | null)?.reason === 'tracking_timed_out';
+      if (clip.processing_status !== 'tracking' && !(guard.includeTimedOut && timedOut)) return false;
+      if (guard.startedAt !== undefined && guard.startedAt !== clip.tracking_started_at) return false;
       Object.assign(clip, { processing_status: 'error', processing_error: failure });
       return true;
     }),
@@ -164,7 +180,7 @@ const callback = (app: ReturnType<typeof buildServer>, body: Record<string, unkn
     payload: { clipId: 'clip-1', status: 'ok', trackerVersion: 'tracker-test-1', gpuSeconds: 12.5, ...body },
   });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); registry.failFor = null; });
 
 describe('POST /v1/attempts/:id/video-upload-url', () => {
   it("mints an upsert upload URL for the attempt's own storage path", async () => {
@@ -291,7 +307,9 @@ describe('POST /v1/attempts/:id/submit-video', () => {
   it('marks the attempt error tracking_submit_failed and 502s when the tracker refuses the job', async () => {
     const world = makeWorld();
     const { app, tracker } = trackingServer(world);
-    tracker.submit.mockRejectedValueOnce(new Error('Tracker submission returned 500'));
+    // Deno's fetch errors quote the URL they were sending to.
+    const cause = new TypeError('error sending request for url (https://tracker.test/submit): connection refused');
+    tracker.submit.mockRejectedValueOnce(cause);
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     const response = await submitVideo(app);
@@ -299,12 +317,41 @@ describe('POST /v1/attempts/:id/submit-video', () => {
     expect(response.statusCode).toBe(502);
     expect(response.json().error).toMatch(/start a new attempt/);
     expect(world.clip.processing_status).toBe('error');
-    expect(world.clip.processing_error).toEqual({ reason: 'tracking_submit_failed', message: 'Tracker submission returned 500' });
-    expect(logged).toHaveBeenCalled();
+    // A fixed, client-safe message on the attempt; the raw error only in the logs.
+    expect(world.clip.processing_error).toEqual({ reason: 'tracking_submit_failed', message: 'the tracker did not accept the job' });
+    expect(response.body).not.toContain('tracker.test');
+    expect(logged).toHaveBeenCalledWith(expect.any(String), cause);
     // A retry of the same attempt is a no-op, never a second job.
     expect((await submitVideo(app)).json()).toEqual({ status: 'error' });
     expect(tracker.submit).toHaveBeenCalledOnce();
     await app.close();
+  });
+
+  it('reports where a fast callback already took the attempt when the submit reply failed', async () => {
+    const world = makeWorld();
+    const { app, tracker } = trackingServer(world);
+    // The job ran and called back before the submit reply was lost.
+    tracker.submit.mockImplementationOnce(async () => {
+      Object.assign(world.clip, { processing_status: 'analyzing' });
+      throw new Error('Tracker submission failed: timed out');
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const response = await submitVideo(app);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ status: 'analyzing' });
+    expect(world.clip.processing_status).toBe('analyzing');
+  });
+
+  it("resolves the skill's tracked objects before using up the attempt", async () => {
+    const world = makeWorld();
+    const { app, tracker } = trackingServer(world);
+    registry.failFor = SKILL;
+    expect((await submitVideo(app)).statusCode).toBe(500);
+    expect(world.store.startTracking).not.toHaveBeenCalled();
+    expect(world.clip.processing_status).toBe('pending');
+    expect(tracker.submit).not.toHaveBeenCalled();
   });
 
   it('a concurrent submit that loses the start race reports tracking and sends no second job', async () => {
@@ -386,6 +433,15 @@ describe('POST /v1/internal/tracker-callback', () => {
     expect(world.objects.has(`tracks/${SKILL}/clip-1.tracks.json.gz`)).toBe(true);
     expect(hostedQueue.send).not.toHaveBeenCalled();
     await app.close();
+  });
+
+  it("warns when the callback's tracker version differs from the tracks file's, and stores the file's", async () => {
+    const world = makeWorld(tracking);
+    const { app } = trackingServer(world);
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect((await callback(app, { trackerVersion: 'tracker-test-2' })).statusCode).toBe(204);
+    expect(world.extractions[0]!.input.trackerVersion).toBe('tracker-test-1');
+    expect(warned).toHaveBeenCalledWith(expect.stringMatching(/tracker-test-2.*tracker-test-1|tracker-test-1.*tracker-test-2/));
   });
 
   it('tracker callback is idempotent', async () => {
@@ -470,6 +526,18 @@ describe('POST /v1/internal/tracker-callback', () => {
     expect(world.store.downloadTracks).not.toHaveBeenCalled();
     expect(world.objects.has(`video-clips/${world.clip.storage_path}`)).toBe(false);
     await app.close();
+  });
+
+  it("replaces a timeout with the tracker's own failure when its error callback arrives late", async () => {
+    const world = makeWorld({
+      processing_status: 'error', tracking_started_at: minutesAgo(12),
+      processing_error: { reason: 'tracking_timed_out', message: 'tracking did not finish within 10 minutes' },
+    });
+    const { app } = trackingServer(world);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect((await callback(app, { status: 'error', error: 'could not download the video' })).statusCode).toBe(204);
+    expect(world.clip.processing_status).toBe('error');
+    expect(world.clip.processing_error).toEqual({ reason: 'tracking_failed', message: 'could not download the video' });
   });
 
   it('marks tracks that break the ClipTracks contract as tracking_failed and 422s', async () => {
@@ -571,6 +639,14 @@ describe('POST /v1/internal/tracker-callback', () => {
     await app.close();
   });
 
+  it('exists only on the callback server: a user-session server has no such route', async () => {
+    const world = makeWorld(tracking);
+    const { app } = trackingServer(world, { callbackStore: undefined, createOwnerStore: undefined });
+    expect((await callback(app)).statusCode).toBe(404);
+    expect(world.store.getVideoClipById).not.toHaveBeenCalled();
+    await app.close();
+  });
+
   it('refuses on the local server before anything can be written', async () => {
     const world = makeWorld(tracking);
     const { app } = trackingServer(world, { hosted: false });
@@ -593,7 +669,7 @@ describe('tracking timeout', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ status: 'error', error: { reason: 'tracking_timed_out' } });
     // Persisted, guarded by the run the view observed.
-    expect(world.store.failTracking).toHaveBeenCalledWith('clip-1', expect.objectContaining({ reason: 'tracking_timed_out' }), startedAt);
+    expect(world.store.failTracking).toHaveBeenCalledWith('clip-1', expect.objectContaining({ reason: 'tracking_timed_out' }), { startedAt });
     expect(world.clip.processing_status).toBe('error');
     await app.close();
   });

@@ -53,6 +53,11 @@ async function readBody(request: Request, limit: number): Promise<string | undef
 
 function routePath(request: Request): string {
   const pathname = new URL(request.url).pathname;
+  // Fastify routes on the DECODED path, but the quota meter and the callback
+  // switch below match this raw one: `/v1/attempts/x/submit%2Dvideo` reached
+  // a paid GPU route unmetered. Nothing legitimate needs an encoded path
+  // character (ids are UUIDs, skills are slugs), so refuse rather than decode.
+  if (pathname.includes('%')) throw new RequestError(400, 'Encoded characters are not allowed in the request path');
   // Supabase forwards the function name as part of the path; local tests
   // may include the full gateway prefix. Never strip arbitrary substrings.
   return pathname.replace(/^\/functions\/v1\/api(?=\/|$)/, '')

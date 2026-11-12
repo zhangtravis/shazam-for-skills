@@ -49,6 +49,13 @@ const unknownBody = await unknownAttempt.text();
 // The route's own 404, not Fastify's "route not found".
 if (unknownAttempt.status !== 404 || !unknownBody.includes('no such attempt')) throw new Error(`Tracker callback: ${unknownAttempt.status} ${unknownBody}`);
 console.log('PASS tracker callback secret and service-role lookup');
+// An encoded path character must never reach Fastify's decoded router past the
+// raw-path quota meter (a submit%2Dvideo once reached the GPU route unmetered).
+const encoded = await handler!(new Request('https://example.supabase.co/functions/v1/api/v1/attempts/x/submit%2Dvideo', {
+  method: 'POST', headers: { authorization: 'Bearer test-token' },
+}));
+if (encoded.status !== 400) throw new Error(`Encoded path was not refused: ${encoded.status}`);
+console.log('PASS encoded path refused before metering');
 await import('../../supabase/functions/coach-worker/dist/index.js');
 const denied = await handler!(new Request('https://example.supabase.co/coach-worker', { method: 'POST' }));
 if (denied.status !== 401) throw new Error('Worker accepted unauthenticated call');

@@ -200,6 +200,13 @@ export function registerAttemptRoutes(app: FastifyInstance, store: SupabaseStore
     async (req, reply) => {
       const clip = await store.getVideoClipById(req.params.id);
       if (!clip || clip.role !== 'attempt') return reply.code(404).send({ error: 'no such attempt' });
+      // An attempt server tracking has started is the GPU tracker's alone,
+      // whatever became of it: phone landmarks would mix two instruments, and
+      // turning a failed tracking run into an extraction would re-track an
+      // attempt R20 says is finished. `tracking_started_at` marks all of them.
+      if (clip.processing_status === 'tracking' || clip.tracking_started_at) {
+        return reply.code(409).send({ error: 'this attempt is measured by server tracking; it cannot take on-device landmarks' });
+      }
 
       const sendStoredSubmission = async () => {
         const saved = await store.getLatestPoseExtractionSummary(clip.id);

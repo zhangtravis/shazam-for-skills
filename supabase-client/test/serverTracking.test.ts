@@ -176,19 +176,46 @@ describe('extraction tracking columns', () => {
 });
 
 describe('failTracking', () => {
- function fake(result: {data:unknown;error:unknown}) {
-  const builder = {update:vi.fn(),eq:vi.fn(),select:vi.fn(async()=>result)};
-  builder.update.mockReturnValue(builder);builder.eq.mockReturnValue(builder);
-  return {builder,store:storeWith({from:vi.fn(()=>builder)})};
- }
- it('guards timeout writes by tracking status and the observed start time',async()=>{
-  const {store,builder}=fake({data:[{id:'c'}],error:null});expect(await store.failTracking('c','tracking_timed_out','started')).toBe(true);
-  expect(builder.eq).toHaveBeenCalledWith('processing_status','tracking');expect(builder.eq).toHaveBeenCalledWith('tracking_started_at','started');expect(builder.update).toHaveBeenCalledWith({processing_status:'error',processing_error:'tracking_timed_out'});
- });
- it('reports a lost race without changing a completed attempt',async()=>{
-  const {store}=fake({data:[],error:null});expect(await store.failTracking('c','failed')).toBe(false);
- });
- it('surfaces database failure',async()=>{
-  const {store}=fake({data:null,error:{message:'offline'}});await expect(store.failTracking('c','failed')).rejects.toThrow('offline');
- });
+  function fake(result: { data: unknown; error: unknown }) {
+    const builder = { update: vi.fn(), eq: vi.fn(), or: vi.fn(), select: vi.fn(async () => result) };
+    builder.update.mockReturnValue(builder); builder.eq.mockReturnValue(builder); builder.or.mockReturnValue(builder);
+    return { builder, store: storeWith({ from: vi.fn(() => builder) }) };
+  }
+
+  it('guards timeout writes by tracking status and the observed start time', async () => {
+    const { store, builder } = fake({ data: [{ id: 'c' }], error: null });
+    const timedOut = { reason: 'tracking_timed_out', message: 'm' };
+    expect(await store.failTracking('c', timedOut, { startedAt: 'started' })).toBe(true);
+    expect(builder.eq).toHaveBeenCalledWith('processing_status', 'tracking');
+    expect(builder.eq).toHaveBeenCalledWith('tracking_started_at', 'started');
+    expect(builder.eq).toHaveBeenCalledWith('role', 'attempt');
+    expect(builder.or).not.toHaveBeenCalled();
+    expect(builder.update).toHaveBeenCalledWith({ processing_status: 'error', processing_error: timedOut });
+  });
+
+  // A tracker's own error is a more precise reason than the timeout the
+  // poll recorded while waiting for it; nothing else is ever replaced.
+  it('can also replace a recorded timeout, and only a timeout, in the same guarded UPDATE', async () => {
+    const { store, builder } = fake({ data: [{ id: 'c' }], error: null });
+    expect(await store.failTracking('c', { reason: 'tracking_failed', message: 'm' }, { includeTimedOut: true })).toBe(true);
+    expect(builder.or).toHaveBeenCalledWith('processing_status.eq.tracking,and(processing_status.eq.error,processing_error->>reason.eq.tracking_timed_out)');
+    expect(builder.eq).not.toHaveBeenCalledWith('processing_status', 'tracking');
+  });
+
+  it('scopes the write to the owner on a user-scoped store', async () => {
+    const { store, builder } = fake({ data: [{ id: 'c' }], error: null });
+    (store as unknown as { userId: string }).userId = 'me';
+    await store.failTracking('c', { reason: 'tracking_submit_failed', message: 'm' });
+    expect(builder.eq).toHaveBeenCalledWith('user_id', 'me');
+  });
+
+  it('reports a lost race without changing a completed attempt', async () => {
+    const { store } = fake({ data: [], error: null });
+    expect(await store.failTracking('c', { reason: 'tracking_failed', message: 'm' })).toBe(false);
+  });
+
+  it('surfaces database failure', async () => {
+    const { store } = fake({ data: null, error: { message: 'offline' } });
+    await expect(store.failTracking('c', { reason: 'tracking_failed', message: 'm' })).rejects.toThrow(/failTracking\(c\).*offline/);
+  });
 });

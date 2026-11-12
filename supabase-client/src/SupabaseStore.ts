@@ -257,13 +257,19 @@ export class SupabaseStore {
   /** Ends a `tracking` attempt as `error` (a timeout, a tracker failure, a
    * failed submission). The status filter lives in the UPDATE itself, so a
    * callback that already moved the attempt on to `analyzing` is never
-   * overwritten; `startedAt`, when given, also pins the tracking run the
-   * caller observed. Returns whether a row changed. */
-  async failTracking(clipId: string, failure: unknown, startedAt?: string): Promise<boolean> {
+   * overwritten. `startedAt` also pins the tracking run the caller observed.
+   * `includeTimedOut` also replaces a recorded `tracking_timed_out` - and
+   * only that - for a tracker failure that arrives after the poll gave up,
+   * since the tracker's own reason is the more precise one. Returns whether
+   * a row changed. */
+  async failTracking(clipId: string, failure: unknown, guard: { startedAt?: string; includeTimedOut?: boolean } = {}): Promise<boolean> {
     let query = this.client.from('video_clips').update({ processing_status: 'error', processing_error: failure })
-      .eq('id', clipId).eq('role', 'attempt').eq('processing_status', 'tracking');
+      .eq('id', clipId).eq('role', 'attempt');
+    query = guard.includeTimedOut
+      ? query.or('processing_status.eq.tracking,and(processing_status.eq.error,processing_error->>reason.eq.tracking_timed_out)')
+      : query.eq('processing_status', 'tracking');
     if (this.userId) query = query.eq('user_id', this.userId);
-    if (startedAt) query = query.eq('tracking_started_at', startedAt);
+    if (guard.startedAt) query = query.eq('tracking_started_at', guard.startedAt);
     const { data, error } = await query.select('id');
     if (error) throw new Error(`failTracking(${clipId}): ${error.message}`);
     return Boolean(data?.length);

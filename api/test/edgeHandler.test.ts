@@ -157,6 +157,31 @@ describe('server tracking boundary', () => {
     logged.mockRestore();
   });
 
+  // Fastify routes on the DECODED path while the quota meter and the callback
+  // switch match the raw one, so an encoded character reached paid routes
+  // unmetered. Nothing legitimate needs one: ids are UUIDs, skills are slugs.
+  it('rejects a percent-encoded path before metering, authenticating or routing', async () => {
+    const { request, auth, deps } = setup();
+    const post = { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } };
+    for (const path of ['/v1/attempts/id/submit%2Dvideo', '/v1/attempt%73', '/v1/clip%2Dclassification']) {
+      const response = await request(path, post);
+      expect(response.status, path).toBe(400);
+    }
+    const callback = await request('/v1/internal/tracker%2Dcallback', { ...post, headers: { ...post.headers, 'x-tracker-secret': 'callback-secret' } });
+    expect(callback.status).toBe(400);
+    expect(auth.verifyAccessToken).not.toHaveBeenCalled();
+    expect(auth.consumeApiQuota).not.toHaveBeenCalled();
+    expect(deps.createServer).not.toHaveBeenCalled();
+    expect(deps.createCallbackServer).not.toHaveBeenCalled();
+  });
+
+  it('still accepts percent-encoding in the query string', async () => {
+    const { request } = setup();
+    const response = await request('/v1/attempts?skill=golf%2Diron');
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { query: unknown }).query).toEqual({ skill: 'golf-iron' });
+  });
+
   it('accepts only POST on the callback path', async () => {
     const { request } = setup();
     expect((await request('/v1/internal/tracker-callback', { method: 'GET', headers: { 'x-tracker-secret': 'callback-secret' } })).status).toBe(405);
