@@ -345,9 +345,9 @@ export async function deleteTestAccounts(sessions: SessionTokens[]): Promise<Che
     const ids = await Promise.all(sessions.map((session) => store.verifyAccessToken(session.access_token)));
     const deletable = ids.filter((id): id is string => !!id);
     await Promise.all(deletable.map((id) => store.deleteUserAccount(id)));
-    return check('the two test accounts are deleted, not left as monthly actives', deletable.length === sessions.length, `${deletable.length}/${sessions.length} deleted`);
+    return check(`the ${sessions.length === 1 ? 'test account is' : 'two test accounts are'} deleted, not left as monthly actives`, deletable.length === sessions.length, `${deletable.length}/${sessions.length} deleted`);
   } catch (error) {
-    return check('the two test accounts are deleted, not left as monthly actives', false, error instanceof Error ? error.message : String(error));
+    return check(`the ${sessions.length === 1 ? 'test account is' : 'two test accounts are'} deleted, not left as monthly actives`, false, error instanceof Error ? error.message : String(error));
   }
 }
 

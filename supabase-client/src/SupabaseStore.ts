@@ -2,7 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { quantizeLandmarks, type FrameLandmarks, type Landmark, type Phase, type Phases, type Side, type ToleranceProfile, type ContractMetrics, type DiffResult } from 'pipeline';
 import type { CoachOutput } from 'coach';
 import type { AttemptEvaluationRow, ClipRole, ClipSource, DtwConfidence, ExtractionSource, GenerationMetadata, PoseExtractionRow, ProcessingStatus, ReferenceBandRow, SkillId, VideoClipRow } from './types';
-import { RENDERED_FRAMES_BUCKET, TRACKS_BUCKET, renderedFramePath, cleanFramePath } from './paths';
+import { RENDERED_FRAMES_BUCKET, TRACKS_BUCKET, VIDEO_CLIPS_BUCKET, renderedFramePath, cleanFramePath, tracksPath } from './paths';
 
 export type SupabaseRole = 'anon' | 'service';
 
@@ -996,7 +996,7 @@ export class SupabaseStore {
     if (!this.userId) throw new Error('deleteAllDataForUser requires an owner');
     const { data: clips, error: clipsError } = await this.client
       .from('video_clips')
-      .select('id, skill')
+      .select('id, skill, storage_path')
       .eq('user_id', this.userId);
     if (clipsError) throw new Error(`deleteAllDataForUser: list clips: ${clipsError.message}`);
     if (!clips || clips.length === 0) return { clipsDeleted: 0 };
@@ -1018,15 +1018,25 @@ export class SupabaseStore {
         stillPaths.push(renderedFramePath(skill, ext.id, phase as Phase), cleanFramePath(skill, ext.id, phase));
       }
     }
-    if (stillPaths.length > 0) {
-      const { error: removeError } = await this.client.storage.from(RENDERED_FRAMES_BUCKET).remove(stillPaths);
-      // Logged, not thrown: the rows below are the part of this request that
-      // must succeed. A leftover still is unreachable once its row is gone.
-      if (removeError) console.error(`deleteAllDataForUser: storage cleanup failed for user ${this.userId}: ${removeError.message}`);
-    }
+    // Server tracking (R32): each attempt also owns a tracks object and, until
+    // tracking finishes or it is pruned, its uploaded video. Removing an object
+    // that does not exist is not an error in Storage, so no existence check.
+    const clipRows = clips as { id: string; skill: SkillId; storage_path: string | null }[];
+    await this.removeObjectsBestEffort(RENDERED_FRAMES_BUCKET, stillPaths);
+    await this.removeObjectsBestEffort(TRACKS_BUCKET, clipRows.map((c) => tracksPath(c.skill, c.id)));
+    await this.removeObjectsBestEffort(VIDEO_CLIPS_BUCKET, clipRows.flatMap((c) => (c.storage_path ? [c.storage_path] : [])));
 
     const { error: deleteError } = await this.client.from('video_clips').delete().eq('user_id', this.userId);
     if (deleteError) throw new Error(`deleteAllDataForUser: delete clips: ${deleteError.message}`);
     return { clipsDeleted: clips.length };
+  }
+
+  /** Logged, not thrown: the rows deleted after this are the part of a
+   * delete-my-data request that must succeed. A leftover object is
+   * unreachable once its row is gone. */
+  private async removeObjectsBestEffort(bucket: string, paths: string[]): Promise<void> {
+    if (paths.length === 0) return;
+    const { error } = await this.client.storage.from(bucket).remove(paths);
+    if (error) console.error(`deleteAllDataForUser: ${bucket} cleanup failed for user ${this.userId}: ${error.message}`);
   }
 }

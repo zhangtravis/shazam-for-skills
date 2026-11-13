@@ -5,9 +5,10 @@
  * frames and coaching.
  *
  * It MUTATES the target project: one anonymous account, one attempt, one clip
- * in storage, one GPU tracking job and one real coaching call. The account is
- * deleted at the end (delete-my-data plus account deletion), the way
- * hostedAcceptance.ts cleans up.
+ * in storage, one GPU tracking job and one real coaching call. It cleans up
+ * after itself, even when the run fails or times out: POST /v1/me/delete-data
+ * first (the uploaded video, tracks and stills live in Storage, which account
+ * deletion alone would orphan), asserting clipsDeleted === 1, then the account.
  *
  * The clip is never committed to the repo. Point at one on disk:
  *
@@ -186,6 +187,43 @@ function hostedApi(baseUrl: string, token: string): TrackingApi {
   };
 }
 
+export interface CleanupDeps {
+  deleteData(): Promise<{ status: number; body: unknown }>;
+  deleteAccount(): Promise<Check>;
+}
+
+/** Each step has its own try/catch so one failing cannot skip the other, and a
+ * failure is recorded as a failed check rather than thrown. Data goes first:
+ * after the account is gone the token no longer authorizes delete-my-data. */
+export async function cleanUp(deps: CleanupDeps): Promise<Check[]> {
+  const name = 'delete-my-data removes the run\'s one attempt';
+  const checks: Check[] = [];
+  try {
+    const { status, body } = await deps.deleteData();
+    const clipsDeleted = (body as { clipsDeleted?: number } | null)?.clipsDeleted;
+    checks.push(check(name, status === 200 && clipsDeleted === 1, `${status} clipsDeleted=${clipsDeleted}`));
+  } catch (error) {
+    checks.push(check(name, false, error instanceof Error ? error.message : String(error)));
+  }
+  try {
+    checks.push(await deps.deleteAccount());
+  } catch (error) {
+    checks.push(check('the test account is deleted', false, error instanceof Error ? error.message : String(error)));
+  }
+  return checks;
+}
+
+/** Cleanup runs whether `drive` resolves with failed checks or throws. */
+export async function runThenCleanUp(drive: () => Promise<TrackingRun>, deps: CleanupDeps): Promise<Check[]> {
+  let checks: Check[];
+  try {
+    checks = (await drive()).checks;
+  } catch (error) {
+    checks = [check('run completed', false, error instanceof Error ? error.message : String(error))];
+  }
+  return [...checks, ...(await cleanUp(deps))];
+}
+
 async function main(): Promise<void> {
   const clipPath = resolveClipPath(process.env, process.argv);
   if (!clipPath) {
@@ -200,13 +238,16 @@ async function main(): Promise<void> {
 
   const session = await anonymousSession(baseUrl);
   const clock = { now: Date.now, sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)) };
-  // driveTracking catches its own failures into checks, so cleanup below
-  // always runs and the account never outlives the run.
-  const run = await driveTracking(hostedApi(baseUrl, session.access_token), { bytes, ...mimeTypeFor(clipPath) }, clock);
-  const cleanup = await deleteTestAccounts([session]);
-  const { text, exitCode } = report([...run.checks, cleanup]);
-  console.log(`timeline: ${formatTimeline(run.timeline)}`);
-  console.log(`total: ${(run.totalMs / 1000).toFixed(1)}s`);
+  let run: TrackingRun | undefined;
+  const checks = await runThenCleanUp(async () => (run = await driveTracking(hostedApi(baseUrl, session.access_token), { bytes, ...mimeTypeFor(clipPath) }, clock)), {
+    deleteData: () => callApi(baseUrl, '/v1/me/delete-data', { method: 'POST', token: session.access_token }),
+    deleteAccount: () => deleteTestAccounts([session]),
+  });
+  const { text, exitCode } = report(checks);
+  if (run) {
+    console.log(`timeline: ${formatTimeline(run.timeline)}`);
+    console.log(`total: ${(run.totalMs / 1000).toFixed(1)}s`);
+  }
   console.log(text);
   process.exitCode = exitCode;
 }

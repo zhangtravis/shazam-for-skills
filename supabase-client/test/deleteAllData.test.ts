@@ -8,7 +8,7 @@ const owner = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
  * pose_extractions) that must return two different result sets, plus a
  * DELETE and a storage.remove, none of which that simpler fixture supports. */
 function fixture(opts: {
-  clips?: { id: string; skill: string }[] | null;
+  clips?: { id: string; skill: string; storage_path?: string | null }[] | null;
   clipsError?: { message: string } | null;
   extractions?: { id: string; clip_id: string; key_frames: Record<string, number> | null }[] | null;
   extractionsError?: { message: string } | null;
@@ -19,8 +19,12 @@ function fixture(opts: {
   const inFn = vi.fn();
   const deleteEq = vi.fn(async () => ({ error: opts.deleteError ?? null }));
   const del = vi.fn(() => ({ eq: deleteEq }));
-  const remove = vi.fn(async () => ({ error: opts.removeError ?? null }));
-  const storageFrom = vi.fn(() => ({ remove }));
+  const remove = vi.fn(async (_paths: string[]) => ({ error: opts.removeError ?? null }));
+  // Which bucket each remove() went to, so assertions can name the bucket.
+  const removedByBucket: Record<string, string[][]> = {};
+  const storageFrom = vi.fn((bucket: string) => ({
+    remove: (paths: string[]) => { (removedByBucket[bucket] ??= []).push(paths); return remove(paths); },
+  }));
 
   const from = vi.fn((table: string) => {
     if (table === 'video_clips') {
@@ -39,7 +43,7 @@ function fixture(opts: {
 
   const store = new SupabaseStore('service', { url: 'https://example.supabase.co', serviceKey: 'test', userId: owner });
   (store as any).client = { from, storage: { from: storageFrom } };
-  return { store, from, eq, inFn, del, deleteEq, remove, storageFrom };
+  return { store, from, eq, inFn, del, deleteEq, remove, storageFrom, removedByBucket };
 }
 
 describe('deleteAllDataForUser', () => {
@@ -97,7 +101,54 @@ describe('deleteAllDataForUser', () => {
       extractions: [{ id: 'ext-1', clip_id: 'clip-1', key_frames: null }],
     });
     await f.store.deleteAllDataForUser();
-    expect(f.storageFrom).not.toHaveBeenCalled();
+    expect(f.removedByBucket['rendered-frames']).toBeUndefined();
+  });
+
+  it('also deletes each attempt\'s tracks object and uploaded video', async () => {
+    const f = fixture({
+      clips: [
+        { id: 'clip-1', skill: 'tennis-forehand', storage_path: 'tennis-forehand/attempt/clip-1.mov' },
+        { id: 'clip-2', skill: 'golf-iron-swing', storage_path: 'golf-iron-swing/attempt/clip-2.mp4' },
+      ],
+      extractions: [],
+    });
+    await f.store.deleteAllDataForUser();
+    expect(f.removedByBucket['tracks']).toEqual([['tennis-forehand/clip-1.tracks.json.gz', 'golf-iron-swing/clip-2.tracks.json.gz']]);
+    expect(f.removedByBucket['video-clips']).toEqual([['tennis-forehand/attempt/clip-1.mov', 'golf-iron-swing/attempt/clip-2.mp4']]);
+    expect(f.deleteEq).toHaveBeenCalledWith('user_id', owner);
+  });
+
+  it('tolerates an already-deleted video: Storage reports success, rows still go', async () => {
+    // Removing a missing object returns no error from Storage.
+    const f = fixture({ clips: [{ id: 'clip-1', skill: 'tennis-forehand', storage_path: 'tennis-forehand/attempt/gone.mov' }], extractions: [] });
+    expect(await f.store.deleteAllDataForUser()).toEqual({ clipsDeleted: 1 });
+    expect(f.deleteEq).toHaveBeenCalledWith('user_id', owner);
+  });
+
+  it('still deletes the rows when tracks or video cleanup fails, logging it', async () => {
+    const f = fixture({ clips: [{ id: 'clip-1', skill: 'tennis-forehand', storage_path: 'p.mov' }], extractions: [], removeError: { message: 'outage' } });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await f.store.deleteAllDataForUser()).toEqual({ clipsDeleted: 1 });
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('tracks cleanup failed'));
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('video-clips cleanup failed'));
+    errorSpy.mockRestore();
+  });
+
+  it('skips the video bucket for a clip with no storage path', async () => {
+    const f = fixture({ clips: [{ id: 'clip-1', skill: 'tennis-forehand', storage_path: null }], extractions: [] });
+    await f.store.deleteAllDataForUser();
+    expect(f.removedByBucket['video-clips']).toBeUndefined();
+  });
+
+  // Reference clips have no user_id, so the user_id filter never selects them
+  // and none of their video, tracks or reference-runs objects are named.
+  it('only ever names objects of the clips the user_id filter returned', async () => {
+    const f = fixture({ clips: [{ id: 'mine', skill: 'tennis-forehand', storage_path: 'tennis-forehand/attempt/mine.mov' }], extractions: [] });
+    await f.store.deleteAllDataForUser();
+    expect(f.eq).toHaveBeenCalledWith('user_id', owner);
+    const named = Object.values(f.removedByBucket).flat(2);
+    expect(named).toEqual(['tennis-forehand/mine.tracks.json.gz', 'tennis-forehand/attempt/mine.mov']);
+    expect(named.some((path) => path.includes('reference'))).toBe(false);
   });
 
   it('surfaces a failure listing clips or extractions instead of silently deleting nothing', async () => {

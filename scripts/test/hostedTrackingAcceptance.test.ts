@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
-  CLIP_ENV_VAR, TRACKING_TIMEOUT_MS, driveTracking, formatTimeline, hasCoaching, mimeTypeFor,
+  CLIP_ENV_VAR, TRACKING_TIMEOUT_MS, cleanUp, driveTracking, runThenCleanUp, formatTimeline, hasCoaching, mimeTypeFor,
   phasesWithoutSeek, resolveClipPath, skippedMessage, type TrackingApi, type TrackingAttemptView,
 } from '../hostedTrackingAcceptance.js';
 
@@ -150,5 +150,67 @@ describe('clip selection', () => {
   it('derives the upload type from the file extension', () => {
     expect(mimeTypeFor('/a/clip.MOV')).toEqual({ extension: 'mov', mimeType: 'video/quicktime' });
     expect(mimeTypeFor('/a/clip.mp4')).toEqual({ extension: 'mp4', mimeType: 'video/mp4' });
+  });
+});
+
+describe('cleanup', () => {
+  const okAccount = async () => ({ name: 'account', passed: true, detail: '1/1 deleted' });
+  const cleanDeps = (overrides = {}) => ({
+    deleteData: vi.fn(async () => ({ status: 200, body: { clipsDeleted: 1 } })),
+    deleteAccount: vi.fn(okAccount),
+    ...overrides,
+  });
+
+  it('deletes the data before the account and passes on clipsDeleted === 1', async () => {
+    const order: string[] = [];
+    const deps = cleanDeps({
+      deleteData: async () => { order.push('data'); return { status: 200, body: { clipsDeleted: 1 } }; },
+      deleteAccount: async () => { order.push('account'); return okAccount(); },
+    });
+    const checks = await cleanUp(deps);
+    expect(order).toEqual(['data', 'account']);
+    expect(checks.every((c) => c.passed)).toBe(true);
+  });
+
+  it('fails when delete-my-data deleted a different number of clips', async () => {
+    const checks = await cleanUp(cleanDeps({ deleteData: async () => ({ status: 200, body: { clipsDeleted: 0 } }) }));
+    expect(checks[0]).toMatchObject({ passed: false, detail: '200 clipsDeleted=0' });
+  });
+
+  it('records a throwing delete-my-data as a failed check and still deletes the account', async () => {
+    const deps = cleanDeps({ deleteData: async () => { throw new Error('network down'); } });
+    const checks = await cleanUp(deps);
+    expect(checks[0]).toMatchObject({ passed: false, detail: 'network down' });
+    expect(deps.deleteAccount).toHaveBeenCalledOnce();
+  });
+
+  it('records a throwing account deletion as a failed check', async () => {
+    const checks = await cleanUp(cleanDeps({ deleteAccount: async () => { throw new Error('no service key'); } }));
+    expect(checks.map((c) => c.passed)).toEqual([true, false]);
+  });
+
+  it('runs cleanup after a failed run', async () => {
+    const deps = cleanDeps();
+    const drive = () => driveTracking(fakeApi([view('error', { error: { reason: 'tracking_failed' } })]), CLIP, fakeClock());
+    const checks = await runThenCleanUp(drive, deps);
+    expect(checks.filter((c) => !c.passed).map((c) => c.name)).toEqual(['attempt completes']);
+    expect(deps.deleteData).toHaveBeenCalledOnce();
+    expect(deps.deleteAccount).toHaveBeenCalledOnce();
+  });
+
+  it('runs cleanup after a timed-out run', async () => {
+    const deps = cleanDeps();
+    const drive = () => driveTracking(fakeApi([view('tracking')]), CLIP, fakeClock(), { timeoutMs: 5000, intervalMs: 1000 });
+    await runThenCleanUp(drive, deps);
+    expect(deps.deleteData).toHaveBeenCalledOnce();
+    expect(deps.deleteAccount).toHaveBeenCalledOnce();
+  });
+
+  it('runs cleanup even when the run itself throws', async () => {
+    const deps = cleanDeps();
+    const checks = await runThenCleanUp(async () => { throw new Error('boom'); }, deps);
+    expect(checks[0]).toMatchObject({ name: 'run completed', passed: false, detail: 'boom' });
+    expect(deps.deleteData).toHaveBeenCalledOnce();
+    expect(deps.deleteAccount).toHaveBeenCalledOnce();
   });
 });
