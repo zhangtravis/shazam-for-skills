@@ -7,6 +7,27 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-11-12 — Travis (agent): server tracking branch reviewed and ready to merge
+
+**What changed.** Plan 1 of the whole-video redesign (`docs/superpowers/plans/2026-11-11-server-tracking.md`) was built task by task on branch `worktree-server-tracking`, every task reviewed. Part of it was written by Travis's Codex session in the same worktree (Tasks 9–12 drafts, the A10 switch, Task 11 tooling) and then reviewed and fixed here. On the branch:
+- `tracker/`: a Python tracker that runs MediaPipe Pose plus object trackers (OWLv2 by default) on a Modal A10 GPU, with a labelling tool and accuracy scoring (`tracker/eval`).
+- API routes for video upload, `submit-video`, a secret-checked tracker callback and `phase-frames`; percent-encoded paths are refused so the quota meter cannot be bypassed.
+- Tennis contact measured from the ball meeting the racket (`ball_contact`), falling back exactly to the old pose detector when the ball is not seen.
+- Two-step reference re-tracking (`npm run track-references`): a dry run tracks once and writes nothing; `--apply --run <id>` writes exactly the reviewed tracks with no GPU; every GPU spend needs `--confirm-spend`.
+- The app uploads the full video (shrunk to 1080p over 45 MB) and draws stills from the server's seek times. A failed attempt retries as a new attempt.
+- A hosted acceptance check for the new path: `ACCEPTANCE_TRACKING_CLIP=<clip> npm run hosted-tracking-acceptance --workspace scripts`.
+
+**Already in production:** migration `20261112120000_server_tracking` (backward compatible; `rlsIsolation.test.ts` 13/13 against hosted).
+
+**Verified.** app 436 · pipeline 508 + 2 todo · api 158 · supabase-client 90 · scripts 287 (live RLS excluded) · tracker 209 · check-state ok.
+
+**Not done yet.** Task 11's live run (re-track every reference, a person reviews every phase move, rebuild bands); Tasks 4–5 (someone labels about 150 frames, then the ball/racket model is chosen; OWLv2 finds the ball in only 2–10 of 52–78 frames, so ball contact mostly falls back to pose contact today); Task 13 (privacy policy rewrite, delete-my-data and prune for tracks, usage report, retiring on-device extraction).
+
+**What this means for you.**
+- Richard: once Travis merges, on-device extraction is on its way out (ADR 0022). `submit-extraction` still works for installed apps but refuses attempts the server is tracking.
+- A new EAS development build is required for the app half (new native video export).
+- Deploy order when cutting over: the hosted API needs `TRACKER_SUBMIT_URL`, `TRACKER_SUBMIT_TOKEN`, `TRACKER_CALLBACK_SECRET` and `API_PUBLIC_URL`, matching the Modal secret `skill-issue-tracker`.
+
 ## 2026-11-12 — Travis (Codex): resumed Task 12 app server-tracking flow
 
 **What changed.** Continued the existing drafted tests into video preparation/upload, resumable attempt checkpoints, tracking polling, classification from duration, and still extraction at server timestamps. Native Swift helper probes display dimensions and exports large clips to 1080p. Classification, stills and replay use the exact prepared upload. Existing pending-still and clean-image flows remain integrated.
@@ -520,87 +541,3 @@ Before release, deploy the compatible API, render clean reference companions, an
 Old annotated attempts remain viewable but cannot hide baked-in pose. Physical iOS capture,
 upload and playback remain unverified. No issue number was supplied; issue lookup was unavailable.
 The oldest session entry was moved to `docs/session-notes-archive.md` to retain the 15-entry cap.
-
----
-
-## 2026-09-20 — Travis (agent): second pass on the results feedback — far fewer words, no numerals — NOT merged, NOT deployed
-
-Same branch and worktree as yesterday's entry below (`worktree-results-feedback-redesign`,
-`.claude/worktrees/results-feedback-redesign`). This is a separate session's work on top of
-2026-09-19's ghost-skeleton redesign, not part of it - Travis read the shipped page and asked for
-two more cuts, in his own words: "actually i want the feedback / written part used with less
-words. I want the words to be useful but definitely less words," and about the metric rows, "no
-angle numbers, i dont think users will find this information useful." To make room under
-SESSION-NOTES.md's 15-entry cap, the oldest entry (2026-09-15, Richard, "closed the remaining
-Supabase bill leaks; coaching timeout fixed") rotated into `docs/session-notes-archive.md`.
-
-### What changed
-
-Three commits, coach half then app half: `c7be392`, `19fa67b`, `22ca0ec`.
-
-Every prose field the coach writes (headline, observation, whyItMatters, correction, keepDoing,
-workOnNext, overallFeedback, drillRationale, progressNote - cue already had this) now has its own
-word cap enforced in code, not just asked for in the prompt (`coach/src/budgets.ts`,
-`FIELD_BUDGETS`: headline 6, observation 14, whyItMatters 16, correction 14, keepDoing/workOnNext
-12, overallFeedback 20, drillRationale/progressNote 12). Over budget trims to the first sentence,
-then to null if even that's too long - never rejected, same reasoning the cue budget already used.
-A companion rule strips any digit from prose the same way, because the app half of this session
-removed every number from the metric rows, so a number surviving in a sentence would be the only
-one left on the page with nothing to anchor it. `fallbackCoaching`'s templates no longer splice a
-formatted measured value into a sentence; they name the side in words from the metric's own
-authored `directions` labels instead.
-
-On the app side, `MetricRow` no longer prints a numeric value or a "Reference lo-hi" line for any
-unit - `deg` already hid both, `s` and `ratio` now match it. No unit shows a number anywhere on the
-athlete's page any more; the band track and the side-verdict words carry the whole comparison.
-`PhaseBlock` now has two shapes: a clean phase (severity `good`) renders only its headline and cue
-and nothing else - no caption, no beats, no metric rows, no "Why?" toggle at all, because a phase
-with nothing wrong has nothing behind it worth a tap. A flawed phase shows headline and cue up
-front too (moved back out from behind "Why?", where the first fix round had put them), with the
-three coaching beats and the metric rows staying behind the tap. `DrillCard` now shows the drill's
-name and why by default, with the step-by-step `how` behind a per-card "How"/"Hide" toggle, same
-pattern as "Why?".
-
-### Measured, not estimated
-
-The "about 400 words" figure that first motivated this whole redesign was always an ESTIMATE,
-derived from the old per-field prompt guidance ("1-2 sentences" x up to 8 fields x 4 phases) - the
-old page was never actually measured. This session's result was measured, in a real browser at
-390px (Expo web against a local mock API serving real fixture landmarks): **28 words** on the
-first screen (the app's own budget test asserts <= 20 for the first-screen region excluding phase
-chips - the 28-word figure includes surrounding card chrome that test region excludes), **172
-words** with the breakdown open, **227 words** with every phase's "Why?" and every drill's "How"
-expanded. The only digits left anywhere on the athlete's page now are the attempt timestamp and
-the phase strip's "3 of 4 phases on reference."
-
-### Docs
-
-`docs/superpowers/specs/2026-09-19-results-feedback-redesign-design.md` gained a "Second pass:
-fewer words (2026-09-20)" section (appended, original design untouched) with the caps table, the
-no-numbers rule, the clean-phase shape, the drill toggle, and the measured counts.
-`docs/decisions/0020-ghost-skeleton-results.md` gained a matching update describing what the
-athlete now reads and sees, plus the no-numerals consequence: the band track and direction words
-now carry the entire comparison for every unit, and devtools keeps its own independent numeric
-table, unaffected.
-
-### What this means for you
-
-- **Still not merged, still not deployed, still no real-device check** - same as yesterday's
-  entry. Nothing about this session changed that.
-- **The hosted `coach-worker` still writes no `cue` and no capped, number-free prose until this
-  deploys.** Every row today, old or new, falls back in the app to the first sentence of
-  `correction ?? workOnNext` - the page still reads sensibly against today's production data, it
-  just doesn't get the coach's own short, number-free line yet. This was already true before this
-  session (the `cue` field itself was never deployed); it's still true now that the rest of the
-  fields are capped too.
-- **Verified, run on this tree just now:** `npm test --workspace pipeline` -> **441 passing**,
-  `npm test --workspace coach` -> **146 passing**, `npm test --workspace app` -> **332 passing**
-  (43 files - up from the 327/42 the app commit's own message reported; nothing in the working
-  tree differs from that commit, so take the 332 as the current count, not a contradiction to chase
-  down), `npx tsc --noEmit -p app/tsconfig.json` -> clean, `npm run check-state --workspace scripts`
-  -> ok.
-- **Docs only, this pass** - no source or test changes came out of this particular session; the
-  three commits above already carried their own tests (see each commit's message for its own
-  verified counts at the time).
-
----
