@@ -5416,3 +5416,77 @@ mid-stroke (checked by eye), and each now gives that reason. `verify-reference-p
 - Two new real-phone fixtures: `real-clip-tennis-forehand-phone-1015.json` and `-1039.json`.
 - The staged subject-selection work is still uncommitted and shares `pipeline/src/index.ts` with
   this change.
+
+## 2026-09-19 — Travis (agent): the results page leads with a replay and a ghost skeleton — NOT merged, NOT deployed
+
+Built task-by-task (8 tasks, `.superpowers/sdd/2026-09-19-results-feedback-redesign/`) on branch
+`worktree-results-feedback-redesign`, in a separate git worktree at
+`.claude/worktrees/results-feedback-redesign`. This entry is task 8 - the doc pass after tasks
+1-7 implemented and were reviewed (one fix round each). **Nothing in this entry is on `main` or
+deployed.**
+
+### What changed
+
+Even with the next-rep card from the 2026-09-17 redesign, a completed attempt still opened onto
+four phase headlines and up to three labelled beats each - readable, but not something you take
+in standing there about to swing again. The page now opens with `ReplayHero`: the athlete's own
+clip, muted, plays once, slows and freezes near the coach's flagged phase, and the reference
+skeleton fades in as a ghost drawn over the athlete's own body - scaled to their torso, anchored
+at the mid-hip, mirrored on the opposite side (`pipeline/src/ghost.ts`'s `ghostPose`, pure
+coordinate math, no rotation fitting, so a real lean difference stays visible instead of getting
+warped away). One cue of eight words or fewer sits under the freeze (`PhaseFeedback.cue`, new on
+the coach schema, budget enforced in code because `claude-sonnet-5` rejects a non-default
+`temperature`). Phase chips jump to any phase's freeze frame. Everything else - the beats, metric
+numbers, "Coach's take", "Since last session" - moved behind one "See full breakdown" tap.
+First-screen text measures at 19 words (cue 8 + trend 7 + button 4), by a test that walks the
+actual DOM node by node rather than trusting `textContent` (adjacent `Text` elements don't get a
+synthetic space between them in react-native-web, which undercounts if you're not careful - task
+7's report has the full story).
+
+When the athlete's own clip isn't on the phone - which is most attempts you'll ever look back at,
+since only the just-recorded one has local video (ADR 0014) - the hero falls back to a still
+flipbook: the same four framed key-frame stills with the ghost drawn on each, same chips, no
+motion. `docs/decisions/0020-ghost-skeleton-results.md` is the new ADR: why a ghost over your own
+clip beat a synced side-by-side reference video (egress - the free Supabase plan's already been
+exceeded once; history attempts have no video to sync; two camera angles and two body sizes don't
+compare, the same problem the framed stills already fixed once). It also flags where the shipped
+behavior differs from the design spec: a `null` ghost (missing landmarks, degenerate torso) shows
+the athlete's frame with no ghost at all and a `console.warn`, not the reference-ring-pair
+fallback the spec described - that ring pair only survives inside the collapsed breakdown now.
+
+A browser check (Expo web at 390px + Playwright, real landmark data through a local mock API)
+rendered the results page end to end and found two real bugs, both fixed in a follow-up round:
+**D1** - the hero's phase-chip row was `nowrap` with overflow visible, so at 390px the fourth
+chip's right edge landed at 426px with no page scroll; "Finish" was clipped and untappable. It
+wraps now. **D2** - the ghost is anchored at mid-hip, so when the flagged joint IS the hip the two
+focus markers landed about 2px apart and the connecting arrow rendered 3x3px, reading as a
+rendering glitch rather than real feedback. Markers closer than `MARKER_SIZE` (14px) apart now
+draw only the athlete's dot - no arrow, no target dot; `GhostSkeleton.test.tsx` pins the threshold
+on both sides. This is a real consequence of the hip-anchor design, not a one-off bug, and ADR
+0020 now says so.
+
+### What this means for you
+
+- **This branch is not on `main` and nothing has deployed.** The hosted `coach-worker` still
+  writes no `cue` field on any row, old or new, until someone merges this and runs
+  `npm run deploy-hosted --workspace scripts`. Until then `phaseCue()` in the app already falls
+  back to the first sentence of `correction ?? workOnNext`, so the page still reads fine against
+  today's production data - it just doesn't get the coach's own compressed line yet.
+- **No native module was added** (the ghost draws with RN `View`s on purpose, not
+  `react-native-svg`), so this needs no new EAS build once it ships - a JS reload is enough for
+  the app half.
+- **A real device check has not been run.** Tests are green everywhere I touched
+  (`npm test --workspace pipeline` 441, `npm test --workspace coach` 120, `npm test --workspace app`
+  327, `npx tsc --noEmit -p app/tsconfig.json` clean) and `npm run check-state --workspace scripts`
+  passes, but `ghostPose`'s anchor/scale math has only been checked against a real-clip fixture in
+  `pipeline/test/ghost.test.ts`, not a live camera frame. The spec's own bar - "the ghost's hips
+  must sit on the athlete's hips" - is unverified. That, plus a left-hander check (mirrored ghost
+  on the athlete's hitting side), are `task-8-brief.md`'s remaining open steps. Do those before
+  merging or deploying; the browser-check bugs above (D1/D2) are closed.
+- If you're picking this up cold: `.superpowers/sdd/2026-09-19-results-feedback-redesign/task-{1..10}-report.md`
+  has what each task built (task 9 is the browser-check fix round above; task 10 is the final
+  review's fix wave, including this doc update), its TDD evidence and its self-review findings;
+  `implementer-contract.md` in the same folder has the constraints everything was built under (no
+  new egress, no new native module, `pipeline/` stays pure).
+
+---

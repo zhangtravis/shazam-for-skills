@@ -34,6 +34,12 @@ Synthetic tests and existing real body fixtures verify behavior and compatibilit
 real tracker contact accuracy (including the back view) awaits GPU tracks and
 person-checked contact frames. Back-view attempt validity gates still apply.
 
+Task 12 implements the app-side server-tracking flow locally, including video
+preparation, signed upload, retry checkpoints, server-timed stills and replay.
+Missing uploaded local files return to capture with a recovery instruction and
+a fresh-attempt checkpoint. The native bridge requires a new development build. Deployment awaits rebuilt
+reference bands and phone proof. See [app setup and verification](app/README.md#server-tracking-capture-flow).
+
 **Next, designed but not built: whole-video coaching.** Tracking moves to a GPU
 server that reads the full video (body, plus ball and racket for tennis), the
 attempt is compared with the reference across the whole clip including the
@@ -766,3 +772,5 @@ Live verification retry: Retry after Travis redeployed: live call exceeded 180 s
 Tracker GPU selection: A10 replaces L4 after repeated L4 capacity waits. References and attempts must both use A10 before cutover; the US$30 gross monthly limit remains in force.
 
 Latest tracker verification: A10 deployed and live-verified on forehand-a8749840ad: 78/78 body frames, ball 10/78 and racket 74/78 at confidence >=0.5, tracker 1.0.0, 51.0 GPU seconds; parsed tracks and phase analysis succeeded (ready19, backswing40, contact47, finish51). Added libegl1/libgles2 required by MediaPipe, then recreated deployment to clear old containers. Temporary remote output deleted. Month metered usage $0.16069315, billed $0 at last read; $30 gross cap unchanged. Real contact accuracy and reference-band rebuilds remain pending.
+
+User-video verification 2026-11-12: IMG_1039.MOV processed on A10 in 65.3 GPU seconds. 52/52 body frames, racket 49/52 and ball 2/52 at confidence >=0.5. Pipeline contact frame23 (766.667 ms) equals pose-only fallback; confident ball frames34/49 are outside impact, so ball/string contact accuracy remains unverified. Temporary cloud video and tracks deleted successfully; local results retained in plan scratch. No reference rows/bands changed.
