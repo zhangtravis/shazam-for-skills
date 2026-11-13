@@ -15,6 +15,14 @@ export type ClipRole = 'reference' | 'attempt';
  */
 export type ProcessingStatus = 'pending' | 'processing' | 'tracking' | 'analyzing' | 'complete' | 'invalid' | 'error';
 
+/** One progress report from the GPU tracker: its current stage and how far
+ * through the whole job it is, 0 to 1. */
+export interface TrackingProgress {
+  stage: string;
+  fraction: number;
+  reportedAt: string;
+}
+
 export interface VideoClipRow {
   id: string;
   skill: SkillId;
@@ -32,6 +40,9 @@ export interface VideoClipRow {
   processing_error: unknown | null;
   /** When the GPU tracker was started on this clip (migration 20261112120000). */
   tracking_started_at: string | null;
+  /** The GPU tracker's latest progress while `tracking` (migration 20261113120000);
+   * null before its first report, and for every clip tracked before progress existed. */
+  tracking_progress: TrackingProgress | null;
   /** Where a reference clip came from (migration 0007). Null means
    * unclassified - notably the 8 clips seeded from scripts/downloads/, which
    * ADR 0011 says cannot define correct form. The band rebuild filters on

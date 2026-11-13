@@ -23,7 +23,9 @@ function setup(overrides: Partial<EdgeHandlerDependencies> = {}) {
     }),
     createCallbackServer: vi.fn(() => {
       const server = Fastify();
-      server.post('/v1/internal/tracker-callback', async (req, reply) => reply.code(204).send());
+      // As the real route answers: 200 for a progress event, 204 for the final callback.
+      server.post('/v1/internal/tracker-callback', async (req, reply) =>
+        (req.body as { status?: string }).status === 'progress' ? reply.code(200).send({ recorded: true }) : reply.code(204).send());
       return server;
     }),
     trackerCallbackSecret: 'callback-secret',
@@ -144,6 +146,20 @@ describe('server tracking boundary', () => {
     expect(deps.createServer).not.toHaveBeenCalled();
     // The callback may just have queued coaching.
     expect(deps.wakeWorker).toHaveBeenCalledOnce();
+  });
+
+  it('a progress event goes through the same secret check but never wakes the coach worker', async () => {
+    const { request, deps } = setup();
+    const progressInit = (secret: string): RequestInit => ({
+      method: 'POST', body: JSON.stringify({ clipId: 'c', status: 'progress', stage: 'body', fraction: 0.5 }),
+      headers: { 'content-type': 'application/json', authorization: '', 'x-tracker-secret': secret },
+    });
+    expect((await request('/v1/internal/tracker-callback', progressInit('wrong'))).status).toBe(401);
+    const accepted = await request('/v1/internal/tracker-callback', progressInit('callback-secret'));
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toEqual({ recorded: true });
+    // Once a second per tracked attempt: waking the worker each time would be wasted invocations.
+    expect(deps.wakeWorker).not.toHaveBeenCalled();
   });
 
   it('refuses every callback, loudly, when the secret is not configured', async () => {

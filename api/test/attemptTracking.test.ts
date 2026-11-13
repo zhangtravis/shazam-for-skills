@@ -79,6 +79,7 @@ function makeClip(overrides: Partial<VideoClipRow> = {}): VideoClipRow {
     processing_status: 'pending',
     processing_error: null,
     tracking_started_at: null,
+    tracking_progress: null,
     created_at: '2026-11-11T00:00:00Z',
     ...overrides,
   };
@@ -110,6 +111,11 @@ function makeWorld(clipOverrides: Partial<VideoClipRow> = {}, { uploaded = true,
     }),
     createSignedUploadUrl: vi.fn(async (bucket: string, path: string, options?: { upsert: boolean }) =>
       `https://storage.test/upload/${bucket}/${path}?upsert=${options?.upsert ?? false}`),
+    recordTrackingProgress: vi.fn(async (_id: string, progress: { stage: string; fraction: number }) => {
+      if (clip.processing_status !== 'tracking') return false;
+      clip.tracking_progress = { ...progress, reportedAt: new Date().toISOString() };
+      return true;
+    }),
     startTracking: vi.fn(async (id: string) => {
       if (clip.processing_status !== 'pending') throw new Error(`startTracking(${id}): no attempt in 'pending' status with that id`);
       Object.assign(clip, { processing_status: 'tracking', processing_error: null, tracking_started_at: new Date().toISOString() });
@@ -654,6 +660,87 @@ describe('POST /v1/internal/tracker-callback', () => {
     expect(responses.map((response) => response.statusCode)).toEqual([503, 503]);
     expect(world.extractions).toHaveLength(0);
     expect(world.clip.processing_status).toBe('tracking');
+    await app.close();
+  });
+});
+
+describe('tracker progress events on the callback URL', () => {
+  const tracking = { processing_status: 'tracking', tracking_started_at: minutesAgo(1) } as const;
+  const progress = (app: ReturnType<typeof buildServer>, body: Record<string, unknown> = {}, secret = CONFIG.callbackSecret) =>
+    app.inject({
+      method: 'POST', url: '/v1/internal/tracker-callback', headers: { 'x-tracker-secret': secret },
+      payload: { clipId: 'clip-1', status: 'progress', stage: 'body', fraction: 0.42, ...body },
+    });
+
+  it('stores the latest progress on a tracking attempt and the attempt view returns it', async () => {
+    const world = makeWorld(tracking);
+    const { app } = trackingServer(world);
+
+    const before = await app.inject({ method: 'GET', url: '/v1/attempts/clip-1' });
+    expect(before.json()).toMatchObject({ status: 'tracking', trackingProgress: null });
+
+    const response = await progress(app);
+    // 200, never 204: a 204 makes the edge handler wake the coach worker.
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ recorded: true });
+    expect(world.store.recordTrackingProgress).toHaveBeenCalledWith('clip-1', { stage: 'body', fraction: 0.42 });
+
+    const after = await app.inject({ method: 'GET', url: '/v1/attempts/clip-1' });
+    expect(after.json()).toMatchObject({ status: 'tracking', trackingProgress: { stage: 'body', fraction: 0.42 } });
+    expect(after.json().trackingProgress).not.toHaveProperty('reportedAt');
+    // Nothing else moved: still tracking, no extraction, the video kept.
+    expect(world.extractions).toHaveLength(0);
+    expect(world.objects.has(`video-clips/${world.clip.storage_path}`)).toBe(true);
+    await app.close();
+  });
+
+  it('a progress event that arrives after the final callback changes nothing', async () => {
+    const world = makeWorld(tracking);
+    const { app } = trackingServer(world);
+    await progress(app, { fraction: 0.9 });
+    expect((await callback(app)).statusCode).toBe(204);
+
+    const late = await progress(app, { stage: 'upload', fraction: 1 });
+    expect(late.statusCode).toBe(200);
+    expect(late.json()).toEqual({ recorded: false });
+    expect(world.clip.tracking_progress).toMatchObject({ fraction: 0.9 });
+    await app.close();
+  });
+
+  it('the attempt view shows progress only while tracking, never a stale report', async () => {
+    const stale = { stage: 'objects', fraction: 0.7, reportedAt: minutesAgo(2) };
+    const world = makeWorld({ processing_status: 'error', processing_error: { reason: 'tracking_failed', message: 'm' }, tracking_progress: stale });
+    const { app } = trackingServer(world);
+    const view = await app.inject({ method: 'GET', url: '/v1/attempts/clip-1' });
+    expect(view.json()).toMatchObject({ status: 'error', trackingProgress: null });
+    await app.close();
+  });
+
+  it('400s on malformed progress without touching the attempt', async () => {
+    const world = makeWorld(tracking);
+    const { app } = trackingServer(world);
+    for (const body of [{ fraction: 1.5 }, { fraction: -0.1 }, { fraction: '0.5' }, { stage: 'Body' }, { stage: '' }, { stage: 'x'.repeat(33) }, { clipId: '' }]) {
+      const response = await progress(app, body);
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({ error: 'invalid tracker progress' });
+    }
+    expect(world.store.recordTrackingProgress).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('checks the secret before reading anything', async () => {
+    const world = makeWorld(tracking);
+    const { app } = trackingServer(world);
+    expect((await progress(app, {}, 'wrong-secret')).statusCode).toBe(401);
+    expect(world.store.recordTrackingProgress).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('refuses on the local server like every other tracker event', async () => {
+    const world = makeWorld(tracking);
+    const { app } = trackingServer(world, { hosted: false });
+    expect((await progress(app)).statusCode).toBe(503);
+    expect(world.store.recordTrackingProgress).not.toHaveBeenCalled();
     await app.close();
   });
 });

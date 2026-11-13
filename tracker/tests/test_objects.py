@@ -65,8 +65,11 @@ def assert_valid_observation(obs: ObjectObservation) -> None:
 
 
 def owlv2_returning(box_px, score) -> Owlv2Tracker:
-    def detect(images, prompt):
-        return [(np.array([box_px], dtype=np.float32), np.array([score], dtype=np.float32)) for _ in images]
+    def detect(images, prompts):
+        return [
+            [(np.array([box_px], dtype=np.float32), np.array([score], dtype=np.float32)) for _ in prompts]
+            for _ in images
+        ]
 
     return Owlv2Tracker(detect=detect)
 
@@ -248,25 +251,64 @@ def test_best_box_rejects_mismatched_shapes():
 def test_owlv2_batches_frames_and_keeps_each_detection_with_its_frame():
     seen_batches = []
 
-    def detect(images, prompt):
-        seen_batches.append((len(images), prompt))
+    def detect(images, prompts):
+        seen_batches.append((len(images), list(prompts)))
         # Box x encodes which frame the detector saw.
         return [
-            (np.array([[frame_id(img), 0, frame_id(img) + 10, 10]], dtype=np.float32), np.array([0.9]))
+            [(np.array([[frame_id(img), 0, frame_id(img) + 10, 10]], dtype=np.float32), np.array([0.9]))]
             for img in images
         ]
 
     result = Owlv2Tracker(detect=detect, batch_size=8).track(make_frames(19), "tennis ball")
     assert [size for size, _ in seen_batches] == [8, 8, 3]
-    assert {prompt for _, prompt in seen_batches} == {"tennis ball"}
+    assert all(prompts == ["tennis ball"] for _, prompts in seen_batches)
     for i, obs in enumerate(result):
         assert obs.box[0] == pytest.approx(i / FRAME_WIDTH)
 
 
+def test_owlv2_scores_every_prompt_in_one_pass_and_keeps_each_track_with_its_prompt():
+    calls = []
+
+    def detect(images, prompts):
+        calls.append(list(prompts))
+        # The ball sits at x = frame id, the racket at x = 100 + frame id.
+        return [
+            [
+                (np.array([[frame_id(img), 0, frame_id(img) + 4, 4]], dtype=np.float32), np.array([0.6])),
+                (np.array([[100 + frame_id(img), 0, 120 + frame_id(img), 40]], dtype=np.float32), np.array([0.8])),
+            ]
+            for img in images
+        ]
+
+    ball, racket = Owlv2Tracker(detect=detect, batch_size=4).track_prompts(make_frames(6), ["tennis ball", "tennis racket"])
+    assert calls == [["tennis ball", "tennis racket"]] * 2  # one call per batch, never one per prompt
+    assert [obs.box[0] for obs in ball] == pytest.approx([i / FRAME_WIDTH for i in range(6)])
+    assert [obs.box[0] for obs in racket] == pytest.approx([(100 + i) / FRAME_WIDTH for i in range(6)])
+    assert [obs.confidence for obs in ball] == pytest.approx([0.6] * 6)
+    assert [obs.confidence for obs in racket] == pytest.approx([0.8] * 6)
+
+
+def test_owlv2_reports_frames_done_after_each_batch():
+    done = []
+    tracker = owlv2_returning(INSIDE_BOX_PX, 0.9)
+    tracker._batch_size = 8
+    tracker.track_prompts(make_frames(19), ["tennis ball"], on_frames_done=done.append)
+    assert done == [8, 16, 19]
+
+
+def test_owlv2_with_no_frames_returns_one_empty_track_per_prompt_without_loading():
+    assert Owlv2Tracker().track_prompts([], ["tennis ball", "tennis racket"]) == [[], []]
+
+
+def test_owlv2_needs_a_prompt():
+    with pytest.raises(ValueError, match="at least one prompt"):
+        owlv2_returning(INSIDE_BOX_PX, 0.9).track_prompts(make_frames(1), [])
+
+
 def test_owlv2_picks_the_highest_scoring_box_per_frame():
-    def detect(images, prompt):
+    def detect(images, prompts):
         boxes = np.array([[0, 0, 10, 10], [100, 100, 140, 140], [200, 0, 210, 10]], dtype=np.float32)
-        return [(boxes, np.array([0.2, 0.7, 0.4], dtype=np.float32)) for _ in images]
+        return [[(boxes, np.array([0.2, 0.7, 0.4], dtype=np.float32))] for _ in images]
 
     (obs,) = Owlv2Tracker(detect=detect).track(make_frames(1), "tennis racket")
     assert obs.box[:2] == pytest.approx((100 / FRAME_WIDTH, 100 / FRAME_HEIGHT))
@@ -274,15 +316,56 @@ def test_owlv2_picks_the_highest_scoring_box_per_frame():
 
 
 def test_owlv2_frame_with_no_boxes_is_none():
-    def detect(images, prompt):
-        return [(np.zeros((0, 4), dtype=np.float32), np.zeros((0,), dtype=np.float32)) for _ in images]
+    def detect(images, prompts):
+        return [[(np.zeros((0, 4), dtype=np.float32), np.zeros((0,), dtype=np.float32))] for _ in images]
 
     assert Owlv2Tracker(detect=detect).track(make_frames(3), "tennis ball") == [None] * 3
 
 
 def test_owlv2_detector_returning_the_wrong_count_fails_loudly():
     with pytest.raises(RuntimeError, match="detections"):
-        Owlv2Tracker(detect=lambda images, prompt: []).track(make_frames(2), "tennis ball")
+        Owlv2Tracker(detect=lambda images, prompts: []).track(make_frames(2), "tennis ball")
+
+
+def test_owlv2_detector_returning_the_wrong_prompt_count_fails_loudly():
+    def detect(images, prompts):
+        return [[] for _ in images]
+
+    with pytest.raises(RuntimeError, match="2 prompts"):
+        Owlv2Tracker(detect=detect).track_prompts(make_frames(2), ["tennis ball", "tennis racket"])
+
+
+def test_split_by_prompt_keeps_a_box_in_every_prompt_it_scores_for():
+    """The real post-processing, on logits where one box is both "racket" (high) and "ball" (lower).
+
+    Post-processed on both prompts at once, that box would be labelled racket only and
+    the ball track would lose it; split per prompt, the ball track keeps it at its own score.
+    """
+    torch = pytest.importorskip("torch", reason="needs the gpu extra: uv pip install -e '.[gpu]'")
+    from transformers import Owlv2ImageProcessor
+
+    from tracker.objects.owlv2 import _Outputs, split_by_prompt
+
+    processor = Owlv2ImageProcessor()
+
+    def post_process(logits, boxes, sizes):
+        return processor.post_process_object_detection(outputs=_Outputs(logits, boxes), threshold=MIN_CONFIDENCE, target_sizes=sizes)
+
+    def logit(p: float) -> float:
+        return math.log(p / (1 - p))
+
+    # One image, two candidate boxes (cx, cy, w, h relative to the padded square), two prompts.
+    logits = torch.tensor([[[logit(0.4), logit(0.6)], [logit(0.01), logit(0.02)]]])
+    pred_boxes = torch.tensor([[[0.25, 0.25, 0.1, 0.1], [0.75, 0.75, 0.1, 0.1]]])
+    ((ball, racket),) = split_by_prompt(logits, pred_boxes, [(200, 100)], post_process)
+
+    ball_boxes, ball_scores = ball
+    assert ball_scores == pytest.approx([0.4], abs=1e-6)  # kept, at the ball score, not dropped
+    racket_boxes, racket_scores = racket
+    assert racket_scores == pytest.approx([0.6], abs=1e-6)
+    # Boxes scale by max(h, w) = 200 from the top-left: centre (50, 50), 20 px wide.
+    assert ball_boxes[0] == pytest.approx([40, 40, 60, 60], abs=1e-4)
+    assert racket_boxes[0] == pytest.approx([40, 40, 60, 60], abs=1e-4)
 
 
 # ---- SAM 3 ----

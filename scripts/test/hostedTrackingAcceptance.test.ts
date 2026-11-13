@@ -8,7 +8,7 @@ import { callApi } from '../hostedAcceptance.js';
 
 import {
   CLIP_ENV_VAR, TRACKING_TIMEOUT_MS, cleanUp, driveTracking, runThenCleanUp, formatTimeline, hasCoaching, mimeTypeFor,
-  phasesWithoutSeek, resolveClipPath, skippedMessage, type TrackingApi, type TrackingAttemptView,
+  phasesWithoutSeek, progressProblem, resolveClipPath, skippedMessage, type TrackingApi, type TrackingAttemptView,
 } from '../hostedTrackingAcceptance.js';
 
 const CLIP = { bytes: new Uint8Array([1, 2, 3]), extension: 'mov', mimeType: 'video/quicktime' };
@@ -40,11 +40,14 @@ function fakeApi(views: TrackingAttemptView[], overrides: Partial<TrackingApi> =
   };
 }
 
+const tracking = (fraction: number | null) =>
+  view('tracking', { trackingProgress: fraction === null ? null : { stage: 'body', fraction } });
+
 const failed = (run: { checks: { name: string; passed: boolean }[] }) => run.checks.filter((c) => !c.passed).map((c) => c.name);
 
 describe('driveTracking', () => {
   it('creates, uploads, submits, polls to complete and passes every check', async () => {
-    const api = fakeApi([view('tracking'), view('tracking'), view('analyzing'), complete()]);
+    const api = fakeApi([tracking(null), tracking(0.3), view('analyzing'), complete()]);
     const run = await driveTracking(api, CLIP, fakeClock(), { intervalMs: 1000 });
     expect(failed(run)).toEqual([]);
     expect(api.calls.slice(0, 3)).toEqual(['create', 'upload', 'submit']);
@@ -84,13 +87,31 @@ describe('driveTracking', () => {
     expect(run.totalMs).toBeLessThan(10_000 + 3000);
   });
 
+  it("records the tracker's progress samples and checks them", async () => {
+    const run = await driveTracking(fakeApi([tracking(null), tracking(0.2), tracking(0.65), view('analyzing'), complete()]), CLIP, fakeClock(), { intervalMs: 1000 });
+    expect(run.progress).toEqual([0.2, 0.65]);
+    expect(run.checks.find((c) => c.name === 'the tracker reported progress while tracking')).toMatchObject({ passed: true, detail: '20% -> 65%' });
+  });
+
+  it('fails the progress check when tracking reported none', async () => {
+    const run = await driveTracking(fakeApi([tracking(null), view('analyzing'), complete()]), CLIP, fakeClock(), { intervalMs: 1000 });
+    expect(failed(run)).toEqual(['the tracker reported progress while tracking']);
+  });
+
+  it('progressProblem rejects out-of-range and backwards samples', () => {
+    expect(progressProblem([0.1, 0.5, 0.5, 1])).toBeNull();
+    expect(progressProblem([])).toMatch(/no progress/);
+    expect(progressProblem([0.1, 1.2])).toMatch(/outside/);
+    expect(progressProblem([0.6, 0.4])).toMatch(/backwards/);
+  });
+
   it('keeps a generous default timeout', () => {
     expect(TRACKING_TIMEOUT_MS).toBe(20 * 60_000);
   });
 
   it('fails when a phase has no seekMs', async () => {
     const frames = { phases: { ready: { seekMs: 100 }, contact: {}, finish: { seekMs: 'x' } } };
-    const run = await driveTracking(fakeApi([complete()], { getPhaseFrames: async () => frames }), CLIP, fakeClock());
+    const run = await driveTracking(fakeApi([tracking(0.5), complete()], { getPhaseFrames: async () => frames }), CLIP, fakeClock(), { intervalMs: 1000 });
     expect(failed(run)).toEqual(['phase-frames has a seekMs for every phase']);
     expect(run.checks.find((c) => !c.passed)?.detail).toBe('missing: contact, finish');
   });
@@ -106,7 +127,7 @@ describe('driveTracking', () => {
   });
 
   it('fails canned fallback coaching even though it has words', async () => {
-    const run = await driveTracking(fakeApi([complete({ coachOutput: { ...GOOD_COACHING, source: 'fallback' } })]), CLIP, fakeClock());
+    const run = await driveTracking(fakeApi([tracking(0.5), complete({ coachOutput: { ...GOOD_COACHING, source: 'fallback' } })]), CLIP, fakeClock(), { intervalMs: 1000 });
     expect(failed(run)).toEqual(['coaching came from the real provider']);
   });
 

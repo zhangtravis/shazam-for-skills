@@ -7,6 +7,29 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-11-12 (late) — Travis (agent): server tracking ~6x faster, and a real progress bar — committed locally, NOT deployed
+
+**Why.** Travis's phone forehand took about 2 minutes from upload to `complete`, and "Tracking your swing" showed no progress.
+
+**Measured first.** Modal's logs for that attempt (`2236e2d6`, 105 frames, 96.6 GPU seconds) put 87.5 s in OWLv2. Two one-off A10 profiles showed why: OWLv2's preprocessing (pad, blur, resize) ran on the CPU at 433 ms a frame; the GPU forward pass was 146 ms. Details and tables: `tracker/README.md` § Speed.
+
+**What changed.**
+- Tracker 1.1.0: OWLv2 preprocessing on the GPU (5 ms a frame, same pixels to 1e-6), ball and racket scored in one forward pass, float16 (27 ms a frame), and the clip decoded once instead of twice. A 245-frame 1080p clip now tracks in 13.9 s on the A10 (about 190 s before), plus about 8 s of cold start, which is now its own `load` stage.
+- Detections against 1.0.0 on 64 frames of three clips: presence identical, confidence within 0.013; on one clip, 4 racket frames picked the other of two boxes tied within 0.02.
+- The job report has `stageSeconds` (download, decode, body, load, objects, upload); the api logs it on every callback.
+- Progress bar: the tracker posts `{status: "progress", stage, fraction}` to the existing callback URL about once a second. The api stores it in the new `video_clips.tracking_progress` (migration `20261113120000`, one nullable column) only while the attempt is `tracking`, answers 200 (a 204 would wake the coach worker every second), and the attempt view returns `trackingProgress`. The app shows "Starting the GPU…" until the first report, then "Tracking your swing… n%".
+- `hosted-tracking-acceptance` now also checks "the tracker reported progress while tracking" and polls every 2 s like the app.
+
+**Verified.** tracker 242 passed, 8 skipped (GPU-only); api 165; app 439; supabase-client 98; scripts 340; pipeline 508 + 2 todo; workers 21; skill-registry 64; check-state ok. The A10 timings came from `modal run` profiles of this code, not from the deployed app.
+
+**Not done yet.** The deploy (push, then `deploy-hosted --apply`, which applies the migration). What happens in the ~15 s between the tracker's callback and `complete` (coaching) was not examined. Loading OWLv2 in a thread during decode/body saved only 2.7 s, so it was left out; Modal memory snapshots are the next candidate for the cold start.
+
+**What this means for you.**
+- Richard: one additive column on `video_clips`. The tracker callback route now also receives progress events (`status: "progress"`, answered 200).
+- Reference tracks (Task 11, still not run) will come from tracker 1.1.0; anything tracked with 1.0.0 is a different instrument.
+- The phone needs only a JS reload for the new bar, no EAS build.
+
+
 ## 2026-11-12 — Travis (agent): server tracking merged, deployed and proven on a phone forehand
 
 **Deployed (later the same day).** Merged to `main` (`997fe0e`, fast-forward) and deployed with `deploy-hosted --apply`. Fresh tracker secrets were set on Modal and Supabase together. The deploy gate first stopped on 16 basketball/golf reference rows whose stored metrics predated the 2026-09-16 landmark rounding (≤0.03°, the same drift on the pre-merge commit); `reanalyze-references --apply` plus `rebuild-band` for both skills cleared it. `hosted-tracking-acceptance` on phone clip IMG_1015: upload → tracking → `complete` in 193 s, 8/9 checks. **The one failure, in both acceptance runs, is coaching: the Anthropic API key is invalid**, so every live coaching card is the fallback until someone replaces it (STATE.md, Blocked). Modal usage this month: $0.44 metered, $0 billed. An EAS development build for the phone was started.
@@ -517,31 +540,3 @@ Physical iPhone capture/render/playback still needs the user's check.
 The deployment plan and root README describe the rollout. Oldest session entry archived.
 
 ---
-
-## 2026-09-21 — Travis (agent): comparison-first results with circles and pose overlays — worktree only
-
-### What changed
-Built the approved paired-photo design in `/private/tmp/shazam-results-ui-brainstorm`,
-branch `codex/results-ui-brainstorm`, based on the earlier feedback-redesign branch.
-Each body has its own pose; the selected coaching phase supplies the cue and priority joint.
-The pose toggle, enlargement and selected-phase breakdown work together. Local video replay
-is optional inside the breakdown. Desktop cards are capped; smallest phones use two rows of tabs.
-
-Clean companion images are uploaded during capture and persisted retry, and reference rendering
-saves a clean JPEG before drawing annotations. Opt-in application programming interface (API)
-responses supply clean signed URLs and joint confidence; legacy responses remain compatible.
-Storage cleanup retains both versions. README and the implementation plan document rollout.
-
-### Verification
-Pipeline 441, app 351 (including Swift checks), API 86, storage client 55, focused scripts 35
-passed. App/API/scripts TypeScript passed. Real photos and landmarks rendered in the actual Expo
-screen through a local fixture API: browser interactions passed and screenshots were inspected
-at 320/390/768/1280px. Fixture coaching is sample copy, not a new assessment.
-Commands and rollout limitations: `docs/design/results-ui/implementation-plan.md`.
-
-### What this means for you
-Nothing changes on main or production. No merge, push, cloud write or deployment was performed.
-Before release, deploy the compatible API, render clean reference companions, and ship the app.
-Old annotated attempts remain viewable but cannot hide baked-in pose. Physical iOS capture,
-upload and playback remain unverified. No issue number was supplied; issue lookup was unavailable.
-The oldest session entry was moved to `docs/session-notes-archive.md` to retain the 15-entry cap.

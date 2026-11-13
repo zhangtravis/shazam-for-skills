@@ -34,7 +34,9 @@ const TRACKING_SKILL = 'tennis-forehand';
 // The tracker can run for 15 minutes on a cold GPU and the API times an
 // attempt out at 10, so 20 minutes covers a cold start plus a late success.
 export const TRACKING_TIMEOUT_MS = 20 * 60_000;
-export const TRACKING_POLL_INTERVAL_MS = 5_000;
+// The app's own interval (app/lib/serverTracking.ts), so the progress samples
+// this run sees are the ones a person would see.
+export const TRACKING_POLL_INTERVAL_MS = 2_000;
 // The signed upload is one PUT of up to ~50 MB (the bucket cap); ten minutes
 // allows a slow uplink while still bounding a hung connection.
 export const VIDEO_UPLOAD_TIMEOUT_MS = 10 * 60_000;
@@ -43,6 +45,7 @@ export interface TrackingAttemptView {
   attemptId: string;
   status: string | null;
   error: unknown;
+  trackingProgress?: { stage?: string; fraction?: number } | null;
   extraction?: { phases?: Record<string, number> } | null;
   coachOutput?: { source?: string; overallFeedback?: unknown; perPhaseFeedback?: Record<string, unknown> } | null;
 }
@@ -59,7 +62,7 @@ export interface TrackingApi {
 
 export interface TrackingClock { now(): number; sleep(ms: number): Promise<void> }
 export interface TimelineEntry { status: string; atMs: number }
-export interface TrackingRun { checks: Check[]; timeline: TimelineEntry[]; totalMs: number; attemptId?: string }
+export interface TrackingRun { checks: Check[]; timeline: TimelineEntry[]; totalMs: number; attemptId?: string; progress: number[] }
 
 export function resolveClipPath(env: NodeJS.ProcessEnv, argv: string[]): string | null {
   const flagIndex = argv.indexOf('--clip');
@@ -89,6 +92,15 @@ export function hasCoaching(coachOutput: TrackingAttemptView['coachOutput']): bo
   return overall || Object.keys(coachOutput.perPhaseFeedback ?? {}).length > 0;
 }
 
+/** The progress bar's samples are usable when there is at least one, each in
+ * [0, 1], never going backwards. Returns why not, or null. */
+export function progressProblem(samples: number[]): string | null {
+  if (samples.length === 0) return 'no progress was reported while tracking';
+  if (samples.some((fraction) => !Number.isFinite(fraction) || fraction < 0 || fraction > 1)) return `a fraction outside [0, 1]: ${samples.join(', ')}`;
+  if (samples.some((fraction, i) => i > 0 && fraction < samples[i - 1]!)) return `progress went backwards: ${samples.join(', ')}`;
+  return null;
+}
+
 /** Phases missing a finite, non-negative seekMs. Empty means the frames are usable. */
 export function phasesWithoutSeek(expected: string[], frames: TrackingPhaseFrames): string[] {
   return expected.filter((phase) => {
@@ -99,13 +111,15 @@ export function phasesWithoutSeek(expected: string[], frames: TrackingPhaseFrame
 
 async function pollToTerminal(
   api: TrackingApi, attemptId: string, clock: TrackingClock, startedAt: number, timeline: TimelineEntry[],
-  timeoutMs: number, intervalMs: number,
+  timeoutMs: number, intervalMs: number, progress: number[],
 ): Promise<TrackingAttemptView | null> {
   const deadline = startedAt + timeoutMs;
   for (;;) {
     const view = await api.getAttempt(attemptId);
     const status = view.status ?? 'none';
     if (timeline.at(-1)?.status !== status) timeline.push({ status, atMs: clock.now() - startedAt });
+    const fraction = view.trackingProgress?.fraction;
+    if (status === 'tracking' && typeof fraction === 'number') progress.push(fraction);
     // `complete` is the only success; coaching is written with it, so a
     // complete view without coaching is a failed assertion, not a wait.
     if (isTerminalStatus(view.status)) return view;
@@ -124,8 +138,9 @@ export async function driveTracking(
   const intervalMs = options.intervalMs ?? TRACKING_POLL_INTERVAL_MS;
   const checks: Check[] = [];
   const timeline: TimelineEntry[] = [];
+  const progress: number[] = [];
   const startedAt = clock.now();
-  const finish = (attemptId?: string): TrackingRun => ({ checks, timeline, totalMs: clock.now() - startedAt, attemptId });
+  const finish = (attemptId?: string): TrackingRun => ({ checks, timeline, totalMs: clock.now() - startedAt, attemptId, progress });
   let attemptId: string | undefined;
   try {
     attemptId = await api.createAttempt(TRACKING_SKILL, clip.extension);
@@ -136,13 +151,15 @@ export async function driveTracking(
     checks.push(check('submit-video accepted', true, 'tracking started'));
     timeline.push({ status: 'submitted', atMs: clock.now() - startedAt });
 
-    const view = await pollToTerminal(api, attemptId, clock, startedAt, timeline, timeoutMs, intervalMs);
+    const view = await pollToTerminal(api, attemptId, clock, startedAt, timeline, timeoutMs, intervalMs, progress);
     if (!view) {
       checks.push(check('attempt completes', false, `still "${timeline.at(-1)?.status}" after ${timeoutMs}ms`));
       return finish(attemptId);
     }
     checks.push(check('attempt completes', view.status === 'complete', `status ${view.status}${view.error ? ` error ${JSON.stringify(view.error)}` : ''}`));
     if (view.status !== 'complete') return finish(attemptId);
+    const problem = progressProblem(progress);
+    checks.push(check('the tracker reported progress while tracking', problem === null, problem ?? progress.map((f) => `${Math.round(f * 100)}%`).join(' -> ')));
 
     const expectedPhases = Object.keys(view.extraction?.phases ?? {});
     const frames = await api.getPhaseFrames(attemptId);

@@ -124,6 +124,33 @@ describe('trackAttempt', () => {
     expect(clock - started).toBe(2 * TRACKING_POLL_INTERVAL_MS);
   });
 
+  it("reports the tracker's progress on every poll, null until its first report", async () => {
+    const progress: Array<number | null> = [];
+    mocks.getAttempt
+      .mockResolvedValueOnce({ ...view('tracking'), trackingProgress: null })
+      .mockResolvedValueOnce({ ...view('tracking'), trackingProgress: { stage: 'body', fraction: 0.35 } })
+      .mockResolvedValueOnce({ ...view('tracking'), trackingProgress: { stage: 'objects', fraction: 0.8 } })
+      .mockResolvedValueOnce(view('analyzing'));
+    await trackAttempt({
+      checkpoint: checkpointWithSkill(), skill: SKILL, upload: UPLOAD, onStage: () => {}, onUploadProgress: () => {},
+      onTrackingProgress: (fraction) => progress.push(fraction),
+      sleep: async (ms) => { clock += ms; }, now: () => clock,
+    });
+    // Reset as tracking starts, then each poll; the finished poll reports nothing.
+    expect(progress).toEqual([null, null, 0.35, 0.8]);
+  });
+
+  it('an API without progress reporting leaves the bar waiting, not broken', async () => {
+    const progress: Array<number | null> = [];
+    mocks.getAttempt.mockResolvedValueOnce(view('tracking')).mockResolvedValueOnce(view('analyzing'));
+    await trackAttempt({
+      checkpoint: checkpointWithSkill(), skill: SKILL, upload: UPLOAD, onStage: () => {}, onUploadProgress: () => {},
+      onTrackingProgress: (fraction) => progress.push(fraction),
+      sleep: async (ms) => { clock += ms; }, now: () => clock,
+    });
+    expect(progress).toEqual([null, null]);
+  });
+
   it("an invalid result from tracking carries the pipeline's message", async () => {
     mocks.getAttempt.mockResolvedValue(view('invalid', { valid: false, reason: 'no_stroke', message: 'Get your whole swing in frame and record it again.' }));
     await expect(run(checkpointWithSkill())).resolves.toEqual({ kind: 'invalid', message: 'Get your whole swing in frame and record it again.' });

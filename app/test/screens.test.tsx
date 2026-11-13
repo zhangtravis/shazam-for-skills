@@ -268,9 +268,22 @@ describe('capture flow', () => {
     expect(screen.getByTestId('camera-background')).toBe(surface);
     act(() => mocks.blur());
     await act(async () => finishUpload());
-    expect(await screen.findByText('Tracking your swing…')).toBeTruthy();
+    // Before the tracker's first report the GPU is still starting: an empty bar, no percent.
+    expect(await screen.findByText('Starting the GPU…')).toBeTruthy();
+    expect(screen.getByTestId('processing-progress-fill').style.width).toBe('0%');
     await act(async () => finishTracking({ status: 'analyzing', extraction: { id: 'new-extraction' } }));
     await waitFor(() => expect(mocks.push).toHaveBeenCalled());
+  });
+
+  it("fills the tracking bar from the tracker's real progress", async () => {
+    // The next poll (2 s later, real time) falls through to the default: analyzing.
+    mocks.getAttempt.mockResolvedValueOnce({ status: 'tracking', trackingProgress: { stage: 'body', fraction: 0.37 } });
+    render(<RecordScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Upload & process' }));
+    expect(await screen.findByText('Tracking your swing… 37%')).toBeTruthy();
+    expect(screen.getByTestId('processing-progress-fill').style.width).toBe('37%');
+    await waitFor(() => expect(mocks.push).toHaveBeenCalled(), { timeout: 5_000 });
   });
 
   it('resumes a failed upload using the same preparation, skill and attempt', async () => {

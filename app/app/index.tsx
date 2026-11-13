@@ -64,6 +64,8 @@ export default function RecordScreen() {
   const [stage, setStage] = useState<Stage>('camera');
   const [videoUri, setVideoUri] = useState<string | null>(null);
   const [uploadPct, setUploadPct] = useState(0);
+  // Null until the GPU tracker's first progress report.
+  const [trackingFraction, setTrackingFraction] = useState<number | null>(null);
   // Non-null while the app is waiting for the athlete to say which skill this
   // clip is - only ever set when detection could not decide on its own.
   const [skillChoices, setSkillChoices] = useState<string[] | null>(null);
@@ -293,6 +295,7 @@ export default function RecordScreen() {
     if (!videoUri) return;
     setErrorMessage(null);
     setUploadPct(0);
+    setTrackingFraction(null);
     // A retry after a failure resumes from whatever this clip already has
     // cached (attemptCheckpointFor resets to empty for a genuinely new
     // clip) - see AttemptCheckpoint's own doc comment for exactly what is
@@ -314,7 +317,7 @@ export default function RecordScreen() {
         storeSkill(decision.skill);
       }
       const clipSkill = checkpoint.skill;
-      const result = await trackAttempt({ checkpoint, skill: clipSkill, upload, onStage: setStage, onUploadProgress: setUploadPct });
+      const result = await trackAttempt({ checkpoint, skill: clipSkill, upload, onStage: setStage, onUploadProgress: setUploadPct, onTrackingProgress: setTrackingFraction });
       if (result.kind !== 'tracked') {
         setStage('preview');
         setErrorMessage(result.message);
@@ -416,6 +419,12 @@ export default function RecordScreen() {
   const reviewing = stage !== 'camera';
   const busy = stage === 'preparing' || stage === 'tracking' || stage === 'uploading';
   const busyPct = Math.round(uploadPct * 100);
+  const trackingPct = trackingFraction === null ? null : Math.round(trackingFraction * 100);
+  // Determinate while uploading bytes and once the tracker reports; empty while preparing or the GPU starts.
+  const fillPct = stage === 'uploading' ? busyPct : stage === 'tracking' ? trackingPct ?? 0 : 0;
+  const busyTitle = stage === 'tracking'
+    ? (trackingPct === null ? 'Starting the GPU…' : `Tracking your swing… ${trackingPct}%`)
+    : stage === 'preparing' ? 'Preparing your video…' : `Uploading… ${busyPct}%`;
 
 
   return (
@@ -492,16 +501,15 @@ export default function RecordScreen() {
           <View style={styles.reviewDock}>
             {busy ? (
               <View style={styles.processingStatus} accessibilityLiveRegion="polite">
-                {/* Byte progress is determinate only during upload. */}
                 <View
                   style={styles.progressTrack}
                   accessibilityRole="progressbar"
                   accessibilityLabel={stage === 'tracking' ? 'Tracking your swing' : stage === 'preparing' ? 'Preparing your video' : 'Upload progress'}
-                  accessibilityValue={stage === 'uploading' ? { min: 0, max: 100, now: busyPct } : undefined}
+                  accessibilityValue={stage === 'uploading' || (stage === 'tracking' && trackingPct !== null) ? { min: 0, max: 100, now: fillPct } : undefined}
                 >
-                  <View testID="processing-progress-fill" style={[styles.progressFill, { width: stage === 'uploading' ? `${busyPct}%` : '0%' }]} />
+                  <View testID="processing-progress-fill" style={[styles.progressFill, { width: `${fillPct}%` }]} />
                 </View>
-                <Text style={styles.processingTitle}>{stage === 'tracking' ? 'Tracking your swing…' : stage === 'preparing' ? 'Preparing your video…' : `Uploading… ${busyPct}%`}</Text>
+                <Text style={styles.processingTitle}>{busyTitle}</Text>
                 <Text style={styles.reviewHint}>Feel free to check Sessions - this keeps going.</Text>
               </View>
             ) : (

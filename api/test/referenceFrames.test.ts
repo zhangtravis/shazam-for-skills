@@ -16,6 +16,7 @@ function makeReferenceClip(skill: string): VideoClipRow {
     processing_status: 'complete',
     processing_error: null,
     tracking_started_at: null,
+    tracking_progress: null,
     source: 'real',
     generation: null,
     created_at: '2026-08-02T00:00:00Z',

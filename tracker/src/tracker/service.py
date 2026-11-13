@@ -11,8 +11,14 @@ Wire contract (camelCase JSON):
     (`Content-Type: application/gzip`, deliberately no `Content-Encoding`), so Storage
     serves the same bytes back and the reader gunzips them itself (magic `1f 8b`).
   Callback: POST callbackUrl with `x-tracker-secret: $TRACKER_CALLBACK_SECRET`,
-    body {"clipId", "status": "ok" | "error", "trackerVersion", "gpuSeconds", "error"?}.
-    "ok" is sent only after the tracks PUT succeeded.
+    body {"clipId", "status": "ok" | "error", "trackerVersion", "gpuSeconds",
+    "stageSeconds", "error"?}. "ok" is sent only after the tracks PUT succeeded.
+  Progress: while the job runs, POST the same callbackUrl, same header, body
+    {"clipId", "status": "progress", "stage", "fraction"} at most once a second.
+    Best-effort: an API that refuses it (an older one answers 400) just gets no more.
+    It shares the callback's URL rather than adding a request field because the API
+    deploys before the tracker: a new field would be refused by the old tracker
+    (extra="forbid"), while an unknown event is harmless to an old API.
 """
 
 import gzip
@@ -32,6 +38,7 @@ from pydantic.dataclasses import dataclass
 
 from tracker import TRACKER_VERSION
 from tracker.contract import ClipTracks
+from tracker.progress import DOWNLOAD, UPLOAD, ProgressFn, ProgressReporter, StageTimer, fan_out
 from tracker.track_clip import WIRE_CONFIG, ObjectSpec, TrackingError, check_unique_names, track_clip
 
 logger = logging.getLogger(__name__)
@@ -185,7 +192,19 @@ class _StageFailed(Exception):
         self.reason = reason
 
 
-TrackFn = Callable[[Path, list[ObjectSpec]], ClipTracks]
+class TrackFn(Protocol):
+    def __call__(self, video: Path, objects: list[ObjectSpec], *, on_progress: ProgressFn) -> ClipTracks: ...
+
+
+# Given a send function, a started progress listener (or None to report no progress).
+StartReporter = Callable[[Callable[[str, float], None]], ProgressReporter]
+
+
+def start_progress_reporter(send: Callable[[str, float], None]) -> ProgressReporter:
+    return ProgressReporter(send).start()
+
+
+PROGRESS_STATUS = "progress"
 
 
 def run_job(
@@ -196,27 +215,39 @@ def run_job(
     track: TrackFn = track_clip,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
+    start_reporter: StartReporter | None = start_progress_reporter,
 ) -> dict[str, Any]:
     """Download the video, track it, PUT the gzipped tracks, then POST the callback.
 
     Never sends "ok" unless the PUT succeeded. With no callback URL, a failure raises
     JobFailed (the caller polls Storage and would otherwise only ever see a timeout).
     Returns the report the callback carries, so a caller with no callback URL (a script
-    calling the Modal function directly) still learns `gpuSeconds`.
+    calling the Modal function directly) still learns `gpuSeconds` and `stageSeconds`.
+    Progress goes to the callback URL while the job runs (none without one, or with
+    `start_reporter=None`).
     """
     if request.callback_url is not None and not callback_secret:
         raise RuntimeError(f"{CALLBACK_SECRET_ENV} is not set; the callback could not be authenticated")
-    started = clock()
+    timer = StageTimer(clock)
+    reporter = None
+    if request.callback_url is not None and start_reporter is not None:
+        reporter = start_reporter(_progress_sender(http, request.clip_id, request.callback_url, callback_secret))
+    on_progress = fan_out(timer, reporter)
     error: str | None = None
     try:
-        _track_and_upload(request, http, track)
+        _track_and_upload(request, http, track, on_progress)
     except _StageFailed as failure:
         logger.error("clip %s: %s", request.clip_id, failure.reason, exc_info=failure.__cause__)
         error = failure.reason
+    finally:
+        timer.stop()
+        if reporter is not None:
+            reporter.close()  # before the callback, so no progress lands after it
     # Wall-clock seconds this function ran, which is what the GPU container is billed for
     # (the API sums these for the usage report).
-    gpu_seconds = round(clock() - started, 1)
-    logger.info("clip %s: %s in %.1fs", request.clip_id, error or "ok", gpu_seconds)
+    gpu_seconds = timer.total_seconds()
+    stage_seconds = timer.seconds()
+    logger.info("clip %s: %s in %.1fs %s", request.clip_id, error or "ok", gpu_seconds, stage_seconds)
 
     if request.callback_url is None and error is not None:
         raise JobFailed(error)
@@ -225,6 +256,7 @@ def run_job(
         "status": "error" if error else "ok",
         "trackerVersion": TRACKER_VERSION,
         "gpuSeconds": gpu_seconds,
+        "stageSeconds": stage_seconds,
     }
     if error is not None:
         body["error"] = error
@@ -233,28 +265,41 @@ def run_job(
     return body
 
 
-def _track_and_upload(request: TrackRequest, http: HttpClient, track: TrackFn) -> None:
+def _progress_sender(http: HttpClient, clip_id: str, url: str, secret: str) -> Callable[[str, float], None]:
+    headers = {CALLBACK_SECRET_HEADER: secret}
+
+    def send(stage: str, fraction: float) -> None:
+        http.post_json(url, {"clipId": clip_id, "status": PROGRESS_STATUS, "stage": stage, "fraction": fraction}, headers)
+
+    return send
+
+
+def _track_and_upload(request: TrackRequest, http: HttpClient, track: TrackFn, on_progress: ProgressFn) -> None:
     # The upload is deleted with this directory however the job ends: user videos are not kept.
     with tempfile.TemporaryDirectory(prefix="tracker-") as workdir:
         video = Path(workdir) / "video"
+        on_progress(DOWNLOAD, 0, 1)
         try:
             http.download(request.video_url, video, max_bytes=MAX_VIDEO_BYTES)
         except DownloadTooLarge as err:
             raise _StageFailed(VIDEO_TOO_LARGE) from err
         except Exception as err:
             raise _StageFailed(DOWNLOAD_FAILED) from err
+        on_progress(DOWNLOAD, 1, 1)
         try:
-            tracks = track(video, list(request.objects))
+            tracks = track(video, list(request.objects), on_progress=on_progress)
             # mtime=0: the same tracks always gzip to the same bytes.
             payload = gzip.compress(tracks.model_dump_json(by_alias=True).encode(), mtime=0)
         except TrackingError as err:
             raise _StageFailed(str(err)) from err
         except Exception as err:
             raise _StageFailed(TRACKING_FAILED) from err
+    on_progress(UPLOAD, 0, 1)
     try:
         http.put(request.tracks_upload_url, payload, TRACKS_HEADERS)
     except Exception as err:
         raise _StageFailed(UPLOAD_FAILED) from err
+    on_progress(UPLOAD, 1, 1)
 
 
 def _post_callback(

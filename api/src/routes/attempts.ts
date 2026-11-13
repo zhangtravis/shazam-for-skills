@@ -59,6 +59,9 @@ interface AttemptView {
   skill: string;
   status: string | null;
   error: unknown | null;
+  /** While `tracking`: the GPU tracker's latest report, null until its first
+   * (the app shows "Starting the GPU" until then). Null in every other status. */
+  trackingProgress: { stage: string; fraction: number } | null;
   createdAt: string;
   extraction: {
     id: string;
@@ -144,6 +147,9 @@ function assembleAttemptView({
     skill: clip.skill,
     status: clip.processing_status,
     error: clip.processing_error,
+    trackingProgress: clip.processing_status === 'tracking' && clip.tracking_progress
+      ? { stage: clip.tracking_progress.stage, fraction: clip.tracking_progress.fraction }
+      : null,
     createdAt: clip.created_at,
     extraction: extraction && {
       id: extraction.id,

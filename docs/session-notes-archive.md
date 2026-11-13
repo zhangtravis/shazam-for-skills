@@ -6,6 +6,35 @@ Entries rotated out of `SESSION-NOTES.md`, which is capped at 15 entries by
 
 <!-- PREPEND ARCHIVED ENTRIES DIRECTLY BELOW THIS LINE -->
 
+## 2026-09-21 — Travis (agent): comparison-first results with circles and pose overlays — worktree only
+
+### What changed
+Built the approved paired-photo design in `/private/tmp/shazam-results-ui-brainstorm`,
+branch `codex/results-ui-brainstorm`, based on the earlier feedback-redesign branch.
+Each body has its own pose; the selected coaching phase supplies the cue and priority joint.
+The pose toggle, enlargement and selected-phase breakdown work together. Local video replay
+is optional inside the breakdown. Desktop cards are capped; smallest phones use two rows of tabs.
+
+Clean companion images are uploaded during capture and persisted retry, and reference rendering
+saves a clean JPEG before drawing annotations. Opt-in application programming interface (API)
+responses supply clean signed URLs and joint confidence; legacy responses remain compatible.
+Storage cleanup retains both versions. README and the implementation plan document rollout.
+
+### Verification
+Pipeline 441, app 351 (including Swift checks), API 86, storage client 55, focused scripts 35
+passed. App/API/scripts TypeScript passed. Real photos and landmarks rendered in the actual Expo
+screen through a local fixture API: browser interactions passed and screenshots were inspected
+at 320/390/768/1280px. Fixture coaching is sample copy, not a new assessment.
+Commands and rollout limitations: `docs/design/results-ui/implementation-plan.md`.
+
+### What this means for you
+Nothing changes on main or production. No merge, push, cloud write or deployment was performed.
+Before release, deploy the compatible API, render clean reference companions, and ship the app.
+Old annotated attempts remain viewable but cannot hide baked-in pose. Physical iOS capture,
+upload and playback remain unverified. No issue number was supplied; issue lookup was unavailable.
+The oldest session entry was moved to `docs/session-notes-archive.md` to retain the 15-entry cap.
+
+
 ## 2026-09-20 — Travis (agent): second pass on the results feedback — far fewer words, no numerals — NOT merged, NOT deployed
 
 Same branch and worktree as yesterday's entry below (`worktree-results-feedback-redesign`,

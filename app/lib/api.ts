@@ -298,11 +298,21 @@ export interface ReferenceMedia {
   stillUrls: StillUrls | null;
 }
 
+/** The GPU tracker's latest report while an attempt is `tracking`. */
+export interface TrackingProgress {
+  stage: string;
+  /** How far through the whole tracking job, 0 to 1. */
+  fraction: number;
+}
+
 export interface AttemptView {
   attemptId: string;
   skill: string;
   status: ProcessingStatus | null;
   error: unknown | null;
+  /** Null until the tracker's first report, and outside `tracking`. Absent
+   * from an API deployed before progress reporting. */
+  trackingProgress?: TrackingProgress | null;
   createdAt: string;
   extraction: ExtractionSummary | null;
   diffs: Record<string, MetricDiff> | null;

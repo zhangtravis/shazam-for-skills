@@ -18,6 +18,9 @@ interface Options {
   upload: PreparedUpload;
   onStage: (stage: TrackingStage) => void;
   onUploadProgress: (fraction: number) => void;
+  /** Each poll while tracking: how far the tracker has got, 0 to 1, or null
+   * before its first report (the GPU is still starting). */
+  onTrackingProgress?: (fraction: number | null) => void;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 }
@@ -39,6 +42,8 @@ async function pollTracking(id: string, options: Options): Promise<TrackingResul
       return { kind: 'tracked', attempt };
     } else if (attempt.status !== 'tracking' && attempt.status !== 'pending' && attempt.status !== 'processing') {
       throw new Error(`Unexpected tracking status: ${attempt.status}`);
+    } else {
+      options.onTrackingProgress?.(attempt.trackingProgress?.fraction ?? null);
     }
     await sleep(TRACKING_POLL_INTERVAL_MS);
   }
@@ -56,6 +61,7 @@ export async function trackAttempt(options: Options): Promise<TrackingResult> {
       checkpoint.uploaded = true;
     }
     onStage('tracking');
+    options.onTrackingProgress?.(null);
     if (!checkpoint.submitted) {
       await submitVideo(id, skill);
       checkpoint.submitted = true;

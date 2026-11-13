@@ -66,8 +66,127 @@ def test_track_clip_with_fake_trackers_produces_cliptracks_that_validate(tmp_pat
         assert len(track) == FRAME_COUNT  # one entry per frame per object
         assert [entry is not None for entry in track] == [True, False, True, False, True]
     assert fake.calls == [(FRAME_COUNT, "tennis ball"), (FRAME_COUNT, "tennis racket")]
-    # Both kinds resolve through TRACKER_FOR_KIND (provisional: OWLv2 for everything).
-    assert asked_for == [tracker_name_for("ball"), tracker_name_for("racket")] == ["owlv2", "owlv2"]
+    # Both kinds resolve through TRACKER_FOR_KIND (provisional: OWLv2 for everything),
+    # and a tracker serving two kinds is built once.
+    assert [tracker_name_for("ball"), tracker_name_for("racket")] == ["owlv2", "owlv2"]
+    assert asked_for == ["owlv2"]
+
+
+class FakeMultiPromptTracker:
+    """Scores every prompt per call; the ball is seen on even frames, the racket on odd ones."""
+
+    name = "multi"
+
+    def __init__(self):
+        self.calls: list[tuple[int, list[str]]] = []
+
+    def track(self, frames, prompt):
+        return self.track_prompts(frames, [prompt])[0]
+
+    def track_prompts(self, frames, prompts, on_frames_done=None):
+        self.calls.append((len(frames), list(prompts)))
+        if on_frames_done is not None:
+            on_frames_done(len(frames))
+        parity = {"tennis ball": 0, "tennis racket": 1}
+        return [[SEEN if frame.index % 2 == parity[prompt] else None for frame in frames] for prompt in prompts]
+
+
+def test_objects_sharing_a_multi_prompt_tracker_are_tracked_in_one_pass(tmp_path, model_path):
+    multi = FakeMultiPromptTracker()
+    objects = [ObjectSpec(name="ball", prompt="tennis ball"), ObjectSpec(name="racket", prompt="tennis racket")]
+    tracks = track_clip(grey_clip(tmp_path), objects, pose_model=model_path, get_tracker=lambda name: multi)
+
+    assert multi.calls == [(FRAME_COUNT, ["tennis ball", "tennis racket"])]
+    # Each object keeps its own track, not its neighbour's.
+    assert [entry is not None for entry in tracks.objects["ball"]] == [True, False, True, False, True]
+    assert [entry is not None for entry in tracks.objects["racket"]] == [False, True, False, True, False]
+
+
+def test_with_objects_the_clip_is_decoded_once_and_shared(tmp_path, model_path, monkeypatch):
+    import tracker.body_mediapipe
+    import tracker.track_clip as module
+
+    decodes = []
+    real_frames = module.frames
+
+    def counting_frames(*args, **kwargs):
+        decodes.append(args[0])
+        return real_frames(*args, **kwargs)
+
+    monkeypatch.setattr(module, "frames", counting_frames)
+    monkeypatch.setattr(tracker.body_mediapipe, "frames", counting_frames)
+    objects = [ObjectSpec(name="ball", prompt="tennis ball")]
+    tracks = track_clip(grey_clip(tmp_path), objects, pose_model=model_path, get_tracker=lambda name: FakeMultiPromptTracker())
+
+    assert len(decodes) == 1
+    assert len(tracks.body) == FRAME_COUNT
+
+
+class FakePreloadableTracker(FakeMultiPromptTracker):
+    def __init__(self):
+        super().__init__()
+        self.loads = 0
+
+    def load(self):
+        self.loads += 1
+
+
+def test_a_preloadable_tracker_is_loaded_as_its_own_stage_before_tracking(tmp_path, model_path):
+    events: list[tuple[str, int, int]] = []
+    tracker = FakePreloadableTracker()
+    objects = [ObjectSpec(name="ball", prompt="tennis ball"), ObjectSpec(name="racket", prompt="tennis racket")]
+    track_clip(
+        grey_clip(tmp_path), objects, pose_model=model_path,
+        get_tracker=lambda name: tracker, on_progress=lambda *event: events.append(event),
+    )
+    assert tracker.loads == 1  # one tracker serves both objects: loaded once
+    stages = [stage for stage, _, _ in events]
+    assert sorted(set(stages), key=stages.index) == ["decode", "body", "load", "objects"]
+    assert [event for event in events if event[0] == "load"] == [("load", 0, 1), ("load", 1, 1)]
+
+
+def test_missing_weights_found_while_preloading_fail_loudly_naming_the_tracker(tmp_path, model_path, monkeypatch):
+    monkeypatch.delenv("OWLV2_CHECKPOINT", raising=False)
+    with pytest.raises(TrackingError, match="'owlv2' for ball is not available"):
+        track_clip(grey_clip(tmp_path), [ObjectSpec(name="ball", prompt="b")], pose_model=model_path, get_tracker=lambda name: Owlv2Tracker())
+
+
+def test_progress_runs_through_decode_body_and_objects_in_order(tmp_path, model_path):
+    events: list[tuple[str, int, int]] = []
+    objects = [ObjectSpec(name="ball", prompt="tennis ball"), ObjectSpec(name="racket", prompt="tennis racket")]
+    track_clip(
+        grey_clip(tmp_path), objects, pose_model=model_path,
+        get_tracker=lambda name: FakeMultiPromptTracker(), on_progress=lambda *event: events.append(event),
+    )
+
+    stages = [stage for stage, _, _ in events]
+    assert sorted(set(stages), key=stages.index) == ["decode", "body", "objects"]
+    assert stages == sorted(stages, key=["decode", "body", "objects"].index)  # never goes back
+    for stage in ("decode", "body", "objects"):
+        dones = [done for s, done, _ in events if s == stage]
+        assert dones == sorted(dones) and dones[0] == 0  # each stage starts at 0 and only grows
+    assert events[-1] == ("objects", FRAME_COUNT, FRAME_COUNT)  # one joint pass = one clip's worth
+    assert ("body", FRAME_COUNT, FRAME_COUNT) in events
+
+
+def test_progress_counts_one_pass_per_prompt_for_a_single_prompt_tracker(tmp_path, model_path):
+    events: list[tuple[str, int, int]] = []
+    objects = [ObjectSpec(name="ball", prompt="tennis ball"), ObjectSpec(name="racket", prompt="tennis racket")]
+    track_clip(
+        grey_clip(tmp_path), objects, pose_model=model_path,
+        get_tracker=lambda name: FakeTracker(), on_progress=lambda *event: events.append(event),
+    )
+    object_events = [(done, total) for stage, done, total in events if stage == "objects"]
+    assert object_events[0] == (0, 2 * FRAME_COUNT)
+    assert (FRAME_COUNT, 2 * FRAME_COUNT) in object_events
+    assert object_events[-1] == (2 * FRAME_COUNT, 2 * FRAME_COUNT)
+
+
+def test_without_objects_body_progress_is_still_reported(tmp_path, model_path):
+    events: list[tuple[str, int, int]] = []
+    track_clip(grey_clip(tmp_path), [], pose_model=model_path, on_progress=lambda *event: events.append(event))
+    assert {stage for stage, _, _ in events} == {"body"}
+    assert events[-1][1] == FRAME_COUNT
 
 
 def test_no_objects_gives_empty_objects_and_never_builds_a_tracker(tmp_path, model_path):

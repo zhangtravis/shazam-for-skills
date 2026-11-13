@@ -295,3 +295,32 @@ describe('failTracking', () => {
     await expect(store.failTracking('c', { reason: 'tracking_failed', message: 'm' })).rejects.toThrow(/failTracking\(c\).*offline/);
   });
 });
+
+describe('recordTrackingProgress', () => {
+  function fake(result: { data: unknown; error: unknown }) {
+    const builder = { update: vi.fn(), eq: vi.fn(), select: vi.fn(async () => result) };
+    builder.update.mockReturnValue(builder); builder.eq.mockReturnValue(builder);
+    return { builder, store: storeWith({ from: vi.fn(() => builder) }) };
+  }
+
+  it('writes the stage, fraction and report time, only onto an attempt that is still tracking', async () => {
+    const { store, builder } = fake({ data: [{ id: 'c' }], error: null });
+    expect(await store.recordTrackingProgress('c', { stage: 'body', fraction: 0.42 })).toBe(true);
+    const written = builder.update.mock.calls[0]![0] as { tracking_progress: { stage: string; fraction: number; reportedAt: string } };
+    expect(written.tracking_progress).toMatchObject({ stage: 'body', fraction: 0.42 });
+    expect(Number.isNaN(Date.parse(written.tracking_progress.reportedAt))).toBe(false);
+    expect(builder.eq).toHaveBeenCalledWith('id', 'c');
+    expect(builder.eq).toHaveBeenCalledWith('role', 'attempt');
+    expect(builder.eq).toHaveBeenCalledWith('processing_status', 'tracking');
+  });
+
+  it('reports a late progress event, after the attempt moved on, as not written', async () => {
+    const { store } = fake({ data: [], error: null });
+    expect(await store.recordTrackingProgress('c', { stage: 'upload', fraction: 1 })).toBe(false);
+  });
+
+  it('surfaces database failure', async () => {
+    const { store } = fake({ data: null, error: { message: 'offline' } });
+    await expect(store.recordTrackingProgress('c', { stage: 'body', fraction: 0.1 })).rejects.toThrow(/recordTrackingProgress\(c\).*offline/);
+  });
+});

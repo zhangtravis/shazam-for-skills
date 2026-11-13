@@ -8,7 +8,7 @@ Reads one camelCase TrackRequest from stdin, never argv: the signed URLs in it a
 credentials, and a command line shows up in `ps` and shell history. `callbackUrl` must be
 null; the job's report comes back as the return value instead. Prints one JSON line on
 stdout, only on success:
-{"report": {clipId, status, trackerVersion, gpuSeconds}, "wallSeconds": <seconds, rounded>}.
+{"report": {clipId, status, trackerVersion, gpuSeconds, stageSeconds}, "wallSeconds": <seconds, rounded>}.
 
 The call is spawned and waited on for at most WAIT_TIMEOUT_SECONDS. On a timeout, Ctrl-C,
 SIGTERM or any other error it is cancelled (containers terminated), so a killed script does not

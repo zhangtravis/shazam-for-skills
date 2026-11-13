@@ -63,8 +63,22 @@ interface TrackerCallback {
   status: 'ok' | 'error';
   trackerVersion: string;
   gpuSeconds: number;
+  /** Seconds per stage (download, decode, body, load, objects, upload), for logs. */
+  stageSeconds?: unknown;
   error?: string;
 }
+
+/** Sent on the callback URL while the job runs, about once a second.
+ * Best-effort on both sides: the tracker ignores a refusal, and a report
+ * for an attempt that is no longer `tracking` changes nothing. */
+interface TrackerProgress {
+  clipId: string;
+  status: 'progress';
+  stage: string;
+  fraction: number;
+}
+
+const PROGRESS_STAGE_PATTERN = /^[a-z]{1,32}$/;
 
 /**
  * Persists the timeout for a `tracking` attempt older than TRACKING_TIMEOUT_MS
@@ -141,6 +155,17 @@ async function submitVideo(store: SupabaseStore, clip: VideoClipRow, options: Tr
   return { status: 'tracking' };
 }
 
+function isProgressEvent(body: unknown): boolean {
+  return Boolean(body) && typeof body === 'object' && (body as Record<string, unknown>).status === 'progress';
+}
+
+function validProgress(body: unknown): body is TrackerProgress {
+  const b = body as Record<string, unknown>;
+  return typeof b.clipId === 'string' && b.clipId !== ''
+    && typeof b.stage === 'string' && PROGRESS_STAGE_PATTERN.test(b.stage)
+    && typeof b.fraction === 'number' && Number.isFinite(b.fraction) && b.fraction >= 0 && b.fraction <= 1;
+}
+
 function validCallback(body: unknown): body is TrackerCallback {
   if (!body || typeof body !== 'object') return false;
   const b = body as Record<string, unknown>;
@@ -205,6 +230,7 @@ async function processCallback(body: TrackerCallback, options: TrackingOptions, 
     return reply.code(422).send({ error: `tracks do not match the ClipTracks contract: ${error.message}` });
   }
 
+  console.info(`tracker callback: attempt ${clip.id} tracked in ${body.gpuSeconds}s; stages ${JSON.stringify(body.stageSeconds ?? null)}`);
   if (body.trackerVersion !== tracks.trackerVersion) {
     console.warn(`tracker callback: attempt ${clip.id} reports tracker ${body.trackerVersion} but its tracks file says ${tracks.trackerVersion}; storing the file's`);
   }
@@ -265,6 +291,14 @@ export function registerAttemptTrackingRoutes(
       return reply.code(401).send({ error: 'invalid tracker secret' });
     }
     if (!options.hosted) return reply.code(503).send({ error: TRACKING_REQUIRES_HOSTED });
+    if (isProgressEvent(req.body)) {
+      if (!validProgress(req.body)) return reply.code(400).send({ error: 'invalid tracker progress' });
+      const { clipId, stage, fraction } = req.body;
+      const recorded = await options.callbackStore!.recordTrackingProgress(clipId, { stage, fraction });
+      // 200, never 204: edgeHandler.ts wakes the coach worker on a 204, which
+      // would otherwise happen once a second for every attempt being tracked.
+      return reply.code(200).send({ recorded });
+    }
     if (!validCallback(req.body)) return reply.code(400).send({ error: 'invalid tracker callback' });
     return processCallback(req.body, options, queue, reply);
   });

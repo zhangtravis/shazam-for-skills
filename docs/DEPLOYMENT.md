@@ -151,10 +151,17 @@ It has two functions:
   downloads the video from the signed URL the api minted, tracks every frame, PUTs
   the gzipped `ClipTracks` JSON to the signed upload URL it was handed
   (`Content-Type: application/gzip`, no `Content-Encoding`), then POSTs
-  `{clipId, status, trackerVersion, gpuSeconds, error?}` to the callback URL with
-  `x-tracker-secret: $TRACKER_CALLBACK_SECRET`. "ok" is sent only after the PUT
+  `{clipId, status, trackerVersion, gpuSeconds, stageSeconds, error?}` to the callback
+  URL with `x-tracker-secret: $TRACKER_CALLBACK_SECRET`. "ok" is sent only after the PUT
   succeeded; the callback is tried 3 times (2 s, then 4 s apart). Scripts pass
   `callbackUrl: null` and poll Storage instead.
+- While `track` runs it also POSTs `{clipId, status: "progress", stage, fraction}` to
+  the same callback URL, at most once a second (best-effort). The api stores it in
+  `video_clips.tracking_progress` (only while the attempt is `tracking`), answers 200
+  rather than 204 so the coach worker is not woken, and the attempt view returns it
+  as `trackingProgress` for the app's progress bar. It rides on the callback URL, not
+  a new request field, because the api deploys before the tracker and the tracker
+  refuses unknown request fields.
 
 **Reading the tracks object:** it is a gzip file, not gzip-encoded JSON, so Storage
 returns the compressed bytes unchanged and every reader must gunzip it explicitly
@@ -207,9 +214,10 @@ until ADR 0023 picks them; an object routed to them fails its job with a clear e
 
 **Cost.** Every callback carries `gpuSeconds` (the wall-clock seconds `track` ran,
 which is what Modal bills); the api sums them for the usage report. The GPU is an A10;
-one live run measured 51.0 GPU seconds for a 78-frame forehand clip (2026-11-11). A
-CPU-only stand-in run (a Mac, no GPU) took about 76 s per clip second with OWLv2 on
-two objects, almost all of it OWLv2.
+tracker 1.0.0 measured 51.0 GPU seconds for a 78-frame forehand clip (2026-11-11) and
+96.6 s for a 105-frame phone clip; 1.1.0 tracks a 245-frame 1080p clip in 13.9 s plus
+about 8 s of container start-up (tracker/README.md § Speed). The callback's
+`stageSeconds` says where a slow job's time went; the api logs it.
 
 ## Cost and growth
 

@@ -8,7 +8,7 @@ not seen (nothing detected, or detected below `MIN_CONFIDENCE`).
 import logging
 import math
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -60,6 +60,32 @@ class ObjectTracker(Protocol):
 
     def track(self, frames: Sequence[DecodedFrame], prompt: str) -> list[ObjectObservation | None]:
         """One entry per frame, in frame order. `prompt` names the object; a tracker may ignore it."""
+        ...
+
+
+@runtime_checkable
+class PreloadableTracker(Protocol):
+    """A tracker whose weights can be loaded before its first track call (OWLv2 today).
+
+    Optional: track_clip loads it as its own progress stage, so a fresh container's
+    import-and-load time shows separately in the job's stageSeconds.
+    """
+
+    def load(self) -> None: ...
+
+
+@runtime_checkable
+class MultiPromptTracker(Protocol):
+    """A tracker that scores several prompts in one pass over the frames (OWLv2 today).
+
+    Optional: track_clip uses it when a tracker has it, so two objects routed to the
+    same model cost one pass instead of two.
+    """
+
+    def track_prompts(
+        self, frames: Sequence[DecodedFrame], prompts: Sequence[str], on_frames_done: Callable[[int], None] | None = None
+    ) -> list[list[ObjectObservation | None]]:
+        """One track per prompt, in prompt order; `on_frames_done(n)` after each batch."""
         ...
 
 

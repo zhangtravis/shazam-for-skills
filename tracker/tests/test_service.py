@@ -106,7 +106,7 @@ class FakeTrack:
         self.seen_bytes: bytes | None = None
         self.seen_objects = None
 
-    def __call__(self, video: Path, objects):
+    def __call__(self, video: Path, objects, *, on_progress):
         self.seen_video, self.seen_bytes, self.seen_objects = video, video.read_bytes(), objects
         if isinstance(self.result, Exception):
             raise self.result
@@ -121,14 +121,22 @@ class Clock:
         return self.readings.pop(0)
 
 
-def run(req: TrackRequest, http: FakeHttp, track=None, clock=None, sleeps: list[float] | None = None) -> dict:
+# The clock is read when the download starts, when the upload starts and when the job
+# ends (FakeTrack reports no stages of its own, so download time includes tracking).
+JOB_CLOCK = (100.0, 110.0, 112.34)
+JOB_GPU_SECONDS = 12.3
+JOB_STAGE_SECONDS = {"download": 10.0, "upload": 2.3}
+
+
+def run(req: TrackRequest, http: FakeHttp, track=None, clock=None, sleeps: list[float] | None = None, start_reporter=None) -> dict:
     return run_job(
         req,
         http,
         callback_secret=CALLBACK_SECRET,
         track=track or FakeTrack(),
-        clock=clock or Clock(100.0, 112.34),
+        clock=clock or Clock(*JOB_CLOCK),
         sleep=(sleeps.append if sleeps is not None else lambda seconds: None),
+        start_reporter=start_reporter,
     )
 
 
@@ -150,14 +158,17 @@ def test_run_job_puts_tracks_then_calls_back_ok():
     stored = ClipTracks.model_validate_json(gzip.decompress(http.put_body))
     assert stored == one_frame_tracks()
     body, headers = http.callbacks[0]
-    assert body == {"clipId": "clip-1", "status": "ok", "trackerVersion": TRACKER_VERSION, "gpuSeconds": 12.3}
+    assert body == {
+        "clipId": "clip-1", "status": "ok", "trackerVersion": TRACKER_VERSION,
+        "gpuSeconds": JOB_GPU_SECONDS, "stageSeconds": JOB_STAGE_SECONDS,
+    }
     assert headers == {CALLBACK_SECRET_HEADER: CALLBACK_SECRET}
 
 
 def test_run_job_reports_error_and_puts_nothing_when_decoding_fails():
     # The real track_clip on bytes that are not a video.
     http = FakeHttp(video=b"not a video at all")
-    run_job(request(), http, callback_secret=CALLBACK_SECRET, sleep=lambda seconds: None)
+    run_job(request(), http, callback_secret=CALLBACK_SECRET, sleep=lambda seconds: None, start_reporter=None)
 
     assert http.calls == [("GET", VIDEO_URL), ("POST", CALLBACK_URL)]
     body, _ = http.callbacks[0]
@@ -207,7 +218,7 @@ def test_a_clip_too_big_to_hold_in_memory_gets_an_error_callback_not_an_oom(tmp_
     clip = write_video(tmp_path / "clip.mkv", [grey] * 3, [0, 33, 67]).read_bytes()
     monkeypatch.setattr("tracker.track_clip.DECODED_FRAMES_BUDGET_BYTES", 320 * 240 * 3 * 3 - 1)
     http = FakeHttp(video=clip)
-    run_job(request(), http, callback_secret=CALLBACK_SECRET, sleep=lambda seconds: None)
+    run_job(request(), http, callback_secret=CALLBACK_SECRET, sleep=lambda seconds: None, start_reporter=None)
 
     assert http.calls == [("GET", VIDEO_URL), ("POST", CALLBACK_URL)]
     assert http.callbacks[0][0]["status"] == "error"
@@ -274,7 +285,10 @@ def test_with_no_callback_the_caller_still_gets_the_report():
     # A script calls the Modal function directly and has no callback to read
     # gpuSeconds from (scripts/trackReferences.ts), so the job returns the report.
     report = run(request(callback_url=None), FakeHttp())
-    assert report == {"clipId": "clip-1", "status": "ok", "trackerVersion": TRACKER_VERSION, "gpuSeconds": 12.3}
+    assert report == {
+        "clipId": "clip-1", "status": "ok", "trackerVersion": TRACKER_VERSION,
+        "gpuSeconds": JOB_GPU_SECONDS, "stageSeconds": JOB_STAGE_SECONDS,
+    }
 
 
 def test_the_returned_report_is_the_body_the_callback_carried():
@@ -296,6 +310,89 @@ def test_a_callback_url_without_a_secret_fails_before_any_work():
     with pytest.raises(RuntimeError, match="TRACKER_CALLBACK_SECRET"):
         run_job(request(), http, callback_secret="", track=FakeTrack())
     assert http.calls == []
+
+
+def test_a_real_job_reports_how_long_each_stage_took(tmp_path, model_path, monkeypatch):
+    """The real track_clip, so decode/body/objects come from its own stage events."""
+    import tracker.track_clip as module
+
+    from conftest import write_video as encode
+
+    grey = np.full((240, 320, 3), 128, dtype=np.uint8)
+    clip_bytes = encode(tmp_path / "clip.mkv", [grey] * 3, [0, 33, 66]).read_bytes()
+    monkeypatch.setattr(module, "pose_model_path", lambda: model_path)
+
+    class NoneTracker:
+        name = "none"
+
+        def track(self, frames, prompt):
+            return [None] * len(frames)
+
+    def track(video, objects, *, on_progress):
+        return module.track_clip(video, objects, get_tracker=lambda name: NoneTracker(), on_progress=on_progress)
+
+    body = run_job(request(), FakeHttp(video=clip_bytes), callback_secret=CALLBACK_SECRET, track=track, start_reporter=None)
+    assert body["status"] == "ok"
+    assert list(body["stageSeconds"]) == ["download", "decode", "body", "objects", "upload"]
+    assert all(seconds >= 0 for seconds in body["stageSeconds"].values())
+    assert sum(body["stageSeconds"].values()) == pytest.approx(body["gpuSeconds"], abs=0.3)
+
+
+class SyncReporter:
+    """A ProgressReporter without its thread: sends every update at once, records close()."""
+
+    def __init__(self, send):
+        self.send = send
+        self.closed = False
+
+    def __call__(self, stage: str, done: int, total: int) -> None:
+        from tracker.progress import overall_fraction
+
+        if not self.closed:
+            self.send(stage, overall_fraction(stage, done, total))
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_progress_goes_to_the_callback_url_with_the_secret_before_the_final_callback():
+    http = FakeHttp()
+    reporters: list[SyncReporter] = []
+
+    def start(send):
+        reporters.append(SyncReporter(send))
+        return reporters[0]
+
+    run(request(), http, start_reporter=start)
+
+    progress = [(body, headers) for body, headers in http.callbacks if body["status"] == "progress"]
+    final = [body for body, _ in http.callbacks if body["status"] != "progress"]
+    assert [body["stage"] for body, _ in progress] == ["download", "download", "upload", "upload"]
+    assert all(body["clipId"] == "clip-1" and 0.0 <= body["fraction"] <= 1.0 for body, _ in progress)
+    assert all(headers == {CALLBACK_SECRET_HEADER: CALLBACK_SECRET} for _, headers in progress)
+    assert [body["status"] for body in final] == ["ok"]
+    assert http.callbacks[-1][0]["status"] == "ok"  # the terminal callback is always last
+    assert reporters[0].closed
+
+
+def test_no_progress_is_sent_without_a_callback_url():
+    started = []
+    run_job(
+        request(callback_url=None), FakeHttp(), callback_secret="", track=FakeTrack(),
+        clock=Clock(*JOB_CLOCK), start_reporter=lambda send: started.append(send),
+    )
+    assert started == []
+
+
+def test_the_reporter_is_closed_even_when_the_job_fails():
+    reporters: list[SyncReporter] = []
+
+    def start(send):
+        reporters.append(SyncReporter(send))
+        return reporters[0]
+
+    run(request(), FakeHttp(fail_get=True), start_reporter=start)
+    assert reporters[0].closed
 
 
 # --- the submit endpoint ----------------------------------------------------------------------

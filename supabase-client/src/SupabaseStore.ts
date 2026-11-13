@@ -1,7 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { quantizeLandmarks, type FrameLandmarks, type Landmark, type Phase, type Phases, type Side, type ToleranceProfile, type ContractMetrics, type DiffResult } from 'pipeline';
 import type { CoachOutput } from 'coach';
-import type { AttemptEvaluationRow, ClipRole, ClipSource, DtwConfidence, ExtractionSource, GenerationMetadata, PoseExtractionRow, ProcessingStatus, ReferenceBandRow, SkillId, VideoClipRow } from './types';
+import type { AttemptEvaluationRow, ClipRole, ClipSource, DtwConfidence, ExtractionSource, GenerationMetadata, PoseExtractionRow, ProcessingStatus, ReferenceBandRow, SkillId, TrackingProgress, VideoClipRow } from './types';
 import { RENDERED_FRAMES_BUCKET, TRACKS_BUCKET, VIDEO_CLIPS_BUCKET, renderedFramePath, cleanFramePath, tracksPath } from './paths';
 
 export type SupabaseRole = 'anon' | 'service';
@@ -272,6 +272,19 @@ export class SupabaseStore {
     if (guard.startedAt) query = query.eq('tracking_started_at', guard.startedAt);
     const { data, error } = await query.select('id');
     if (error) throw new Error(`failTracking(${clipId}): ${error.message}`);
+    return Boolean(data?.length);
+  }
+
+  /** Stores the GPU tracker's latest progress on an attempt it is tracking.
+   * Only while `tracking`: a progress report that arrives after the job's
+   * callback moved the attempt on changes nothing. Returns whether a row was
+   * written. Service-role only (the tracker has no user session). */
+  async recordTrackingProgress(clipId: string, progress: { stage: string; fraction: number }): Promise<boolean> {
+    const trackingProgress: TrackingProgress = { ...progress, reportedAt: new Date().toISOString() };
+    const { data, error } = await this.client.from('video_clips').update({ tracking_progress: trackingProgress })
+      .eq('id', clipId).eq('role', 'attempt').eq('processing_status', 'tracking')
+      .select('id');
+    if (error) throw new Error(`recordTrackingProgress(${clipId}): ${error.message}`);
     return Boolean(data?.length);
   }
 
