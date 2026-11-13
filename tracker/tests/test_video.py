@@ -108,3 +108,22 @@ def test_a_clip_within_the_cap_is_decoded_untouched(tmp_path):
     path = write_video(tmp_path / "small.mp4", [block_frame(320, 240)] * 2, [0, 33])
     for capped, plain in zip(frames(path, max_long_edge=1920), frames(path), strict=True):
         assert np.array_equal(capped.rgb, plain.rgb)
+
+
+# A width whose RGB row (width x 3 bytes) is not a multiple of FFmpeg's row alignment:
+# 1080 px portrait, the app's own export size, has 3240-byte rows padded to 3264.
+UNALIGNED_WIDTH, UNALIGNED_HEIGHT = 1080, 64
+
+
+@pytest.mark.parametrize("max_long_edge", [None, 1920])
+def test_every_frame_is_c_contiguous_even_when_rows_are_padded(tmp_path, max_long_edge):
+    """MediaPipe reads mp.Image data as packed rows: a strided view made it see noise.
+
+    2026-11-13: an unrotated 1080x1920 clip came back `no_person` (1/171 frames
+    detected; 171/171 once contiguous). Rotated clips were contiguous by accident.
+    """
+    grey = np.full((UNALIGNED_HEIGHT, UNALIGNED_WIDTH, 3), 128, dtype=np.uint8)
+    path = write_video(tmp_path / "unaligned.mkv", [grey] * 2, [0, 33])
+    decoded = list(frames(path, max_long_edge=max_long_edge))
+    assert decoded and all(frame.rgb.flags["C_CONTIGUOUS"] for frame in decoded)
+    assert decoded[0].rgb.shape == (UNALIGNED_HEIGHT, UNALIGNED_WIDTH, 3)

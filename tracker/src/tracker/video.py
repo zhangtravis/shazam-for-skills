@@ -36,7 +36,7 @@ class VideoMeta:
 class DecodedFrame:
     index: int
     timestamp_ms: float
-    rgb: np.ndarray  # H x W x 3 uint8, display orientation
+    rgb: np.ndarray  # H x W x 3 uint8, display orientation, C-contiguous
 
 
 def _open(path: Path) -> av.container.InputContainer:
@@ -149,7 +149,12 @@ def frames(path: Path, max_long_edge: int | None = None) -> Iterator[DecodedFram
             rgb = frame.to_ndarray(format="rgb24")
             turns = _frame_turns(frame)
             if turns:
-                rgb = np.ascontiguousarray(np.rot90(rgb, k=turns))  # rot90 is counter-clockwise
+                rgb = np.rot90(rgb, k=turns)  # rot90 is counter-clockwise
             if max_long_edge is not None:
                 rgb = _downscale(rgb, max_long_edge)
+            # Always packed rows. FFmpeg pads each row to its alignment, so for widths
+            # like 1080 (3240 bytes, padded to 3264) to_ndarray returns a strided view,
+            # and MediaPipe reads mp.Image data as packed rows: it saw noise and found
+            # no person (2026-11-13). A no-op when the array is already contiguous.
+            rgb = np.ascontiguousarray(rgb)
             yield DecodedFrame(index=index, timestamp_ms=timestamp - origin_ms, rgb=rgb)

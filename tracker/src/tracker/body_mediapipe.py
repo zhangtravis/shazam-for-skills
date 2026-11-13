@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import mediapipe as mp
+import numpy as np
 from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision
 
@@ -85,7 +86,8 @@ def track_body_frames(
             # the reported timestampMs stays the true presentation time.
             mp_ts = max(int(round(frame.timestamp_ms)), last_mp_ts + 1)
             last_mp_ts = mp_ts
-            image = mp.Image(image_format=mp.ImageFormat.SRGB, data=frame.rgb)
+            # MediaPipe assumes packed rows; a strided array reads as noise (see video.frames).
+            image = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(frame.rgb))
             detection = landmarker.detect_for_video(image, mp_ts)
             results.append(_serialize_frame(frame.index, round(frame.timestamp_ms, 3), detection))
             if on_frame is not None:

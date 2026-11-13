@@ -7,7 +7,9 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
-## 2026-11-12 (late) — Travis (agent): server tracking ~6x faster, and a real progress bar — committed locally, NOT deployed
+## 2026-11-12 (late) — Travis (agent): server tracking ~6x faster, a real progress bar, and a no-person bug fixed — deployed
+
+**Deployed 2026-11-13.** `deploy-hosted --apply` from `9cdea78`: every production step ran, acceptance 21/22 (the one failure is still the invalid Anthropic key). The live tracking check on an ffmpeg 1080p copy of IMG_1015 then came back `no_person`: FFmpeg pads each decoded row (1080 px = 3240 bytes, stored in 3264), `video.frames()` made arrays contiguous only when rotating, and MediaPipe read the padded rows as noise (1/171 frames; 171/171 once packed). It predates today's change (1.0.0 streamed the same arrays) and hits any portrait clip stored without a rotation flag; iPhone originals carry one, which is why phone attempts worked. Tracker 1.1.1 packs every frame; redeployed the same day.
 
 **Why.** Travis's phone forehand took about 2 minutes from upload to `complete`, and "Tracking your swing" showed no progress.
 
@@ -22,11 +24,11 @@ Plain language. If you use a term, use the real name of the thing.
 
 **Verified.** tracker 242 passed, 8 skipped (GPU-only); api 165; app 439; supabase-client 98; scripts 340; pipeline 508 + 2 todo; workers 21; skill-registry 64; check-state ok. The A10 timings came from `modal run` profiles of this code, not from the deployed app.
 
-**Not done yet.** The deploy (push, then `deploy-hosted --apply`, which applies the migration). What happens in the ~15 s between the tracker's callback and `complete` (coaching) was not examined. Loading OWLv2 in a thread during decode/body saved only 2.7 s, so it was left out; Modal memory snapshots are the next candidate for the cold start.
+**Not done yet.** What happens in the ~15 s between the tracker's callback and `complete` (coaching) was not examined. Loading OWLv2 in a thread during decode/body saved only 2.7 s, so it was left out; Modal memory snapshots are the next candidate for the cold start.
 
 **What this means for you.**
 - Richard: one additive column on `video_clips`. The tracker callback route now also receives progress events (`status: "progress"`, answered 200).
-- Reference tracks (Task 11, still not run) will come from tracker 1.1.0; anything tracked with 1.0.0 is a different instrument.
+- Reference tracks (Task 11, still not run) will come from tracker 1.1.1; anything tracked with 1.0.0 or 1.1.0 is a different instrument.
 - The phone needs only a JS reload for the new bar, no EAS build.
 
 

@@ -69,3 +69,22 @@ def test_body_matches_extractor_on_a_real_clip(model_path):
     print(f"frames={len(actual)} world median={median:.4f} m p90={p90:.4f} m")
     assert median < WORLD_MEDIAN_TOLERANCE_M
     assert p90 < P90_TOLERANCE_M
+
+
+def test_mediapipe_always_gets_packed_rows_even_from_a_strided_frame(model_path, monkeypatch):
+    """A frame whose rows are padded (a strided view) reads as noise to MediaPipe."""
+    import tracker.body_mediapipe as module
+    from tracker.video import DecodedFrame
+
+    seen = []
+    real_image = module.mp.Image
+
+    def recording_image(*, image_format, data):
+        seen.append(data.flags["C_CONTIGUOUS"])
+        return real_image(image_format=image_format, data=data)
+
+    monkeypatch.setattr(module.mp, "Image", recording_image)
+    padded = np.zeros((64, 1088, 3), dtype=np.uint8)[:, :1080]  # rows of 3264 bytes, 3240 used
+    assert not padded.flags["C_CONTIGUOUS"]
+    module.track_body_frames([DecodedFrame(index=0, timestamp_ms=0.0, rgb=padded)], model_path)
+    assert seen == [True]
