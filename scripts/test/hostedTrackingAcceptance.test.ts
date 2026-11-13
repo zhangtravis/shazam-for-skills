@@ -2,7 +2,9 @@
  * Unit tests for hostedTrackingAcceptance.ts. The API is a fake and the clock
  * is virtual: nothing here touches the hosted project, Modal or the network.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { callApi } from '../hostedAcceptance.js';
 
 import {
   CLIP_ENV_VAR, TRACKING_TIMEOUT_MS, cleanUp, driveTracking, runThenCleanUp, formatTimeline, hasCoaching, mimeTypeFor,
@@ -210,6 +212,33 @@ describe('cleanup', () => {
     const deps = cleanDeps();
     const checks = await runThenCleanUp(async () => { throw new Error('boom'); }, deps);
     expect(checks[0]).toMatchObject({ name: 'run completed', passed: false, detail: 'boom' });
+    expect(deps.deleteData).toHaveBeenCalledOnce();
+    expect(deps.deleteAccount).toHaveBeenCalledOnce();
+  });
+});
+
+describe('a hung request', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // A fetch that never answers on its own and only ends when aborted.
+  const hungFetch = () => vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+    init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+  }));
+
+  it('callApi aborts after its timeout instead of hanging', async () => {
+    vi.stubGlobal('fetch', hungFetch());
+    await expect(callApi('https://x.test', '/v1/attempts', { timeoutMs: 20 })).rejects.toThrow();
+  });
+
+  it('becomes a failed check and cleanup still runs', async () => {
+    vi.stubGlobal('fetch', hungFetch());
+    const api: TrackingApi = {
+      ...fakeApi([]),
+      createAttempt: async () => { await callApi('https://x.test', '/v1/attempts', { timeoutMs: 20 }); return 'a1'; },
+    };
+    const deps = { deleteData: vi.fn(async () => ({ status: 200, body: { clipsDeleted: 1 } })), deleteAccount: vi.fn(async () => ({ name: 'account', passed: true, detail: '' })) };
+    const checks = await runThenCleanUp(() => driveTracking(api, CLIP, fakeClock()), deps);
+    expect(checks[0]).toMatchObject({ name: 'run completed', passed: false });
     expect(deps.deleteData).toHaveBeenCalledOnce();
     expect(deps.deleteAccount).toHaveBeenCalledOnce();
   });

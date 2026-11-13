@@ -972,13 +972,14 @@ export class SupabaseStore {
    * Permanently deletes every attempt this user owns - `video_clips` rows
    * (which cascade to `pose_extractions` and `attempt_evaluations`, see
    * `supabase/migrations/0001_schema.sql`'s `on delete cascade`) plus every
-   * `rendered-frames` still those extractions produced. Backs the
-   * delete-my-data request path - see docs/PRIVACY.md.
+   * `rendered-frames` still those extractions produced, each attempt's
+   * `tracks` object, and any uploaded attempt video still in `video-clips`.
+   * Backs the delete-my-data request path - see docs/PRIVACY.md.
    *
-   * Filtering on `user_id` alone can never touch a reference clip: no
-   * reference row has ever had one set (see docs/ARCHITECTURE.md's data
-   * model - `user_id` is populated only for attempts, by hosted `api/`'s
-   * per-request `SupabaseStore`).
+   * The clip query filters on `user_id` AND `role = 'attempt'`, so a
+   * reference clip can never be named: no reference row has ever had a
+   * user_id (see docs/ARCHITECTURE.md's data model), and the role filter
+   * keeps that true even if one ever did.
    *
    * Storage cleanup is best-effort and runs BEFORE the row delete on
    * purpose: a stray orphaned still is harmless (unreachable the instant its
@@ -997,7 +998,10 @@ export class SupabaseStore {
     const { data: clips, error: clipsError } = await this.client
       .from('video_clips')
       .select('id, skill, storage_path')
-      .eq('user_id', this.userId);
+      .eq('user_id', this.userId)
+      // Belt and braces: a reference row can never be named here, even if one
+      // ever carries a user_id.
+      .eq('role', 'attempt');
     if (clipsError) throw new Error(`deleteAllDataForUser: list clips: ${clipsError.message}`);
     if (!clips || clips.length === 0) return { clipsDeleted: 0 };
 
@@ -1026,7 +1030,7 @@ export class SupabaseStore {
     await this.removeObjectsBestEffort(TRACKS_BUCKET, clipRows.map((c) => tracksPath(c.skill, c.id)));
     await this.removeObjectsBestEffort(VIDEO_CLIPS_BUCKET, clipRows.flatMap((c) => (c.storage_path ? [c.storage_path] : [])));
 
-    const { error: deleteError } = await this.client.from('video_clips').delete().eq('user_id', this.userId);
+    const { error: deleteError } = await this.client.from('video_clips').delete().eq('user_id', this.userId).eq('role', 'attempt');
     if (deleteError) throw new Error(`deleteAllDataForUser: delete clips: ${deleteError.message}`);
     return { clipsDeleted: clips.length };
   }

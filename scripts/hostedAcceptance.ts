@@ -87,16 +87,20 @@ const ACCEPTANCE_SKILL = 'basketball-free-throw';
 const POLL_TIMEOUT_MS = 180_000;
 const POLL_INTERVAL_MS = 3_000;
 
+// A hung request must fail the check instead of blocking the run: cleanup
+// (deleting the test account's data) only happens after the run returns.
+export const API_REQUEST_TIMEOUT_MS = 60_000;
+
 export async function callApi(
   baseUrl: string,
   routePath: string,
-  init: RequestInit & { token?: string } = {},
+  init: RequestInit & { token?: string; timeoutMs?: number } = {},
 ): Promise<{ status: number; body: unknown }> {
-  const { token, ...rest } = init;
+  const { token, timeoutMs = API_REQUEST_TIMEOUT_MS, ...rest } = init;
   const headers: Record<string, string> = { ...(rest.headers as Record<string, string> | undefined) };
   if (token) headers.authorization = `Bearer ${token}`;
   if (rest.body !== undefined) headers['content-type'] = 'application/json';
-  const response = await fetch(`${baseUrl}${routePath}`, { ...rest, headers });
+  const response = await fetch(`${baseUrl}${routePath}`, { signal: AbortSignal.timeout(timeoutMs), ...rest, headers });
   const text = await response.text();
   let body: unknown = text;
   try { body = JSON.parse(text); } catch { /* a non-JSON body is itself the detail worth printing */ }

@@ -8,16 +8,33 @@ const owner = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
  * pose_extractions) that must return two different result sets, plus a
  * DELETE and a storage.remove, none of which that simpler fixture supports. */
 function fixture(opts: {
-  clips?: { id: string; skill: string; storage_path?: string | null }[] | null;
+  clips?: { id: string; skill: string; storage_path?: string | null; role?: string; user_id?: string }[] | null;
   clipsError?: { message: string } | null;
   extractions?: { id: string; clip_id: string; key_frames: Record<string, number> | null }[] | null;
   extractionsError?: { message: string } | null;
   deleteError?: { message: string } | null;
   removeError?: { message: string } | null;
 }) {
-  const eq = vi.fn();
+  // select().eq().eq() applies each filter to the fixture rows, like the
+  // database would, so a row the filters exclude is never returned.
+  const filters: [string, unknown][] = [];
+  const eq = vi.fn((column: string, value: unknown) => {
+    filters.push([column, value]);
+    const chain = {
+      eq,
+      then: (resolve: (v: unknown) => unknown) => resolve({
+        data: (opts.clips ?? []).filter((row) => filters.every(([c, v]) => ((c === 'user_id' ? row.user_id ?? owner : c === 'role' ? row.role ?? 'attempt' : undefined) === v))),
+        error: opts.clipsError ?? null,
+      }),
+    };
+    return chain;
+  });
   const inFn = vi.fn();
-  const deleteEq = vi.fn(async () => ({ error: opts.deleteError ?? null }));
+  // delete().eq('user_id').eq('role'): chainable and awaitable.
+  const deleteEq: ReturnType<typeof vi.fn> = vi.fn((..._args: unknown[]) => {
+    const result = { error: opts.deleteError ?? null };
+    return { eq: deleteEq, then: (resolve: (v: unknown) => unknown) => resolve(result) };
+  });
   const del = vi.fn(() => ({ eq: deleteEq }));
   const remove = vi.fn(async (_paths: string[]) => ({ error: opts.removeError ?? null }));
   // Which bucket each remove() went to, so assertions can name the bucket.
@@ -38,7 +55,6 @@ function fixture(opts: {
     }
     throw new Error(`fixture: unexpected table "${table}"`);
   });
-  eq.mockImplementation(async () => ({ data: opts.clips ?? [], error: opts.clipsError ?? null }));
   inFn.mockImplementation(async () => ({ data: opts.extractions ?? [], error: opts.extractionsError ?? null }));
 
   const store = new SupabaseStore('service', { url: 'https://example.supabase.co', serviceKey: 'test', userId: owner });
@@ -140,15 +156,21 @@ describe('deleteAllDataForUser', () => {
     expect(f.removedByBucket['video-clips']).toBeUndefined();
   });
 
-  // Reference clips have no user_id, so the user_id filter never selects them
-  // and none of their video, tracks or reference-runs objects are named.
-  it('only ever names objects of the clips the user_id filter returned', async () => {
-    const f = fixture({ clips: [{ id: 'mine', skill: 'tennis-forehand', storage_path: 'tennis-forehand/attempt/mine.mov' }], extractions: [] });
-    await f.store.deleteAllDataForUser();
-    expect(f.eq).toHaveBeenCalledWith('user_id', owner);
+  // Even a reference row that carries this user's user_id is never named.
+  it('never names a reference clip, even one carrying the user_id', async () => {
+    const f = fixture({
+      clips: [
+        { id: 'mine', skill: 'tennis-forehand', storage_path: 'tennis-forehand/attempt/mine.mov' },
+        { id: 'ref', skill: 'tennis-forehand', role: 'reference', user_id: owner, storage_path: 'tennis-forehand/reference/ref.mov' },
+      ],
+      extractions: [],
+    });
+    expect(await f.store.deleteAllDataForUser()).toEqual({ clipsDeleted: 1 });
+    expect(f.eq).toHaveBeenCalledWith('role', 'attempt');
+    expect(f.deleteEq).toHaveBeenCalledWith('role', 'attempt');
     const named = Object.values(f.removedByBucket).flat(2);
     expect(named).toEqual(['tennis-forehand/mine.tracks.json.gz', 'tennis-forehand/attempt/mine.mov']);
-    expect(named.some((path) => path.includes('reference'))).toBe(false);
+    expect(named.some((path) => path.includes('ref'))).toBe(false);
   });
 
   it('surfaces a failure listing clips or extractions instead of silently deleting nothing', async () => {

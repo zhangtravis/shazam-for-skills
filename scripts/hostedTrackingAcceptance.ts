@@ -35,6 +35,9 @@ const TRACKING_SKILL = 'tennis-forehand';
 // attempt out at 10, so 20 minutes covers a cold start plus a late success.
 export const TRACKING_TIMEOUT_MS = 20 * 60_000;
 export const TRACKING_POLL_INTERVAL_MS = 5_000;
+// The signed upload is one PUT of up to ~50 MB (the bucket cap); ten minutes
+// allows a slow uplink while still bounding a hung connection.
+export const VIDEO_UPLOAD_TIMEOUT_MS = 10 * 60_000;
 
 export interface TrackingAttemptView {
   attemptId: string;
@@ -172,7 +175,7 @@ function hostedApi(baseUrl: string, token: string): TrackingApi {
     },
     async uploadVideo(attemptId, bytes, mimeType) {
       const { uploadUrl } = await expect2xx('video-upload-url', callApi(baseUrl, `/v1/attempts/${attemptId}/video-upload-url`, { method: 'POST', token })) as { uploadUrl: string };
-      const response = await fetch(uploadUrl, { method: 'PUT', body: new Uint8Array(bytes), headers: { 'content-type': mimeType } });
+      const response = await fetch(uploadUrl, { method: 'PUT', body: new Uint8Array(bytes), headers: { 'content-type': mimeType }, signal: AbortSignal.timeout(VIDEO_UPLOAD_TIMEOUT_MS) });
       if (response.status >= 300) throw new Error(`video upload -> ${response.status}: ${(await response.text()).slice(0, 200)}`);
     },
     async submitVideo(attemptId, skill) {

@@ -6,9 +6,9 @@ import type { ClipRole, SkillId } from './types';
  * service key required to read):
  *
  *   video-clips/<skill>/<role>/<filename>
- *     Reference clip videos (role='reference'). Attempt videos never land
- *     here as of ADR 0015 - extraction and stills are both derived on-device
- *     instead, so a full attempt video has no server-side use. Reads are
+ *     Reference clip videos (role='reference') and, for server tracking,
+ *     the full attempt video the app uploads (role='attempt') for the GPU
+ *     tracker; it is deleted after tracking (and by delete-my-data). Reads are
  *     scoped to the owning
  *     user: the SELECT policy resolves this path back to its video_clips row
  *     (storage_path = name) and applies the same reference-or-own rule the
