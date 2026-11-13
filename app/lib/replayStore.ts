@@ -2,8 +2,7 @@ import { File, Paths } from 'expo-file-system';
 
 /** Which local video belongs to which attempt, and where each phase's key
  * frame sits in it, so the results page can replay the athlete's own clip.
- * The video itself never leaves the phone (ADR 0014/0015); this is only the
- * index to it. Same small-JSON-in-Documents pattern as skillPreference.ts.
+ * The indexed video is the exact local file uploaded for server tracking. Same small-JSON-in-Documents pattern as skillPreference.ts.
  * Seek times come from the exact stillSeekMs values the stills were grabbed
  * at, so the frozen replay frame and the still are the same instant. */
 export interface ReplayEntry { videoUri: string; phaseSeekMs: Record<string, number>; savedAt: number }

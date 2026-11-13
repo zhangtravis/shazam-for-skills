@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { URL } from 'node:url';
 import { analyzeAttempt, type FrameLandmarks, type LateralityConfig, type SkillDefinition } from 'pipeline';
 import type { ReferenceBand } from './api';
 

@@ -7,7 +7,6 @@
 // Nothing here ever guesses on a failure: every path that cannot decide
 // returns the skills to ASK about, which costs one tap and cannot be wrong.
 import { File } from 'expo-file-system';
-import { classificationFrames, stillSeekMs, type FrameLandmarks } from 'pipeline';
 import PoseExtractor from '../modules/pose-extractor/src/PoseExtractorModule';
 import { classifyClip, listSkills } from './api';
 
@@ -22,12 +21,15 @@ export type SkillDecision = { skill: string } | { choices: string[] };
  * `AUTO_SKILL` is the athlete's own decision and is returned untouched -
  * detection never overrides a person who has said what they are practising.
  */
-export async function decideSkill(videoUri: string, frames: FrameLandmarks[], chosen: string): Promise<SkillDecision> {
+export async function decideSkill(videoUri: string, durationMs: number, chosen: string): Promise<SkillDecision> {
   if (chosen !== AUTO_SKILL) return { skill: chosen };
   try {
-    const indices = classificationFrames(frames);
-    if (indices.length === 0) return { choices: await askableSkills() };
-    const stillPaths = await PoseExtractor.extractStills(videoUri, indices.map((index) => stillSeekMs(frames, index)));
+    const times = classificationSeekMs(durationMs);
+    if (times.length === 0) {
+      console.warn('[skillDetection] no usable clip duration; asking instead');
+      return { choices: await askableSkills() };
+    }
+    const stillPaths = await PoseExtractor.extractStills(videoUri, times);
     const images = stillPaths.map((path) => new File(path).base64Sync());
     const result = await classifyClip(images);
     if (result.skill) return { skill: result.skill };
@@ -46,4 +48,9 @@ async function askableSkills(): Promise<string[]> {
     console.warn('[skillDetection] could not list skills to ask about:', err);
     return [];
   }
+}
+
+export function classificationSeekMs(durationMs: number): number[] {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return [];
+  return [0.2, 0.4, 0.6, 0.8].map((fraction) => Math.round(durationMs * fraction));
 }

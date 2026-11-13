@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // and does not exist off-device - stubbed so importing api.ts works at all.
 vi.mock('expo-constants', () => ({ default: { expoConfig: { extra: { apiUrl: 'http://api.test' } } } }));
 
-import { clearReferenceFrameCache, getReferenceFrames, getStillUploadUrls, listSkills } from './api';
+import { clearReferenceFrameCache, getPhaseFrames, getReferenceFrames, getStillUploadUrls, getVideoUploadUrl, listSkills, submitVideo } from './api';
 
 /** A fetch that never settles on its own, the way a request whose response
  * never arrives behaves - it resolves only if something aborts its signal. */
@@ -152,5 +152,50 @@ describe('getReferenceFrames', () => {
 
     // Two separate requests, not one cached.
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('server tracking calls', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // No body, so no JSON Content-Type: Fastify rejects that pair before the
+  // route runs (see requestOnce).
+  it('asks for the attempt video upload URL with a body-less POST', async () => {
+    const fetchMock = jsonFetch({ uploadUrl: 'https://storage.example/sign?token=t' });
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(getVideoUploadUrl('attempt-1')).resolves.toEqual({ uploadUrl: 'https://storage.example/sign?token=t' });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('http://api.test/v1/attempts/attempt-1/video-upload-url');
+    expect(init.method).toBe('POST');
+    expect(init.body).toBeUndefined();
+    expect((init.headers as Record<string, string>)['Content-Type']).toBeUndefined();
+  });
+
+  it("submits the video with the attempt's skill", async () => {
+    const fetchMock = jsonFetch({ status: 'tracking' });
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(submitVideo('attempt-1', 'tennis-forehand')).resolves.toEqual({ status: 'tracking' });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('http://api.test/v1/attempts/attempt-1/submit-video');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual({ skill: 'tennis-forehand' });
+  });
+
+  it('reads the phase frames the stills are grabbed at', async () => {
+    const body = { side: 'right', phases: { contact: { frameIdx: 41, seekMs: 1367, image: null } } };
+    const fetchMock = jsonFetch(body);
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(getPhaseFrames('attempt-1')).resolves.toEqual(body);
+    expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe('http://api.test/v1/attempts/attempt-1/phase-frames');
+  });
+
+  // The record screen decides "this attempt is unusable, start a new one" on
+  // a 404/409 and "try the same one again" on anything else.
+  it('tags an HTTP failure with its status', async () => {
+    vi.stubGlobal('fetch', jsonFetch({ error: 'video upload is closed for this attempt' }, 409));
+    const error = await getVideoUploadUrl('attempt-1').then(() => null, (err: unknown) => err);
+    expect(error).toMatchObject({ httpStatus: 409, retryable: false });
   });
 });

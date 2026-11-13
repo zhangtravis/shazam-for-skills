@@ -20,6 +20,8 @@ declare class PoseExtractorModule extends NativeModule<PoseExtractorEvents> {
    * PoseExtractorModule.swift's own doc comment for why the app needs this
    * (no ffprobe on-device, unlike scripts/probeVideo.ts). */
   probeFps(videoPath: string): Promise<number>;
+  probeVideo(videoPath: string): Promise<{ widthPx: number; heightPx: number; durationMs: number }>;
+  exportForUpload(videoPath: string, maxLongEdgePx: number): Promise<string>;
 
   /** Runs the same MediaPipeTasksVision extraction
    * docs/ondevice-parity/ already validated, on a local video file. Returns

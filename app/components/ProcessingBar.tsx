@@ -4,6 +4,7 @@ import { errorMessageFrom } from '../lib/processingError';
 import { colors, radii, spacing, type } from '../theme';
 
 const STAGE_COPY: Record<ProcessingStatus, string> = {
+  tracking: 'Tracking your swing',
   pending: 'Preparing your attempt…',
   processing: 'Tracking your joints through every frame…',
   analyzing: 'Comparing you to the reference and writing feedback…',
@@ -12,7 +13,7 @@ const STAGE_COPY: Record<ProcessingStatus, string> = {
   error: 'Something went wrong processing that attempt. Try again, and if it keeps failing, re-record a fresh clip.',
 };
 
-const STAGE_ORDER: ProcessingStatus[] = ['pending', 'processing', 'analyzing', 'complete'];
+const STAGE_ORDER: ProcessingStatus[] = ['pending', 'tracking', 'processing', 'analyzing', 'complete'];
 
 /** Real, staged progress driven by video_clips.processing_status - not a
  * fake percent bar. Stages flip on real pipeline milestones (api/'s

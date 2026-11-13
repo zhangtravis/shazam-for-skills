@@ -1,5 +1,5 @@
 import Constants from 'expo-constants';
-import type { FrameLandmarks, LateralityConfig, Phase, SkillDefinition, ToleranceProfile, ValidityResult } from 'pipeline';
+import type { FrameLandmarks, Landmark, LateralityConfig, Phase, SkillDefinition, ToleranceProfile, ValidityResult } from 'pipeline';
 
 import { AnonymousSessionManager, type SessionTokens } from './anonymousSession';
 import { getAnonymousSessionStorage } from './sessionStorage';
@@ -56,7 +56,7 @@ const AUTH_TIMEOUT_MS = 15_000;
  * retry policy without `app/lib/upload.ts` needing to know this class exists.
  */
 class RequestFailure extends Error {
-  constructor(message: string, readonly retryable: boolean) {
+  constructor(message: string, readonly retryable: boolean, readonly httpStatus?: number) {
     super(message);
   }
 }
@@ -176,7 +176,7 @@ async function requestOnce<T>(path: string, init?: RequestInit): Promise<T> {
     }
     if (!res.ok) {
       const body = await res.text().catch(() => '');
-      throw new RequestFailure(`${init?.method ?? 'GET'} ${path} -> ${res.status}: ${body}`, res.status >= 500);
+      throw new RequestFailure(`${init?.method ?? 'GET'} ${path} -> ${res.status}: ${body}`, res.status >= 500, res.status);
     }
     return (await res.json()) as T;
   } catch (err) {
@@ -228,7 +228,7 @@ function fetchWithToken(
   });
 }
 
-export type ProcessingStatus = 'pending' | 'processing' | 'analyzing' | 'complete' | 'invalid' | 'error';
+export type ProcessingStatus = 'pending' | 'tracking' | 'processing' | 'analyzing' | 'complete' | 'invalid' | 'error';
 
 export interface ExtractionSummary {
   id: string;
@@ -382,10 +382,7 @@ export function getReferenceBand(skill: string): Promise<ReferenceBand> {
   return request(`/v1/reference-band?skill=${encodeURIComponent(skill)}`);
 }
 
-/** `extension` (no dot, e.g. "mov") only shapes the row's (unused - ADR
- * 0015, no attempt video is ever uploaded) `storage_path` placeholder - see
- * app/lib/attemptPaths.ts's own doc comment for why it still has to match
- * the local recording's real format rather than an assumed one. */
+/** The extension names the real uploaded video's storage object. */
 export async function createAttempt(skill: string, extension: string): Promise<{ attemptId: string }> {
   return request('/v1/attempts', { method: 'POST', body: JSON.stringify({ skill, extension }) });
 }
@@ -487,4 +484,21 @@ export function getAttemptFrames(attemptId: string): Promise<ReferenceFrames | n
   frameCacheExpiry.set(`attempt:${attemptId}`, Date.now() + FRAME_CACHE_TTL_MS);
   attemptFrameCache.set(attemptId, pending);
   return pending;
+}
+
+export interface PhaseFrames {
+  side: string;
+  phases: Record<string, { frameIdx: number; seekMs: number; image: Landmark[] | null }>;
+}
+
+export function getVideoUploadUrl(attemptId: string): Promise<{ uploadUrl: string }> {
+  return request(`/v1/attempts/${attemptId}/video-upload-url`, { method: 'POST' });
+}
+
+export function submitVideo(attemptId: string, skill: string): Promise<{ status: string }> {
+  return request(`/v1/attempts/${attemptId}/submit-video`, { method: 'POST', body: JSON.stringify({ skill }) });
+}
+
+export function getPhaseFrames(attemptId: string): Promise<PhaseFrames> {
+  return request(`/v1/attempts/${attemptId}/phase-frames`);
 }

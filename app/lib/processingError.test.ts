@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { errorMessageFrom, requestErrorMessage } from './processingError';
+import { errorMessageFrom, requestErrorMessage, MissingUploadedVideoError, missingUploadedVideoMessage } from './processingError';
 
 describe('errorMessageFrom', () => {
   it('prefers the specific message from a ValidityResult (invalid status)', () => {
@@ -49,5 +49,20 @@ describe('requestErrorMessage', () => {
   it('falls back for anything else, including a dropped connection', () => {
     expect(requestErrorMessage(new Error('Network request failed'), 'fallback')).toBe('fallback');
     expect(requestErrorMessage(new Error('POST /v1/attempts -> 500: boom'), 'fallback')).toBe('fallback');
+  });
+});
+
+describe('missing uploaded video recovery', () => {
+  it('returns safe actionable copy for the typed failure', () => {
+    expect(missingUploadedVideoMessage(new MissingUploadedVideoError())).toBe('The uploaded local video is missing. Record or choose the clip again.');
+  });
+
+  it('recognizes the name across transpiled Error subclasses without leaking raw details', () => {
+    const error = Object.assign(new Error('private local path'), { name: 'MissingUploadedVideo' });
+    expect(missingUploadedVideoMessage(error)).toBe(new MissingUploadedVideoError().message);
+  });
+
+  it.each([null, undefined, 'missing', new Error('offline')])('leaves unrelated errors to their existing handler', (error) => {
+    expect(missingUploadedVideoMessage(error)).toBeNull();
   });
 });

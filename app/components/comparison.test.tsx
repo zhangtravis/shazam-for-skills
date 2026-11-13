@@ -185,10 +185,17 @@ describe('measurements and processing', () => {
       expect(screen.getByText(/→$/)).toBeTruthy();
     }
   });
-  it.each(['pending', 'processing', 'analyzing', 'complete'] as const)('renders the real %s stage', (status) => {
+  it.each(['pending', 'tracking', 'processing', 'analyzing', 'complete'] as const)('renders the real %s stage', (status) => {
     render(<ProcessingBar status={status} />);
     expect(screen.getByRole('progressbar', { name: 'Attempt processing' })).toBeTruthy();
     expect(screen.getByText(status === 'complete' ? 'Ready to review' : 'Finding your next step')).toBeTruthy();
+  });
+  // Installed builds read processing_status straight from the API: a status
+  // missing from STAGE_COPY renders as blank stage text.
+  it('names the server tracking stage, and places it after pending', () => {
+    render(<ProcessingBar status="tracking" />);
+    expect(screen.getByText('Tracking your swing')).toBeTruthy();
+    expect(screen.getByRole('progressbar', { name: 'Attempt processing' }).firstElementChild?.getAttribute('style')).toContain('40%');
   });
   it('shows a processing failure with actionable copy', () => {
     render(<ProcessingBar status="error" />);

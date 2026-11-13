@@ -44,3 +44,18 @@ export function requestErrorMessage(error: unknown, fallback: string): string {
   if (/ -> 429/.test(message)) return "You've hit the hourly attempt limit. Try again a bit later.";
   return fallback;
 }
+
+/** An uploaded video's exact local copy is required for server-timed stills.
+ * A fresh selection starts a new attempt with matching local and remote bytes. */
+export class MissingUploadedVideoError extends Error {
+  constructor() {
+    super('The uploaded local video is missing. Record or choose the clip again.');
+    this.name = 'MissingUploadedVideo';
+  }
+}
+
+export function missingUploadedVideoMessage(error: unknown): string | null {
+  return error instanceof Error && error.name === 'MissingUploadedVideo'
+    ? new MissingUploadedVideoError().message
+    : null;
+}

@@ -20,6 +20,46 @@ retaking a clip keeps the selected camera. Framing guidance asks for the body
 parts involved in the movement, including hands, rather than requiring a
 full-body shot. This copy change does not add new analysis models or skills.
 
+## Server-tracking capture flow
+
+Task 12 changes Record's processing entry point to prepare the video, classify
+four stills at 20/40/60/80% of its duration, create an attempt, upload the full
+video through the API's signed URL, submit tracking, and poll for analysis.
+Record shows byte-based Uploading progress and Tracking your swing. The API's
+phase-frame timestamps and image landmarks drive the existing clean stills,
+skeleton pass, pending callout inputs, and replay index.
+
+Videos above a 1920-pixel long edge or 45 mebibytes (MiB) are exported through AVFoundation
+to a 1080p MP4. A prepared file above the 50 MiB bucket cap is rejected with a
+trim instruction. Exports stay in the app's Documents/upload-clips directory
+for local replay. Classification, still extraction and replay use the exact
+uploaded file, including its orientation and timeline. Its duration is probed
+again after export. A missing already-uploaded local copy shows a specific recovery instruction,
+clears the stale checkpoint and returns to capture. Selecting or recording the
+clip again starts a fresh attempt so its local and remote bytes match.
+
+The per-clip in-memory checkpoint retains preparation, skill, attempt identity,
+and successful upload/submission steps through manual retry. Terminal invalid
+or failed tracking clears the attempt identity and upload/submission flags.
+The next retry creates and uploads a fresh attempt. Tracking timeout permits a
+six-minute grace window after the API's ten-minute timeout, allowing a tracker
+job with a fifteen-minute limit to finish. Total local polling is bounded at
+twenty minutes. A screen reload starts a fresh checkpoint.
+
+This path requires a newly built native development client with `probeVideo`
+and `exportForUpload`. Older clients show the app-update instruction. The
+legacy on-device extractor remains available for Task 13's deferred cutover.
+Deployment waits for rebuilt reference bands. Phone capture, hosted tracking,
+and screenshot proof remain outstanding until Travis runs the committed build.
+
+Local verification uses `npm test --workspace app` and
+`npx tsc --noEmit -p app/tsconfig.json`. The Swift suite compiles the actual
+upload helper, probes a generated real clip, checks missing-video and invalid-cap
+errors, and exports landscape and rotated portrait clips. It requires macOS,
+Swift, FFmpeg, and access to the Mac video encoder. A restricted shell may need
+`CLANG_MODULE_CACHE_PATH=/tmp/task12-clang SWIFT_MODULECACHE_PATH=/tmp/task12-swift`
+and an unsandboxed test run for AVFoundation.
+
 ## Name and mark
 
 The app is **Skill Issue** (`name` in `app.config.js`). The icon is a measured limb,
@@ -156,10 +196,9 @@ are in [`docs/PRIVACY.md`](../docs/PRIVACY.md).
   capture, preview and processing. Framing tips open a dismissible, scrollable modal.
   Preview uses the same screen shell with a bounded, uncropped video surface;
   there is no separate studio page after recording or picking a clip.
-- Processing shows one determinate bar per stage. Analyzing fills once, 0-100%, from the native
-  extractor's `onExtractProgress` events (frames decoded / the container's frame-count estimate);
-  it replaced a looping indeterminate animation. Uploading fills by stills uploaded. A native build
-  older than the event leaves the analyzing bar empty until done and logs a rebuild warning.
+- Processing shows byte-based Uploading progress, followed by Tracking your swing.
+  Preparation and tracking display status without inventing a percentage.
+  Final still uploads report the fraction of rendered phases uploaded.
 - Camera controls reuse navy `#12243E` and white `#FFFFFF` (15.6:1 contrast);
   a dark scrim protects lower controls over bright footage. System text scales
   normally; help adds no animation or blur dependency.
@@ -215,7 +254,7 @@ Keep screen tests in `test/`, outside Expo Router's `app/` route directory.
 
 Earlier browser review covered the desktop layout and 375/320-pixel phone layouts,
 real basketball/golf history, skill selection, filtering and review modals.
-Native iPhone capture, safe-area rendering and on-device extraction require
+Native iPhone capture, safe-area rendering and the server-tracking flow require
 verification on a development build; browser emulation is not that proof.
 
 The unified capture/preview flow passed 144 app tests, app TypeScript checking

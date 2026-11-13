@@ -38,6 +38,14 @@ public class PoseExtractorModule: Module {
       return Double(track.nominalFrameRate)
     }
 
+    AsyncFunction("probeVideo") { (videoPath: String) -> [String: Double] in
+      try VideoUploadPreparation.probe(PoseExtractorModule.fileURL(from: videoPath))
+    }
+
+    AsyncFunction("exportForUpload") { (videoPath: String, maxLongEdgePx: Int) async throws -> String in
+      try await VideoUploadPreparation.export(PoseExtractorModule.fileURL(from: videoPath), maxLongEdgePx: maxLongEdgePx)
+    }
+
     // The bundled model's path, so JS doesn't need to know CocoaPods'
     // resource-bundling layout (whether `s.resource` lands files directly
     // in this pod's own bundle or in a nested `PoseExtractor.bundle` depends

@@ -2,8 +2,7 @@
 // expo, no react-native) so this is unit-testable in plain Node. Ported
 // from the old hackathon app's lib/attemptPaths.ts: expo-camera writes .mov
 // on iOS, not .mp4, so a recording's real extension has to be read, not
-// assumed. As of ADR 0015 the only remaining use is naming the (unused, see
-// app/lib/api.ts's createAttempt) video_clips.storage_path placeholder.
+// assumed. The resulting extension names the full-video upload object.
 
 const FALLBACK_EXTENSION = 'mov';
 
