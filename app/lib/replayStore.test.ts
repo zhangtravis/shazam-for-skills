@@ -8,7 +8,13 @@ const disk = {
   fileExists: new Map<string, boolean>(),
 };
 
+const dirsDeleted: string[] = [];
 vi.mock('expo-file-system', () => ({
+  Directory: class {
+    constructor(readonly uri: string) {}
+    get exists() { return true; }
+    delete() { dirsDeleted.push(this.uri); }
+  },
   Paths: { document: 'file:///documents' },
   File: class {
     constructor(dirOrUri: string, name?: string) {
@@ -114,5 +120,30 @@ describe('replayStore', () => {
 
     expect(read).toBeNull();
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  describe('exported clip cleanup', () => {
+    const exported = (id: string) => `file:///Documents/upload-clips/${id}/upload.mp4`;
+
+    beforeEach(() => { dirsDeleted.length = 0; });
+
+    it('keeps only the latest exported copy a replay points at', () => {
+      saveReplay('a1', { videoUri: exported('U1'), phaseSeekMs: {} });
+      saveReplay('a2', { videoUri: exported('U2'), phaseSeekMs: {} });
+      expect(dirsDeleted).toEqual(['file:///Documents/upload-clips/U1']);
+      expect(readReplay('a2')).not.toBeNull();
+    });
+
+    it('never deletes a non-exported file the index points at', () => {
+      saveReplay('a1', { videoUri: 'file:///Documents/attempts/clip.mov', phaseSeekMs: {} });
+      saveReplay('a2', { videoUri: exported('U2'), phaseSeekMs: {} });
+      expect(dirsDeleted).toEqual([]);
+    });
+
+    it('does not delete the file the new entry itself points at', () => {
+      saveReplay('a1', { videoUri: exported('U1'), phaseSeekMs: {} });
+      saveReplay('a1', { videoUri: exported('U1'), phaseSeekMs: { setup: 1 } });
+      expect(dirsDeleted).toEqual([]);
+    });
   });
 });

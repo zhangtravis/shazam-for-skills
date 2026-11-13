@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('./api', () => ({ createAttempt: mocks.createAttempt, submitVideo: mocks.submitVideo, getAttempt: mocks.getAttempt }));
 vi.mock('./videoUpload', () => ({ uploadAttemptVideo: mocks.uploadAttemptVideo }));
+// attemptCheckpoint deletes exports through expo-file-system, which needs a native runtime.
+vi.mock('./exportedClips', () => ({ deleteExportedCopy: vi.fn() }));
 
 import { emptyCheckpoint, type AttemptCheckpoint } from './attemptCheckpoint';
 import {
@@ -214,6 +216,30 @@ describe('trackAttempt', () => {
     await expect(run(checkpoint)).rejects.toThrow(String(status));
     expect(checkpoint.attemptId).toBeUndefined();
     expect(checkpoint).toMatchObject({ uploaded: false, submitted: false });
+  });
+
+  // 502: the tracker refused the job and the server already marked this
+  // attempt error/tracking_submit_failed (R20), so the next tap must not
+  // submit on the dead id.
+  it('after a 502 from submit, the next tap creates a new attempt and uploads again', async () => {
+    mocks.submitVideo.mockRejectedValueOnce(Object.assign(new Error('POST /v1/attempts/attempt-1/submit-video -> 502: {}'), { httpStatus: 502 }));
+    const checkpoint = checkpointWithSkill();
+    await expect(run(checkpoint)).rejects.toThrow('502');
+    expect(checkpoint.attemptId).toBeUndefined();
+    expect(checkpoint).toMatchObject({ skill: SKILL, upload: UPLOAD, uploaded: false, submitted: false });
+
+    await expect(run(checkpoint)).resolves.toMatchObject({ kind: 'tracked' });
+    expect(mocks.createAttempt).toHaveBeenCalledTimes(2);
+    expect(mocks.uploadAttemptVideo.mock.calls.map(([id]) => id)).toEqual(['attempt-1', 'attempt-2']);
+    expect(mocks.submitVideo.mock.calls.map(([id]) => id)).toEqual(['attempt-1', 'attempt-2']);
+  });
+
+  // A lost reply is handled idempotently server-side; the same attempt is kept.
+  it('keeps the attempt after a network error on submit', async () => {
+    mocks.submitVideo.mockRejectedValueOnce(new Error('Network request failed'));
+    const checkpoint = checkpointWithSkill();
+    await expect(run(checkpoint)).rejects.toThrow(/Network/);
+    expect(checkpoint).toMatchObject({ attemptId: 'attempt-1', uploaded: true, submitted: false });
   });
 
   // A rate limit or a server error is not the attempt's fault.

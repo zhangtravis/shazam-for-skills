@@ -1,4 +1,5 @@
 import { File, Paths } from 'expo-file-system';
+import { deleteExportedCopy, isExportedCopy } from './exportedClips';
 
 /** Which local video belongs to which attempt, and where each phase's key
  * frame sits in it, so the results page can replay the athlete's own clip.
@@ -30,6 +31,14 @@ export function saveReplay(attemptId: string, entry: Omit<ReplayEntry, 'savedAt'
   try {
     const index = readIndex();
     index[attemptId] = { ...entry, savedAt: Date.now() };
+    // Replay needs the exported file, but only the latest is worth its disk:
+    // older attempts fall back to stills (readReplay handles a missing file).
+    // Originals and library files are never under upload-clips.
+    for (const [otherId, other] of Object.entries(index)) {
+      if (otherId !== attemptId && other.videoUri !== entry.videoUri && isExportedCopy(other.videoUri)) {
+        deleteExportedCopy(other.videoUri);
+      }
+    }
     const kept = Object.entries(index).sort(([, a], [, b]) => b.savedAt - a.savedAt).slice(0, MAX_REPLAYS);
     indexFile().write(JSON.stringify(Object.fromEntries(kept)));
   } catch (err) {

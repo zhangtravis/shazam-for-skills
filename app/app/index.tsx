@@ -12,7 +12,7 @@ import type { Phase } from 'pipeline';
 import CaptureGuide from '../components/CaptureGuide';
 import SkillPicker, { skillLabel } from '../components/SkillPicker';
 import { getStillUploadUrls, getPhaseFrames, listSkills } from '../lib/api';
-import { attemptCheckpointFor, emptyCheckpoint, type AttemptCheckpoint } from '../lib/attemptCheckpoint';
+import { attemptCheckpointFor, emptyCheckpoint, releaseCheckpointUpload, type AttemptCheckpoint } from '../lib/attemptCheckpoint';
 import { ensurePreparedUpload, clipTooLongMessage } from '../lib/videoUpload';
 import { trackAttempt } from '../lib/serverTracking';
 import { grabPhaseStills } from '../lib/serverPhaseStills';
@@ -280,6 +280,10 @@ export default function RecordScreen() {
   }
 
   function retake() {
+    // The clip is abandoned, so its exported upload copy can go. The
+    // recording itself is the user's and stays.
+    releaseCheckpointUpload(checkpointRef.current);
+    checkpointRef.current = emptyCheckpoint('');
     setVideoUri(null);
     setStage('camera');
     setErrorMessage(null);

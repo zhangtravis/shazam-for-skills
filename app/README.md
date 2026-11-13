@@ -38,6 +38,14 @@ again after export. A missing already-uploaded local copy shows a specific recov
 clears the stale checkpoint and returns to capture. Selecting or recording the
 clip again starts a fresh attempt so its local and remote bytes match.
 
+Exported copies are cleaned up (`lib/exportedClips.ts`; originals and library
+files are never deleted). An export is kept while its clip can still be
+retried, deleted on Retake or when a different clip replaces it, and once
+tracked only the latest export stays for replay (`saveReplay` removes older
+ones). A 502 from submit-video means the tracker refused the job and the
+server marked the attempt failed (R20), so the next tap makes a new attempt;
+network errors keep the attempt because the server handles a repeat submit.
+
 The per-clip in-memory checkpoint retains preparation, skill, attempt identity,
 and successful upload/submission steps through manual retry. Terminal invalid
 or failed tracking clears the attempt identity and upload/submission flags.

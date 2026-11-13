@@ -65,7 +65,12 @@ export async function trackAttempt(options: Options): Promise<TrackingResult> {
     return result;
   } catch (error) {
     const status = (error as { httpStatus?: number })?.httpStatus;
-    if (status === 404 || status === 409) discardAttempt(checkpoint);
+    // 404/409: the attempt is gone or no longer pending. 502: the tracker
+    // refused the job, so the server already marked this attempt
+    // error/tracking_submit_failed (R20: never re-tracked under the same id).
+    // Network errors are not here on purpose: a lost reply is handled
+    // idempotently server-side, so the same attempt is retried.
+    if (status === 404 || status === 409 || status === 502) discardAttempt(checkpoint);
     throw error;
   }
 }
