@@ -7,7 +7,11 @@ Plain language. If you use a term, use the real name of the thing.
 
 <!-- PREPEND NEW ENTRIES DIRECTLY BELOW THIS LINE -->
 
-## 2026-11-12 — Travis (agent): server tracking branch reviewed and ready to merge
+## 2026-11-12 — Travis (agent): server tracking merged, deployed and proven on a phone forehand
+
+**Deployed (later the same day).** Merged to `main` (`997fe0e`, fast-forward) and deployed with `deploy-hosted --apply`. Fresh tracker secrets were set on Modal and Supabase together. The deploy gate first stopped on 16 basketball/golf reference rows whose stored metrics predated the 2026-09-16 landmark rounding (≤0.03°, the same drift on the pre-merge commit); `reanalyze-references --apply` plus `rebuild-band` for both skills cleared it. `hosted-tracking-acceptance` on phone clip IMG_1015: upload → tracking → `complete` in 193 s, 8/9 checks. **The one failure, in both acceptance runs, is coaching: the Anthropic API key is invalid**, so every live coaching card is the fallback until someone replaces it (STATE.md, Blocked). Modal usage this month: $0.44 metered, $0 billed. An EAS development build for the phone was started.
+
+**Earlier the same day: the branch, as reviewed before the merge.**
 
 **What changed.** Plan 1 of the whole-video redesign (`docs/superpowers/plans/2026-11-11-server-tracking.md`) was built task by task on branch `worktree-server-tracking`, every task reviewed. Part of it was written by Travis's Codex session in the same worktree (Tasks 9–12 drafts, the A10 switch, Task 11 tooling) and then reviewed and fixed here. On the branch:
 - `tracker/`: a Python tracker that runs MediaPipe Pose plus object trackers (OWLv2 by default) on a Modal A10 GPU, with a labelling tool and accuracy scoring (`tracker/eval`).
