@@ -19,7 +19,7 @@ Plain language. If you use a term, use the real name of the thing.
 
 **Already in production:** migration `20261112120000_server_tracking` (backward compatible; `rlsIsolation.test.ts` 13/13 against hosted).
 
-**Verified.** app 436 · pipeline 508 + 2 todo · api 158 · supabase-client 90 · scripts 287 (live RLS excluded) · tracker 209 · check-state ok.
+**Verified.** app 436 · pipeline 508 + 2 todo · api 158 · supabase-client 95 · skill-registry 64 · workers 21 · scripts 317 (live RLS excluded) · tracker 211 · check-state ok. Delete-my-data now also removes a user's tracks objects and uploaded videos, attempt rows only. Known gap: a GPU job still running when someone deletes their data can upload its tracks afterwards; the Task 13 prune sweep must catch that orphan.
 
 **Not done yet.** Task 11's live run (re-track every reference, a person reviews every phase move, rebuild bands); Tasks 4–5 (someone labels about 150 frames, then the ball/racket model is chosen; OWLv2 finds the ball in only 2–10 of 52–78 frames, so ball contact mostly falls back to pose contact today); Task 13 (privacy policy rewrite, delete-my-data and prune for tracks, usage report, retiring on-device extraction).
 
