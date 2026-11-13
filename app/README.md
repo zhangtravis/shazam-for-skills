@@ -126,8 +126,15 @@ use the device setup below and a reachable local-network API address;
 
 ## Test on an iPhone
 
-Use the installed Shazam development build, with the Mac and phone on the same
-Wi-Fi. These ports are separate from the browser demo above.
+**Against the hosted API** (the usual case): from `app/`, run `npm run phone`. It
+serves the JavaScript under the Mac's Bonjour name instead of its IP address, so on
+the phone you enter `http://<LocalHostName>.local:8081` once (`scutil --get
+LocalHostName` prints the name) and then pick it from **Recently opened** every time
+after, even when the router gives the Mac a new IP. `EXPO_PUBLIC_API_URL` comes from
+`app/.env`.
+
+**Against a local API**, use the Shazam development build with the Mac and phone on
+the same Wi-Fi. These ports are separate from the browser demo above.
 
 ```sh
 # Terminal 1, repository root

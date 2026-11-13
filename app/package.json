@@ -34,6 +34,7 @@
   },
   "scripts": {
     "start": "expo start",
+    "phone": "REACT_NATIVE_PACKAGER_HOSTNAME=\"$(scutil --get LocalHostName).local\" expo start --dev-client --lan",
     "web": "expo start --web",
     "android": "expo start --android",
     "ios": "expo start --ios",
