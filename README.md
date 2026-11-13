@@ -308,6 +308,16 @@ HOSTED_API_URL=https://oshmuikxslystkvdomff.supabase.co/functions/v1/api \
 That **mutates** the project it is pointed at (two anonymous accounts, one attempt,
 one real Anthropic call per run), which is why the URL has no default.
 
+Server tracking (full-video upload, GPU tracker, phase frames, coaching) has its own
+check. It needs a clip on disk (never committed) and prints `SKIPPED` with exit
+code 2 when `ACCEPTANCE_TRACKING_CLIP` is unset. It also mutates the project
+(one account, one attempt, one GPU job, one coaching call) and deletes its account:
+
+```
+HOSTED_API_URL=<api url> ACCEPTANCE_TRACKING_CLIP=/path/to/forehand.mov \
+  npm run hosted-tracking-acceptance --workspace scripts
+```
+
 The local API and coach launcher still work without any of this. The app picks
 its backend from `EXPO_PUBLIC_API_URL` in `app/.env`; a URL ending in
 `.supabase.co/functions/v1/api` switches on anonymous sessions automatically

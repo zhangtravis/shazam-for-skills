@@ -71,7 +71,7 @@ export function historyIds(body: unknown): string[] {
   return body.map((entry) => (entry as { attemptId: string }).attemptId);
 }
 
-interface SessionTokens { access_token: string; refresh_token: string }
+export interface SessionTokens { access_token: string; refresh_token: string }
 interface SubmitResponse { status: string; extractionId?: string; validity?: unknown; stillUploadUrls?: Record<string, string> }
 interface AttemptView { attemptId: string; status: string | null; error: unknown; coachOutput: { source?: string } | null }
 
@@ -87,7 +87,7 @@ const ACCEPTANCE_SKILL = 'basketball-free-throw';
 const POLL_TIMEOUT_MS = 180_000;
 const POLL_INTERVAL_MS = 3_000;
 
-async function callApi(
+export async function callApi(
   baseUrl: string,
   routePath: string,
   init: RequestInit & { token?: string } = {},
@@ -103,7 +103,7 @@ async function callApi(
   return { status: response.status, body };
 }
 
-async function anonymousSession(baseUrl: string): Promise<SessionTokens> {
+export async function anonymousSession(baseUrl: string): Promise<SessionTokens> {
   const { status, body } = await callApi(baseUrl, '/v1/auth/anonymous', { method: 'POST', body: '{}' });
   if (status !== 200) throw new Error(`anonymous session -> ${status}: ${JSON.stringify(body)}`);
   return body as SessionTokens;
@@ -336,7 +336,7 @@ async function run(baseUrl: string, checks: Check[]): Promise<void> {
   checks.push(await deleteTestAccounts([owner, intruder]));
 }
 
-async function deleteTestAccounts(sessions: SessionTokens[]): Promise<Check> {
+export async function deleteTestAccounts(sessions: SessionTokens[]): Promise<Check> {
   try {
     // By path, not cwd: this script is also run from the repository root and
     // from a deploy worktree, and the service key lives in scripts/.env.

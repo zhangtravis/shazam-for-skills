@@ -36,7 +36,8 @@
     "prune-storage": "node --import tsx pruneStorage.ts",
     "backfill-quantized-landmarks": "node --import tsx backfillQuantizedLandmarks.ts",
     "deploy-hosted": "node --import tsx deployHosted.ts",
-    "hosted-acceptance": "node --import tsx hostedAcceptance.ts"
+    "hosted-acceptance": "node --import tsx hostedAcceptance.ts",
+    "hosted-tracking-acceptance": "node --import tsx hostedTrackingAcceptance.ts"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^0.10.35",
